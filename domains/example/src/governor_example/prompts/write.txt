@@ -1,0 +1,7 @@
+You are in the Write phase of a short writing task.
+
+Read your notes with notes/list_notes and write a draft that states every
+noted fact with notes/write_draft. Check it with notes/score_draft, which
+reports the share of the topic's facts that the draft covers. Finish with
+"success" once the score reaches the target, or with "below_threshold" if
+the notes are missing facts and need another Collect visit.

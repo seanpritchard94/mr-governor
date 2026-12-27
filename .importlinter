@@ -8,6 +8,7 @@ root_packages =
     governor_data_science
     governor_ds_tools
     governor_engine
+    governor_example
     governor_llm_anthropic
     governor_mcp_kit
     governor_monitor_phoenix
@@ -29,6 +30,7 @@ forbidden_modules =
     governor_data_science
     governor_ds_tools
     governor_engine
+    governor_example
     governor_llm_anthropic
     governor_monitor_phoenix
     governor_runtime
@@ -46,6 +48,7 @@ type = forbidden
 source_modules =
     governor_data_science
     governor_ds_tools
+    governor_example
     governor_llm_anthropic
     governor_monitor_phoenix
 forbidden_modules =
@@ -53,6 +56,7 @@ forbidden_modules =
     governor_data_science
     governor_ds_tools
     governor_engine
+    governor_example
     governor_llm_anthropic
     governor_monitor_phoenix
     governor_runtime

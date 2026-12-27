@@ -487,6 +487,19 @@ def test_the_backtrack_cap_halts_the_run(lab: Lab) -> None:
     assert asyncio.run(index_of(lab, "run-1")).next_phase == "Explore"
 
 
+def test_a_backtracking_visit_is_checkpointed_at_its_own_position(lab: Lab) -> None:
+    # Found by the example domain (1.10) on the real kit, which refuses a
+    # negative phase_index: a backtrack to the first phase prunes every
+    # boundary, so the index must come from where the visit ran.
+    result = run(lab, LabPolicy(), sequence("success", "below_threshold", "success", "success"))
+
+    assert result.backtracks == 1
+    saved = lab.states["run-1"].saved
+    assert saved[:2] == ["phase_0_Explore/visit_0.json", "phase_1_Build/visit_1.json"]
+    index = asyncio.run(index_of(lab, "run-1"))
+    assert index.attempts[-1].phase == "Build"
+
+
 def _scoring(value: float | None, trigger: str) -> Any:
     async def visit(spec: PhaseSpec, session: Any) -> PhaseOutcome:
         if value is not None:

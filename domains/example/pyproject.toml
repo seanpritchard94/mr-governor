@@ -1,0 +1,32 @@
+[project]
+name = "governor-example"
+version = "0.1.0"
+description = "mr-governor example domain pack: a two-phase notes-and-draft workflow with its own MCP server."
+readme = "README.md"
+requires-python = ">=3.14"
+# Workspace dependencies also need an entry under [tool.uv.sources].
+# Pack code imports only governor-core and governor-mcp-kit (import-linter).
+dependencies = [
+    "governor-core",
+    "governor-mcp-kit",
+    "pydantic>=2.14.4,<3",
+    "pydantic-settings>=2.16",
+]
+
+[project.entry-points."governor.domain"]
+example = "governor_example.pack:load"
+
+[dependency-groups]
+# The runtime is here only so the end-to-end tests can drive real visits
+# through the reference runtime. Pack code never imports it (import-linter).
+dev = ["governor-runtime", "governor-testkit"]
+
+[tool.uv.sources]
+governor-core = { workspace = true }
+governor-mcp-kit = { workspace = true }
+governor-runtime = { workspace = true }
+governor-testkit = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
