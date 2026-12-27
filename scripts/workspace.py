@@ -6,53 +6,84 @@ Usage (from the repository root):
     uv run python scripts/workspace.py new service services/engine
     uv run python scripts/workspace.py contracts          # rewrite .importlinter
     uv run python scripts/workspace.py contracts --check  # fail if it is stale
+    uv run python scripts/workspace.py projects           # list the members
 
-The import contracts (architecture section 9) are generated from the workspace
-members, so a new package is covered as soon as it exists. To add a contract,
-add it to `_contracts` below and run `make contracts`.
+The members come from `[tool.uv.workspace]` in the root pyproject.toml, and the
+import contracts (architecture section 9) are generated from them, so a new
+project is covered as soon as it exists. To add a contract, add it to
+`_contracts` below and run `make contracts`.
 """
 
 from __future__ import annotations
 
 import argparse
 import difflib
+import fnmatch
 import re
 import shutil
 import sys
+import tempfile
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
-GROUPS = ("packages", "adapters", "services", "domains", "apps")
+TEMPLATES = ROOT / "templates"
 CONTRACTS_FILE = ROOT / ".importlinter"
 CORE = "governor_core"
 MCP_KIT = "governor_mcp_kit"
-
-# Template kind -> (template directory, distribution placeholder, module placeholder).
-TEMPLATES = {
-    "package": ("package", "governor-template", "governor_template"),
-    "service": ("service", "governor-template-service", "governor_template_service"),
-}
+TESTKIT = "governor_testkit"
+LAYERED_GROUPS = ("adapters", "domains")
 PATH_PLACEHOLDER = "<group>/<name>"
-DIR_NAME = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
+KEBAB = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
+# Local clutter that must never be copied out of a template.
+TEMPLATE_IGNORE = shutil.ignore_patterns(
+    "__pycache__", "*.py[cod]", ".DS_Store", ".*_cache", "*.egg-info"
+)
 
 
 @dataclass(frozen=True)
 class Member:
     group: str
-    modules: tuple[str, ...]
+    path: str
+    module: str
+
+
+def _load_toml(path: Path) -> dict[str, Any]:
+    with path.open("rb") as f:
+        return tomllib.load(f)
+
+
+def _workspace() -> tuple[list[str], list[str]]:
+    """The member and exclude globs of the root pyproject.toml."""
+    workspace = _load_toml(ROOT / "pyproject.toml")["tool"]["uv"]["workspace"]
+    return list(workspace["members"]), list(workspace.get("exclude", []))
+
+
+def groups() -> list[str]:
+    """The top-level directories that hold workspace members (packages, adapters, ...)."""
+    member_globs, _ = _workspace()
+    return [pattern.split("/", 1)[0] for pattern in member_globs]
 
 
 def members() -> list[Member]:
-    """Every workspace member, with the top-level modules in its src layout."""
+    """Every workspace member, with the single top-level package in its src layout."""
+    member_globs, exclude_globs = _workspace()
     found = []
-    for group in GROUPS:
-        for pyproject in sorted((ROOT / group).glob("*/pyproject.toml")):
-            src = pyproject.parent / "src"
-            modules = tuple(sorted(p.parent.name for p in src.glob("*/__init__.py")))
-            if not modules:
-                sys.exit(f"{pyproject.parent.relative_to(ROOT)}: no package under src/")
-            found.append(Member(group, modules))
+    for pattern in member_globs:
+        for pyproject in sorted(ROOT.glob(f"{pattern}/pyproject.toml")):
+            path = pyproject.parent.relative_to(ROOT).as_posix()
+            if any(fnmatch.fnmatch(path, ex) for ex in exclude_globs):
+                continue
+            modules = sorted(
+                p.parent.name for p in (pyproject.parent / "src").glob("*/__init__.py")
+            )
+            if len(modules) != 1:
+                # hatchling ships only src/<distribution name>/, so a second
+                # package would work in the editable venv and vanish from images.
+                sys.exit(f"{path}: expected exactly one package under src/, found {modules}")
+            found.append(Member(path.split("/", 1)[0], path, modules[0]))
     return found
 
 
@@ -61,16 +92,24 @@ def _contracts(all_modules: list[str], layered: list[str]) -> list[tuple[str, st
     contracts = [
         (
             "core-is-independent",
-            "governor_core imports nothing else in the workspace",
+            f"{CORE} imports nothing else in the workspace",
             ["type = forbidden", f"source_modules = {CORE}", "forbidden_modules = *"],
         )
     ]
+    if TESTKIT in all_modules:
+        contracts.append(
+            (
+                "only-tests-import-testkit",
+                f"Only tests import {TESTKIT}",
+                ["type = forbidden", "source_modules = *", f"forbidden_modules = {TESTKIT}"],
+            )
+        )
     if layered:
         forbidden = [m for m in all_modules if m not in (CORE, MCP_KIT)]
         contracts.append(
             (
                 "adapters-and-domains",
-                "Adapters and domains import only governor_core and governor_mcp_kit",
+                f"Adapters and domains import only {CORE} and {MCP_KIT}",
                 [
                     "type = forbidden",
                     "source_modules =",
@@ -85,12 +124,10 @@ def _contracts(all_modules: list[str], layered: list[str]) -> list[tuple[str, st
 
 def render_contracts() -> str:
     found = members()
-    all_modules = sorted(m for member in found for m in member.modules)
+    all_modules = sorted(member.module for member in found)
     if len(set(all_modules)) != len(all_modules):
-        sys.exit(f"two workspace members share a top-level module: {all_modules}")
-    layered = sorted(
-        m for member in found if member.group in ("adapters", "domains") for m in member.modules
-    )
+        sys.exit(f"two workspace members share a top-level package: {all_modules}")
+    layered = sorted(member.module for member in found if member.group in LAYERED_GROUPS)
     lines = [
         "# Generated by `make contracts` (scripts/workspace.py) from the workspace",
         "# members. Do not edit by hand: change scripts/workspace.py instead.",
@@ -130,36 +167,49 @@ def cmd_contracts(check: bool) -> int:
     return 0
 
 
+def template_kinds() -> list[str]:
+    return sorted(p.parent.name for p in TEMPLATES.glob("*/pyproject.toml"))
+
+
 def cmd_new(kind: str, dest: str, name: str | None) -> int:
     group, _, dir_name = dest.strip("/").partition("/")
-    if group not in GROUPS or not DIR_NAME.match(dir_name):
-        sys.exit(f"destination must be <group>/<kebab-name> with group in {', '.join(GROUPS)}")
+    if group not in groups() or not KEBAB.match(dir_name):
+        sys.exit(f"destination must be <group>/<kebab-name> with group in {', '.join(groups())}")
     target = ROOT / group / dir_name
     if target.exists():
         sys.exit(f"{dest} already exists")
     dist = name or (dir_name if dir_name.startswith("governor-") else f"governor-{dir_name}")
-    if not DIR_NAME.match(dist):
+    if not KEBAB.match(dist):
         sys.exit(f"invalid distribution name: {dist}")
     module = dist.replace("-", "_")
-    if any(module in member.modules for member in members()):
+    if any(member.module == module for member in members()):
         sys.exit(f"another workspace member already provides {module}: pass --name")
 
-    template_dir, dist_placeholder, module_placeholder = TEMPLATES[kind]
+    # The template's own names are the placeholders.
+    template = TEMPLATES / kind
+    dist_placeholder = str(_load_toml(template / "pyproject.toml")["project"]["name"])
+    module_placeholder = dist_placeholder.replace("-", "_")
     replacements = {
         dist_placeholder: dist,
         module_placeholder: module,
         PATH_PLACEHOLDER: f"{group}/{dir_name}",
     }
-    pattern = re.compile(
-        "|".join(re.escape(k) for k in sorted(replacements, key=len, reverse=True))
-    )
+    pattern = re.compile("|".join(map(re.escape, sorted(replacements, key=len, reverse=True))))
 
-    shutil.copytree(ROOT / "templates" / template_dir, target)
-    (target / "src" / module_placeholder).rename(target / "src" / module)
-    for path in sorted(target.rglob("*")):
-        if path.is_file():
-            text = path.read_text(encoding="utf-8")
-            path.write_text(pattern.sub(lambda m: replacements[m.group(0)], text), encoding="utf-8")
+    # Build the project in a scratch directory, so a failure leaves nothing
+    # half-made inside the workspace.
+    with tempfile.TemporaryDirectory() as scratch:
+        staged = Path(scratch) / dir_name
+        shutil.copytree(template, staged, ignore=TEMPLATE_IGNORE)
+        (staged / "src" / module_placeholder).rename(staged / "src" / module)
+        for path in sorted(staged.rglob("*")):
+            if path.is_file():
+                try:
+                    text = path.read_text(encoding="utf-8")
+                except UnicodeDecodeError:
+                    sys.exit(f"{path.relative_to(staged)} in templates/{kind} is not UTF-8 text")
+                path.write_text(pattern.sub(lambda m: replacements[m.group(0)], text), "utf-8")
+        shutil.move(staged, target)
 
     print(f"Created {group}/{dir_name} ({dist}, import name {module}).")
     cmd_contracts(check=False)
@@ -171,14 +221,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     sub = parser.add_subparsers(dest="command", required=True)
     new = sub.add_parser("new", help="create a project from a template")
-    new.add_argument("kind", choices=sorted(TEMPLATES))
+    new.add_argument("kind", choices=template_kinds())
     new.add_argument("dest", help="<group>/<name>, for example adapters/monitor-phoenix")
     new.add_argument("--name", help="distribution name (default: governor-<name>)")
     contracts = sub.add_parser("contracts", help="regenerate .importlinter")
     contracts.add_argument("--check", action="store_true", help="fail instead of writing")
+    sub.add_parser("projects", help="print each workspace member's directory")
     args = parser.parse_args(argv)
     if args.command == "new":
         return cmd_new(args.kind, args.dest, args.name)
+    if args.command == "projects":
+        print("\n".join(member.path for member in members()))
+        return 0
     return cmd_contracts(args.check)
 
 

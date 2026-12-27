@@ -7,7 +7,9 @@
 #
 # The final image holds only the service's virtual environment, runs as a
 # non-root user, and reports healthy while GET /healthz on $PORT answers 2xx.
-# A service that serves HTTPS overrides the HEALTHCHECK to match.
+# The probe ignores any HTTP(S)_PROXY settings, which would send it to the
+# proxy instead of the container's own loopback. A service that serves HTTPS
+# overrides the HEALTHCHECK to match.
 
 ARG PYTHON_IMAGE=python:3.12-slim-trixie
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.11.21
@@ -21,8 +23,8 @@ ENV UV_COMPILE_BYTECODE=1 \
     UV_PYTHON_DOWNLOADS=never \
     UV_PROJECT_ENVIRONMENT=/app/.venv
 WORKDIR /src
-# .dockerignore at the repository root keeps virtualenvs, caches, docs and
-# spikes out of the build context.
+# .dockerignore at the repository root admits only the workspace files and
+# member projects, without local environments, caches or secrets.
 COPY . .
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --no-editable --package governor-template-service
@@ -39,5 +41,5 @@ WORKDIR /app
 USER 10001:10001
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --start-interval=1s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${PORT}/healthz', timeout=3)"
+    CMD python -c "import urllib.request as u; u.build_opener(u.ProxyHandler({})).open('http://127.0.0.1:${PORT}/healthz', timeout=3)"
 CMD ["python", "-m", "governor_template_service"]

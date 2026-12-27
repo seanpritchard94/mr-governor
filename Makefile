@@ -1,10 +1,13 @@
-# Thin wrappers over the workspace checks. CI runs these same targets.
-# `make check` runs everything except the image builds.
+# Thin wrappers over the workspace checks. CI's "Lint, types and tests" job
+# runs these targets; `make check` runs all of them. The templates are checked
+# only in CI (see docs/contributing.md).
 
 UV ?= uv
-GROUPS := packages adapters services domains apps
-PROJECTS = $(patsubst %/pyproject.toml,%,$(wildcard $(addsuffix /*/pyproject.toml,$(GROUPS))))
-DOCKERFILES = $(wildcard $(addsuffix /*/Dockerfile,$(GROUPS)))
+# The projects that typecheck and images act on: every workspace member (from
+# [tool.uv.workspace] in pyproject.toml) unless PROJECTS is set.
+PROJECTS ?=
+LIST_PROJECTS = projects="$(PROJECTS)"; \
+	[ -n "$$projects" ] || projects=$$($(UV) run python scripts/workspace.py projects) || exit 1
 
 .DEFAULT_GOAL := check
 .PHONY: check sync lint ruff format-check imports contracts typecheck test test-unit test-contract fmt images
@@ -31,11 +34,13 @@ imports:
 contracts:
 	$(UV) run python scripts/workspace.py contracts
 
-# One mypy run per project: test module names repeat across projects, and
-# mypy needs module names to be unique within a run.
+# One mypy run per project, because test module names repeat across projects.
+# MYPYPATH makes the project's src/ and root the package bases (see [tool.mypy]).
 typecheck:
 	$(UV) run mypy scripts conftest.py
-	@set -e; for project in $(PROJECTS); do echo "mypy $$project"; $(UV) run mypy "$$project"; done
+	@set -e; $(LIST_PROJECTS); for project in $$projects; do \
+	  echo "mypy $$project"; MYPYPATH="$$project/src:$$project" $(UV) run mypy "$$project"; \
+	done
 
 test:
 	$(UV) run pytest
@@ -53,10 +58,11 @@ fmt:
 	$(UV) run ruff check --fix .
 	$(UV) run ruff format .
 
-# Build every project's Dockerfile from the repository root.
+# Build every project's Dockerfile from the repository root, tagged
+# mr-governor/<directory>:dev.
 images:
-	@if [ -z "$(DOCKERFILES)" ]; then echo "No project Dockerfiles yet."; fi
-	@set -e; for dockerfile in $(DOCKERFILES); do \
-	  project=$$(dirname "$$dockerfile"); tag="mr-governor/$$(basename "$$project"):dev"; \
-	  echo "docker build $$project -> $$tag"; docker build -f "$$dockerfile" -t "$$tag" .; \
-	done
+	@set -e; $(LIST_PROJECTS); built=no; for project in $$projects; do \
+	  [ -f "$$project/Dockerfile" ] || continue; built=yes; \
+	  tag="mr-governor/$$(basename "$$project"):dev"; echo "docker build $$project -> $$tag"; \
+	  docker build -f "$$project/Dockerfile" -t "$$tag" .; \
+	done; [ "$$built" = yes ] || echo "No project Dockerfiles yet."

@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
-# Start a service image, wait for its HEALTHCHECK to report healthy, check that
-# it runs as a non-root user, then stop it and check that it exits cleanly.
+# Check a service image built from templates/service/Dockerfile:
+#   - its HEALTHCHECK reports healthy,
+#   - GET /healthz also answers from outside the container, through the
+#     published $PORT (a service bound only to its loopback fails here),
+#   - it does not run as root,
+#   - it exits with code 0 on SIGTERM.
 #
 #   scripts/check-image.sh <image> [timeout-seconds]
 set -euo pipefail
@@ -18,7 +22,8 @@ fail() {
   exit 1
 }
 
-docker run --detach --name "$name" "$image" >/dev/null
+# --publish-all maps every EXPOSEd port to a free port on the host.
+docker run --detach --publish-all --name "$name" "$image" >/dev/null
 
 status=starting
 for _ in $(seq "$timeout"); do
@@ -33,6 +38,13 @@ for _ in $(seq "$timeout"); do
 done
 [ "$status" = healthy ] || fail "$image was not healthy after ${timeout}s"
 
+port=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$name" | sed -n 's/^PORT=//p')
+[ -n "$port" ] || fail "$image does not set PORT"
+mapping=$(docker port "$name" "$port/tcp" 2>/dev/null | head -n 1) || true
+[ -n "$mapping" ] || fail "$image does not EXPOSE its PORT ($port)"
+curl --fail --silent --show-error --max-time 5 --noproxy '*' "http://127.0.0.1:${mapping##*:}/healthz" >/dev/null ||
+  fail "$image is healthy inside the container but GET /healthz does not answer on its published port"
+
 uid=$(docker exec "$name" id -u)
 [ "$uid" != 0 ] || fail "$image runs as root"
 
@@ -40,4 +52,4 @@ docker stop --timeout 10 "$name" >/dev/null
 code=$(docker inspect --format '{{.State.ExitCode}}' "$name")
 [ "$code" = 0 ] || fail "$image exited with code $code on SIGTERM"
 
-echo "OK: $image is healthy, runs as uid $uid and stops cleanly"
+echo "OK: $image is healthy, answers on its published port, runs as uid $uid and stops cleanly"

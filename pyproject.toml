@@ -37,7 +37,8 @@ src = [
     "apps/*/src",
     "templates/*/src",
 ]
-extend-exclude = ["spikes"]
+# Anchored to the root: a nested directory named spikes is still linted.
+extend-exclude = ["spikes/"]
 
 [tool.ruff.lint]
 select = [
@@ -59,6 +60,8 @@ ignore = ["E501"] # line length is the formatter's job
 [tool.ruff.lint.per-file-ignores]
 "**/tests/**" = ["S101"]
 "conftest.py" = ["S101"]
+# The port contract suites are pytest code that adapters import.
+"packages/governor-testkit/src/**" = ["S101"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -70,10 +73,13 @@ python_version = "3.12"
 strict = true
 warn_unreachable = true
 enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
-# Run it with `make typecheck`, which checks each project (source and tests)
-# in its own mypy run, then the workspace scripts. One run over everything
-# would fail: test module names repeat across projects, and mypy needs module
-# names to be unique within a run.
+# Run it with `make typecheck`, which checks each project in its own mypy run
+# with MYPYPATH=<project>/src:<project>, then the workspace scripts. With
+# explicit package bases, a project's tests are named from the project root
+# (tests.unit.test_x, tests.contract.test_x), so test files need no
+# __init__.py and may share names across suites. Names still repeat across
+# projects, hence one run per project.
+explicit_package_bases = true
 exclude = ["^spikes/", "^templates/"]
 
 # ---------------------------------------------------------------- pytest
@@ -89,7 +95,6 @@ testpaths = [
 # importlib mode lets every project have tests/unit/test_x.py without
 # clashing module names, and keeps test directories off sys.path.
 addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
-norecursedirs = [".*", "spikes", "templates", "build", "dist", "*.egg-info"]
 xfail_strict = true
 markers = [
     "contract: a port contract suite (set automatically for tests under tests/contract/)",

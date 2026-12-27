@@ -8,30 +8,32 @@ You need `uv` 0.11.21 or later, `make` and Docker. uv installs Python 3.12 if it
 
 ```sh
 uv sync                        # every workspace member, plus the developer tools
-uv run pre-commit install      # optional: ruff, mypy and import-linter on each commit
+uv run pre-commit install      # optional: ruff on each commit, mypy and import-linter on push
 ```
 
 The workspace root is not a package, so `uv sync` installs every member in editable mode into one `.venv`.
 
 ## Running the checks
 
-`make check` runs everything CI runs except the image builds. Each target is a thin wrapper:
+`make check` runs everything in CI's "Lint, types and tests" job. Each target is a thin wrapper:
 
 | Target | Runs |
 |--------|------|
 | `make ruff` | `uv run ruff check .` |
 | `make format-check` | `uv run ruff format --check .` (`make fmt` fixes lint and formatting) |
 | `make imports` | checks `.importlinter` is current, then `uv run lint-imports` |
-| `make typecheck` | `uv run mypy` in strict mode, once per project, then over `scripts/` |
+| `make typecheck` | `uv run mypy` in strict mode, over `scripts/`, then once per project (`PROJECTS="a b"` limits it) |
 | `make test` | `uv run pytest` (`make test-unit` and `make test-contract` split it as CI does) |
 | `make images` | `docker build` of every project's Dockerfile, from the repository root |
 
-mypy runs once per project because test module names repeat across projects (every project can have `tests/unit/test_version.py`), and mypy needs module names to be unique within a run. pytest uses `--import-mode=importlib` for the same reason.
+mypy runs once per project because test module names repeat across projects (every project can have `tests/unit/test_version.py`), and mypy needs module names to be unique within a run. Within a project, `explicit_package_bases` names test modules from the project root (`tests.unit.test_x`, `tests.contract.test_x`), so test directories need no `__init__.py` and suites may reuse file names. pytest uses `--import-mode=importlib` for the same reasons.
 
 CI (`.github/workflows/ci.yml`) runs on every pull request and on pushes to `main`, in two parallel jobs:
 
 - **Lint, types and tests:** ruff, ruff format, the import contracts, mypy, the unit tests and the contract suites.
-- **Templates and container images:** builds every project's Dockerfile, then creates an adapter and a service from the templates, runs `make check` over them, builds the service image and checks it with `scripts/check-image.sh` (healthy, non-root, clean exit on `SIGTERM`).
+- **Templates and container images:** creates an adapter and a service from the templates in its throwaway checkout and checks them (lint, types, tests, import contracts), checks that each import contract breaks when its rule is broken, builds every project's Dockerfile, and checks the template service's image with `scripts/check-image.sh`.
+
+The templates are checked only by that CI job: `make check` does not cover `templates/`, which is not a workspace member. To try a template change locally, create a project from it as below and run `make check`, then delete the project.
 
 ## Adding a package
 
@@ -43,13 +45,14 @@ uv sync          # adds the member to uv.lock
 make check
 ```
 
-The script copies `templates/package/` (a `pyproject.toml`, a `src/` layout with a `py.typed` marker, and a unit test), names the distribution `governor-<name>` and the import package `governor_<name>` (pass `--name` to choose another distribution name), and regenerates the import contracts. Commit the new directory, `uv.lock` and `.importlinter` together. You never edit the root `pyproject.toml` to add a package.
+The script copies `templates/package/` (a `pyproject.toml`, a `src/` layout with a `py.typed` marker, and a unit test, leaving out caches and other local clutter), names the distribution `governor-<name>` and the import package `governor_<name>` (pass `--name` to choose another distribution name), and regenerates the import contracts. Commit the new directory, `uv.lock` and `.importlinter` together. You never edit the root `pyproject.toml` to add a package.
 
 Inside the new project:
 
 - Declare workspace dependencies twice: in `[project] dependencies`, and as `{ workspace = true }` under `[tool.uv.sources]`. The template already depends on `governor-core`.
 - Put unit tests in `tests/unit/`. An adapter runs its port's contract suite from `governor-testkit` in `tests/contract/`; pytest marks those tests `contract` automatically, and CI runs them as their own step.
 - Keep the version in `pyproject.toml`. The package reads it back with `importlib.metadata`.
+- Keep one top-level package under `src/`, named after the distribution. hatchling ships only that one, so a second package would work in the editable environment and be missing from images; `scripts/workspace.py` rejects it.
 
 ## Adding a service
 
@@ -62,13 +65,14 @@ docker build -f services/engine/Dockerfile -t mr-governor/engine:dev .
 scripts/check-image.sh mr-governor/engine:dev
 ```
 
-The Dockerfile builds from the repository root (so uv can install workspace dependencies from `uv.lock`), installs only that service and its dependencies into a virtual environment, and copies that environment into a slim Python 3.12 image that runs as an unprivileged user (uid 10001). Its `HEALTHCHECK` expects `GET /healthz` on `$PORT` (8080 by default) to answer 2xx over HTTP. The template's placeholder server does only that: replace it, keep the health endpoint, and override the `HEALTHCHECK` if the service serves only HTTPS. `.dockerignore` at the root keeps virtual environments, caches, docs and spikes out of the build context.
+The Dockerfile builds from the repository root (so uv can install workspace dependencies from `uv.lock`), installs only that service and its dependencies into a virtual environment, and copies that environment into a slim Python 3.12 image that runs as an unprivileged user (uid 10001). Its `HEALTHCHECK` expects `GET /healthz` on `$PORT` (8080 by default) to answer 2xx over HTTP, and ignores any proxy settings. The template's placeholder server does only that: replace it, keep the health endpoint, listen on all interfaces (many servers default to loopback), and override the `HEALTHCHECK` if the service serves only HTTPS. `scripts/check-image.sh` checks all of this, including that `/healthz` answers from outside the container on the published port. `.dockerignore` at the root is an allowlist: the build context holds only the root `pyproject.toml`, `uv.lock`, `.python-version` and the member projects, without virtual environments, caches or `.env` files.
 
 ## Import contracts
 
 `.importlinter` is generated from the workspace members by `scripts/workspace.py`, so a new project is covered as soon as it exists. It holds the rules of architecture section 9:
 
 - `governor_core` imports nothing else in the workspace.
+- Only tests import `governor_testkit`: no project's own code may.
 - Adapters and domains import only `governor_core` and `governor_mcp_kit`: not each other, not the testkit, the runtime, services or apps. This contract appears once the first adapter or domain exists.
 
 The contracts cover the packages under each project's `src/`, not its tests, so tests may import `governor-testkit`. CI fails if `.importlinter` is stale; run `make contracts` to regenerate it. To add a contract, add it to `_contracts` in `scripts/workspace.py`.
@@ -76,6 +80,10 @@ The contracts cover the packages under each project's `src/`, not its tests, so 
 ## Spikes
 
 `spikes/` holds throwaway, standalone projects, each with its own `pyproject.toml` and environment (run `uv sync` inside the spike's directory). They are not workspace members, and ruff, mypy, pytest, import-linter and pre-commit all skip them.
+
+## Troubleshooting
+
+- **"Workspace member ... is missing a pyproject.toml".** uv treats every directory that matches a member glob (such as `adapters/*`) as a member. Switching to a branch that lacks a project can leave its directory behind, holding only ignored files such as `__pycache__/`. Delete that directory.
 
 ## Upgrading tools
 

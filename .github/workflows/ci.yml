@@ -17,6 +17,8 @@ env:
   UV_VERSION: "0.11.21"
   # Fail instead of rewriting uv.lock when it is out of date.
   UV_LOCKED: "1"
+  # Inline annotations on the pull request for ruff check and ruff format.
+  RUFF_OUTPUT_FORMAT: github
 
 jobs:
   checks:
@@ -34,7 +36,7 @@ jobs:
       - name: Install the workspace
         run: uv sync
       - name: Ruff lint
-        run: uv run ruff check --output-format=github .
+        run: make ruff
       - name: Ruff format
         run: make format-check
       - name: Import contracts
@@ -50,6 +52,9 @@ jobs:
     name: Templates and container images
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      ADAPTER: adapters/ci-template-adapter
+      SERVICE: services/ci-template-service
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,22 +63,41 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
-      - name: Build project images
-        run: make images
       # The templates are checked by using them: create an adapter and a
-      # service from them in this throwaway checkout, run every check over
-      # the result, then build the service image and check its health.
+      # service from them in this throwaway checkout, check both, then build
+      # every image (the template service's included) and check its health.
       - name: Create projects from the templates
         env:
-          # New members change uv.lock; the next step checks it is then current.
+          # New members change uv.lock; the later steps check it is then current.
           UV_LOCKED: "0"
         run: |
-          uv run python scripts/workspace.py new package adapters/ci-template-adapter
-          uv run python scripts/workspace.py new service services/ci-template-service
+          uv run python scripts/workspace.py new package "$ADAPTER"
+          uv run python scripts/workspace.py new service "$SERVICE"
           uv sync
       - name: Check the created projects
-        run: make check
-      - name: Build and check the service template image
         run: |
-          docker build -f services/ci-template-service/Dockerfile -t mr-governor/ci-template-service:ci .
-          scripts/check-image.sh mr-governor/ci-template-service:ci
+          make imports
+          uv run ruff check "$ADAPTER" "$SERVICE"
+          uv run ruff format --check "$ADAPTER" "$SERVICE"
+          make typecheck PROJECTS="$ADAPTER $SERVICE"
+          uv run pytest "$ADAPTER" "$SERVICE"
+      - name: Check that the import contracts catch violations
+        run: |
+          violate() { # <file> <import> <description>
+            cp "$1" "$RUNNER_TEMP/original.py"
+            echo "import $2  # noqa: F401" >> "$1"
+            if uv run lint-imports --no-logo > /dev/null; then
+              echo "::error::lint-imports passed with $3"
+              exit 1
+            fi
+            cp "$RUNNER_TEMP/original.py" "$1"
+          }
+          # Each violation breaks exactly one contract.
+          violate packages/governor-core/src/governor_core/__init__.py governor_ci_template_adapter "the core importing an adapter"
+          violate "$ADAPTER/src/governor_ci_template_adapter/__init__.py" governor_ci_template_service "an adapter importing a service"
+          violate "$SERVICE/src/governor_ci_template_service/__init__.py" governor_testkit "a service importing the testkit"
+          uv run lint-imports --no-logo
+      - name: Build project images
+        run: make images
+      - name: Check the service template image
+        run: scripts/check-image.sh mr-governor/ci-template-service:dev

@@ -14,3 +14,9 @@ name = governor_core imports nothing else in the workspace
 type = forbidden
 source_modules = governor_core
 forbidden_modules = *
+
+[importlinter:contract:only-tests-import-testkit]
+name = Only tests import governor_testkit
+type = forbidden
+source_modules = *
+forbidden_modules = governor_testkit

@@ -7,7 +7,7 @@ import signal
 import socketserver
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from types import FrameType
@@ -27,10 +27,11 @@ class HealthHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, format: str, *args: Any) -> None:
-        # Health probes arrive every few seconds: keep them out of the log.
-        if self.path != HEALTH_PATH:
-            super().log_message(format, *args)
+    def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
+        # Health probes arrive every few seconds: keep them out of the access
+        # log. A malformed request is answered before it has a path.
+        if getattr(self, "path", None) != HEALTH_PATH:
+            super().log_request(code, size)
 
 
 class HealthServer(ThreadingHTTPServer):

@@ -1,18 +1,24 @@
 # Service images build from the repository root (see templates/service/Dockerfile).
-# Keep local environments, caches and anything no image needs out of the context.
-.git
-.github
-.claude
+# This is an allowlist: the context holds only what `uv sync` needs (the root
+# pyproject.toml, uv.lock, .python-version and the member projects), so local
+# environments, caches and secrets such as .env never reach the build.
+*
+!.python-version
+!pyproject.toml
+!uv.lock
+!packages/
+!adapters/
+!services/
+!domains/
+!apps/
+
+# Clutter inside the member projects.
 **/.venv
 **/__pycache__
 **/*.py[cod]
-**/.mypy_cache
-**/.pytest_cache
-**/.ruff_cache
+**/.*_cache
 **/*.egg-info
-**/build
-**/dist
-docs
-scripts
-spikes
-templates
+**/.env
+**/.env.*
+**/.envrc
+**/.DS_Store
