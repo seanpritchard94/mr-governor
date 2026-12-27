@@ -129,7 +129,7 @@ def tabular_renderer(key: str, value: Any, context: SummaryContext) -> str | Non
     else:
         growth = f" × {n_cols} columns"
     columns = list(value.columns)
-    return f"  {key} ({type(value).__name__}) — {rows} rows{growth}, columns: {columns}"
+    return f"  {key} ({type(value).__name__}): {rows} rows{growth}, columns: {columns}"
 
 
 DEFAULT_RENDERERS: tuple[SummaryRenderer, ...] = (tabular_renderer,)
