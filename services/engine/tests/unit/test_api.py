@@ -76,7 +76,10 @@ def test_a_submitted_run_finishes_and_writes_its_audit_log() -> None:
     async def scenario() -> None:
         engine, store, client = _service()
         engine.hold.set()
-        created = await client.post("/runs", json={"run_id": "run-1", "models": {"fast": "m"}})
+        created = await client.post(
+            "/runs",
+            json={"run_id": "run-1", "models": {"fast": "m"}, "parameters": {"target_col": "y"}},
+        )
         assert created.status_code == 201, created.text
         assert created.json()["status"] in ("running", "finished")
         for _ in range(100):
@@ -86,6 +89,7 @@ def test_a_submitted_run_finishes_and_writes_its_audit_log() -> None:
             await asyncio.sleep(0)
         assert view["result"]["termination_reason"] == TERMINAL_SUCCESS
         assert engine.requests[0].models == {"fast": "m"}
+        assert engine.requests[0].parameters == {"target_col": "y"}
         data = await store.read(StoredRef(run_id="run-1", tree=StoreTree.RECORDS, name=AUDIT_ENTRY))
         entries = [json.loads(line) for line in data.decode().splitlines()]
         assert [e["kind"] for e in entries] == ["phase_started", "tool_called", "run_finished"]

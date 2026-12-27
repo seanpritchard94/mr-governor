@@ -109,8 +109,10 @@ phases:
     transitions:
       - { "on": success, target: FeatureEngineering }
       - { "on": data_issue, target: EDA }
-      # Another Cleaning pass (the wide-dataset guard's override).
-      - { "on": below_threshold, target: Cleaning }
+      # Another Cleaning pass (the wide-dataset guard's override). Its own
+      # trigger, so the pass is not a barren below_threshold trip for the
+      # engine's stagnation check.
+      - { "on": another_pass, target: Cleaning }
 
   - id: "FeatureEngineering"
     role: ds.feature_engineering

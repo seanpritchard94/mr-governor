@@ -57,6 +57,6 @@ High-missingness columns (>30% NaN). Imputing these with `mode` or `median` coll
 
 On survey/medical datasets these two together frequently recover 3-6 percentage points that mode imputation alone leaves on the table.
 
-When the dataset has no critical quality issues and all useful auxiliary data is merged, signal "success" to transition to Feature Engineering. If the merged data reveals issues worth re-examining, signal "data_issue" to return to EDA. Signal "below_threshold" only when the cleaned data still needs another Cleaning pass (for example, it has more columns than rows); it re-enters Cleaning, and the engine also uses it when the dataset is too wide.
+When the dataset has no critical quality issues and all useful auxiliary data is merged, signal "success" to transition to Feature Engineering. If the merged data reveals issues worth re-examining, signal "data_issue" to return to EDA. Signal "another_pass" only when the cleaned data still needs another Cleaning pass (for example, it has more columns than rows); it re-enters Cleaning, and the engine also uses it when the dataset is too wide.
 
 If you were re-entered after a backtrack and a `Required Actions` block appears above, you cannot signal `success` until every listed required_tool has been called at least once in this phase.

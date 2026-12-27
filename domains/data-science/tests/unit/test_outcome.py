@@ -58,6 +58,15 @@ def test_progress_is_the_best_target_metric_score(make_event: MakeEvent) -> None
     assert signal.stagnation.triggers == {"below_threshold"}
 
 
+def test_non_finite_scores_are_skipped(make_event: MakeEvent) -> None:
+    events = [
+        make_event("fit_a", {"metrics": {"rmse": float("nan")}, "target_metric": "rmse"}),
+        make_event("fit_b", {"metrics": {"rmse": 2.0}, "target_metric": "rmse"}, n=2),
+        make_event("fit_c", {"metrics": {"rmse": float("-inf")}, "target_metric": "rmse"}, n=3),
+    ]
+    assert DsProgressSignal().measure(events) == ("rmse", 2.0)
+
+
 def test_no_target_metric_no_progress(make_event: MakeEvent) -> None:
     assert (
         DsProgressSignal().measure([make_event("fit_xgboost", {"metrics": {"auc": 0.9}})]) is None

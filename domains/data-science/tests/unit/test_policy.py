@@ -82,7 +82,7 @@ def test_preflight_seeds_and_proceeds(harness: EngineHarness, ds: FakeDsTools) -
     result = preflight(harness, target_col="target", goal="classification", group_col="site")
     assert isinstance(result, Proceed)
     assert result.goal == "classification"
-    assert result.fingerprint == "fp-123"
+    assert result.fingerprint is not None and result.fingerprint.startswith("fp-123+")
     assert ds.called("seed_run_config") == [
         {
             "target_col": "target",
@@ -149,6 +149,14 @@ def test_preflight_halts_before_seeding(
     assert isinstance(result, Halt)
     assert result.reason == reason
     assert ds.called("seed_run_config") == []
+
+
+def test_the_fingerprint_changes_with_the_configuration(harness: EngineHarness) -> None:
+    first = preflight(harness, target_col="target", metric="roc_auc")
+    again = preflight(harness, target_col="target", metric="roc_auc")
+    other = preflight(harness, target_col="target", metric="balanced_accuracy")
+    assert isinstance(first, Proceed) and isinstance(again, Proceed) and isinstance(other, Proceed)
+    assert first.fingerprint == again.fingerprint != other.fingerprint
 
 
 def test_an_empty_schema_hash_halts(harness: EngineHarness, ds: FakeDsTools) -> None:
@@ -352,7 +360,11 @@ class TestWideDataset:
         ds.datasets = [{"name": "mydata", "rows": 500, "cols": 2000}]
         result, context = phase_end(harness, "Cleaning", PhaseOutcome(trigger="success"), [])
         end = resolve_phase_end(context, result)
-        assert end.trigger == "below_threshold"
+        # Its own trigger, so the engine's stagnation check (on below_threshold)
+        # does not count the pass as a barren trip.
+        assert end.trigger == "another_pass"
+        signal = harness.pack.engine_profile().progress_signal
+        assert signal is not None and end.trigger not in signal.stagnation.triggers
         # Another Cleaning pass, whose role holds the tool the directive requires.
         edges = harness.pack.lifecycle().get_phase("Cleaning").transitions
         assert {t.target for t in edges if t.on == end.trigger} == {"Cleaning"}

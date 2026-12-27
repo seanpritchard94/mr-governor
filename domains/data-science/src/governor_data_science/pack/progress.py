@@ -11,6 +11,7 @@ skips it).
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 
 from governor_core.engine.progress import Better, Progress, StagnationRule
@@ -59,7 +60,8 @@ class DsProgressSignal:
             if report.model == FINAL_MODEL or not report.target_metric:
                 continue
             value = report.metrics.get(report.target_metric)
-            if value is None:
+            if value is None or not math.isfinite(value):
+                # A NaN or infinite score (a failed fit) is no score at all.
                 continue
             metric = metric or report.target_metric
             if report.target_metric == metric:

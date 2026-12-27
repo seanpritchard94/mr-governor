@@ -21,6 +21,8 @@ so ``should_halt`` adds nothing.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Final
@@ -77,11 +79,14 @@ __all__ = [
 _log = logging.getLogger(__name__)
 
 FE_BUDGET_MAX_CYCLES: Final = 5
+"""Visits of a scored phase before the past-peak redirect may fire while still improving."""
+
+ANOTHER_PASS: Final = "another_pass"
+"""Cleaning's trigger back to itself, which the wide-dataset guard overrides to."""
 
 _BACKTRACK_CAP_HALTS: Final = frozenset({LOOP_GUARD, PLATEAU_CEILING})
 """The termination reasons of a backtrack-cap halt (the engine reports a cap
 hit at a plateau as ``plateau_ceiling``), which get the last-chance blend."""
-"""Visits of a scored phase before the past-peak redirect may fire while still improving."""
 
 DECLARED_TOOLS: Final = frozenset(
     {
@@ -135,6 +140,25 @@ class _HistoricBest(BaseModel):
 
 def _visits(history: Sequence[VisitRecord], phase: str) -> int:
     return sum(1 for record in history if record.phase == phase)
+
+
+def run_fingerprint(content: str, config: RunConfig) -> str:
+    """The checkpoint-selection fingerprint: the dataset's content and the run's configuration.
+
+    GOVERNOR matched on the content alone and restored every ledger key, old
+    configuration included. Here a restore keeps the new run's configuration
+    (``RESTORE_SKIP_KEYS``), so a checkpoint is resumable only by a run with
+    the same target, metric, group column and target score; otherwise scores
+    on one metric would be compared with another's.
+    """
+    shape = {
+        "target_col": config.target_col,
+        "group_col": config.group_col,
+        "metric": config.metric,
+        "target_score": config.target_score,
+    }
+    digest = hashlib.sha256(json.dumps(shape, sort_keys=True).encode()).hexdigest()[:16]
+    return f"{content}+{digest}"
 
 
 class DataScienceEnginePolicy:
@@ -244,7 +268,7 @@ class DataScienceEnginePolicy:
             return Halt(reason="seeding_failed", detail={"message": seeded.text[:500]})
         # The memory scope (``dataset_id``, else the schema hash) waits for
         # Phase 4, which adds it to ``Proceed``.
-        return Proceed(goal=goal, fingerprint=inspection.fingerprint)
+        return Proceed(goal=goal, fingerprint=run_fingerprint(inspection.fingerprint, config))
 
     # ----- phase start ------------------------------------------------------------
 
@@ -372,15 +396,17 @@ class DataScienceEnginePolicy:
 
         GOVERNOR overrode to ``below_threshold``, which its Cleaning phase did
         not declare, so the run ended with ``invalid_transition``. The pack's
-        Cleaning declares ``below_threshold`` back to itself, the pass GOVERNOR
-        meant, and the guard does nothing in a lifecycle without that edge:
+        Cleaning declares :data:`ANOTHER_PASS` back to itself, the pass GOVERNOR
+        meant (not ``below_threshold``, which the engine's stagnation check
+        counts as a barren trip), and the guard does nothing in a lifecycle
+        without that edge:
         the directive needs ``drop_columns``, which only Cleaning's role holds
         among the phases before it.
         """
         if (
             context.phase != CLEANING
             or trigger != self._schema.success_trigger
-            or "below_threshold" not in context.triggers
+            or ANOTHER_PASS not in context.triggers
         ):
             return trigger, directive, []
         result = await self._call(context.tools, Tool.LIST_DATASETS)
@@ -401,7 +427,7 @@ class DataScienceEnginePolicy:
                     "count is below row count."
                 ),
             )
-            return "below_threshold", wide, [f"wide dataset: {ds.cols} cols > {ds.rows} rows"]
+            return ANOTHER_PASS, wide, [f"wide dataset: {ds.cols} cols > {ds.rows} rows"]
         return trigger, directive, []
 
     async def _past_peak_redirect(
