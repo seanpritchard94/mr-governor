@@ -25,16 +25,16 @@ The timer starts once the connection is open. When a call needs a new connection
 It prints one line per call and then a JSON summary:
 
 - `latency_ms`: percentiles over successful calls (p50, p90, p95 and max; p99 only with at least 100 calls, because below that it is just the maximum);
-- `latency_ms_all_responses`, when some calls failed: the same over every call that got an HTTP response, errors included. Set timeouts from this one, because refusals and upstream errors take time too;
+- `latency_ms_all_calls`, when some calls failed: the same over every timed call, failures included (a call that timed out counts as its timeout, a lower bound). Set timeouts from this one, because refusals, upstream errors and timeouts take time too;
 - mean input tokens, as the provider counted them;
 - cost per call: reported by the provider where it does so (OpenRouter, AIMLAPI), and estimated from `S4_PRICE_PER_MTOK`;
-- `refused_calls` (a refusal answer inside a 200) and `unparsed_calls` (a 200 whose answers could not be read);
-- `errors_by_status`, and `error_kinds`, which adds the start of each error body's message so that different 502s count apart;
-- warmup errors and unparsed warmup answers, counted separately from the timed calls.
+- `refused_calls` (a refusal answer inside a 200) and `unparsed_calls` (a JSON 200 whose answers could not be read);
+- `error_kinds`: failed calls counted by status plus the start of the error's message (its `type`, `code` and `message` where the body has them, else the raw body), so that different 502s count apart. A 200 whose body is not a JSON object counts here as an error;
+- `warmup_error_kinds` and `warmup_unparsed_calls`, counted separately from the timed calls.
 
 Through agentgateway (the Decisions shape) a refused translation comes back as a 502, not as a refusal answer, so `refused_calls` stays 0 for that run: count the refusals in `error_kinds` instead, and confirm them from the bodies in the JSON file.
 
-`--probe-errors` adds one malformed request at the end, to capture the validation error shape. `--json-out FILE` writes every call, warmups included. It keeps the full body and headers (in order, repeats kept) of every error response, the full body of every refused or unparsed 200, and the body of the first call as a sample of a normal answer, because the shape of an answer, a refusal or a 502 is one of the things the spike must record. The path is checked before any call is sent. The file holds the endpoint and model, never the key.
+`--probe-errors` adds one malformed request at the end, to capture the validation error shape. `--json-out FILE` writes every call, warmups included. It keeps the full body and headers (in order, repeats kept) of every error, the full body of every refused or unparsed 200, and the body of the first call as a sample of a normal answer, because the shape of an answer, a refusal or a 502 is one of the things the spike must record. The file is opened for writing (without truncating it) before any call is sent, so a bad path fails at once. The file holds the endpoint and model, never the key.
 
 Before sending anything it prints the number of calls and a cost ceiling, and asks for confirmation. Without a terminal to ask on, it refuses to start unless `--yes` is given.
 
@@ -70,21 +70,24 @@ AIMLAPI's `/v1/decisions` takes the SystemOne-style body for Jev, despite its pa
 
 ```sh
 python3 fake_server.py --port 8787 --refuse-every 7 --fail-every 11 &
-sleep 1   # let the fake start listening
+FAKE_PID=$!
+sleep 1
 S4_ENDPOINT=http://127.0.0.1:8787/v1/systemone S4_API_KEY=local-test \
   python3 latency.py -n 12 --probe-errors --yes
-kill %1
+kill "$FAKE_PID"
 ```
 
-The run exits 1, because of the 502 the fake injects.
+The `sleep` gives the fake time to start listening. The run exits 1, because of the 502 the fake injects. The shell blocks in this file carry no comments, because interactive zsh (macOS's default shell) passes a trailing `# ...` to the command as arguments.
 
 ## Finishing the spike
 
-Decision 0004 lists the steps (create a TypeSafe account and key, run the script directly and through agentgateway, fill in the results). In both runs, set `S4_PRICE_PER_MTOK` to TypeSafe's rate on the day: `0.021` for `jev-1.16.0` until 2026-12-31, `0.042` from 2027-01-01. The two runs, with the key exported from your password manager:
+Decision 0004 lists the steps (create a TypeSafe account and key, run the script directly and through agentgateway, fill in the results). The cost estimate uses TypeSafe's standard rate, $0.042 per million tokens, by default; Jev 1.16 costs $0.021 until 2026-12-31, so for a run before 2027-01-01 put `S4_PRICE_PER_MTOK=0.021` in front of each command below.
+
+Export the key from your password manager (never commit it or paste it into chat), then run:
 
 ```sh
-export S4_API_KEY=...   # your TypeSafe key; never commit it or paste it into chat
-S4_ENDPOINT=https://api.typesafe.ai/v1/systemone S4_MODEL=jev-1.16.0 S4_PRICE_PER_MTOK=0.042 \
+export S4_API_KEY=...
+S4_ENDPOINT=https://api.typesafe.ai/v1/systemone S4_MODEL=jev-1.16.0 \
   python3 latency.py -n 200 --probe-errors --json-out results-typesafe.json
 ```
 
@@ -106,11 +109,13 @@ llm:
 
 ```sh
 TYPESAFE_API_KEY=$S4_API_KEY ./agentgateway -f decisions.yaml &
-sleep 2   # let the gateway start listening
+GATEWAY_PID=$!
+sleep 2
 S4_ENDPOINT=http://localhost:4000/v1/decisions S4_SHAPE=decisions S4_MODEL=jev-1.16.0 \
-  S4_PRICE_PER_MTOK=0.042 \
   python3 latency.py --no-auth -n 200 --probe-errors --json-out results-agentgateway.json
-kill %1   # stop the gateway: it spends your key for anyone who can reach port 4000
+kill "$GATEWAY_PID"
 ```
+
+The last line stops the gateway. Do not leave it running: it spends your key for anyone who can reach port 4000.
 
 The difference between the two runs is the gateway's translation and hop. The agentgateway run also shows how a refused or failed translation looks on the wire (agentgateway documents a 502): `error_kinds` separates the different 502 bodies, and the JSON file keeps each one in full with its headers.

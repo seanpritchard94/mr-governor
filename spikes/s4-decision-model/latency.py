@@ -27,6 +27,7 @@ Standard library only: it runs with Python 3.12 or later and installs nothing.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import http.client
 import json
 import math
@@ -258,7 +259,6 @@ class Client:
         STALE_WINDOW_MS of sending was closed by the server while idle; that
         is retried once on a fresh connection and flagged as retried.
         """
-        retried = False
         for attempt in (1, 2):
             conn = self._connection()
             reused = conn.sock is not None
@@ -275,19 +275,24 @@ class Client:
             except (OSError, http.client.HTTPException) as exc:
                 self.close()
                 failed_after_ms = (time.perf_counter() - start) * 1000
+                # close() above makes the second attempt a fresh connection,
+                # so this can fire at most once per call.
                 stale = (
                     reused
-                    and attempt == 1
                     and isinstance(exc, ConnectionResetError | BrokenPipeError)
                     and failed_after_ms < STALE_WINDOW_MS
                 )
                 if stale:
-                    retried = True
                     continue
                 raise
             elapsed_ms = (time.perf_counter() - start) * 1000
             return Response(
-                response.status, payload, response.getheaders(), elapsed_ms, connect_ms, retried
+                response.status,
+                payload,
+                response.getheaders(),
+                elapsed_ms,
+                connect_ms,
+                attempt == 2,
             )
         raise AssertionError("unreachable")
 
@@ -312,17 +317,16 @@ def run_call(
         response.retried,
     )
     text = response.body.decode(errors="replace")
+    payload: Any = None
     if response.status != 200:
         result.error = text
+    else:
+        with contextlib.suppress(json.JSONDecodeError):
+            payload = json.loads(text)
+        if not isinstance(payload, dict):
+            result.error = f"200 body is not a JSON object: {text}"
+    if result.error is not None:
         result.error_headers = response.headers
-        return result
-    try:
-        payload = json.loads(text)
-    except json.JSONDecodeError:
-        result.error = f"non-JSON 200 body: {text}"
-        return result
-    if not isinstance(payload, dict):
-        result.error = f"unexpected 200 body: {text}"
         return result
     model = payload.get("model")
     result.model = model if isinstance(model, str) else None
@@ -345,25 +349,30 @@ def percentile(values: list[float], pct: float) -> float:
 
 
 def _error_kind(r: CallResult) -> str:
-    """Status plus the start of the body's message, so different 502s count apart."""
+    """Status plus the start of the error's message, so different 502s count apart.
+
+    The message is error.type, error.code and error.message where the body has
+    them, else detail or message, else the raw body.
+    """
     if r.status is None:
         return f"transport: {(r.error or '').split(':')[0]}"
-    message = ""
+    text = r.error or ""
     try:
-        body = json.loads(r.error or "")
+        body = json.loads(text)
     except json.JSONDecodeError:
-        body = r.error or ""
+        body = None
+    message = ""
     if isinstance(body, dict):
         err = body.get("error")
-        found = err if err is not None else body.get("detail", body.get("message", ""))
-        if isinstance(found, dict):
-            named = [found.get(k) for k in ("type", "message")]
-            found = ": ".join(v for v in named if isinstance(v, str)) or found
-        message = found if isinstance(found, str) else json.dumps(found)
-    elif isinstance(body, str):
-        message = body
-    message = " ".join(message.split())[:60]
-    return f"{r.status} {message}".strip()
+        if isinstance(err, dict):
+            message = ": ".join(str(err[k]) for k in ("type", "code", "message") if err.get(k))
+        elif err:
+            message = err if isinstance(err, str) else json.dumps(err)
+        for key in ("detail", "message"):
+            if not message and body.get(key):
+                value = body[key]
+                message = value if isinstance(value, str) else json.dumps(value)
+    return f"{r.status} {_one_line(message or text)[:60]}".strip()
 
 
 def _latency_stats(values: list[float]) -> dict[str, float]:
@@ -388,13 +397,10 @@ def summarize(results: list[CallResult], price_per_mtok: float) -> dict[str, Any
     summary: dict[str, Any] = {
         "calls": len(timed),
         "ok": len(ok),
-        "errors_by_status": dict(
-            Counter("transport" if r.status is None else str(r.status) for r in timed if not r.ok)
-        ),
         "error_kinds": dict(Counter(_error_kind(r) for r in timed if not r.ok)),
         "refused_calls": sum(1 for r in ok if r.refused),
         "unparsed_calls": sum(1 for r in ok if r.unparsed),
-        "warmup_errors": dict(Counter(_error_kind(r) for r in warmup if not r.ok)),
+        "warmup_error_kinds": dict(Counter(_error_kind(r) for r in warmup if not r.ok)),
         "warmup_unparsed_calls": sum(1 for r in warmup if r.unparsed),
         "fresh_connections": sum(1 for r in timed if r.connect_ms is not None),
         "retried_calls": sum(1 for r in timed if r.retried),
@@ -402,11 +408,11 @@ def summarize(results: list[CallResult], price_per_mtok: float) -> dict[str, Any
     }
     if ok:
         summary["latency_ms"] = _latency_stats([r.elapsed_ms for r in ok])
-    answered = [r.elapsed_ms for r in timed if r.status is not None]
-    if answered and len(answered) != len(ok):
-        # Every call that got an HTTP response, errors included: the figure to
-        # set a timeout from, since refusals and upstream errors still take time.
-        summary["latency_ms_all_responses"] = _latency_stats(answered)
+    if len(ok) != len(timed):
+        # Every timed call, failures included (a timed-out call counts as its
+        # timeout, a lower bound): the figure to set a timeout from, since
+        # refusals, upstream errors and timeouts all take time.
+        summary["latency_ms_all_calls"] = _latency_stats([r.elapsed_ms for r in timed])
     if tokens:
         mean_tokens = statistics.fmean(tokens)
         summary["mean_input_tokens"] = round(mean_tokens, 1)
@@ -516,10 +522,13 @@ def main(argv: list[str]) -> int:
         print(exc, file=sys.stderr)
         return 2
     if args.json_out:
-        # Check now, not after the paid calls: the JSON file is the only full record.
-        target = os.path.abspath(args.json_out)
-        if os.path.isdir(target) or not os.access(os.path.dirname(target), os.W_OK):
-            print(f"Cannot write --json-out {args.json_out!r}", file=sys.stderr)
+        # Check now, not after the paid calls: the JSON file is the only full
+        # record. Append mode tests the real write without truncating anything.
+        try:
+            with open(args.json_out, "a", encoding="utf-8"):
+                pass
+        except OSError as exc:
+            print(f"Cannot write --json-out {args.json_out!r}: {exc.strerror}", file=sys.stderr)
             return 2
     states = {
         "clean": build_state(args.input_tokens, injected=False),
@@ -599,7 +608,7 @@ def main(argv: list[str]) -> int:
         not interrupted
         and summary["ok"] == summary["calls"] == args.calls
         and not summary["unparsed_calls"]
-        and not summary["warmup_errors"]
+        and not summary["warmup_error_kinds"]
         and not summary["warmup_unparsed_calls"]
     )
     return 0 if clean else 1
