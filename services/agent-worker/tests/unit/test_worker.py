@@ -143,6 +143,10 @@ def test_every_tool_call_gets_a_tool_span(served: tuple[str, FakeCredentialIssue
     assert span.attributes["governor.tool.qualified_name"] == str(ECHO)
     assert span.attributes["governor.tool.is_error"] is False
     assert span.input == {"text": "hi"}
+    # The visit it belongs to, while it is not yet nested under the phase span.
+    assert span.attributes["governor.workflow_id"] == RUN
+    assert span.attributes["governor.phase"] == "Work"
+    assert span.attributes["governor.phase.visit"] == 0
     assert span.ended
 
 

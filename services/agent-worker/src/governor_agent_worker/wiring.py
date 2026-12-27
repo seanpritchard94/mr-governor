@@ -30,6 +30,7 @@ from governor_core.ports.monitor import MONITOR_PORT, Monitor, NoopMonitor, Span
 from governor_core.ports.runtime import AgentRuntime, PhaseSpec
 from governor_core.ports.tools import TOOL_SESSION_PORT, ToolSession
 from governor_core.registry import Registry
+from governor_core.telemetry import PHASE, RUN_ID, PhaseAttr
 from governor_runtime.mcp_session import open_mcp_session
 from governor_runtime.runtime import REFERENCE_CAPABILITIES, ReferenceRuntime
 
@@ -39,14 +40,26 @@ type SessionOpener = Callable[[PhaseSpec], AbstractAsyncContextManager[ToolSessi
 
 
 def monitored_sessions(open_session: SessionOpener, monitor: Monitor) -> SessionOpener:
-    """``open_session`` with each session's tool calls wrapped in ``Monitoring``."""
+    """``open_session`` with each session's tool calls wrapped in ``Monitoring``.
+
+    Each tool span carries the visit's run, phase and visit, so it can be
+    found by them while it is not yet nested under its phase span.
+    """
 
     @asynccontextmanager
     async def opened(spec: PhaseSpec) -> AsyncIterator[ToolSession]:
         async with open_session(spec) as session:
             yield decorate(
                 session,
-                Monitoring(monitor, SpanKind.TOOL),
+                Monitoring(
+                    monitor,
+                    SpanKind.TOOL,
+                    attributes={
+                        RUN_ID: spec.run_id,
+                        PHASE: spec.phase,
+                        PhaseAttr.VISIT: spec.visit,
+                    },
+                ),
                 port=TOOL_SESSION_PORT.name,
                 methods=("call_tool",),
             )
