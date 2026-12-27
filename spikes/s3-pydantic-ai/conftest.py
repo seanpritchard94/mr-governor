@@ -24,7 +24,7 @@ from port import Budgets, PhaseSpec, PromptSection  # noqa: E402
 FINISH_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "trigger": {"type": "string"},
+        "trigger": {"type": "string", "enum": ["success", "below_threshold"]},
         "reasoning": {"type": "string"},
         "directive": {"type": ["object", "null"]},
     },

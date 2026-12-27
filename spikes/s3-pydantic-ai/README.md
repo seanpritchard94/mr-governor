@@ -27,7 +27,7 @@ Pinned in `pyproject.toml` and `uv.lock`: `pydantic-ai-slim` 2.84.0 (released 20
 ```bash
 cd spikes/s3-pydantic-ai
 uv sync
-uv run pytest -q        # 41 tests, about 6 seconds
+uv run pytest -q        # 42 tests, about 6 seconds
 ```
 
 The project is standalone: it is not a member of the repository's uv workspace, and the repository's mypy, pytest and import-linter runs exclude `spikes/`. CLAUDE.md exempts spikes from the workspace's rules.
@@ -48,7 +48,7 @@ The project is standalone: it is not a member of the repository's uv workspace, 
 | Finish tool schema | `output_type=ToolOutput(StructuredDict(schema, name="signal_transition"), ...)`; the schema reaches the model unchanged | `test_06` |
 | `before_model` | `AbstractCapability.before_model_request`. Inject: `ctx.enqueue(text)` (lands in the request being prepared). Exit: `ctx.cancel()` and `raise SkipModelRequest(<empty response>)`, so no call is made; or skip with a synthesized `signal_transition` call | `test_02` |
 | `after_model` | `after_model_request(response)`. Inject: `ctx.enqueue`. Exit: `ctx.cancel()` | `test_02` |
-| `before_tool` | `before_tool_execute`. Inject: the call still runs (`governor_core.hooks`), and the adapter adds the message after its result, as for `after_tool`. (Refusing the call, with `raise SkipToolExecution(message)`, also works.) Exit: `ctx.cancel()` and skip. For `signal_transition`, which is an output tool, `before_output_validate`, where Inject is `ModelRetry(message)` | `test_02` |
+| `before_tool` | `before_tool_execute`. Inject: the call still runs (`governor_core.hooks`), and the adapter adds the message after its result, as for `after_tool`. (Refusing the call, with `raise SkipToolExecution(message)`, also works.) Exit: `ctx.cancel()` and skip. For `signal_transition`, which is an output tool, `before_output_validate`; a gate cannot refuse it (frozen hooks), so the adapter itself rejects a trigger outside the schema's enum with `ModelRetry` | `test_02` |
 | `after_tool` | `after_tool_execute(result)`. Inject: `ctx.enqueue(text)`, which goes right after that call's tool result in the same user turn, as GOVERNOR does. Exit: `ctx.cancel()` | `test_02` |
 | Wrapping a tool call (job polling) | `MCPToolset(process_tool_call=...)` | `test_01` |
 | Per-call usage | `ModelResponse.usage` (`RequestUsage`), also seen by `after_model_request` | `test_03`, `test_04` |

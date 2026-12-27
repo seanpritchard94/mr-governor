@@ -147,6 +147,11 @@ class GateCapability(AbstractCapability[RunState]):
     async def before_model_request(
         self, ctx: RunContext[RunState], request_context: ModelRequestContext
     ) -> ModelRequestContext:
+        # Injections held from a before_tool whose call ended in a retry (a denial, a failed job)
+        # never reached after_tool; they still go before this model call.
+        for held in ctx.deps.pending.values():
+            ctx.enqueue(held)
+        ctx.deps.pending.clear()
         turn = ModelTurn(turn=ctx.run_step)
         message = await self._apply(ctx, [await g.before_model(turn) for g in self.gates])
         if ctx.deps.exit is not None:
@@ -251,8 +256,15 @@ class GateCapability(AbstractCapability[RunState]):
         args = output if isinstance(output, dict) else output_context.tool_call.args_as_dict()
         view = ToolCall(name=self.finish_tool_name, args=dict(args))
         message = await self._apply(ctx, [await g.before_tool(view) for g in self.gates])
+        if ctx.deps.exit is not None:
+            return output  # the cancellation ends the run; run_phase reports the gate's exit
+        # The frozen hooks give a gate no way to refuse a call, so the runtime itself rejects a
+        # trigger outside the phase's set (GOVERNOR's invalid-trigger gate keeps only its count).
+        allowed = ctx.deps.spec.finish_tool_schema["properties"]["trigger"].get("enum")
+        if allowed and args.get("trigger") not in allowed:
+            raise ModelRetry(f"signal_transition rejected: '{args.get('trigger')}' is not valid here ({allowed}).")
         if message:
-            raise ModelRetry(message)  # e.g. GOVERNOR's invalid-trigger rejection
+            ctx.enqueue(message)  # an Inject here has no next model call; kept only for symmetry
         return output
 
 

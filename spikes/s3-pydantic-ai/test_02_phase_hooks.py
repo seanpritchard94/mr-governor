@@ -114,6 +114,19 @@ async def test_before_tool_inject_runs_the_call_then_adds_the_message(gateway: A
     assert [p.content for p in parts[1:] if isinstance(p, UserPromptPart)] == ["Next, call fit_realmlp."]
 
 
+class InjectBeforeGate(BaseGate):
+    async def before_tool(self, call: ToolCall) -> GateDecision:
+        return Inject("Held note.") if call.name == "train_final_model" else Continue()
+
+
+async def test_before_tool_inject_survives_a_denied_call(gateway: Any) -> None:
+    """A call the gateway denies ends in a retry, not after_tool: the held message still goes out."""
+    model = scripted([call("train_final_model")], [finish()])
+    await run_phase(make_spec(gateway), [InjectBeforeGate()], model=model)
+    texts = [str(p.content) for p in parts_of_last_request(model, 1) if isinstance(p, UserPromptPart)]
+    assert texts == ["Held note."]
+
+
 class StopBeforeModelGate(BaseGate):
     async def before_model(self, turn: ModelTurn) -> GateDecision:
         return Exit("below_threshold", reasoning="stop before the second call") if turn.turn >= 2 else Continue()
@@ -135,8 +148,10 @@ async def test_before_tool_exit_skips_the_call(gateway: Any) -> None:
 
 
 class InvalidTriggerGate(BaseGate):
-    """GOVERNOR's invalid-trigger gate: the finish tool is an output tool in Pydantic AI, so the
-    adapter runs before_tool for it from before_output_validate."""
+    """GOVERNOR's invalid-trigger gate, against the frozen hooks: the runtime rejects a trigger
+    outside the schema's enum, and the gate only counts and exits on the third. The finish tool
+    is an output tool in Pydantic AI, so the adapter runs before_tool for it from
+    before_output_validate."""
 
     def __init__(self) -> None:
         self.rejected = 0
@@ -146,7 +161,7 @@ class InvalidTriggerGate(BaseGate):
             self.rejected += 1
             if self.rejected >= 3:
                 return Exit(call.args["trigger"], reasoning="three invalid triggers")
-            return Inject(f"signal_transition rejected: '{call.args['trigger']}' is not valid here.")
+            return Continue()
         return Continue()
 
 
