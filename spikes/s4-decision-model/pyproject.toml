@@ -1,0 +1,23 @@
+# Standalone spike project. It is not a uv workspace member (spikes/ is
+# excluded from the workspace, mypy, pytest and import-linter), and it has no
+# dependencies: both scripts use only the standard library.
+[project]
+name = "s4-decision-model-spike"
+version = "0.0.0"
+description = "Spike S4: time guard-sized calls to a decision-model endpoint"
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "N", "A", "SIM", "RUF"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
