@@ -141,6 +141,11 @@ def test_forecasting_prompts_override_four_phases(pack: DataSciencePack) -> None
     for phase in ("FeatureEngineering", "Modeling", "Tuning", "Evaluation"):
         assert pack.prompt(phase, "forecasting") != pack.prompt(phase, "classification")
     assert pack.prompt("EDA", "forecasting") == pack.prompt("EDA")
+    # The engine picks the same overrides from the profile.
+    profile = pack.engine_profile()
+    for declared in pack.lifecycle().phases:
+        name = profile.phase_prompt_name(declared.id, declared.prompt, "forecasting")
+        assert profile.prompt_text(name) == pack.prompt(declared.id, "forecasting")
 
 
 def test_catalog_covers_governors_tool_table(pack: DataSciencePack) -> None:

@@ -31,6 +31,7 @@ from governor_core.policy.names import QualifiedTool
 from governor_core.ports.credentials import TokenRequest
 from governor_core.ports.domain import StubDomainPack
 from governor_core.ports.model import ModelClient
+from governor_core.ports.monitor import SpanKind
 from governor_core.ports.runtime import PhaseSpec
 from governor_core.ports.tools import ToolSession
 from governor_core.types.messages import Section, Source
@@ -38,6 +39,7 @@ from governor_runtime.finish import finish_tool_spec
 from governor_runtime.mcp_session import open_mcp_session
 from governor_testkit.credentials import FakeCredentialIssuer
 from governor_testkit.gateway.http import HttpGateway, serve_http_gateway
+from governor_testkit.monitor import InMemoryMonitor
 from governor_testkit.sample_server import SAMPLE_TARGET, sample_server
 from governor_testkit.scripted_llm import ScriptedModelClient, call, finish, say
 
@@ -126,6 +128,34 @@ def test_a_visit_streams_tool_calls_then_its_outcome(
     assert isinstance(ended, PhaseRunEnded) and ended.outcome.trigger == "success"
     assert status.state is PhaseRunState.ENDED and status.outcome == ended.outcome
     model.assert_exhausted()
+
+
+def test_every_tool_call_gets_a_tool_span(served: tuple[str, FakeCredentialIssuer]) -> None:
+    model = ScriptedModelClient([call(str(ECHO), {"text": "hi"}), finish("success")])
+    monitor = InMemoryMonitor()
+    app = build_app(VisitWiring(model, None, open_session=_open, monitor=monitor))
+    asyncio.run(_visit(app, _spec(served)))
+
+    # Named by the span contract: the bare tool, its target as an attribute.
+    [span] = monitor.by_kind(SpanKind.TOOL)
+    assert span.name == ECHO.tool
+    assert span.attributes["governor.tool.target"] == SAMPLE_TARGET
+    assert span.attributes["governor.tool.qualified_name"] == str(ECHO)
+    assert span.attributes["governor.tool.is_error"] is False
+    assert span.input == {"text": "hi"}
+    assert span.ended
+
+
+def test_the_worker_flushes_its_monitor_on_shutdown() -> None:
+    monitor = InMemoryMonitor()
+    app = build_app(VisitWiring(ScriptedModelClient([]), None, open_session=_open, monitor=monitor))
+
+    async def cycle() -> None:
+        async with app.router.lifespan_context(app):
+            assert not monitor.shut_down
+
+    asyncio.run(cycle())
+    assert monitor.shut_down
 
 
 def test_the_token_never_appears_in_events_or_status(

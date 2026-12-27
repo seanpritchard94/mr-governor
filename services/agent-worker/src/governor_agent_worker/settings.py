@@ -28,6 +28,8 @@ class AgentWorkerSettings(GovernorSettings):
 
     model: AdapterSelection
     domain: AdapterSelection | None = None
+    monitor: AdapterSelection = AdapterSelection(adapter="none")
+    """The ``Monitor`` the worker's tool spans go to; the null monitor by default."""
     host: str = "0.0.0.0"  # a container listens on all interfaces
     port: PositiveInt = 8080
     tls: TlsSettings | None = None
