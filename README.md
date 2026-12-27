@@ -12,4 +12,4 @@ The "Mr." is a hat tip to Mel Brooks and the *Spaceballs* scene where Dark Helme
 
 The design is approved and Phase 0 is under way. The `uv` workspace, its checks and CI exist (subphase 0.1), with skeleton `governor-core` and `governor-testkit` packages. Start with the [reference architecture](docs/design/reference-architecture.md), then read the [implementation plan](docs/design/implementation-plan.md).
 
-To work on the code, see [contributing](docs/contributing.md): `uv sync`, then `make check`.
+To work on the code, see [contributing](docs/contributing.md): `uv sync --all-packages`, then `make build`.

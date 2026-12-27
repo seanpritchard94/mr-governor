@@ -37,6 +37,7 @@ docker image inspect --format '{{range $p, $_ := .Config.ExposedPorts}}{{println
 docker run --detach --pull never --name "$name" --publish "127.0.0.1::$port" \
   --env HTTP_PROXY="$dead_proxy" --env HTTPS_PROXY="$dead_proxy" \
   --env http_proxy="$dead_proxy" --env https_proxy="$dead_proxy" \
+  --env NO_PROXY= --env no_proxy= \
   "$image" >/dev/null
 
 status=starting

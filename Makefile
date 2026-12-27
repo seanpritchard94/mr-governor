@@ -1,26 +1,29 @@
-# Thin wrappers over the workspace checks. CI's "Lint, types and tests" job
-# runs these targets; `make check` runs all of them. The type checks and tests
-# of templates/ run only in CI (see docs/contributing.md).
+# Thin wrappers over the workspace checks. `make build` is the one entry point
+# (CLAUDE.md, Tooling): lint, format check, import contracts, type check and
+# tests. CI runs it on every push and pull request; run it before pushing. The
+# type checks and tests of templates/ run only in CI (see docs/contributing.md).
 
 UV ?= uv
 # As in CI, fail instead of rewriting a stale uv.lock: update it on purpose
 # with `uv lock` or `uv sync`.
 export UV_LOCKED := 1
+# uv refuses UV_FROZEN together with UV_LOCKED.
+unexport UV_FROZEN
 # The projects that typecheck and images act on: every workspace member,
 # unless PROJECTS is given on the command line (`make typecheck PROJECTS=...`).
 # A PROJECTS variable in the environment is ignored.
 PROJECTS =
 LIST_PROJECTS = projects="$(PROJECTS)"; \
 	[ -n "$$projects" ] || projects=$$($(UV) workspace list --paths) || exit 1; \
-	projects=$$(printf '%s\n' $$projects | sed "s|^$(CURDIR)/||")
+	projects=$$(printf '%s\n' "$$projects" | sed "s|^$(CURDIR)/||")
 
-.DEFAULT_GOAL := check
-.PHONY: check sync lint ruff format-check imports contracts typecheck test test-unit test-contract fmt images
+.DEFAULT_GOAL := build
+.PHONY: build sync lint ruff format-check imports contracts typecheck test test-unit test-contract fmt images
 
-check: lint typecheck test
+build: lint typecheck test
 
 sync:
-	$(UV) sync --locked
+	$(UV) sync --all-packages --locked
 
 lint: ruff format-check imports
 

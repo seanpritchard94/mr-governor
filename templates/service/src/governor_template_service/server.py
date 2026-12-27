@@ -56,7 +56,7 @@ def _stop(signum: int, frame: FrameType | None) -> None:
 
 
 def serve() -> None:
-    host = os.environ.get("HOST", "0.0.0.0")  # noqa: S104 (a container listens on all interfaces)
+    host = os.environ.get("HOST", "0.0.0.0")  # a container listens on all interfaces
     port = int(os.environ.get("PORT", "8080"))
     signal.signal(signal.SIGTERM, _stop)
     with make_server(host, port) as server:

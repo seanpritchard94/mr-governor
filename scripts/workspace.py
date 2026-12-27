@@ -41,8 +41,21 @@ KEBAB = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
 # hold no dotfiles, so this also covers a stray .venv, caches and .DS_Store).
 TEMPLATE_IGNORE = shutil.ignore_patterns(".*", "__pycache__", "*.py[cod]", "*.egg-info")
 # Tool settings live only in the root pyproject.toml: ruff stops at the nearest
-# [tool.ruff] table, and pytest run inside a member would use the member's.
+# config it finds, and pytest run inside a member would use the member's.
 ROOT_ONLY_TOOLS = ("ruff", "mypy", "pytest")
+TOOL_CONFIG_FILES = (
+    "ruff.toml",
+    ".ruff.toml",
+    "pytest.ini",
+    ".pytest.ini",
+    "mypy.ini",
+    ".mypy.ini",
+    "setup.cfg",
+    "tox.ini",
+    "pyproject.toml",
+)
+# Directories a member may hold that are never its own files.
+LOCAL_DIRS = (".venv", "venv", "env", "ENV", "__pycache__", "node_modules")
 
 
 @dataclass(frozen=True)
@@ -52,6 +65,7 @@ class Member:
     module: str
 
 
+# Any: TOML documents are untyped nested tables; callers read known keys.
 def _load_toml(path: Path) -> dict[str, Any]:
     with path.open("rb") as f:
         return tomllib.load(f)
@@ -67,6 +81,28 @@ def groups() -> list[str]:
     """The top-level directories that hold workspace members (packages, adapters, ...)."""
     member_globs, _ = _workspace()
     return [pattern.split("/", 1)[0] for pattern in member_globs]
+
+
+def _is_leftover(entry: Path) -> bool:
+    """True for a directory holding only bytecode, as a branch switch can leave behind."""
+    if not entry.is_dir():
+        return False
+    files = [f for f in entry.rglob("*") if f.is_file()]
+    return all("__pycache__" in f.parts or f.suffix in (".pyc", ".pyo") for f in files)
+
+
+def _tool_config_files(project_dir: Path) -> list[str]:
+    """Config files below the member's own pyproject.toml that ruff, mypy or pytest would read."""
+    found = []
+    for name in TOOL_CONFIG_FILES:
+        for f in project_dir.rglob(name):
+            rel = f.relative_to(project_dir)
+            if rel == Path("pyproject.toml"):
+                continue
+            if any(part.startswith(".") or part in LOCAL_DIRS for part in rel.parts[:-1]):
+                continue
+            found.append(rel.as_posix())
+    return sorted(found)
 
 
 def _requirement_name(requirement: str) -> str:
@@ -86,7 +122,7 @@ def _member_problems(path: str, project_dir: Path, pyproject: dict[str, Any]) ->
     entries = sorted(
         e.name
         for e in (src.iterdir() if src.is_dir() else ())
-        if not e.name.startswith(".") and e.name != "__pycache__"
+        if not e.name.startswith(".") and e.name != "__pycache__" and not _is_leftover(e)
     )
     if entries != [module] or not (src / module / "__init__.py").is_file():
         problems.append(f"src/ must hold exactly one package, {module}/, but holds {entries}")
@@ -94,6 +130,8 @@ def _member_problems(path: str, project_dir: Path, pyproject: dict[str, Any]) ->
     for tool in ROOT_ONLY_TOOLS:
         if tool in tools:
             problems.append(f"[tool.{tool}] belongs in the root pyproject.toml only")
+    for config in _tool_config_files(project_dir):
+        problems.append(f"{config}: tool settings belong in the root pyproject.toml only")
     project = pyproject.get("project", {})
     runtime = [*project.get("dependencies", [])]
     for extra in project.get("optional-dependencies", {}).values():
@@ -103,10 +141,23 @@ def _member_problems(path: str, project_dir: Path, pyproject: dict[str, Any]) ->
     return [f"{path}: {problem}" for problem in problems]
 
 
+def _group_problems() -> list[str]:
+    """Each group must be collected by pytest and admitted to the image build context."""
+    problems = []
+    testpaths = _load_toml(ROOT / "pyproject.toml")["tool"]["pytest"]["ini_options"]["testpaths"]
+    dockerignore = (ROOT / ".dockerignore").read_text().splitlines()
+    for group in groups():
+        if f"{group}/*/tests" not in testpaths:
+            problems.append(f"pyproject.toml: [tool.pytest] testpaths lacks {group}/*/tests")
+        if f"!{group}/" not in dockerignore:
+            problems.append(f".dockerignore: lacks !{group}/")
+    return problems
+
+
 def members() -> list[Member]:
     """Every workspace member, with its single top-level package."""
     member_globs, exclude_globs = _workspace()
-    found, problems = [], []
+    found, problems = [], _group_problems()
     for pattern in member_globs:
         for pyproject_file in sorted(ROOT.glob(f"{pattern}/pyproject.toml")):
             path = pyproject_file.parent.relative_to(ROOT).as_posix()
@@ -247,7 +298,7 @@ def cmd_new(kind: str, dest: str, name: str | None) -> int:
 
     print(f"Created {group}/{dir_name} ({dist}, import name {module}).")
     cmd_contracts(check=False)
-    print("Next: run `uv sync` (it updates uv.lock), then `make check`.")
+    print("Next: run `uv sync --all-packages` (it updates uv.lock), then `make build`.")
     return 0
 
 

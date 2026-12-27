@@ -543,7 +543,7 @@ M1 comes first because it is the largest refactor, and every later milestone dep
 | One `ds-tools` container per run, or a multi-tenant server with run-scoped ledgers? | One per run for now. Revisit at the Kubernetes stage. |
 | GOVERNOR runs RealMLP and TabM fits in a subprocess to avoid a macOS-only crash. Does that survive containerisation? | Re-test on Linux. If the crash does not reproduce, drop the subprocess. Either way it stays inside the `ds-tools` container. |
 | Is a local OSS guard chain enough for the reference, or should a managed service be required? | Local by default, with Bedrock Guardrails as an optional adapter. |
-| Which Python version and tooling? | Python 3.12+, `uv` workspaces, ruff, mypy strict, pytest. |
+| Which Python version and tooling? | Python 3.14, `uv` workspaces, ruff, mypy strict, pytest. |
 
 ## 12. References
 

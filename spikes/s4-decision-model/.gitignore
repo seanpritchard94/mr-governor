@@ -1,0 +1,5 @@
+# Local results of the keyed runs: they hold response headers.
+results-*.json
+# The agentgateway binary and its config from the finishing steps.
+agentgateway
+decisions.yaml

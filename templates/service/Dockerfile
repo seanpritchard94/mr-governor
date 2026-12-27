@@ -3,7 +3,7 @@
 # Service image. Build it from the repository root, so uv can install the
 # service and its workspace dependencies from the lockfile:
 #
-#   docker build -f <group>/<name>/Dockerfile -t governor-template-service .
+#   make images PROJECTS=<group>/<name>
 #
 # The final image holds only the service's virtual environment, runs as a
 # non-root user, and reports healthy while GET /healthz on $PORT answers 2xx.
@@ -11,7 +11,7 @@
 # proxy instead of the container's own loopback. A service that serves HTTPS
 # overrides the HEALTHCHECK to match.
 
-ARG PYTHON_IMAGE=python:3.12-slim-trixie
+ARG PYTHON_IMAGE=python:3.14-slim-trixie
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.11.21
 
 FROM ${UV_IMAGE} AS uv
@@ -24,7 +24,9 @@ ENV UV_COMPILE_BYTECODE=1 \
     UV_PROJECT_ENVIRONMENT=/app/.venv
 WORKDIR /src
 # .dockerignore at the repository root admits only the workspace files and
-# member projects, without local environments, caches or secrets.
+# member projects, without local environments, caches or .env files. Other
+# untracked files inside a project do reach this stage, so keep secrets
+# outside the repository.
 COPY . .
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --no-editable --package governor-template-service

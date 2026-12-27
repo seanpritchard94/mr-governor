@@ -1,9 +1,9 @@
 name: CI
 
+# Every push and pull request (CLAUDE.md, Tooling).
 on:
   pull_request:
   push:
-    branches: [main]
 
 permissions:
   contents: read
@@ -34,19 +34,11 @@ jobs:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
       - name: Install the workspace
-        run: uv sync
-      - name: Ruff lint
-        run: make ruff
-      - name: Ruff format
-        run: make format-check
-      - name: Import contracts
-        run: make imports
-      - name: mypy (strict)
-        run: make typecheck
-      - name: Unit tests
-        run: make test-unit
-      - name: Contract suites
-        run: make test-contract
+        run: uv sync --all-packages
+      # The same entry point developers run: lint, format check, import
+      # contracts, mypy strict, and the unit and contract suites.
+      - name: make build
+        run: make build
 
   images:
     name: Templates and container images
@@ -78,7 +70,7 @@ jobs:
         run: |
           uv run python scripts/workspace.py new package "$ADAPTER"
           uv run python scripts/workspace.py new service "$SERVICE"
-          uv sync
+          uv sync --all-packages
       - name: Check the created projects
         run: |
           make imports
