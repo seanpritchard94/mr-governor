@@ -4,10 +4,8 @@
 [importlinter]
 root_packages =
     governor_core
+    governor_monitor_phoenix
     governor_testkit
-
-# The adapters-and-domains contract is added when the first project
-# exists under adapters/ or domains/.
 
 [importlinter:contract:core-is-independent]
 name = governor_core imports nothing else in the workspace
@@ -20,3 +18,12 @@ name = Only tests import governor_testkit
 type = forbidden
 source_modules = *
 forbidden_modules = governor_testkit
+
+[importlinter:contract:adapters-and-domains]
+name = Adapters and domains import only governor_core and governor_mcp_kit
+type = forbidden
+source_modules =
+    governor_monitor_phoenix
+forbidden_modules =
+    governor_monitor_phoenix
+    governor_testkit

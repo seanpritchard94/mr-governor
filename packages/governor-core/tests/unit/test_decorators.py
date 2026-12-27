@@ -409,6 +409,22 @@ def test_monitoring_records_an_error_and_lets_it_propagate() -> None:
     assert span.errors[0].tool == QualifiedTool.parse("t/a")
 
 
+def test_monitoring_names_tool_spans_by_the_span_contract() -> None:
+    monitor = _RecordingMonitor()
+    results = {"ds-tools/fit": ToolResult(text="Error: bad column", is_error=True)}
+    session = decorate(
+        StubToolSession(results), Monitoring(monitor, SpanKind.TOOL), port="tool_session"
+    )
+    result = run(session.call_tool(ToolCall(id="1", name="ds-tools/fit")))
+    assert result.is_error
+    [(span, kind)] = monitor.spans
+    assert (span.name, kind) == ("fit", SpanKind.TOOL)
+    assert span.attributes["governor.tool.target"] == "ds-tools"
+    assert span.attributes["governor.tool.qualified_name"] == "ds-tools/fit"
+    assert span.attributes["governor.tool.is_error"] is True
+    assert span.errors == ["Error: bad column"]
+
+
 def test_a_decorated_runtime_keeps_its_capabilities_property() -> None:
     runtime = StubAgentRuntime(
         PhaseOutcome(trigger="success"), capabilities=frozenset({RuntimeCapability.INJECT})
