@@ -38,12 +38,11 @@ from typing import Any
 
 from governor_core.types.json import JsonObject, JsonValue
 from governor_core.types.tools import REFUSAL_CODE_KEY
-from governor_mcp_kit.child import ChildOutput
-from governor_mcp_kit.schemas import ToolOutput
-
 from governor_ds_tools.ledger import DictLedger, Ledger
 from governor_ds_tools.registry import TOOLS_BY_PARAMS, DsTool
 from governor_ds_tools.results import METRICS_KEY, ToolResult
+from governor_mcp_kit.child import ChildOutput
+from governor_mcp_kit.schemas import ToolOutput
 
 __all__ = ["PRIMARY_DATASET", "RecordingLedger", "dataset_listing", "run_in_child", "run_tool"]
 
@@ -182,7 +181,9 @@ async def run_tool(
     return ToolOutput(message=result.message, data=data)
 
 
-def run_in_child(inputs: Mapping[str, Any], params: Any, progress: Callable[[str], None]) -> ChildOutput:
+def run_in_child(
+    inputs: Mapping[str, Any], params: Any, progress: Callable[[str], None]
+) -> ChildOutput:
     """The kit's child function for every child-mode tool (decision record 0005)."""
     tool = TOOLS_BY_PARAMS[type(params)]
     ledger = DictLedger(inputs)

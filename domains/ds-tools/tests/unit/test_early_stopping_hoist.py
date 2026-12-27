@@ -28,21 +28,21 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from governor_mcp_kit.ledger import StateLedger
+from governor_ds_tools.schemas import (
+    FitCatboostParams,
+    FitLightgbmParams,
+    FitXgboostParams,
+)
 from governor_ds_tools.tools._helpers import hoist_early_stopping_rounds
 from governor_ds_tools.tools.classification import (
     fit_catboost,
     fit_lightgbm,
     fit_xgboost,
 )
-from governor_ds_tools.schemas import (
-    FitCatboostParams,
-    FitLightgbmParams,
-    FitXgboostParams,
-)
+from governor_mcp_kit.ledger import StateLedger
 
 # ---------------------------------------------------------------------------
-# Hoist helper — unit-level behaviour
+# Hoist helper, unit-level behaviour
 # ---------------------------------------------------------------------------
 
 
@@ -78,13 +78,14 @@ class TestHoistHelper:
     def test_non_integer_nested_value_is_dropped_gracefully(self) -> None:
         # Garbage value shouldn't crash the fit; it just means no early stop.
         cleaned, es = hoist_early_stopping_rounds(
-            {"early_stopping_rounds": "not a number"}, top_level=None,
+            {"early_stopping_rounds": "not a number"},
+            top_level=None,
         )
         assert es is None
         assert "early_stopping_rounds" not in cleaned
 
     def test_caller_owns_user_params_dict(self) -> None:
-        """The helper must return a copy — mutating the caller's dict would
+        """The helper must return a copy, mutating the caller's dict would
         be a spooky-action-at-a-distance bug that's hard to debug."""
         original = {"early_stopping_rounds": 10, "max_depth": 5}
         cleaned, _es = hoist_early_stopping_rounds(original, top_level=None)
@@ -93,7 +94,7 @@ class TestHoistHelper:
 
 
 # ---------------------------------------------------------------------------
-# End-to-end — both failure shapes from the 2026-04-18-20-21-10 run
+# End-to-end, both failure shapes from the 2026-04-18-20-21-10 run
 # ---------------------------------------------------------------------------
 
 
@@ -124,7 +125,9 @@ def test_fit_xgboost_early_stopping_works_in_either_location(
     ledger = _ledger_with(df)
     if location == "top_level":
         call = FitXgboostParams(
-            dataset="dataset", target_col="target", early_stopping_rounds=5,
+            dataset="dataset",
+            target_col="target",
+            early_stopping_rounds=5,
         )
     else:
         call = FitXgboostParams(
@@ -133,7 +136,7 @@ def test_fit_xgboost_early_stopping_works_in_either_location(
             params={"early_stopping_rounds": 5, "n_estimators": 20},
         )
     result = asyncio.run(fit_xgboost(ledger, call))
-    # Training must succeed — no ValueError, no "Error:" leak in the message.
+    # Training must succeed, no ValueError, no "Error:" leak in the message.
     assert "Error" not in result.message
     assert "early_stopping=5" in result.message
 
@@ -149,7 +152,9 @@ def test_fit_lightgbm_early_stopping_works_in_either_location(
     ledger = _ledger_with(df)
     if location == "top_level":
         call = FitLightgbmParams(
-            dataset="dataset", target_col="target", early_stopping_rounds=5,
+            dataset="dataset",
+            target_col="target",
+            early_stopping_rounds=5,
         )
     else:
         call = FitLightgbmParams(
@@ -170,7 +175,9 @@ def test_fit_catboost_early_stopping_works_in_either_location(
     ledger = _ledger_with(df)
     if location == "top_level":
         call = FitCatboostParams(
-            dataset="dataset", target_col="target", early_stopping_rounds=5,
+            dataset="dataset",
+            target_col="target",
+            early_stopping_rounds=5,
         )
     else:
         call = FitCatboostParams(

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import itertools
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
@@ -37,9 +37,7 @@ async def list_datasets(ledger: Ledger, params: ListDatasetsParams) -> ToolResul
             dtypes_str = ", ".join(f"{c}({obj[c].dtype})" for c in obj.columns[:10])
             if len(obj.columns) > 10:
                 dtypes_str += f", ... ({len(obj.columns) - 10} more)"
-            parts.append(
-                f"  {key}: {obj.shape[0]} rows x {obj.shape[1]} cols — [{dtypes_str}]"
-            )
+            parts.append(f"  {key}: {obj.shape[0]} rows x {obj.shape[1]} cols, [{dtypes_str}]")
     if not parts:
         return ToolResult(message="No datasets found in the ledger.")
     header = f"Found {dataset_count} dataset(s) in the ledger:\n"
@@ -64,12 +62,11 @@ async def get_stats(ledger: Ledger, params: GetStatsParams) -> ToolResult:
 
     # Show value counts for low-cardinality columns (likely targets/categoricals)
     low_card = [
-        c for c in df.columns
-        if (df[c].nunique() <= 20 and df[c].dtype.kind in ("O", "b")) or (
-            df[c].dtype.name == "category"
-        ) or (
-            df[c].dtype.kind in ("i", "u") and df[c].nunique() <= 10
-        )
+        c
+        for c in df.columns
+        if (df[c].nunique() <= 20 and df[c].dtype.kind in ("O", "b"))
+        or (df[c].dtype.name == "category")
+        or (df[c].dtype.kind in ("i", "u") and df[c].nunique() <= 10)
     ]
     if low_card:
         parts.append("")
@@ -87,7 +84,16 @@ async def get_stats(ledger: Ledger, params: GetStatsParams) -> ToolResult:
 
 
 _DEFAULT_NUMERIC_SENTINELS: tuple[float, ...] = (-9.0, -9, -1, 0, 999, 9999, -99, 99.9)
-_DEFAULT_STRING_SENTINELS: tuple[str, ...] = ("?", ".", "NA", "N/A", "missing", "none", "null", "-9")
+_DEFAULT_STRING_SENTINELS: tuple[str, ...] = (
+    "?",
+    ".",
+    "NA",
+    "N/A",
+    "missing",
+    "none",
+    "null",
+    "-9",
+)
 _CATEGORICAL_CODE_MAX = 20
 
 
@@ -98,9 +104,9 @@ def _looks_like_category_code(
 
     Binary (0/1) and small ordinal (0,1,2,...) columns use 0 as a valid
     level, not a sentinel. We treat the column as a categorical code
-    schema when its non-null values — excluding *other* sentinel
+    schema when its non-null values, excluding *other* sentinel
     candidates so out-of-range markers like -9 don't disqualify the
-    schema — are all non-negative integers bounded by
+    schema, are all non-negative integers bounded by
     ``_CATEGORICAL_CODE_MAX``. A candidate that itself fits that
     schema (non-negative integer, within bound) is then a valid level,
     not a sentinel.
@@ -123,13 +129,13 @@ def _looks_like_category_code(
 async def detect_sentinels(ledger: Ledger, params: DetectSentinelsParams) -> ToolResult:
     """Scan columns for suspicious literal values that may be missing-value sentinels.
 
-    Reports only — does not mutate. Use this when the README mentions
+    Reports only, does not mutate. Use this when the README mentions
     missing-value markers (e.g. ``-9.0``, ``?``) or when a numeric column's
     minimum looks physiologically impossible (e.g. cholesterol=0). The
     result lists each column with each candidate whose frequency meets
     ``min_frequency``. Candidates that are plausible category codes for
     the column (e.g. ``0`` in a binary 0/1 or ordinal 0..K column) are
-    filtered out — those are valid levels, not sentinels. The LLM
+    filtered out, those are valid levels, not sentinels. The LLM
     decides which remaining candidates to coerce to NaN with
     cast_dtype / impute_nulls.
     """
@@ -216,7 +222,8 @@ async def plot_corr(ledger: Ledger, params: PlotCorrParams) -> ToolResult:
     from governor_ds_tools.tools._helpers import _ROW_UID_COLUMN
 
     numeric = df.select_dtypes(include="number").drop(
-        columns=[_ROW_UID_COLUMN], errors="ignore",
+        columns=[_ROW_UID_COLUMN],
+        errors="ignore",
     )
     if numeric.shape[1] < 2:
         return ToolResult(message="Not enough numeric columns for correlation analysis.")
@@ -228,10 +235,10 @@ async def plot_corr(ledger: Ledger, params: PlotCorrParams) -> ToolResult:
     cols = corr.columns.tolist()
     for i, col_a in enumerate(cols):
         for col_b in cols[i + 1 :]:
-            pairs.append((col_a, col_b, float(corr.loc[col_a, col_b])))  # type: ignore[arg-type]
+            pairs.append((col_a, col_b, float(corr.loc[col_a, col_b])))  # type: ignore[arg-type]  # a correlation cell is a float
     pairs.sort(key=lambda t: abs(t[2]), reverse=True)
 
-    lines = [f"Correlation matrix ({params.method}) — top pairs:"]
+    lines = [f"Correlation matrix ({params.method}), top pairs:"]
     for col_a, col_b, val in pairs[:15]:
         lines.append(f"  {col_a} <-> {col_b}: {val:+.4f}")
     return ToolResult(message="\n".join(lines))
@@ -245,7 +252,7 @@ async def plot_corr(ledger: Ledger, params: PlotCorrParams) -> ToolResult:
 # column is low-or-medium cardinality and either categorical/string or
 # small-integer (likely an entity ID, year, stint number, etc.). The
 # upper-bound caps prevent us from proposing a high-cardinality ID
-# column as a group key — those produce one row per group, useless
+# column as a group key, those produce one row per group, useless
 # for aggregates.
 _GROUP_CARDINALITY_MAX = 2000
 _GROUP_CARDINALITY_SAMPLE_FRAC = 0.5
@@ -258,7 +265,7 @@ _AUTO_SINGLETON_CAP = 16
 # Minimum median group size required when extending a cumulative key
 # by an additional wide column. Below this, the added column is
 # effectively a row-index relative to the existing key (e.g.
-# `LapNumber` within `(Driver, Race, Year)`) — its groups would each
+# `LapNumber` within `(Driver, Race, Year)`), its groups would each
 # contain ~1 row, useless for aggregates and the cause of zero
 # train↔test overlap at the cumulative level. Set to 3 because the
 # canonical s6e5 key `(Driver, Race, Year, Stint)` has median 3 rows
@@ -266,7 +273,7 @@ _AUTO_SINGLETON_CAP = 16
 # stricter thresholds reject it. Row-index keys still fail (median 1).
 _MIN_MEDIAN_GROUP_SIZE = 3
 # A split is classified GROUPED only when EVERY candidate key has
-# rows_share below this floor — i.e. nothing about the key structure
+# rows_share below this floor, i.e. nothing about the key structure
 # survives the holdout boundary. Set low (5%) to absorb the occasional
 # coincidental overlap on unrelated columns (e.g. a binary flag like
 # `is_holiday` that appears in both frames). Above 5%, the structure
@@ -310,7 +317,7 @@ def _autodetect_singleton_keys(df: pd.DataFrame) -> list[list[str]]:
 
 
 # Singleton rows_share above this threshold marks a column as a "wide"
-# group key — i.e. test values for that column are nearly all in train
+# group key, i.e. test values for that column are nearly all in train
 # (Driver, Race, Year), not a row-within-unit index column (LapNumber,
 # RowId). Cumulative keys are only built from wide columns; combining
 # with a row-index column collapses every row to its own group and the
@@ -319,7 +326,7 @@ _WIDE_KEY_OVERLAP_THRESHOLD = 0.95
 
 
 # Cap on the number of wide singletons fed into the enumeration. With
-# C(N, 2..4) candidate tuples, N=8 gives ~154 evaluations — bounded
+# C(N, 2..4) candidate tuples, N=8 gives ~154 evaluations, bounded
 # runtime even on 600k-row datasets (~5-8s on s6e5). Above 8 the
 # combinatorial cost grows quickly; below 6 the cap excludes
 # low-cardinality stratifiers like `Year` (4 unique on s6e5) that
@@ -328,13 +335,14 @@ _AUTO_CUMULATIVE_WIDE_CAP = 8
 
 
 def _build_cumulative_keys_from_wide(
-    wide_cols: list[str], df: pd.DataFrame,
+    wide_cols: list[str],
+    df: pd.DataFrame,
 ) -> list[list[str]]:
     """Enumerate 2..4-tuples of wide singletons that produce stable aggregates.
 
     Greedy extension by highest-cardinality wins on s6e5-style data
     only when entity columns (Driver, Race) are higher-cardinality than
-    row-index columns (LapNumber) — which isn't reliable in general.
+    row-index columns (LapNumber), which isn't reliable in general.
     Instead we enumerate all combinations of the top wide singletons
     by cardinality up to ``_AUTO_CUMULATIVE_WIDE_CAP`` (default 8,
     giving ~154 cumulative candidates), and let the per-key median
@@ -344,7 +352,9 @@ def _build_cumulative_keys_from_wide(
     if len(wide_cols) < 2:
         return []
     by_cardinality = sorted(
-        wide_cols, key=lambda c: int(df[c].nunique(dropna=True)), reverse=True,
+        wide_cols,
+        key=lambda c: int(df[c].nunique(dropna=True)),
+        reverse=True,
     )
     pool = by_cardinality[:_AUTO_CUMULATIVE_WIDE_CAP]
     keys: list[list[str]] = []
@@ -354,7 +364,7 @@ def _build_cumulative_keys_from_wide(
             # the printed key (and any feature-name materialization
             # downstream) is deterministic. itertools.combinations
             # iterates in input order, so combo is already in that
-            # order — no extra sort needed.
+            # order, no extra sort needed.
             keys.append(list(combo))
     return keys
 
@@ -368,7 +378,9 @@ def _train_median_group_size(df: pd.DataFrame, key: list[str]) -> float:
 
 
 def _group_overlap(
-    train: pd.DataFrame, test: pd.DataFrame, key: list[str],
+    train: pd.DataFrame,
+    test: pd.DataFrame,
+    key: list[str],
 ) -> tuple[int, int, int, float, float]:
     """Return (test_groups, shared_groups, train_groups, share, rows_share).
 
@@ -393,7 +405,7 @@ def _group_overlap(
 
 
 def _classify_split(
-    overlaps: list[dict],
+    overlaps: list[dict[str, Any]],
     min_overlap_for_stratified: float,
 ) -> tuple[str, list[list[str]]]:
     """Pick a verdict + recommended group keys from the overlap table."""
@@ -403,13 +415,13 @@ def _classify_split(
     # threshold. Recommend the finest such key (longest column list).
     stratified = [o for o in overlaps if o["rows_share"] >= min_overlap_for_stratified]
     if stratified:
-        # Prefer the finest key — longest column list, then highest cardinality.
+        # Prefer the finest key, longest column list, then highest cardinality.
         stratified.sort(key=lambda o: (-len(o["key"]), -o["train_groups"]))
         recommended = [o["key"] for o in stratified[:3]]
         return "STRATIFIED-RANDOM", recommended
     # GROUPED: every candidate key has near-zero overlap.
     if all(o["rows_share"] < _GROUPED_OVERLAP_FLOOR for o in overlaps):
-        # Recommend a coarser fallback — group by a column not in any
+        # Recommend a coarser fallback, group by a column not in any
         # candidate (cleaned up later by FE). Empty list signals "no
         # safe finer key; stick with coarse natural aggregates".
         return "GROUPED", []
@@ -417,7 +429,8 @@ def _classify_split(
 
 
 async def diagnose_train_test_split(
-    ledger: Ledger, params: DiagnoseTrainTestSplitParams,
+    ledger: Ledger,
+    params: DiagnoseTrainTestSplitParams,
 ) -> ToolResult:
     """Classify the train/test split structure and recommend group keys.
 
@@ -429,7 +442,7 @@ async def diagnose_train_test_split(
       statistics apply to both train and test rows of that unit. To
       make them available at scoring time the agent typically needs
       to compute them on a combined train+test DataFrame (target NaN
-      on test rows) — otherwise the new columns exist on train only.
+      on test rows), otherwise the new columns exist on train only.
 
     * **GROUPED by a key** (held-out races / customers / time-blocks).
       Within-key aggregates are NaN on test by construction. Stick
@@ -460,8 +473,8 @@ async def diagnose_train_test_split(
             ),
         )
 
-    if not isinstance(train_df, pd.DataFrame) or not isinstance(test_df, pd.DataFrame):
-        return ToolResult(
+    if not isinstance(train_df, pd.DataFrame) or not isinstance(test_df, pd.DataFrame):  # type: ignore[redundant-expr]  # ledger values are untyped at run time
+        return ToolResult(  # type: ignore[unreachable]  # kept: the ledger may hold any object
             message=(
                 f"Error: both '{params.train}' and '{params.test}' must be "
                 "pandas DataFrames in the ledger."
@@ -502,7 +515,7 @@ async def diagnose_train_test_split(
         # Two-pass auto-detect: evaluate singletons first, then build
         # cumulative keys only from "wide" singletons (overlap above the
         # WIDE threshold). This excludes row-index columns like
-        # LapNumber whose values don't repeat across the split — those
+        # LapNumber whose values don't repeat across the split, those
         # would collapse any cumulative key to one-row groups.
         singleton_candidates, skipped_singleton = _filter_for_shared(
             _autodetect_singleton_keys(train_df),
@@ -521,22 +534,26 @@ async def diagnose_train_test_split(
         if skipped:
             msg_lines.append("  Skipped (columns missing in one frame):")
             for k, missing in skipped:
-                msg_lines.append(f"    {k} — missing {missing}")
+                msg_lines.append(f"    {k}, missing {missing}")
         return ToolResult(message="\n".join(msg_lines))
 
-    overlaps: list[dict] = []
+    overlaps: list[dict[str, Any]] = []
     for key in keys:
         n_test_g, n_shared, n_train_g, share, rows_share = _group_overlap(
-            train_df, test_df, key,
+            train_df,
+            test_df,
+            key,
         )
-        overlaps.append({
-            "key": key,
-            "train_groups": n_train_g,
-            "test_groups": n_test_g,
-            "shared_groups": n_shared,
-            "group_share": share,
-            "rows_share": rows_share,
-        })
+        overlaps.append(
+            {
+                "key": key,
+                "train_groups": n_train_g,
+                "test_groups": n_test_g,
+                "shared_groups": n_shared,
+                "group_share": share,
+                "rows_share": rows_share,
+            }
+        )
 
     # Auto-detect mode: now build cumulative keys from wide singletons
     # (singleton rows_share >= _WIDE_KEY_OVERLAP_THRESHOLD) and evaluate
@@ -557,21 +574,25 @@ async def diagnose_train_test_split(
             if any(o["key"] == cum_key for o in overlaps):
                 continue
             # Reject cumulative keys whose median group size in train is
-            # below _MIN_MEDIAN_GROUP_SIZE — these include a row-index
+            # below _MIN_MEDIAN_GROUP_SIZE, these include a row-index
             # column (e.g. LapNumber) and aren't useful for aggregates.
             if _train_median_group_size(train_df, cum_key) < _MIN_MEDIAN_GROUP_SIZE:
                 continue
             n_test_g, n_shared, n_train_g, share, rows_share = _group_overlap(
-                train_df, test_df, cum_key,
+                train_df,
+                test_df,
+                cum_key,
             )
-            overlaps.append({
-                "key": cum_key,
-                "train_groups": n_train_g,
-                "test_groups": n_test_g,
-                "shared_groups": n_shared,
-                "group_share": share,
-                "rows_share": rows_share,
-            })
+            overlaps.append(
+                {
+                    "key": cum_key,
+                    "train_groups": n_train_g,
+                    "test_groups": n_test_g,
+                    "shared_groups": n_shared,
+                    "group_share": share,
+                    "rows_share": rows_share,
+                }
+            )
 
     verdict, recommended = _classify_split(overlaps, params.min_overlap_for_stratified)
 
@@ -580,14 +601,17 @@ async def diagnose_train_test_split(
         "test": params.test,
         "train_rows": len(train_df),
         "test_rows": len(test_df),
-        "candidate_keys": [{
-            "key": o["key"],
-            "train_groups": int(o["train_groups"]),
-            "test_groups": int(o["test_groups"]),
-            "shared_groups": int(o["shared_groups"]),
-            "group_share": float(o["group_share"]),
-            "rows_share": float(o["rows_share"]),
-        } for o in overlaps],
+        "candidate_keys": [
+            {
+                "key": o["key"],
+                "train_groups": int(o["train_groups"]),
+                "test_groups": int(o["test_groups"]),
+                "shared_groups": int(o["shared_groups"]),
+                "group_share": float(o["group_share"]),
+                "rows_share": float(o["rows_share"]),
+            }
+            for o in overlaps
+        ],
         "verdict": verdict,
         "recommended_group_keys": recommended,
     }
@@ -606,39 +630,48 @@ async def diagnose_train_test_split(
         lines.append(
             f"    {key_str:<60} "
             f"groups train={o['train_groups']:>6} test={o['test_groups']:>6} "
-            f"shared={o['shared_groups']:>6} ({o['group_share']*100:5.1f}%) "
-            f"→ rows_share={o['rows_share']*100:5.1f}%"
+            f"shared={o['shared_groups']:>6} ({o['group_share'] * 100:5.1f}%) "
+            f"→ rows_share={o['rows_share'] * 100:5.1f}%"
         )
     lines.append("")
     lines.append(f"  Verdict: {verdict}")
     if verdict == "STRATIFIED-RANDOM":
-        lines.append("    • Test rows have sibling rows in the same fine-grained "
-                     "unit. Within-unit aggregates over non-target columns are "
-                     "leakage-resistant — the same group statistics apply to "
-                     "both train and test rows of that unit.")
-        lines.append("    • Recommended group keys for add_group_stats (finest "
-                     "first):")
+        lines.append(
+            "    • Test rows have sibling rows in the same fine-grained "
+            "unit. Within-unit aggregates over non-target columns are "
+            "leakage-resistant, the same group statistics apply to "
+            "both train and test rows of that unit."
+        )
+        lines.append("    • Recommended group keys for add_group_stats (finest first):")
         for k in recommended:
             lines.append(f"        group_cols={k}")
-        lines.append("    • To make these aggregates apply at predict time, the "
-                     "test rows need to be on the same DataFrame as train when "
-                     "add_group_stats is called (e.g. concatenate train + test "
-                     "in Cleaning, target NaN on test rows). Otherwise the new "
-                     "columns exist only on train and will be missing at scoring.")
+        lines.append(
+            "    • To make these aggregates apply at predict time, the "
+            "test rows need to be on the same DataFrame as train when "
+            "add_group_stats is called (e.g. concatenate train + test "
+            "in Cleaning, target NaN on test rows). Otherwise the new "
+            "columns exist only on train and will be missing at scoring."
+        )
     elif verdict == "GROUPED":
-        lines.append("    • Test groups don't appear in train. Within-key "
-                     "aggregates will be NaN on test by construction.")
-        lines.append("    • DO NOT drill below the holdout boundary; use "
-                     "coarser keys (compound-level, year-level, region-level) "
-                     "or attribute-based encodings instead.")
+        lines.append(
+            "    • Test groups don't appear in train. Within-key "
+            "aggregates will be NaN on test by construction."
+        )
+        lines.append(
+            "    • DO NOT drill below the holdout boundary; use "
+            "coarser keys (compound-level, year-level, region-level) "
+            "or attribute-based encodings instead."
+        )
     else:
-        lines.append("    • Mixed signal — partial overlap on some keys, full "
-                     "overlap on none. Inspect the per-key table above and "
-                     "pick group keys whose rows_share is high enough for "
-                     "your aggregate to be defined on most test rows.")
+        lines.append(
+            "    • Mixed signal, partial overlap on some keys, full "
+            "overlap on none. Inspect the per-key table above and "
+            "pick group keys whose rows_share is high enough for "
+            "your aggregate to be defined on most test rows."
+        )
     if skipped:
         lines.append("")
         lines.append("  Note: skipped candidate keys (columns missing in one frame):")
         for k, missing in skipped:
-            lines.append(f"    {k} — missing {missing}")
+            lines.append(f"    {k}, missing {missing}")
     return ToolResult(message="\n".join(lines))

@@ -3,7 +3,7 @@
 Covers:
   1. ``_holdout_uids`` are set on first split and reused when columns
      drift (FE adds/drops features between iterations).
-  2. ``row_id_hash`` is stable across iterations that share pinned uids —
+  2. ``row_id_hash`` is stable across iterations that share pinned uids:
      including when FE re-sorts the frame between iterations (the
      2026-06-11 s6e5 misalignment bug).
   3. ``blend_iteration_models`` rejects bases whose OOF hash doesn't
@@ -22,7 +22,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from governor_mcp_kit.ledger import StateLedger
+from governor_ds_tools.schemas import FitKNNParams, FitMLPParams
 from governor_ds_tools.tools._helpers import (
     _get_pinned_holdout_uids,
     load_or_split_train_test,
@@ -32,7 +32,7 @@ from governor_ds_tools.tools.classification import (
     fit_knn,
     fit_mlp,
 )
-from governor_ds_tools.schemas import FitKNNParams, FitMLPParams
+from governor_mcp_kit.ledger import StateLedger
 
 
 def _ledger_with(df: pd.DataFrame) -> StateLedger:
@@ -67,9 +67,12 @@ def test_holdout_uids_pinned_and_reused_on_column_drift() -> None:
     ledger = _ledger_with(df)
 
     async def _run() -> None:
-        # First split — pins the holdout uids.
+        # First split, pins the holdout uids.
         split1 = await load_or_split_train_test(
-            ledger, "dataset", "target", caller="test",
+            ledger,
+            "dataset",
+            "target",
+            caller="test",
         )
         hash1 = ordered_row_id_hash(split1.x_test.index)
         pinned = await _get_pinned_holdout_uids(ledger, "dataset")
@@ -90,7 +93,10 @@ def test_holdout_uids_pinned_and_reused_on_column_drift() -> None:
             await ledger.put("test_data", None)
 
         split2 = await load_or_split_train_test(
-            ledger, "dataset", "target", caller="test",
+            ledger,
+            "dataset",
+            "target",
+            caller="test",
         )
         hash2 = ordered_row_id_hash(split2.x_test.index)
 
@@ -102,7 +108,7 @@ def test_holdout_uids_pinned_and_reused_on_column_drift() -> None:
 
 
 # -----------------------------------------------------------------------
-# 2. row_id_hash stability across iterations — including frame re-sorts
+# 2. row_id_hash stability across iterations, including frame re-sorts
 # -----------------------------------------------------------------------
 
 
@@ -120,7 +126,10 @@ def test_row_id_hash_stable_when_frame_is_resorted() -> None:
 
     async def _run() -> None:
         split1 = await load_or_split_train_test(
-            ledger, "dataset", "target", caller="test",
+            ledger,
+            "dataset",
+            "target",
+            caller="test",
         )
         h1 = ordered_row_id_hash(split1.x_test.index)
         markers1 = split1.x_test["marker"].to_numpy()
@@ -135,12 +144,15 @@ def test_row_id_hash_stable_when_frame_is_resorted() -> None:
         await ledger.put("test_data", None)
 
         split2 = await load_or_split_train_test(
-            ledger, "dataset", "target", caller="test",
+            ledger,
+            "dataset",
+            "target",
+            caller="test",
         )
         h2 = ordered_row_id_hash(split2.x_test.index)
         markers2 = split2.x_test["marker"].to_numpy()
 
-        # Same rows, same order, same hash — despite the re-sort.
+        # Same rows, same order, same hash, despite the re-sort.
         assert h1 == h2
         np.testing.assert_array_equal(markers1, markers2)
 
@@ -154,18 +166,20 @@ def test_row_id_hash_stable_when_frame_is_resorted() -> None:
 
 def test_blend_rejects_misaligned_row_id_hash() -> None:
     """Archived bases with a different row_id_hash are skipped."""
+    from governor_ds_tools.schemas import BlendIterationModelsParams
     from governor_ds_tools.tools.classification import (
         blend_iteration_models,
     )
-    from governor_ds_tools.schemas import BlendIterationModelsParams
 
     n = 400
     rng = np.random.default_rng(42)
-    df = pd.DataFrame({
-        "x0": rng.normal(0, 1, n),
-        "x1": rng.normal(0, 1, n),
-        "target": rng.choice([0, 1], n),
-    })
+    df = pd.DataFrame(
+        {
+            "x0": rng.normal(0, 1, n),
+            "x1": rng.normal(0, 1, n),
+            "target": rng.choice([0, 1], n),
+        }
+    )
     ledger = _ledger_with(df)
 
     async def _run() -> str:
@@ -173,7 +187,10 @@ def test_blend_rejects_misaligned_row_id_hash() -> None:
 
         # Do a proper split to set up test_data.
         split = await load_or_split_train_test(
-            ledger, "dataset", "target", caller="test",
+            ledger,
+            "dataset",
+            "target",
+            caller="test",
         )
         train_df = split.x_train.copy()
         train_df["target"] = split.y_train
@@ -185,15 +202,19 @@ def test_blend_rejects_misaligned_row_id_hash() -> None:
         # Archive two iteration models.
         for i in [1, 2]:
             model = GradientBoostingClassifier(
-                n_estimators=10, random_state=i,
+                n_estimators=10,
+                random_state=i,
             )
             model.fit(split.x_train, split.y_train)
             await ledger.put(f"_iteration_best_model_{i}", model)
-            await ledger.put(f"_iteration_best_config_{i}", {
-                "feature_columns": list(split.x_train.columns),
-            })
+            await ledger.put(
+                f"_iteration_best_config_{i}",
+                {
+                    "feature_columns": list(split.x_train.columns),
+                },
+            )
 
-        # Create OOF manifest entries — iter 1 has wrong hash.
+        # Create OOF manifest entries, iter 1 has wrong hash.
         real_hash = ordered_row_id_hash(split.x_test.index)
         fake_hash = "0000000000000000000000000000000000000000"
         manifest = {
@@ -237,12 +258,16 @@ def test_fit_knn_model_key_separate_entries() -> None:
 
     async def _run() -> None:
         params_k3 = FitKNNParams(
-            dataset="dataset", target_col="target",
-            n_neighbors=3, model_key="model_knn_k3",
+            dataset="dataset",
+            target_col="target",
+            n_neighbors=3,
+            model_key="model_knn_k3",
         )
         params_k30 = FitKNNParams(
-            dataset="dataset", target_col="target",
-            n_neighbors=30, model_key="model_knn_k30",
+            dataset="dataset",
+            target_col="target",
+            n_neighbors=30,
+            model_key="model_knn_k30",
         )
         r1 = await fit_knn(ledger, params_k3)
         r2 = await fit_knn(ledger, params_k30)
@@ -276,11 +301,13 @@ def test_fit_mlp_model_key_separate_entries() -> None:
 
     async def _run() -> None:
         params_default = FitMLPParams(
-            dataset="dataset", target_col="target",
+            dataset="dataset",
+            target_col="target",
             model_key="model_mlp",
         )
         params_wide = FitMLPParams(
-            dataset="dataset", target_col="target",
+            dataset="dataset",
+            target_col="target",
             model_key="model_mlp_wide",
             params={"hidden_layer_sizes": (256, 128)},
         )

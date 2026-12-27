@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 async def _get_target_metric(ledger: Ledger) -> str | None:
     """Read the configured target metric from the ledger, or None."""
     try:
-        return await ledger.get("_config_target_metric")  # type: ignore[no-any-return]
+        return await ledger.get("_config_target_metric")  # type: ignore[no-any-return]  # ledger values and dumps are untyped
     except KeyError:
         return None
 
@@ -56,7 +56,7 @@ def build_cv_strategy(
     descriptive name (e.g. ``"StratifiedGroupKFold(n_splits=5)"``) for
     audit-log messages. When ``groups`` is None, the splitter falls
     back to ``StratifiedKFold`` (classification) or ``KFold``
-    (regression) — same default the code used before group support
+    (regression), same default the code used before group support
     was introduced, so non-group runs are unchanged.
 
     Picked here rather than at the call site so the four CV-using
@@ -81,12 +81,16 @@ def build_cv_strategy(
 
     if is_classification:
         splitter = StratifiedKFold(
-            n_splits=n_splits, shuffle=True, random_state=random_state,
+            n_splits=n_splits,
+            shuffle=True,
+            random_state=random_state,
         )
         label = f"StratifiedKFold(n_splits={n_splits})"
     else:
         splitter = KFold(
-            n_splits=n_splits, shuffle=True, random_state=random_state,
+            n_splits=n_splits,
+            shuffle=True,
+            random_state=random_state,
         )
         label = f"KFold(n_splits={n_splits})"
     return splitter, None, label
@@ -123,9 +127,9 @@ def hoist_early_stopping_rounds(
         return cleaned, None
     try:
         return cleaned, int(nested)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         # An obviously-bad value stays out of the model params and
-        # produces no early stopping — better than crashing the fit.
+        # produces no early stopping, better than crashing the fit.
         logger.warning(
             "Ignoring non-integer early_stopping_rounds=%r from params dict.",
             nested,
@@ -139,7 +143,7 @@ def encode_categoricals_as_codes(df: pd.DataFrame) -> pd.DataFrame:
     XGBoost / LightGBM / CatBoost handle ``category`` dtype natively and
     tolerate pandas nullable/extension dtypes; the non-tree models
     (RandomForest, DecisionTree, LogisticRegression, MLP, and RealMLP's
-    torch path) do not — they require dense numpy arrays. This helper is
+    torch path) do not, they require dense numpy arrays. This helper is
     the surgery that lets those models fit on the same x_train/x_test
     that the boosters receive, without touching the stored frames.
 
@@ -177,11 +181,16 @@ def categorical_column_names(df: pd.DataFrame) -> list[str]:
     return [c for c in df.columns if df[c].dtype.name == "category"]
 
 
-_NATIVE_CAT_MODEL_NAMES = frozenset({
-    "LGBMClassifier", "LGBMRegressor",
-    "CatBoostClassifier", "CatBoostRegressor",
-    "XGBClassifier", "XGBRegressor",
-})
+_NATIVE_CAT_MODEL_NAMES = frozenset(
+    {
+        "LGBMClassifier",
+        "LGBMRegressor",
+        "CatBoostClassifier",
+        "CatBoostRegressor",
+        "XGBClassifier",
+        "XGBRegressor",
+    }
+)
 
 
 def _handles_native_categoricals(model: Any) -> bool:
@@ -249,7 +258,7 @@ def ordered_row_id_hash(index: Any) -> str:
     rows and reported roc_auc 0.99 against a 0.948 base.
 
     Integer indexes (the ``_row_uid`` indexes every split producer emits)
-    hash their raw int64 buffer — ~40x cheaper than stringifying 100k+
+    hash their raw int64 buffer, ~40x cheaper than stringifying 100k+
     values on every fit_* persist. Non-integer indexes take the string
     path. The two paths never collide in practice because all alignment-
     relevant indexes are integer uids.
@@ -269,13 +278,14 @@ def ordered_row_id_hash(index: Any) -> str:
 
 
 async def ensure_row_uids(
-    ledger: Ledger, df: pd.DataFrame,
+    ledger: Ledger,
+    df: pd.DataFrame,
 ) -> tuple[pd.DataFrame, bool]:
     """Return ``(df, created)`` where df carries valid ``_row_uid`` values.
 
     Existing unique, non-null uids are kept untouched. Missing or invalid
     uids (NaN from a partial concat, duplicates) are reassigned as a fresh
-    ``arange`` — and every pinned holdout is invalidated here, in the same
+    ``arange``, and every pinned holdout is invalidated here, in the same
     operation: regenerated uids numerically overlap old pin values (both
     are aranges), so a stale pin would pass the membership check and
     silently select wrong rows. Callers must not be able to forget that
@@ -324,7 +334,8 @@ _RESERVED_COLUMN_RATIONALE: dict[str, str] = {
 
 
 def reserved_column_refusal(
-    columns: Any, tool_name: str,
+    columns: Any,
+    tool_name: str,
 ) -> str | None:
     """Return a refusal message when *columns* touches a reserved column.
 
@@ -333,18 +344,16 @@ def reserved_column_refusal(
     numeric column) among its targets gets one actionable error naming
     every reserved column at once, instead of silently corrupting row
     identity (scaled uids stay unique, so nothing downstream would
-    detect the damage — the pin would just stop matching and the
+    detect the damage, the pin would just stop matching and the
     holdout would silently redraw).
     """
     hits = [c for c in columns if c in _RESERVED_COLUMN_RATIONALE]
     if not hits:
         return None
-    reasons = "; ".join(
-        f"{c!r}: {_RESERVED_COLUMN_RATIONALE[c]}" for c in hits
-    )
+    reasons = "; ".join(f"{c!r}: {_RESERVED_COLUMN_RATIONALE[c]}" for c in hits)
     return (
         f"Error: {tool_name} refuses to modify reserved column(s) "
-        f"{hits} — {reasons}. Reissue the call without them."
+        f"{hits}, {reasons}. Reissue the call without them."
     )
 
 
@@ -358,7 +367,7 @@ def prepare_tree_features(
     Returns ``(feature_cols, dropped_cols, has_category)``.
 
     Numeric and ``category`` dtype columns are kept.  Raw ``str`` /
-    ``object`` columns are silently dropped — they should have been
+    ``object`` columns are silently dropped, they should have been
     encoded upstream (one-hot, target-encode, or cast to category).
     The reserved ``_row_uid`` identity column is always excluded.
     """
@@ -378,9 +387,10 @@ def prepare_tree_features(
 
     if dropped:
         logger.warning(
-            "%s: dropping %d non-numeric columns that should have been "
-            "encoded upstream: %s",
-            caller or "prepare_tree_features", len(dropped), dropped,
+            "%s: dropping %d non-numeric columns that should have been encoded upstream: %s",
+            caller or "prepare_tree_features",
+            len(dropped),
+            dropped,
         )
     return feature_cols, dropped, has_cat
 
@@ -407,7 +417,7 @@ def detect_leakage_signature(
     """Compare OOF vs holdout against expected sampling noise.
 
     When stack_models reports a holdout score and an OOF score, they
-    should agree within sampling variance — the OOF is supposed to be
+    should agree within sampling variance, the OOF is supposed to be
     a cross-validated estimate of the generalization the holdout
     measures. Disagreement larger than a few standard errors signals
     contamination of the OOF generation (duplicates / synthetic
@@ -415,7 +425,7 @@ def detect_leakage_signature(
     between training and holdout pools.
 
     For AUC, the standard error of a per-sample AUC estimate scales
-    approximately as ``1/sqrt(N)`` — conservative but usable across
+    approximately as ``1/sqrt(N)``, conservative but usable across
     binary/multiclass settings without knowing the prevalence rate.
     Other classification metrics scale similarly. Regression metrics
     behave differently but the same heuristic catches gross outliers.
@@ -433,27 +443,24 @@ def detect_leakage_signature(
     if n_holdout < 100:
         # Below this the SE estimate is itself too noisy to act on.
         return None
-    se = 1.0 / (n_holdout ** 0.5)
+    se = 1.0 / (n_holdout**0.5)
     threshold = se_multiplier * se
     lower_better = _metric_is_lower_better(metric_name)
     # Sign convention: positive ``gap`` means OOF looks better than holdout
     # (lower rmse / higher AUC). That's the direction worth flagging.
-    gap = (
-        holdout_score - oof_score if lower_better
-        else oof_score - holdout_score
-    )
+    gap = holdout_score - oof_score if lower_better else oof_score - holdout_score
     if gap <= threshold:
         return None
     return (
         f"WARNING: OOF {metric_name}={oof_score:.4f} is {gap:.4f} "
         f"above holdout {metric_name}={holdout_score:.4f} "
         f"(~{gap / se:.1f}× expected sampling SE for n={n_holdout:,}). "
-        f"Likely causes: (1) OOF contamination — duplicates or "
+        f"Likely causes: (1) OOF contamination, duplicates or "
         f"synthetic samples leaking across CV fold boundaries, "
         f"common when stacking on a resample()-produced split; "
         f"(2) distribution shift between training pool and holdout "
         f"pool. Holdout is the honest number. Do NOT drop a base "
-        f"model because of this score — the gap signals "
+        f"model because of this score, the gap signals "
         f"OOF dishonesty, not a bad base."
     )
 
@@ -495,7 +502,7 @@ def check_categorical_cardinality(
     return (
         f"Error: {tool_name} refused on high-cardinality column(s): "
         f"{detail}. Cap is max_cardinality={max_cardinality}. A column "
-        f"with >20 unique values is almost never a true categorical — "
+        f"with >20 unique values is almost never a true categorical, "
         f"it's usually a continuous column (possibly KNN-imputed to "
         f"hundreds of float values) that was misidentified. Encoding "
         f"it here produces a dummy explosion (one_hot) or a direct "
@@ -508,7 +515,8 @@ def check_categorical_cardinality(
 
 
 async def mark_best_model_stale(
-    ledger: Ledger, reason: str,
+    ledger: Ledger,
+    reason: str,
 ) -> None:
     """Flag ``best_model`` as stale when the feature schema changes.
 
@@ -521,7 +529,7 @@ async def mark_best_model_stale(
     try:
         await ledger.get("best_model")
     except KeyError:
-        # Nothing to invalidate yet — avoid leaving a stale flag that
+        # Nothing to invalidate yet, avoid leaving a stale flag that
         # would later block a freshly-fit model.
         return
     await ledger.put("_best_model_stale_reason", reason)
@@ -539,13 +547,13 @@ async def record_dataset_op(
     The ``_dataset_ops`` ledger key is an ordered list of the committed
     tool calls that shaped the primary dataset. ``maybe_update_best_model``
     snapshots this list when a new best is recorded so the final
-    deliverable includes a minimum-replay recipe — the exact ordered
+    deliverable includes a minimum-replay recipe, the exact ordered
     sequence a productionization script can re-run on raw data to
     rebuild the training frame. Only successful calls reach this path
     (tools short-circuit on validation errors before mutating state), so
     the log is committed-only by construction.
 
-    ``training_only=True`` marks steps that apply only during training —
+    ``training_only=True`` marks steps that apply only during training:
     notably SMOTE/resample and binarize_target, which have no equivalent
     on inference-time rows.
     """
@@ -575,7 +583,7 @@ def _safe_params(params: Any) -> dict[str, Any]:
         return {}
     if hasattr(params, "model_dump"):
         try:
-            return params.model_dump(mode="json", exclude_none=True)  # type: ignore[no-any-return]
+            return params.model_dump(mode="json", exclude_none=True)  # type: ignore[no-any-return]  # ledger values and dumps are untyped
         except Exception:
             logger.debug("Params model_dump failed; dropping", exc_info=True)
             return {}
@@ -606,7 +614,7 @@ async def record_dataset_mutation(
 async def get_best_model_stale_reason(ledger: Ledger) -> str | None:
     """Return the stale reason, or ``None`` if ``best_model`` is current."""
     try:
-        return await ledger.get("_best_model_stale_reason")  # type: ignore[no-any-return]
+        return await ledger.get("_best_model_stale_reason")  # type: ignore[no-any-return]  # ledger values and dumps are untyped
     except KeyError:
         return None
 
@@ -617,13 +625,15 @@ async def clear_best_model_stale_flag(ledger: Ledger) -> None:
         await ledger.get("_best_model_stale_reason")
     except KeyError:
         return
-    # The memory backend has no explicit delete — overwriting with an
+    # The memory backend has no explicit delete, overwriting with an
     # empty string keeps the key but signals "not stale" to callers.
     await ledger.put("_best_model_stale_reason", "")
 
 
 async def reject_if_cv_on_resampled(
-    ledger: Ledger, dataset_ref: str, tool_name: str,
+    ledger: Ledger,
+    dataset_ref: str,
+    tool_name: str,
 ) -> str | None:
     """Return an error message if *dataset_ref* points at a resampled split.
 
@@ -631,7 +641,7 @@ async def reject_if_cv_on_resampled(
     their input dataset. When that dataset is the post-SMOTE
     ``train_data`` produced by :func:`resample`, each synthetic sample
     is a k-NN interpolation of real rows that are likely to land in the
-    held-out fold — a textbook leakage pattern that inflates reported
+    held-out fold, a textbook leakage pattern that inflates reported
     CV scores. Refusing is strict because auto-unwinding is unsafe
     (subsequent FE tools may have mutated the original frame further).
     """
@@ -647,13 +657,13 @@ async def reject_if_cv_on_resampled(
     method = config.get("method", "resample")
     source = config.get("source_dataset", "the source dataset")
     return (
-        f"Error: {tool_name} refused on 'train_data' — that split "
+        f"Error: {tool_name} refused on 'train_data', that split "
         f"was produced by resample(method={method!r}), so its rows are "
         f"synthetic interpolations of real training samples. Running CV "
         f"on it leaks synthetic neighbors across folds and inflates the "
         f"reported score. Options: (a) point {tool_name} at the original "
         f"source dataset {source!r} and rely on class_weight='balanced' "
-        f"inside the model, or (b) skip CV — fit once on 'train_data' and "
+        f"inside the model, or (b) skip CV, fit once on 'train_data' and "
         f"score on the pristine 'test_data' held-out split."
     )
 
@@ -667,7 +677,7 @@ async def reject_stack_if_resampled(
     """Return an error message when stack_models would silently leak via
     resampled OOF generation.
 
-    ``stack_models`` doesn't take ``dataset='train_data'`` explicitly —
+    ``stack_models`` doesn't take ``dataset='train_data'`` explicitly:
     it always reads the primary ``dataset`` ref and lets
     ``load_or_split_train_test`` auto-detect and reuse the resampled
     ``train_data`` / ``test_data`` split. That convenience routes around
@@ -679,7 +689,7 @@ async def reject_stack_if_resampled(
     4-7pp across three stack attempts before exiting).
 
     Detection has two layers. The ``_config_resampled`` ledger key is
-    set by every ``resample`` call but is *sticky* — it never auto-
+    set by every ``resample`` call but is *sticky*, it never auto-
     clears, even when FE mutates the dataset and invalidates the cached
     ``train_data``. The 2026-05-26-19:35 F1 run got refused twice on
     a downstream Tuning visit even though the live training split was
@@ -687,7 +697,7 @@ async def reject_stack_if_resampled(
     set after the original resample, so ``load_or_split_train_test``
     silently regenerated a clean split). To avoid that false-positive,
     when ``dataset_ref`` and ``target_col`` are provided we additionally
-    check :func:`_read_preexisting_split` — only refuse when the cached
+    check :func:`_read_preexisting_split`, only refuse when the cached
     resampled split is actually still ``"reused"``-shape (column-
     compatible with the current dataset). ``"stale"`` or ``"no_prior"``
     means the live training data is honest and the stack is safe.
@@ -708,7 +718,10 @@ async def reject_stack_if_resampled(
     if dataset_ref is not None and target_col is not None:
         try:
             frames, status = await _read_preexisting_split(
-                ledger, dataset_ref, target_col, caller=tool_name,
+                ledger,
+                dataset_ref,
+                target_col,
+                caller=tool_name,
             )
         except Exception:
             # Live-state inspection failed (unusual). Fall back to the
@@ -737,13 +750,13 @@ async def reject_stack_if_resampled(
     method = config.get("method", "resample")
     source = config.get("source_dataset", "the source dataset")
     return (
-        f"Error: {tool_name} refused — the training split was produced "
+        f"Error: {tool_name} refused, the training split was produced "
         f"by resample(method={method!r}), and stack_models' 5-fold OOF "
         f"loop would put duplicated/synthetic minority rows in both "
         f"train and val portions of the same fold. The OOF AUC then "
         f"inflates 3-8pp above honest holdout, the meta-learner overfits "
         f"that inflated signal, and the holdout score collapses. "
-        f"Options: (a) drop the resample step — most GBMs handle "
+        f"Options: (a) drop the resample step, most GBMs handle "
         f"class imbalance via class_weight='balanced' or scale_pos_weight "
         f"set on the base estimator; (b) accept that you can't stack "
         f"and use fit_seed_ensemble or the best single fit_* model "
@@ -753,7 +766,9 @@ async def reject_stack_if_resampled(
 
 
 async def reject_if_best_model_stale(
-    ledger: Ledger, model_ref: str, tool_name: str,
+    ledger: Ledger,
+    model_ref: str,
+    tool_name: str,
 ) -> str | None:
     """Return an error message if *model_ref* is the stale best_model.
 
@@ -767,7 +782,7 @@ async def reject_if_best_model_stale(
     if not reason:
         return None
     return (
-        f"Error: {tool_name} refused — 'best_model' is stale "
+        f"Error: {tool_name} refused, 'best_model' is stale "
         f"({reason}). The feature set changed after the model was fit, "
         f"so scoring it against the current dataset would compare "
         f"apples to oranges. Retrain the best configuration on the "
@@ -793,7 +808,7 @@ async def maybe_update_best_model(
 
     Writes four ledger keys: ``best_model`` (the object),
     ``_best_model_score`` (float), ``_best_model_metric`` (str), and
-    ``_best_config`` (the reproducibility snapshot — model class + fit
+    ``_best_config`` (the reproducibility snapshot, model class + fit
     params + feature schema + recipe + all report metrics). Callers
     reference ``best_model`` for in-flight evaluation; the final
     deliverable reads ``_best_config`` so the summary reports a frozen
@@ -801,7 +816,7 @@ async def maybe_update_best_model(
 
     Keyword args let fit_* tools contribute reproducibility metadata
     without the caller having to assemble a dict themselves. They're
-    ignored when this call isn't a new best — stale bookkeeping would
+    ignored when this call isn't a new best, stale bookkeeping would
     only confuse the eventual snapshot.
 
     Returns ``(is_new_best, prior_score, prior_metric)``. ``prior_score``
@@ -846,7 +861,7 @@ async def maybe_update_best_model(
         # meaningless. Refresh best_model with the current fit.
         is_new_best = True
     elif prior_metric != metric_name:
-        # Metrics are not comparable — refuse to overwrite.
+        # Metrics are not comparable, refuse to overwrite.
         is_new_best = False
     elif lower_better:
         is_new_best = score < prior_score
@@ -896,7 +911,7 @@ async def _snapshot_best_config(
 
     Called only when a new best is being recorded, so the snapshot
     always corresponds to a model whose score we just observed. The
-    recipe is copied from ``_dataset_ops`` at the time of the fit — any
+    recipe is copied from ``_dataset_ops`` at the time of the fit, any
     FE mutations applied *after* this call land in the ledger but not
     in the frozen snapshot, which is the whole point: the deliverable
     stays pinned to the winning configuration.
@@ -948,7 +963,7 @@ async def _update_historic_best_config(
     (about to be overwritten), and the *existing* ``_historic_best_config``.
     Picks the one with the best score on the same target_metric and
     writes it to ``_historic_best_config``. Cross-metric candidates are
-    ignored — there's no apples-to-apples comparison across e.g. roc_auc
+    ignored, there's no apples-to-apples comparison across e.g. roc_auc
     and accuracy, and silently coercing would defeat the purpose.
 
     The new candidate is included so a strictly-improving sequence keeps
@@ -972,7 +987,8 @@ async def _update_historic_best_config(
             candidates.append(existing_historic)
 
     eligible: list[dict[str, Any]] = [
-        c for c in candidates
+        c
+        for c in candidates
         if c.get("target_metric") == target_metric
         and isinstance(c.get("target_score"), (int, float))
     ]
@@ -1003,7 +1019,7 @@ def compute_report_metrics(
     Classification: accuracy, balanced_accuracy, f1/f1_weighted/f1_macro,
     precision, recall, roc_auc. ``roc_auc`` requires ``y_proba`` (class
     probabilities for the positive class on binary targets, or the full
-    ``(n_samples, n_classes)`` matrix on multiclass) — callers that
+    ``(n_samples, n_classes)`` matrix on multiclass), callers that
     don't pass it leave the metric out of the result.
     """
     import numpy as np
@@ -1029,9 +1045,7 @@ def compute_report_metrics(
             elif lname == "rmsle":
                 clipped_true = np.clip(y_true_arr, 0, None)
                 clipped_pred = np.clip(y_pred_arr, 0, None)
-                value = float(
-                    np.sqrt(skm.mean_squared_log_error(clipped_true, clipped_pred))
-                )
+                value = float(np.sqrt(skm.mean_squared_log_error(clipped_true, clipped_pred)))
             elif lname == "accuracy":
                 value = float(skm.accuracy_score(y_true_arr, y_pred_arr))
             elif lname == "balanced_accuracy":
@@ -1047,17 +1061,23 @@ def compute_report_metrics(
             elif lname == "precision":
                 value = float(
                     skm.precision_score(
-                        y_true_arr, y_pred_arr, average="weighted", zero_division=0,
+                        y_true_arr,
+                        y_pred_arr,
+                        average="weighted",
+                        zero_division=0,
                     ),
                 )
             elif lname == "recall":
                 value = float(
                     skm.recall_score(
-                        y_true_arr, y_pred_arr, average="weighted", zero_division=0,
+                        y_true_arr,
+                        y_pred_arr,
+                        average="weighted",
+                        zero_division=0,
                     ),
                 )
             elif lname in {"roc_auc", "auc"}:
-                # Needs probabilities — silently skip when the caller
+                # Needs probabilities, silently skip when the caller
                 # couldn't supply them (e.g. an estimator with no
                 # predict_proba). sklearn's signature differs between
                 # binary and multiclass.
@@ -1076,8 +1096,10 @@ def compute_report_metrics(
                     # ``GridSearchCV(scoring='roc_auc_ovr')`` defaults.
                     value = float(
                         skm.roc_auc_score(
-                            y_true_arr, y_proba_arr,
-                            multi_class="ovr", average="weighted",
+                            y_true_arr,
+                            y_proba_arr,
+                            multi_class="ovr",
+                            average="weighted",
                         ),
                     )
             else:
@@ -1092,7 +1114,7 @@ def compute_report_metrics(
 # Short metric names used in workflow config (e.g. _config_target_metric)
 # mapped to the sklearn-CV scorer names that ``cross_val_score`` and
 # ``GridSearchCV`` actually accept. sklearn maximizes the scoring
-# parameter, so lower-is-better metrics use the ``neg_`` prefix — a
+# parameter, so lower-is-better metrics use the ``neg_`` prefix, a
 # neg_root_mean_squared_error of -0.53 corresponds to rmse=0.53, and
 # maximizing the neg form minimizes the natural metric. Anything not in
 # the table is passed through unchanged (so canonical names like
@@ -1144,22 +1166,33 @@ def unflip_sklearn_score(sklearn_scorer: str, value: float) -> float:
 
 
 # Metric names that ``compute_report_metrics`` knows how to evaluate.
-# Kept in sync with the dispatch inside that helper — if you add a new
+# Kept in sync with the dispatch inside that helper, if you add a new
 # branch there, add the name here so winning-metric resolution can pick
 # it up as the configured target.
-_KNOWN_METRIC_NAMES: frozenset[str] = frozenset({
-    "rmse", "root_mean_squared_error",
-    "mse", "mean_squared_error",
-    "r2",
-    "mae", "mean_absolute_error",
-    "mape", "mean_absolute_percentage_error",
-    "rmsle",
-    "accuracy",
-    "balanced_accuracy",
-    "f1", "f1_binary", "f1_weighted", "f1_macro",
-    "precision", "recall",
-    "roc_auc", "auc",
-})
+_KNOWN_METRIC_NAMES: frozenset[str] = frozenset(
+    {
+        "rmse",
+        "root_mean_squared_error",
+        "mse",
+        "mean_squared_error",
+        "r2",
+        "mae",
+        "mean_absolute_error",
+        "mape",
+        "mean_absolute_percentage_error",
+        "rmsle",
+        "accuracy",
+        "balanced_accuracy",
+        "f1",
+        "f1_binary",
+        "f1_weighted",
+        "f1_macro",
+        "precision",
+        "recall",
+        "roc_auc",
+        "auc",
+    }
+)
 
 
 def is_supported_target_metric(name: str | None) -> bool:
@@ -1172,19 +1205,20 @@ def is_supported_target_metric(name: str | None) -> bool:
     not a $4 loop.
     """
     if not name:
-        return True  # No explicit target — workflow defaults apply.
+        return True  # No explicit target, workflow defaults apply.
     return name.lower() in _KNOWN_METRIC_NAMES
 
 
 def _resolve_winning_metric(
-    configured: str | None, is_classification: bool,
+    configured: str | None,
+    is_classification: bool,
 ) -> str:
     """Pick the metric name to use for best-model tracking.
 
     Honors the configured ``_config_target_metric`` when it's a name
     ``compute_report_metrics`` knows how to compute. Falls back to
     ``accuracy`` (classification) / ``r2`` (regression) when the
-    configured name is missing or unrecognized — those two are sklearn's
+    configured name is missing or unrecognized, those two are sklearn's
     ``model.score()`` default, which every estimator implements, so the
     comparison is guaranteed to succeed.
     """
@@ -1210,7 +1244,7 @@ async def record_fit_as_best_if_better(
 
     Collapses the score-then-update-then-snapshot dance each fit_* tool
     used to do by hand. Returns
-    ``(is_new_best, prior_best, prior_metric, score, metric_name)`` —
+    ``(is_new_best, prior_best, prior_metric, score, metric_name)``:
     ``score`` and ``metric_name`` are what the caller reports in its
     user-facing message; ``prior_metric`` lets the formatter show the
     tracked metric when it differs from the current fit's.
@@ -1231,7 +1265,7 @@ async def record_fit_as_best_if_better(
 
     # Pull class probabilities when the estimator supports them. This
     # unlocks roc_auc (and any future probability-based metric) for
-    # best-model tracking — without it, compute_report_metrics would
+    # best-model tracking, without it, compute_report_metrics would
     # silently drop roc_auc and the run would fall back to accuracy.
     y_proba: Any = None
     if is_classification:
@@ -1253,15 +1287,18 @@ async def record_fit_as_best_if_better(
     report_names = await get_report_metric_names(ledger, fallback=metric_name)
     names_to_compute = list(dict.fromkeys([*report_names, metric_name]))
     all_metrics = compute_report_metrics(
-        names_to_compute, y_test, y_pred,
-        is_classification=is_classification, y_proba=y_proba,
+        names_to_compute,
+        y_test,
+        y_pred,
+        is_classification=is_classification,
+        y_proba=y_proba,
     )
 
     if metric_name in all_metrics:
         score = all_metrics[metric_name]
     else:
         # compute_report_metrics couldn't evaluate the resolved metric
-        # (unlikely — _resolve_winning_metric only returns known names).
+        # (unlikely, _resolve_winning_metric only returns known names).
         # Fall back to model.score() so tracking still works.
         score = float(model.score(x_test, y_test))
         all_metrics[metric_name] = score
@@ -1270,7 +1307,7 @@ async def record_fit_as_best_if_better(
     # ledger flag when the fit successfully scored the configured
     # metric. Before this, only calc_metrics flipped the flag, so the
     # early-backtrack guard treated a fit-time score as missing and
-    # spuriously forced a backtrack — exactly the loop the 2026-05-20
+    # spuriously forced a backtrack, exactly the loop the 2026-05-20
     # F1 run hit when calc_metrics kept failing on a column-name
     # mismatch but fit_lightgbm was producing valid roc_auc all along.
     import math
@@ -1278,7 +1315,7 @@ async def record_fit_as_best_if_better(
     if (
         configured
         and metric_name.lower() == configured.lower()
-        and isinstance(score, (int, float))
+        and isinstance(score, (int, float))  # type: ignore[redundant-expr]  # the ledger may hold any object
         and math.isfinite(score)
     ):
         await ledger.put("_target_metric_ever_computed", True)
@@ -1300,7 +1337,10 @@ async def record_fit_as_best_if_better(
         logger.warning("persist_oof_predictions failed for %s", fit_tool, exc_info=True)
 
     is_new_best, prior_best, prior_metric = await maybe_update_best_model(
-        ledger, model, score, metric_name,
+        ledger,
+        model,
+        score,
+        metric_name,
         all_metrics=all_metrics,
         feature_columns=feature_columns,
         target_col=target_col,
@@ -1315,7 +1355,7 @@ def extract_fit_params(model: Any) -> dict[str, Any]:
 
     Tries ``get_params()`` first (scikit-learn / xgboost / lightgbm /
     catboost all support it). Falls back to an empty dict when the
-    model isn't introspectable — better a recipe that names the class
+    model isn't introspectable, better a recipe that names the class
     with no params than a crash serializing a callable.
     """
     try:
@@ -1346,13 +1386,14 @@ def _jsonable_param_value(value: Any) -> Any:
     if isinstance(value, dict):
         return {str(k): _jsonable_param_value(v) for k, v in value.items()}
     # Callable (e.g. focal loss objective) and sklearn estimator instances
-    # both land here — record a stable string so the caller can tell the
+    # both land here, record a stable string so the caller can tell the
     # param was set without crashing on json.dumps.
     return repr(value)
 
 
 async def get_report_metric_names(
-    ledger: Ledger, fallback: str | None = None,
+    ledger: Ledger,
+    fallback: str | None = None,
 ) -> list[str]:
     """Return the configured ``_config_report_metrics`` list, or a fallback.
 
@@ -1376,18 +1417,19 @@ _RESERVED_SPLIT_KEYS = {"train_data", "test_data"}
 
 
 def reject_reserved_split_dataset(
-    dataset_ref: str, tool_name: str,
+    dataset_ref: str,
+    tool_name: str,
 ) -> str | None:
     """Return an error message if *dataset_ref* names a reserved split key.
 
-    ``train_data`` and ``test_data`` are written by every fit_* tool (and
-    by ``resample``) as the output of an 80/20 split. Feeding them back in
-    as the *source* dataset makes the tool split the already-split data
-    again, producing nested test sets and inflated (or misleading) scores
-    — we observed this pattern produce a 0.9777 BA on a thrice-nested
-    holdout that couldn't be reproduced. Callers should always pass the
-    full source dataset; the fit_* tools reuse pre-existing
-    ``train_data``/``test_data`` automatically when the columns match.
+     ``train_data`` and ``test_data`` are written by every fit_* tool (and
+     by ``resample``) as the output of an 80/20 split. Feeding them back in
+     as the *source* dataset makes the tool split the already-split data
+     again, producing nested test sets and inflated (or misleading) scores
+    , we observed this pattern produce a 0.9777 BA on a thrice-nested
+     holdout that couldn't be reproduced. Callers should always pass the
+     full source dataset; the fit_* tools reuse pre-existing
+     ``train_data``/``test_data`` automatically when the columns match.
     """
     if dataset_ref in _RESERVED_SPLIT_KEYS:
         return (
@@ -1395,7 +1437,7 @@ def reject_reserved_split_dataset(
             f"which is a reserved key for the 80/20 split output produced "
             f"by fit_* / resample. Passing it back creates a nested split "
             f"and inflates test scores. Pass the full source dataset "
-            f"(typically 'dataset') instead — if a pre-existing split is "
+            f"(typically 'dataset') instead, if a pre-existing split is "
             f"present, fit_* will reuse it automatically."
         )
     return None
@@ -1413,16 +1455,16 @@ async def _read_preexisting_split(
     tuple when usable and ``None`` otherwise, and ``status`` names the
     reason so callers can surface it. Status values:
 
-    - ``"reused"``   — frames are valid and columns match the current
+    - ``"reused"``  , frames are valid and columns match the current
       source dataset; downstream fit_* should honor the pre-existing
       split (typically written by :func:`resample`).
-    - ``"no_prior"`` — no ``train_data``/``test_data`` keys in the
+    - ``"no_prior"``, no ``train_data``/``test_data`` keys in the
       ledger, or the stored values aren't DataFrames with the target
       column. A fresh 80/20 split should be drawn.
-    - ``"stale"``    — a pre-existing split was found but its feature
+    - ``"stale"``   , a pre-existing split was found but its feature
       columns have drifted from the current source dataset (e.g., the
       agent added or dropped features after resample). A fresh split
-      is drawn and the caller should warn loudly — any SMOTE work in
+      is drawn and the caller should warn loudly, any SMOTE work in
       the stored train_data is being silently discarded.
     """
     keys = set(await ledger.list_keys())
@@ -1444,12 +1486,11 @@ async def _read_preexisting_split(
     if not isinstance(source_df, pd.DataFrame):
         return None, "no_prior"
     source_feats, _, _ = prepare_tree_features(
-        source_df, {target_col}, caller=f"{caller}:staleness_check",
+        source_df,
+        {target_col},
+        caller=f"{caller}:staleness_check",
     )
-    train_feats = [
-        c for c in cand_train.columns
-        if c not in (target_col, _ROW_UID_COLUMN)
-    ]
+    train_feats = [c for c in cand_train.columns if c not in (target_col, _ROW_UID_COLUMN)]
     if set(source_feats) != set(train_feats):
         return None, "stale"
     return (cand_train, cand_test), "reused"
@@ -1468,7 +1509,7 @@ class TrainTestSplit:
     result message: one of ``"reused"`` (pre-existing split honored),
     ``"fresh_no_prior"`` (no resample output existed), or ``"fresh_stale"``
     (pre-existing resample output existed but its columns drifted and was
-    silently discarded — fit_* should warn loudly so the specialist can
+    silently discarded, fit_* should warn loudly so the specialist can
     re-run resample as the final FE step).
     """
 
@@ -1484,7 +1525,7 @@ class TrainTestSplit:
     # Tracks the ``_config_resampled`` flag's state AFTER Fix D's clearer
     # has run (load_or_split tombstones the flag whenever it produces a
     # fresh split). True only when ``status == "reused"`` AND the flag
-    # is still set — i.e. the cached split actually came from resample,
+    # is still set, i.e. the cached split actually came from resample,
     # not from a prior fit_* writing back a fresh 80/20. Used by
     # :func:`format_split_note` to render an honest provenance label;
     # before this field existed, every "reused" split was labelled
@@ -1506,7 +1547,10 @@ class TrainTestSplit:
 
 
 def _assert_target_not_nan(
-    y: pd.Series[Any], target_col: str, dataset_ref: str, caller: str,
+    y: pd.Series[Any],
+    target_col: str,
+    dataset_ref: str,
+    caller: str,
 ) -> None:
     """Refuse to fit when the target column carries NaN labels.
 
@@ -1542,9 +1586,9 @@ async def _get_pinned_holdout_uids(
 
     Pins are scoped per source dataset: uid values are a per-frame
     namespace (each frame gets its own arange), so a pin written while
-    probing dataset B must never select rows of dataset A — their uid
+    probing dataset B must never select rows of dataset A, their uid
     values overlap numerically. Returns None when no usable pin exists
-    (missing, tombstoned, or empty — an empty pin would vacuously pass
+    (missing, tombstoned, or empty, an empty pin would vacuously pass
     ``np.isin(...).all()`` and produce a 0-row holdout).
     """
     try:
@@ -1557,6 +1601,7 @@ async def _get_pinned_holdout_uids(
     if uids is None or len(uids) == 0:
         return None
     import numpy as np
+
     return np.asarray(uids)
 
 
@@ -1588,12 +1633,15 @@ async def _store_pinned_holdout_uids(
     if results_dir:
         import pathlib
         import re as _re
+
         oofs_dir = pathlib.Path(results_dir) / "oofs"
         oofs_dir.mkdir(parents=True, exist_ok=True)
         slug = _re.sub(r"[^A-Za-z0-9_-]", "_", dataset_ref)
         np.save(oofs_dir / f"holdout_uids__{slug}.npy", uids)
         logger.info(
-            "Persisted holdout_uids__%s.npy (%d uids)", slug, len(uids),
+            "Persisted holdout_uids__%s.npy (%d uids)",
+            slug,
+            len(uids),
         )
 
 
@@ -1627,11 +1675,14 @@ async def load_or_split_train_test(
     was written, we fall back to a fresh 80/20 split.
     """
     reused_frames, detect_status = await _read_preexisting_split(
-        ledger, dataset_ref, target_col, caller,
+        ledger,
+        dataset_ref,
+        target_col,
+        caller,
     )
     preexisting = reused_frames is not None
     # Set when a pinned holdout existed but could not be reused (rows
-    # vanished from the frame) and a fresh holdout was drawn — surfaced
+    # vanished from the frame) and a fresh holdout was drawn, surfaced
     # in the fit_* message because iteration scores straddling two
     # different holdouts are not comparable.
     holdout_redrawn = False
@@ -1648,7 +1699,7 @@ async def load_or_split_train_test(
     # Write-time invariant maintenance for ``_config_resampled``. The flag
     # is supposed to mean "the current train_data was produced by a
     # resample() call." Resample sets it; until this fix, nothing cleared
-    # it — so once any fit_* tool produced a fresh non-resampled split
+    # it, so once any fit_* tool produced a fresh non-resampled split
     # (after FE invalidated the cached resampled train_data), the flag
     # stayed sticky and the L1 guard ``reject_stack_if_resampled`` kept
     # false-positive-refusing stack_models on a clean live split. The
@@ -1657,8 +1708,8 @@ async def load_or_split_train_test(
     # When this function returns a fresh split (stale or no-prior), the
     # caller is about to overwrite train_data/test_data with a non-
     # resample-origin split, so the flag no longer applies. Clear it now,
-    # in the one place that owns the resource. Setters elsewhere — only
-    # resample() — set it again next time they run. The invariant becomes
+    # in the one place that owns the resource. Setters elsewhere, only
+    # resample(), set it again next time they run. The invariant becomes
     # bidirectional and every downstream reader gets a flag that means
     # what it says without each having to re-validate against live state.
     #
@@ -1692,7 +1743,9 @@ async def load_or_split_train_test(
         else:
             y_test = y_test_raw
         feature_cols, _, has_cat = prepare_tree_features(
-            train_df, {target_col}, caller=caller,
+            train_df,
+            {target_col},
+            caller=caller,
         )
         x_train = train_df[feature_cols]
         x_test = test_df[feature_cols]
@@ -1714,17 +1767,19 @@ async def load_or_split_train_test(
             _AUGMENT_SPLIT_VALUE,
             _SPLIT_MARKER_COLUMN,
         )
-        if _SPLIT_MARKER_COLUMN in df.columns and (
-            df[_SPLIT_MARKER_COLUMN] == _AUGMENT_SPLIT_VALUE
-        ).any():
+
+        if (
+            _SPLIT_MARKER_COLUMN in df.columns
+            and (df[_SPLIT_MARKER_COLUMN] == _AUGMENT_SPLIT_VALUE).any()
+        ):
             raise ValueError(
                 f"{caller}: {dataset_ref!r} still carries external-augmentation "
                 f"rows (_split='{_AUGMENT_SPLIT_VALUE}') that haven't been split. "
                 f"A fresh holdout would leak them into evaluation. Call "
-                f"build_augmented_split(dataset={dataset_ref!r}) first — it routes "
+                f"build_augmented_split(dataset={dataset_ref!r}) first, it routes "
                 f"external rows into training and draws the eval holdout from "
                 f"competition rows only. (If you added FE after the last "
-                f"build_augmented_split, just re-run it — it's the terminal step.)"
+                f"build_augmented_split, just re-run it, it's the terminal step.)"
             )
         # Stable row identity: assign uids on first contact so the holdout
         # can be pinned by row identity rather than position
@@ -1737,7 +1792,9 @@ async def load_or_split_train_test(
         _assert_target_not_nan(y, target_col, dataset_ref, caller)
         y, encoder = _auto_encode_target(y)
         feature_cols, _, has_cat = prepare_tree_features(
-            df, {target_col}, caller=caller,
+            df,
+            {target_col},
+            caller=caller,
         )
         x = df[feature_cols]
         cls = _is_classification(y)
@@ -1758,9 +1815,11 @@ async def load_or_split_train_test(
                 holdout_redrawn = True
                 logger.warning(
                     "%s: pinned holdout uids no longer all present in %r "
-                    "(%d of %d found) — drawing a fresh holdout",
-                    caller, dataset_ref,
-                    int(membership.sum()), len(pinned_uids),
+                    "(%d of %d found), drawing a fresh holdout",
+                    caller,
+                    dataset_ref,
+                    int(membership.sum()),
+                    len(pinned_uids),
                 )
 
         if isin is not None:
@@ -1772,14 +1831,17 @@ async def load_or_split_train_test(
             y_train = y.iloc[~isin]
             logger.info(
                 "%s: reusing pinned holdout uids (%d test rows)",
-                caller, len(test_pos),
+                caller,
+                len(test_pos),
             )
             if group_col and group_col in df.columns:
                 source_df_for_groups = df
         elif group_col and group_col in df.columns:
             groups = df[group_col]
             splitter = GroupShuffleSplit(
-                n_splits=1, test_size=0.2, random_state=42,
+                n_splits=1,
+                test_size=0.2,
+                random_state=42,
             )
             train_idx, test_idx = next(splitter.split(x, y, groups=groups))
             test_pos = test_idx[np.argsort(uid_vals[test_idx], kind="stable")]
@@ -1805,25 +1867,29 @@ async def load_or_split_train_test(
                         f"increase the dataset's class diversity."
                     )
             await _store_pinned_holdout_uids(
-                ledger, dataset_ref, uid_vals[test_pos],
+                ledger,
+                dataset_ref,
+                uid_vals[test_pos],
             )
         else:
             stratify = y if cls else None
             train_pos, raw_test_pos = train_test_split(
                 np.arange(len(df)),
-                test_size=0.2, random_state=42, stratify=stratify,
+                test_size=0.2,
+                random_state=42,
+                stratify=stratify,
             )
-            test_pos = raw_test_pos[
-                np.argsort(uid_vals[raw_test_pos], kind="stable")
-            ]
+            test_pos = raw_test_pos[np.argsort(uid_vals[raw_test_pos], kind="stable")]
             x_train = x.iloc[train_pos]
             y_train = y.iloc[train_pos]
             await _store_pinned_holdout_uids(
-                ledger, dataset_ref, uid_vals[test_pos],
+                ledger,
+                dataset_ref,
+                uid_vals[test_pos],
             )
 
         # The holdout frames carry the row uids as their index so OOF
-        # persistence hashes row identity in holdout order — comparable
+        # persistence hashes row identity in holdout order, comparable
         # across iterations and runs, sensitive to misalignment.
         test_index = pd.Index(uid_vals[test_pos])
         x_test = x.iloc[test_pos].set_axis(test_index, axis=0)
@@ -1848,13 +1914,13 @@ async def load_or_split_train_test(
         if groups_train is not None and len(groups_train) != len(x_train):
             groups_train = groups_train[~groups_train.index.duplicated(keep="first")]
         if groups_train is not None and len(groups_train) != len(x_train):
-            # Still mismatched — defensively drop rather than return
+            # Still mismatched, defensively drop rather than return
             # corrupted groups; CV tools fall back to non-group folds.
             groups_train = None
 
     # Whether the resample flag is still live AFTER any Fix D clearance
     # above. We re-read here because Fix D only clears on non-reused
-    # paths — on a reused path the flag's state from before the call
+    # paths, on a reused path the flag's state from before the call
     # is preserved, and that's exactly what we want to surface.
     cached_is_resampled = False
     if split_status == "reused":
@@ -1884,7 +1950,7 @@ def format_split_note(split: TrainTestSplit) -> str:
 
     The goal is that the specialist can verify at a glance whether its
     resample output actually reached training. A silent fall-back to a
-    fresh split after drift has masked SMOTE work in prior runs — the
+    fresh split after drift has masked SMOTE work in prior runs, the
     ``fresh_stale`` branch surfaces that case loudly so the agent knows
     to re-call resample as the last FE step.
     """
@@ -1893,7 +1959,7 @@ def format_split_note(split: TrainTestSplit) -> str:
     if split.split_status == "reused":
         # Differentiate between "reused the resample output" and "reused
         # a fresh non-resampled split that some prior fit_* cached." The
-        # old code labelled both as "resample'd split" — the 2026-05-27-
+        # old code labelled both as "resample'd split", the 2026-05-27-
         # 01:35 F1 run agent read that label, assumed resample was live,
         # and didn't retry stack_models on a recoverable schema error.
         if split.cached_is_resampled:
@@ -1904,7 +1970,7 @@ def format_split_note(split: TrainTestSplit) -> str:
     redraw_note = ""
     if split.holdout_redrawn:
         redraw_note = (
-            " — WARNING: the pinned holdout could not be reused (some of "
+            ", WARNING: the pinned holdout could not be reused (some of "
             "its rows are no longer in the dataset, e.g. after a row-"
             "dropping step) so a FRESH holdout was drawn. Scores from "
             "before this fit were computed on different rows and are NOT "
@@ -1913,7 +1979,7 @@ def format_split_note(split: TrainTestSplit) -> str:
     if split.split_status == "fresh_stale":
         return (
             f" (fresh 80/20 split: train={train_rows:,}, test={test_rows:,} "
-            f"— WARNING: pre-existing train_data existed but was stale "
+            f",  WARNING: pre-existing train_data existed but was stale "
             f"(features drifted since resample). Any SMOTE work was "
             f"silently discarded; call resample again as the last FE step "
             f"if you want it to land{redraw_note})"
@@ -1930,7 +1996,8 @@ def format_split_note(split: TrainTestSplit) -> str:
 
 
 async def _qualified_oof_name(
-    ledger: Ledger, base_name: str,
+    ledger: Ledger,
+    base_name: str,
 ) -> tuple[str, int | None]:
     """Return ``(iteration-qualified name, iteration number)``.
 
@@ -2021,8 +2088,9 @@ async def persist_oof_predictions(
                         oof_data["pred_pred"] = np.asarray(model.predict(x_pred))
                     except Exception:
                         logger.warning(
-                            "persist_oof_predictions: predict on prediction_data "
-                            "failed for %s", fit_tool, exc_info=True,
+                            "persist_oof_predictions: predict on prediction_data failed for %s",
+                            fit_tool,
+                            exc_info=True,
                         )
                     if is_classification:
                         predict_proba_fn = getattr(model, "predict_proba", None)
@@ -2035,7 +2103,8 @@ async def persist_oof_predictions(
                                 logger.warning(
                                     "persist_oof_predictions: predict_proba on "
                                     "prediction_data failed for %s",
-                                    fit_tool, exc_info=True,
+                                    fit_tool,
+                                    exc_info=True,
                                 )
 
                     if "pred_pred" in oof_data or "pred_proba" in oof_data:
@@ -2046,7 +2115,8 @@ async def persist_oof_predictions(
                 else:
                     logger.warning(
                         "persist_oof_predictions: prediction_data missing columns "
-                        "for %s — skipping pred arrays", fit_tool,
+                        "for %s, skipping pred arrays",
+                        fit_tool,
                     )
 
     await ledger.put(oof_key, oof_data)

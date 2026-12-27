@@ -59,7 +59,7 @@ class TestCoerceHelper:
 class TestFitParamsAcceptStringifiedDict:
     """Every fit_* Params model with a ``params`` field must accept the
     string-of-JSON form. Parametrized across all six classification fit
-    tools — regression for any future model that might drop the
+    tools, regression for any future model that might drop the
     OptionalParams annotation by accident."""
 
     @pytest.mark.parametrize(

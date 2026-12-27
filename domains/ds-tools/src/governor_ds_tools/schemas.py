@@ -96,7 +96,7 @@ class DiagnoseTrainTestSplitParams(ToolParams):
     candidate_group_keys: list[list[str]] | None = None
     # Minimum share of test groups that must appear in train for the
     # split to be classified STRATIFIED-RANDOM at that key. Defaults
-    # to 0.80 — observed overlap on s6e5 at (Driver,Race,Year) was
+    # to 0.80, observed overlap on s6e5 at (Driver,Race,Year) was
     # 0.96; on a held-out-race split would be ~0.0.
     min_overlap_for_stratified: float = 0.80
 
@@ -114,7 +114,7 @@ class RestoreUnresampledSplitParams(ToolParams):
     set, or already cleared). Used by the engine at Tuning-phase entry
     so ``stack_models`` / ``blend_models`` / ``optuna_search`` can run
     without the OOF leakage that synthetic / duplicated minority rows
-    introduce. Not exposed to the specialist — engine-only.
+    introduce. Not exposed to the specialist, engine-only.
     """
 
 
@@ -122,7 +122,7 @@ class ConcatTrainTestParams(ToolParams):
     """Concat a labelled training frame with an unlabelled holdout into one panel.
 
     Use this in Cleaning when ``diagnose_train_test_split`` returned a
-    ``STRATIFIED-RANDOM`` verdict — i.e. the test rows are interleaved
+    ``STRATIFIED-RANDOM`` verdict, i.e. the test rows are interleaved
     with train rows within the same fine-grained units. Operating on a
     unified frame is the only way to make encoders (label_encode,
     target_encode), aggregates (add_group_stats), and lag features
@@ -140,7 +140,7 @@ class ConcatTrainTestParams(ToolParams):
     operation before Modeling. Integer targets are auto-upgraded to
     nullable ``Int64`` so NaN survives the dtype.
 
-    Skip when the diagnostic returned ``GROUPED`` — finer keys would
+    Skip when the diagnostic returned ``GROUPED``, finer keys would
     produce all-NaN test features and concat doesn't help.
     """
 
@@ -157,7 +157,7 @@ class ReConcatParams(ToolParams):
     something, the FE phase may be re-entered from a
     ``below_threshold`` backtrack to add more features. Any new
     column added to ``dataset`` alone would be missing on the
-    ``unlabelled_test`` half at scoring time — the agent then has to
+    ``unlabelled_test`` half at scoring time, the agent then has to
     duplicate every formula by hand. ``re_concat`` reverses
     ``split_off_unlabelled``: it concatenates ``labelled`` and
     ``unlabelled`` back into a single unified frame with the
@@ -186,7 +186,7 @@ class ReConcatParams(ToolParams):
 class AugmentWithExternalParams(ToolParams):
     """Row-stack a same-schema *labelled* external dataset onto the primary frame.
 
-    Use this — not ``merge_datasets`` — when an auxiliary table shares
+    Use this, not ``merge_datasets``, when an auxiliary table shares
     the primary's observation schema *and* carries the target column,
     i.e. it is extra training examples drawn from a related source
     (the original real-world dataset a synthetic competition was
@@ -202,14 +202,14 @@ class AugmentWithExternalParams(ToolParams):
     are computed identically. ``build_augmented_split`` is the terminal
     step: it routes the 'augment' rows into ``train_data`` and draws the
     evaluation holdout from competition rows only, so the held-out score
-    stays on the deployment (competition) distribution — the augmented
+    stays on the deployment (competition) distribution, the augmented
     rows never leak into evaluation.
 
     Column harmonization is to the primary's schema: primary columns
     absent from the external frame are filled NaN (e.g. an ``id``
     column); external columns absent from the primary are dropped. The
     external frame MUST contain ``target_col`` with real (non-NaN)
-    labels — augmentation only adds signal when the extra rows are
+    labels, augmentation only adds signal when the extra rows are
     labelled.
 
     Ordering: run after ``concat_train_test`` (if the EDA verdict was
@@ -236,12 +236,12 @@ class SplitOffUnlabelledParams(ToolParams):
 
     Partitions ``dataset`` back into:
 
-    * ``dataset`` — rows with ``_split == 'train'`` (labels intact)
-    * ``output_name`` — rows with ``_split == 'test'`` (target NaN,
+    * ``dataset``, rows with ``_split == 'train'`` (labels intact)
+    * ``output_name``, rows with ``_split == 'test'`` (target NaN,
       now carrying every engineered feature column)
 
     The ``_split`` column is dropped from both. Call this as the last
-    step of FeatureEngineering — ``resample`` refuses to operate on a
+    step of FeatureEngineering, ``resample`` refuses to operate on a
     frame that still has ``_split`` present.
     """
 
@@ -257,10 +257,10 @@ class ImputeNullsParams(ToolParams):
     # Covers the heart-disease chol=0 case where a physiologically
     # impossible value is already numeric (cast_dtype won't touch it)
     # but should be treated as missing. Each entry is matched against
-    # the raw column values — integers, floats, and strings all work.
+    # the raw column values, integers, floats, and strings all work.
     treat_values_as_null: list[str | float | int] | None = None
     # Required when ``strategy='constant'``: the literal to fill NaNs
-    # with. Use this when NaN carries a known semantic meaning — e.g.
+    # with. Use this when NaN carries a known semantic meaning, e.g.
     # a categorical ``holiday_type`` that's NaN on non-holiday rows
     # should be filled with ``'No_Holiday'``, not the mode ``'Holiday'``
     # (which would mis-label every non-holiday row as a holiday in the
@@ -272,7 +272,7 @@ class ImputeNullsParams(ToolParams):
 class ImputeKnnParams(ToolParams):
     """Impute missing values using k-nearest-neighbors on the other columns.
 
-    Preserves local structure when other strategies erase it — notably
+    Preserves local structure when other strategies erase it, notably
     on high-missingness columns where ``mode`` collapses to the
     majority value and ``median``/``mean`` ignore correlations with
     other features. Uses sklearn's :class:`~sklearn.impute.KNNImputer`.
@@ -295,7 +295,7 @@ class ReplaceValuesParams(ToolParams):
     Two call shapes:
 
     1. Sentinel cleanup (most common): ``values=[...]`` lists the
-       originals that should all go to the same target — ``to`` (or
+       originals that should all go to the same target, ``to`` (or
        NaN by default). Use for a physiologically impossible ``0`` in
        cholesterol, a placeholder ``999`` that survived typing, etc.
 
@@ -303,7 +303,7 @@ class ReplaceValuesParams(ToolParams):
        assigns each original a distinct replacement in one call. Use
        for ordinal-encoding string categories whose alphabetical order
        doesn't match their domain order (``label_encode`` would get
-       them wrong). Mutually exclusive with ``values``/``to`` — pick
+       them wrong). Mutually exclusive with ``values``/``to``, pick
        one shape per call.
     """
 
@@ -326,19 +326,19 @@ class AddPercentileIndicatorParams(ToolParams):
        percentile threshold computed from the column itself; the new
        indicator is ``1`` for rows on the chosen side of that
        percentile. Use to preserve an extreme-tail signal before
-       ``winsorize_columns`` clips the same column — e.g. flag the
+       ``winsorize_columns`` clips the same column, e.g. flag the
        top 1% of ``LapTime (s)`` as a safety-car indicator (``quantile
        =0.99, direction='above'``) before winsorizing.
 
     2. Hard-limit mode: ``threshold`` as an explicit value. Use when
-       domain knowledge gives a concrete sanity bound — e.g. lap
+       domain knowledge gives a concrete sanity bound, e.g. lap
        times above 200 seconds are red-flag laps.
 
     The new column is named ``output_name`` if provided, otherwise
     ``{column}_above_p{int(quantile*100)}`` (percentile mode) or
     ``{column}_above_{threshold}`` (hard-limit mode). The pair-with-
     winsorize pattern is the canonical safety-car / red-flag handling
-    in time-series-like data — without the indicator, winsorize loses
+    in time-series-like data, without the indicator, winsorize loses
     the extreme-event signal entirely.
 
     Filed as a ``request_new_tool`` by the LLM in the 2026-05-21-13-11
@@ -364,20 +364,20 @@ class WinsorizeColumnsParams(ToolParams):
        point, [0.0, 1.0)) and/or ``upper_quantile`` (top clip point,
        (0.0, 1.0]). The tool computes the matching quantile per column
        and clips values outside the band to the band edge. Use for
-       capping extreme tails in a distribution-aware way — e.g.
+       capping extreme tails in a distribution-aware way, e.g.
        ``lower_quantile=0.01, upper_quantile=0.99`` to clip the worst
        1% of each side. ``lower_quantile`` must be strictly less than
        ``upper_quantile``.
 
     2. Hard-limit mode: ``clip_min`` and/or ``clip_max`` as explicit
        values. Use when domain knowledge gives a concrete sanity bound
-       — e.g. a lap-time column should never exceed 200 seconds, so
+      , e.g. a lap-time column should never exceed 200 seconds, so
        clip_max=200 zeroes out the safety-car / red-flag outliers
        without needing to compute a quantile.
 
     Modes are mutually exclusive: pass either the quantile pair or the
     hard-limit pair, not both. The 2026-05-17 F1 pit-stop run captured
-    this as a tool_request — replace_values matches exact literals only,
+    this as a tool_request, replace_values matches exact literals only,
     and log_transform reshapes the distribution but doesn't clip.
     """
 
@@ -400,7 +400,7 @@ class BinarizeTargetParams(ToolParams):
     """Collapse a multi-class target into a binary 0/1 column.
 
     Use when the target has ≥3 classes and severe minority-class
-    imbalance (min-class ≤ 5%) at small n_train (<2,000) — the K-class
+    imbalance (min-class ≤ 5%) at small n_train (<2,000), the K-class
     framing may not be learnable at that scale. The original column is
     preserved as ``{column}_orig`` so the agent can revert.
     """
@@ -444,7 +444,7 @@ class AddPolynomialFeaturesParams(ToolParams):
 
     Wraps sklearn's ``PolynomialFeatures(degree, interaction_only)``.
     Generates squared / cubed terms and cross-products. Requested 7+
-    times across heart-disease and CLTV runs — the LLM repeatedly
+    times across heart-disease and CLTV runs, the LLM repeatedly
     wanted a bulk equivalent to repeated ``create_interaction_term``
     + ``create_formula_column`` calls.
 
@@ -462,7 +462,7 @@ class AddPolynomialFeaturesParams(ToolParams):
     dataset: LedgerRef
     # Subset of NUMERIC columns to expand. Pass the top-importance
     # features identified by ``feature_importance`` rather than every
-    # column — degree=2 on 50 columns is 1,225 new features.
+    # column, degree=2 on 50 columns is 1,225 new features.
     columns: list[str]
     # 2 = squared + pairwise products (typical). 3 = adds cubes + triple
     # products. Capped at 3 since beyond that the feature count is
@@ -484,17 +484,17 @@ class AddGroupStatsParams(ToolParams):
 
     Computes ``df.groupby(group_cols)[value_col].agg(funcs)`` and merges
     the result back to the original frame as new columns. Captures
-    "segment-level norms" that individual row features miss — the most
+    "segment-level norms" that individual row features miss, the most
     common domain-aware feature pattern across the 2026-04 CLTV /
     bank-marketing / store-sales / F1 runs, where the LLM repeatedly
     asked for some variant of "give me group statistics."
 
     Naming convention for the new columns:
-    ``{output_prefix}{value_col}__{group_cols_joined}_{agg}`` — e.g.
+    ``{output_prefix}{value_col}__{group_cols_joined}_{agg}``, e.g.
     ``grp_LapTime_s__Driver_Year_mean``.
 
     Leakage discipline. Aggregates are computed across the **whole
-    dataset frame** the tool sees — the same fit-on-everything pattern
+    dataset frame** the tool sees, the same fit-on-everything pattern
     every other FE primitive uses (``target_encode`` without
     ``time_col``, ``one_hot_encode``, etc.). To keep that honest:
 
@@ -505,7 +505,7 @@ class AddGroupStatsParams(ToolParams):
       back to test rows. Order: call this BEFORE any ``fit_*`` /
       ``resample``, alongside the other FE primitives.
     - ``value_cols`` must not include the workflow target column
-      (``_config_target_col``) — that's :func:`target_encode`, with
+      (``_config_target_col``), that's :func:`target_encode`, with
       proper OOF handling. Group-mean-of-target masquerading as a
       "harmless feature" is the cleanest target leak there is.
     - ``group_cols`` must not include the workflow's configured group
@@ -526,12 +526,12 @@ class AddGroupStatsParams(ToolParams):
     # so the closed set keeps the LLM from inventing unknown reducers.
     # ``var`` complements ``std`` (lap-time variance within a stint);
     # ``nunique`` counts distinct values per group (e.g. how many tire
-    # compounds a driver has used in a race — the mandatory-compound
+    # compounds a driver has used in a race, the mandatory-compound
     # signal that a "still on first compound late in the race" feature
     # builds on).
-    aggs: list[
-        Literal["mean", "std", "var", "median", "min", "max", "count", "sum", "nunique"]
-    ] = ["mean"]
+    aggs: list[Literal["mean", "std", "var", "median", "min", "max", "count", "sum", "nunique"]] = [
+        "mean"
+    ]
     # Prefix for output column names. Helps reviewers spot group-stat
     # features at a glance vs raw / interaction / lag features.
     output_prefix: str = "grp_"
@@ -543,7 +543,7 @@ class AddTrendFeaturesParams(ToolParams):
     Where ``add_group_stats`` reduces a value column to order-agnostic
     scalars (mean/std/var/...), this fits an ordinary-least-squares line
     of ``value_col`` against ``order_col`` *within each group* and keeps
-    the slope — the rate of change. The canonical s6e5 use is "how fast
+    the slope, the rate of change. The canonical s6e5 use is "how fast
     are this stint's lap times rising": ``group_cols=[Driver, Race,
     Year, Stint]``, ``value_cols=[LapTime (s)]``, ``order_col=LapNumber``.
     A steepening lap-time slope is a precursor to a pit, which a
@@ -552,7 +552,7 @@ class AddTrendFeaturesParams(ToolParams):
     existing primitive could compute.
 
     The slope is fit across the whole group the tool sees and broadcast
-    to every row of that group — identical leak-safety profile to
+    to every row of that group, identical leak-safety profile to
     ``add_group_stats`` (it relies on the same stratified-random split,
     so a group's train rows and test rows share the aggregate). The same
     guards apply: refuses the target in ``value_cols``, refuses when a
@@ -573,7 +573,7 @@ class AddTrendFeaturesParams(ToolParams):
     # e.g. LapNumber). Numeric or numeric-coercible, and must vary within
     # a group for the slope to be defined.
     order_col: str
-    # Prefix for output column names — mirrors add_group_stats' ``grp_``.
+    # Prefix for output column names, mirrors add_group_stats' ``grp_``.
     output_prefix: str = "trend_"
 
 
@@ -591,9 +591,9 @@ class CreateFormulaColumnParams(ToolParams):
 
     Supported operators: ``+ - * / **`` and parentheses. Column names
     in the formula must exactly match dataset columns (including any
-    spaces or special chars — wrap in backticks if needed, e.g.
+    spaces or special chars, wrap in backticks if needed, e.g.
     ``` `LapTime (s)` ``` ). The expression is evaluated via pandas'
-    safe ``DataFrame.eval`` engine — no function calls, no attribute
+    safe ``DataFrame.eval`` engine, no function calls, no attribute
     access, no imports, no comprehensions.
 
     Division-by-zero produces ``inf`` / ``NaN``; call ``impute_nulls``
@@ -614,7 +614,7 @@ class AddMissingIndicatorParams(ToolParams):
     """Create binary ``{col}_missing`` flags for selected columns.
 
     Call this *before* ``impute_nulls`` on any column where missingness
-    is itself informative — most often high-missingness columns in
+    is itself informative, most often high-missingness columns in
     survey / medical data (e.g. a test not ordered, a question skipped
     by a specific demographic). Imputation alone collapses the column
     onto a statistic of the observed values and erases the "never
@@ -628,7 +628,7 @@ class AddMissingIndicatorParams(ToolParams):
     # indicator. Lets the tool run against columns that still carry
     # sentinel markers (e.g. '?', -9, 0 for cholesterol) without
     # requiring a separate coercion pass first. Purely informational
-    # — the listed values are NOT replaced in the source column, only
+    # , the listed values are NOT replaced in the source column, only
     # counted when producing the indicator.
     values_as_null: list[str | float | int] | None = None
 
@@ -637,12 +637,12 @@ class AddBinnedFeatureParams(ToolParams):
     """Discretize a numeric column into a categorical bucket column.
 
     Captures nonlinear threshold effects that tree models learn
-    inefficiently from raw continuous values at small n_train — e.g.
+    inefficiently from raw continuous values at small n_train, e.g.
     clinical age buckets ``<45 / 45-55 / 55-65 / 65+`` encode known
     risk boundaries directly. Emits a new ``{column}_binned`` column
     (int codes) alongside the original. Strategies:
 
-    - ``quantile``: ``pd.qcut`` — equal-frequency buckets. Good default
+    - ``quantile``: ``pd.qcut``, equal-frequency buckets. Good default
       when you don't know where the thresholds should be.
     - ``uniform``: ``pd.cut`` with equal-width buckets. Good when the
       column's range is physically meaningful (e.g. temperature).
@@ -675,7 +675,7 @@ class CastDtypeParams(ToolParams):
     dataset: LedgerRef
     column: str
     dtype: Literal["datetime", "int", "float", "str", "category"]
-    # ``raise`` (default): standard astype — any unparseable value errors out.
+    # ``raise`` (default): standard astype, any unparseable value errors out.
     # ``coerce``: route through pd.to_numeric(errors='coerce') or
     # pd.to_datetime(errors='coerce') so unparseable values become NaN
     # instead of crashing. Essential for real-world data that carries
@@ -688,12 +688,21 @@ class CastDtypeParams(ToolParams):
 class ExtractDateFeaturesParams(ToolParams):
     dataset: LedgerRef
     date_col: str
-    features: list[
-        Literal[
-            "year", "month", "day", "day_of_week", "day_of_year",
-            "week_of_year", "quarter", "is_weekend",
+    features: (
+        list[
+            Literal[
+                "year",
+                "month",
+                "day",
+                "day_of_week",
+                "day_of_year",
+                "week_of_year",
+                "quarter",
+                "is_weekend",
+            ]
         ]
-    ] | None = None
+        | None
+    ) = None
     drop_original: bool = False
 
 
@@ -713,7 +722,7 @@ class LogTransformParams(ToolParams):
     # How to handle values that break log1p (x < -1, i.e. the point
     # where 1 + x is zero or negative):
     # - ``raw``: direct np.log1p. Errors out when any listed column
-    #   has min(x) <= -1 — the old behavior would silently produce
+    #   has min(x) <= -1, the old behavior would silently produce
     #   NaN/-inf and poison downstream features.
     # - ``clip_nonneg``: np.log1p(np.maximum(x, 0)). Values below 0
     #   collapse to log1p(0) = 0. Fast and simple; loses the sign
@@ -735,18 +744,18 @@ class MergeDatasetsParams(ToolParams):
     # The 2026-04-22 store-sales run merged holidays_events on ['date']
     # (which has multiple rows per date across locales) and inflated
     # the primary grain from 3,000,888 to 3,054,348 rows. With the old
-    # signature the Specialist had no way to know — later fixes just
+    # signature the Specialist had no way to know, later fixes just
     # dropped the holiday columns and carried ~53K duplicate rows
     # through training and evaluation. Options:
     #   - "error" (default): refuse the merge if right.duplicated(on)
     #     has any dupes. Forces the caller to pick a strategy.
     #   - "first": drop duplicate right-side keys via
     #     right.drop_duplicates(on, keep="first") before joining.
-    #   - "explode": legacy behavior — allow row inflation, log loudly.
+    #   - "explode": legacy behavior, allow row inflation, log loudly.
     on_right_duplicates: Literal["error", "first", "explode"] = "error"
     # Optional: rename right-side columns before the merge runs. Lets
     # the caller disambiguate columns that would otherwise collide
-    # into pandas-suffixed ``type_x``/``type_y`` pairs — e.g. merging
+    # into pandas-suffixed ``type_x``/``type_y`` pairs, e.g. merging
     # stores (``type``) and holidays_events (``type``) both into the
     # primary dataset. The rename is applied to the right frame before
     # any deduplication, so it doesn't change join semantics.
@@ -758,7 +767,7 @@ class AggregateDatasetParams(ToolParams):
 
     The canonical use case is collapsing an auxiliary lookup table
     with multiple rows per join key into one row per key before
-    ``merge_datasets`` — e.g. holidays_events has up to three rows on
+    ``merge_datasets``, e.g. holidays_events has up to three rows on
     the same date (National + Regional + Local). Calling
     ``merge_datasets`` with ``on_right_duplicates='first'`` drops that
     signal; aggregating with ``max``/``any`` preserves it.
@@ -767,18 +776,27 @@ class AggregateDatasetParams(ToolParams):
     dataset: LedgerRef
     groupby: list[str]
     # Map each non-grouped column to an aggregation function. Any column
-    # not listed is dropped from the output — callers pick which columns
+    # not listed is dropped from the output, callers pick which columns
     # to carry through explicitly. Aggregations supported map directly
     # to pandas groupby methods:
-    #   - "max" / "min" / "mean" / "median" / "sum" — numeric reducers
-    #   - "first" / "last" — pick a row's value deterministically
-    #   - "count" / "nunique" — cardinality
-    #   - "any" / "all" — boolean reducers (promotes truthy values)
+    #   - "max" / "min" / "mean" / "median" / "sum", numeric reducers
+    #   - "first" / "last", pick a row's value deterministically
+    #   - "count" / "nunique", cardinality
+    #   - "any" / "all", boolean reducers (promotes truthy values)
     aggregations: dict[
         str,
         Literal[
-            "max", "min", "mean", "median", "sum",
-            "first", "last", "count", "nunique", "any", "all",
+            "max",
+            "min",
+            "mean",
+            "median",
+            "sum",
+            "first",
+            "last",
+            "count",
+            "nunique",
+            "any",
+            "all",
         ],
     ]
     # Where to store the aggregated frame. None → overwrite the source
@@ -796,7 +814,7 @@ class FitXgboostParams(ToolParams):
     target_col: str
     params: OptionalParams = None
     early_stopping_rounds: int | None = None
-    # Multiclass focal loss — off by default. When True, overrides the
+    # Multiclass focal loss, off by default. When True, overrides the
     # library's built-in objective with an (1-p_y)^gamma weighted custom
     # objective. Typically 1-2pp improvement in minority-class recall on
     # severely imbalanced problems where class_weight='balanced' alone
@@ -812,14 +830,19 @@ class GridSearchParams(ToolParams):
     dataset: LedgerRef
     target_col: str
     model_type: Literal[
-        "xgboost", "lightgbm", "catboost",
-        "random_forest", "decision_tree",
-        "histgb", "knn",
-        "logistic_regression", "linear_regression",
+        "xgboost",
+        "lightgbm",
+        "catboost",
+        "random_forest",
+        "decision_tree",
+        "histgb",
+        "knn",
+        "logistic_regression",
+        "linear_regression",
     ] = "xgboost"
     # Optional: when omitted, the tool supplies a sensible default grid
     # tailored to the chosen ``model_type``. Supply your own only when
-    # you want to narrow/widen the search — most callers should just set
+    # you want to narrow/widen the search, most callers should just set
     # ``model_type`` and let the tool handle the rest.
     param_grid: OptionalParamGrid = None
 
@@ -831,12 +854,12 @@ class OptunaSearchParams(ToolParams):
     n_trials: int = 50
     param_overrides: OptionalDict = None
     # Wall-clock budget for the entire study, in seconds. ``None``
-    # falls back to the workflow default (30 minutes) — tight enough
+    # falls back to the workflow default (30 minutes), tight enough
     # to prevent a single search from eating a multi-hour budget
     # block, loose enough that 20-30 trials of a GBM on a 300k-row
     # dataset land comfortably. At n_train >= 300k a single GBM trial
     # costs minutes, so size the search as
-    # ``n_trials x per-trial cost <= timeout_seconds`` — otherwise the
+    # ``n_trials x per-trial cost <= timeout_seconds``, otherwise the
     # study is killed mid-flight and everything since the last
     # completed trial is wasted (every optuna_search in the 2026-06-11
     # s6e5 run timed out this way at the old 600s default). Raise it
@@ -844,14 +867,14 @@ class OptunaSearchParams(ToolParams):
     # trial is sub-second and you want all 200 trials), or lower it
     # when budget is tight. The 2026-05-26-14-37-01 F1 run burned
     # 7,266s (2 hours) on a single 60-trial optuna_search call that
-    # never improved on the baseline — the cap bounds that loss.
+    # never improved on the baseline, the cap bounds that loss.
     timeout_seconds: int | None = None
 
 
 class ResampleParams(ToolParams):
     """Stratified 80/20 split + training-set resample.
 
-    The train/test split is always stratified on the target — the
+    The train/test split is always stratified on the target, the
     non-stratified path is not exposed because every classification
     workflow we run wants the minority class represented in the
     held-out evaluation. The tool also emits a loud warning when the
@@ -863,13 +886,15 @@ class ResampleParams(ToolParams):
     dataset: LedgerRef
     target_col: str
     method: Literal[
-        "smote", "random_oversample", "random_undersample",
+        "smote",
+        "random_oversample",
+        "random_undersample",
     ] = "smote"
     # ``"auto"`` balances all non-majority classes to the majority. A float in
     # (0, 1] for binary targets sets the minority:majority ratio. A dict maps
     # class label -> target count for fine-grained control.
     sampling_strategy: str | float | dict[int, int] = "auto"
-    # SMOTE's synthetic neighbors degrade rapidly at small n_train — the
+    # SMOTE's synthetic neighbors degrade rapidly at small n_train, the
     # dermatology/heart-disease runs both plateaued when SMOTE was chosen
     # against <2,000 training rows. The gate refuses that combination
     # unless the caller sets override_size_gate=True with a documented
@@ -884,15 +909,15 @@ class BuildAugmentedSplitParams(ToolParams):
     ``'augment'`` group (written by ``augment_with_external``) and
     produces a leakage-free split:
 
-    * ``test_data`` — the evaluation holdout, drawn from competition
+    * ``test_data``, the evaluation holdout, drawn from competition
       ('train'-marked) rows ONLY, so the held-out score reflects the
       deployment distribution and is comparable to prior runs / the
       leaderboard. Group-disjoint (``GroupShuffleSplit``) when
       ``--group-col`` is set, otherwise stratified on the target.
-    * ``train_data`` — the competition training portion PLUS every
+    * ``train_data``, the competition training portion PLUS every
       'augment' (external) row. The augmented rows enrich training and
       never touch the holdout.
-    * the unlabelled output key (default ``unlabelled_test``) — only
+    * the unlabelled output key (default ``unlabelled_test``), only
       when 'test'-marked transductive-holdout rows are present (i.e.
       ``concat_train_test`` ran upstream); these are the Kaggle rows to
       score for submission, with all engineered features applied.
@@ -907,7 +932,7 @@ class BuildAugmentedSplitParams(ToolParams):
     dataset: LedgerRef = "dataset"
     target_col: str
     # Held-out fraction of the competition rows. The 'augment' rows are
-    # not counted in this fraction — they always go to training.
+    # not counted in this fraction, they always go to training.
     test_size: float = 0.2
     # Where the transductive (unlabelled) holdout lands when present.
     unlabelled_output: ObjectRef = "unlabelled_test"
@@ -920,7 +945,7 @@ class OptimizeThresholdParams(ToolParams):
     # Optional override for the metric used during optimization. Defaults to
     # the configured target metric, falling back to ``balanced_accuracy``.
     # Closed set: only threshold-dependent classification metrics. roc_auc,
-    # log_loss, and average_precision are *threshold-independent* — they
+    # log_loss, and average_precision are *threshold-independent*, they
     # rank predicted probabilities directly, so optimizing a per-class
     # weight against them is mathematically a no-op. The 2026-05-23 F1 run
     # tried metric='roc_auc' (the workflow's configured target) and
@@ -946,7 +971,7 @@ class CalcMetricsParams(ToolParams):
     model: LedgerRef
     # Defaults to the held-out split that fit_* tools store as ``test_data``.
     # Pass an explicit ref only when evaluating on a different dataset (e.g.
-    # a separately-loaded validation set). Do NOT pass ``"dataset"`` — that
+    # a separately-loaded validation set). Do NOT pass ``"dataset"``, that
     # is the full training+test data and yields training-leakage-inflated
     # scores.
     test_data: LedgerRef = "test_data"
@@ -972,7 +997,7 @@ class CalcMetricsParams(ToolParams):
     breakdown_by: str | None = None
     # Hard ceiling on the number of unique values in breakdown_by.
     # Above this, the per-segment table degrades to a wall of
-    # near-singleton entries — almost always a sign the caller meant
+    # near-singleton entries, almost always a sign the caller meant
     # to group by a coarser dimension. Raise this only when you have
     # a deliberately fine-grained segment list (e.g. 100 customer
     # cohorts) and the per-segment counts are meaningful.
@@ -987,12 +1012,12 @@ class EvalReportParams(ToolParams):
     confusion matrix, per-class precision/recall/F1/support, ROC and
     PR curve point arrays (binary uses positive-class probabilities;
     multiclass uses one-vs-rest per-class arrays), and a binned
-    calibration curve (binary only — multiclass calibration is messy
+    calibration curve (binary only, multiclass calibration is messy
     and rarely the bottleneck). Regression: residual stats (mean,
     std, skew, kurtosis), absolute-residual quartiles, and a
     quantile-quantile calibration table.
 
-    Filed as a ``request_new_tool`` by the 2026-05-18-13-15-12 run —
+    Filed as a ``request_new_tool`` by the 2026-05-18-13-15-12 run:
     calc_metrics returns scalars only, feature_importance covers
     feature drivers, and neither gives the full health-check artifact
     needed before signaling Evaluation success.
@@ -1045,7 +1070,7 @@ class TargetEncodeParams(ToolParams):
     # unique values is a direct leakage path: each "category" ends up
     # with 1-3 rows, and the encoded mean becomes (effectively) the
     # target value for those rows. The heart-disease 21:52 run scored
-    # balanced_accuracy=1.0 this way — a continuous KNN-imputed
+    # balanced_accuracy=1.0 this way, a continuous KNN-imputed
     # column was target-encoded and then trivially predicted the
     # target. 20 unique values covers typical nominal categoricals;
     # override deliberately when you really do need to encode a
@@ -1059,7 +1084,7 @@ class TargetEncodeParams(ToolParams):
     # (including future test rows) sees the target mean from rows that
     # occur later in time. The 2026-04-22 store-sales run fit the
     # encoder on the full 2.99M-row dataset before fit_xgboost_ts's
-    # internal temporal split — the test RMSLE came out suspiciously
+    # internal temporal split, the test RMSLE came out suspiciously
     # lower than the CV RMSLE, consistent with this leakage path.
     time_col: str | None = None
 
@@ -1068,7 +1093,7 @@ class FrequencyEncodeParams(ToolParams):
     """Replace each categorical value with its frequency (count / n_rows)
     in the dataset. Produces a numeric column ``{col}_freq`` per input
     column. Universal across top Kaggle solutions as a complement to
-    target encoding — captures popularity signal without leaking the
+    target encoding, captures popularity signal without leaking the
     target."""
 
     dataset: LedgerRef
@@ -1120,7 +1145,7 @@ class FitDecisionTreeParams(ToolParams):
 
 
 class FitHistGBParams(ToolParams):
-    """Sklearn's HistGradientBoosting — a fast GBDT with different
+    """Sklearn's HistGradientBoosting, a fast GBDT with different
     regularization from XGBoost/LightGBM/CatBoost, so predictions are
     partially decorrelated (typical rho ~0.94-0.96 against the other
     GBDTs). Zero extra dependencies beyond sklearn. Supports both
@@ -1135,7 +1160,7 @@ class FitHistGBParams(ToolParams):
 class FitKNNParams(ToolParams):
     """K-nearest-neighbors on StandardScaler-ed features. Weakest
     standalone model (typical rho ~0.85 against GBDTs) but maximal
-    diversity — the prediction errors are structurally different from
+    diversity, the prediction errors are structurally different from
     any tree or linear model. Supports both classification and
     regression. The StandardScaler is applied inside a Pipeline so
     CV folds get leak-free scaling.
@@ -1166,12 +1191,12 @@ class FitLogisticRegressionParams(ToolParams):
 
 
 class FitRealMLPParams(ToolParams):
-    """PyTabKit's RealMLP — the strong non-tree base for ensemble diversity.
+    """PyTabKit's RealMLP, the strong non-tree base for ensemble diversity.
 
     Built on ``pytabkit.RealMLP_TD_Classifier`` (Holzmüller, Grinsztajn,
     Steinwart, *Better by Default*, NeurIPS 2024). The "TD" variant
     ships meta-tuned hyperparameters that are competitive with tuned
-    GBMs on standard tabular benchmarks — no per-dataset HPO step
+    GBMs on standard tabular benchmarks, no per-dataset HPO step
     required.
 
     Use this when a GBM-only ensemble (LightGBM + XGBoost + CatBoost)
@@ -1193,11 +1218,11 @@ class FitRealMLPParams(ToolParams):
     # Number of internal CV folds RealMLP uses to ensemble its own
     # predictions. 1 means a single fit (cheapest, parallels
     # fit_lightgbm's behaviour). 5 is the paper's "best quality" mode
-    # — slower (~5× compute) but smoother out-of-fold predictions for
+    # , slower (~5× compute) but smoother out-of-fold predictions for
     # stacking.
     n_cv: int = 1
     # Optional override of the tuned defaults. Most callers should
-    # leave this None — the whole point of RealMLP-TD is "don't tune."
+    # leave this None, the whole point of RealMLP-TD is "don't tune."
     # If you do override, pass kwargs that
     # ``RealMLP_TD_Classifier.__init__`` accepts (e.g. ``n_epochs``,
     # ``hidden_sizes``, ``device='cuda'``).
@@ -1205,12 +1230,12 @@ class FitRealMLPParams(ToolParams):
 
 
 class FitTabMParams(ToolParams):
-    """PyTabKit's TabM — the second strong neural base for ensemble diversity.
+    """PyTabKit's TabM, the second strong neural base for ensemble diversity.
 
     Built on ``pytabkit.TabM_D_Classifier`` (Gorishniy et al., *TabM:
     Advancing Tabular Deep Learning with Parameter-Efficient
     Ensembling*, ICLR 2025). TabM trains one MLP body with k
-    parameter-efficient sub-models whose predictions are averaged —
+    parameter-efficient sub-models whose predictions are averaged:
     an internal ensemble at roughly single-model cost.
 
     Use it ALONGSIDE fit_realmlp, not instead of it: the two
@@ -1238,14 +1263,14 @@ class FitTabMParams(ToolParams):
 
 
 class FitMLPParams(ToolParams):
-    """Multi-layer perceptron classifier — the primary non-tree base
+    """Multi-layer perceptron classifier, the primary non-tree base
     for stack diversity.
 
     Built on sklearn's ``MLPClassifier`` inside a ``StandardScaler``
     pipeline. Neural-net inductive bias (smooth function approximation,
     no axis-aligned splits) is genuinely different from GBMs, so even
     a modest MLP at AUC 0.88-0.90 typically lifts a GBM-only stack by
-    0.002-0.005 — much more than another tuned GBM whose predictions
+    0.002-0.005, much more than another tuned GBM whose predictions
     correlate rho~0.97 with existing bases.
 
     Defaults are tuned for the stacking-diversity purpose, not for
@@ -1258,7 +1283,7 @@ class FitMLPParams(ToolParams):
     layers alongside the default).
 
     StandardScaler runs inside the Pipeline so each CV fold's scaler
-    is fit on that fold's training data only — no leakage of val-row
+    is fit on that fold's training data only, no leakage of val-row
     statistics. Categorical-dtype inputs are encoded to integer codes
     upstream (same path as ``fit_logistic_regression``)."""
 
@@ -1271,13 +1296,13 @@ class FitMLPParams(ToolParams):
 class FitLinearRegressionParams(ToolParams):
     """Linear regression with optional L1/L2/ElasticNet regularization.
 
-    Regression-only. Needs scaled features, so the tool wraps the
-    estimator in a StandardScaler pipeline. The linear inductive bias is
-    uncorrelated with trees, which makes this tool's primary value as a
-    stack_models ensemble member when gradient boosters have saturated
-    — see the 2026-04-20 CLTV run where three GBM families clustered
-    within 0.001 RMSE and stacking them gave ~zero lift because their
-    error profiles were nearly identical."""
+     Regression-only. Needs scaled features, so the tool wraps the
+     estimator in a StandardScaler pipeline. The linear inductive bias is
+     uncorrelated with trees, which makes this tool's primary value as a
+     stack_models ensemble member when gradient boosters have saturated
+    , see the 2026-04-20 CLTV run where three GBM families clustered
+     within 0.001 RMSE and stacking them gave ~zero lift because their
+     error profiles were nearly identical."""
 
     dataset: LedgerRef
     target_col: str
@@ -1312,7 +1337,7 @@ class RankAverageEnsemblesParams(ToolParams):
     cheap final polish. Pairs the matching ``{name}_pred`` arrays into
     ``rank_average_pred`` for submission.
 
-    The result is an average of RANKS, not calibrated probabilities —
+    The result is an average of RANKS, not calibrated probabilities:
     meaningful only under ranking metrics (roc_auc, average_precision).
     """
 
@@ -1389,7 +1414,7 @@ class BlendIterationModelsParams(ToolParams):
     the engine on each Modeling exit), predicts each on the common
     holdout, and meta-learns over their predictions. Because every
     iteration's model saw a different feature set, the bases decorrelate
-    from feature variance — a diversity axis within-iteration stacking
+    from feature variance, a diversity axis within-iteration stacking
     can't exploit. See ``designs/cross-iteration-blending.md``.
     """
 
@@ -1403,7 +1428,7 @@ class BlendIterationModelsParams(ToolParams):
     # 'rank_average' → equal-weight average of per-base predictions;
     # 'isotonic' → isotonic calibration of the mean base score.
     meta_learner: Literal["logistic", "rank_average", "isotonic"] = "logistic"
-    # Refuse below this many usable archived iterations — no blend
+    # Refuse below this many usable archived iterations, no blend
     # possible with fewer.
     min_iterations: int = 2
 
@@ -1421,7 +1446,7 @@ class FitSeedEnsembleParams(ToolParams):
     roc_auc, compounding cleanly with stack_models when used as a
     stronger base than a single fit.
 
-    Cost scales linearly with ``n_seeds`` — 5-7 is the usual
+    Cost scales linearly with ``n_seeds``, 5-7 is the usual
     sweet-spot. Use AFTER hyperparameter search (so the shared
     ``params`` are already tuned), not before. The resulting bundle
     is stored under ``model`` and ``model_seed_ensemble``; downstream
@@ -1432,16 +1457,20 @@ class FitSeedEnsembleParams(ToolParams):
     dataset: LedgerRef
     target_col: str
     model_type: Literal[
-        "xgboost", "lightgbm", "catboost", "random_forest", "histgb",
+        "xgboost",
+        "lightgbm",
+        "catboost",
+        "random_forest",
+        "histgb",
     ]
     # 2-20 inclusive. Below 2 isn't an ensemble; above 20 is almost
-    # always wasted budget — seed variance saturates after ~10.
+    # always wasted budget, seed variance saturates after ~10.
     n_seeds: int = 5
     # Shared hyperparameters across every seed-fit. ``random_state``
     # (or ``random_seed`` for CatBoost) is overridden per seed and
     # any value passed here is ignored.
     params: OptionalDict = None
-    # Optional early-stopping rounds — applied to each seed fit
+    # Optional early-stopping rounds, applied to each seed fit
     # independently against the same held-out test split.
     early_stopping_rounds: int | None = None
 

@@ -22,12 +22,12 @@ import numpy as np
 import pandas as pd
 from lightgbm import LGBMClassifier
 
-from governor_mcp_kit.ledger import StateLedger
+from governor_ds_tools.schemas import StackModelsParams
 from governor_ds_tools.tools.classification import (
     _base_oof_correlation_guard,
     stack_models,
 )
-from governor_ds_tools.schemas import StackModelsParams
+from governor_mcp_kit.ledger import StateLedger
 
 
 def _binary_dataset(n: int = 800) -> pd.DataFrame:
@@ -56,8 +56,12 @@ def test_guard_refuses_near_identical_bases() -> None:
     oof_meta = np.column_stack([1 - pa, pa, 1 - pb, pb])
 
     refuse_msg, warn_note = _base_oof_correlation_guard(
-        oof_meta, ["model_a", "model_b"],
-        is_classification=True, n_classes=2, y=y, metric_name="roc_auc",
+        oof_meta,
+        ["model_a", "model_b"],
+        is_classification=True,
+        n_classes=2,
+        y=y,
+        metric_name="roc_auc",
     )
     assert warn_note == ""
     assert refuse_msg is not None
@@ -85,13 +89,18 @@ def test_guard_warns_in_band_without_refusing() -> None:
     oof_meta = np.column_stack([1 - pa, pa, 1 - pb, pb])
 
     from scipy.stats import spearmanr
+
     rho = abs(spearmanr(pa, pb).statistic)
     # Sanity: the constructed pair lands in the warn band.
     assert 0.97 < rho <= 0.99, f"setup rho={rho:.4f} outside warn band"
 
     refuse_msg, warn_note = _base_oof_correlation_guard(
-        oof_meta, ["model_a", "model_b"],
-        is_classification=True, n_classes=2, y=y, metric_name="roc_auc",
+        oof_meta,
+        ["model_a", "model_b"],
+        is_classification=True,
+        n_classes=2,
+        y=y,
+        metric_name="roc_auc",
     )
     assert refuse_msg is None
     assert warn_note != ""
@@ -108,8 +117,12 @@ def test_guard_silent_for_decorrelated_bases() -> None:
     oof_meta = np.column_stack([1 - pa, pa, 1 - pb, pb])
 
     refuse_msg, warn_note = _base_oof_correlation_guard(
-        oof_meta, ["model_a", "model_b"],
-        is_classification=True, n_classes=2, y=y, metric_name="roc_auc",
+        oof_meta,
+        ["model_a", "model_b"],
+        is_classification=True,
+        n_classes=2,
+        y=y,
+        metric_name="roc_auc",
     )
     assert refuse_msg is None
     assert warn_note == ""
@@ -123,8 +136,12 @@ def test_guard_skips_multiclass() -> None:
     y = rng.integers(0, 3, size=n)
     oof_meta = rng.uniform(size=(n, 6))  # 2 bases * 3 classes
     refuse_msg, warn_note = _base_oof_correlation_guard(
-        oof_meta, ["model_a", "model_b"],
-        is_classification=True, n_classes=3, y=y, metric_name="accuracy",
+        oof_meta,
+        ["model_a", "model_b"],
+        is_classification=True,
+        n_classes=3,
+        y=y,
+        metric_name="accuracy",
     )
     assert refuse_msg is None
     assert warn_note == ""
@@ -139,8 +156,12 @@ def test_guard_regression_branch_refuses() -> None:
     pb = pa + rng.normal(scale=1e-4, size=n)
     oof_meta = np.column_stack([pa, pb])
     refuse_msg, _warn = _base_oof_correlation_guard(
-        oof_meta, ["model_a", "model_b"],
-        is_classification=False, n_classes=None, y=y, metric_name="rmse",
+        oof_meta,
+        ["model_a", "model_b"],
+        is_classification=False,
+        n_classes=None,
+        y=y,
+        metric_name="rmse",
     )
     assert refuse_msg is not None
     assert refuse_msg.startswith("Error:")
@@ -158,10 +179,12 @@ def test_stack_models_refuses_duplicate_bases() -> None:
     df = _binary_dataset()
     feats = ["x0", "x1", "x2"]
     m1 = LGBMClassifier(n_estimators=30, verbose=-1, random_state=42).fit(
-        df[feats], df["target"],
+        df[feats],
+        df["target"],
     )
     m2 = LGBMClassifier(n_estimators=30, verbose=-1, random_state=42).fit(
-        df[feats], df["target"],
+        df[feats],
+        df["target"],
     )
     ledger = StateLedger()
 
@@ -175,7 +198,9 @@ def test_stack_models_refuses_duplicate_bases() -> None:
             ledger,
             StackModelsParams(
                 models=["model_lgbm_a", "model_lgbm_b"],
-                dataset="dataset", target_col="target", cv=3,
+                dataset="dataset",
+                target_col="target",
+                cv=3,
             ),
         )
         keys = await ledger.list_keys()

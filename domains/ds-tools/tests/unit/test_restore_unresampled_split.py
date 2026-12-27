@@ -14,17 +14,19 @@ trade-off.
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 import pandas as pd
 
-from governor_mcp_kit.ledger import StateLedger
+from governor_ds_tools.results import ToolResult
+from governor_ds_tools.schemas import RestoreUnresampledSplitParams
 from governor_ds_tools.tools.feature_eng import (
     restore_unresampled_split,
 )
-from governor_ds_tools.schemas import RestoreUnresampledSplitParams
+from governor_mcp_kit.ledger import StateLedger
 
 
-def _ledger(**objs) -> StateLedger:
+def _ledger(**objs: Any) -> StateLedger:
     ledger = StateLedger()
 
     async def _put() -> None:
@@ -35,13 +37,13 @@ def _ledger(**objs) -> StateLedger:
     return ledger
 
 
-def _run(ledger: StateLedger):
+def _run(ledger: StateLedger) -> ToolResult:
     return asyncio.run(
         restore_unresampled_split(ledger, RestoreUnresampledSplitParams()),
     )
 
 
-def _get(ledger: StateLedger, key: str):
+def _get(ledger: StateLedger, key: str) -> Any:  # Any: ledger values are untyped
     return asyncio.run(ledger.get(key))
 
 
@@ -71,7 +73,7 @@ def test_clears_resample_config_and_split_keys() -> None:
     assert "random_oversample" in msg
 
     # _config_resampled cleared to None (the established clear-pattern
-    # in this codebase — there's no ledger.delete).
+    # in this codebase, there's no ledger.delete).
     assert _get(ledger, "_config_resampled") is None
     # train_data and test_data cleared so the next fit_* will draw
     # a fresh non-oversampled split.
@@ -93,14 +95,14 @@ def test_idempotent_when_no_resample_live() -> None:
 
 
 def test_idempotent_when_config_already_cleared() -> None:
-    # _config_resampled was set then cleared to None — same shape as
+    # _config_resampled was set then cleared to None, same shape as
     # post-cleanup state. Calling again should be a no-op rather than
     # clobbering anything else.
     train = pd.DataFrame({"x": [1, 2], "y": [0, 1]})
     ledger = _ledger(_config_resampled=None, train_data=train)
     result = _run(ledger)
     assert "No resample state to restore" in (result.message or "")
-    # train_data left intact — the cleanup only clears state under
+    # train_data left intact, the cleanup only clears state under
     # the resample lifecycle, not arbitrary leftover frames.
     survived = _get(ledger, "train_data")
     assert isinstance(survived, pd.DataFrame)
@@ -110,7 +112,7 @@ def test_idempotent_when_config_already_cleared() -> None:
 # ---------------------------------------------------------------------------
 # Engine hook is covered by the integration path; here we just verify
 # the engine code can reach the tool by name through the MCP dispatch
-# table — that catches registration regressions.
+# table, that catches registration regressions.
 # ---------------------------------------------------------------------------
 
 

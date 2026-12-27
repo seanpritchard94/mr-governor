@@ -2,7 +2,7 @@
 
 The engine snapshots ``best_model`` into a versioned ``_iteration_best_model_N``
 slot at every Modeling-phase exit. The Tuning phase later blends those
-snapshots via ``blend_iteration_models`` — each was fit on a different
+snapshots via ``blend_iteration_models``, each was fit on a different
 feature set, so the blend captures decorrelation the within-iteration
 ``stack_models`` can't reach. See ``designs/cross-iteration-blending.md``.
 """
@@ -64,7 +64,7 @@ async def discover_iteration_archives(
     """Return ``(iteration_n, model, config)`` for every archived slot.
 
     Sorted ascending by iteration number. Slots whose model is missing /
-    None are skipped — a snapshot taken before any fit landed has no
+    None are skipped, a snapshot taken before any fit landed has no
     usable model. The config may be ``None`` when ``_best_config`` wasn't
     set at archive time; callers that need feature columns must tolerate
     that.

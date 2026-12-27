@@ -3,9 +3,10 @@
 :func:`build_server` is the composition root's half that needs no I/O: it
 registers every tool of :mod:`~governor_ds_tools.registry` by its mode, the
 engine-only tools of :mod:`~governor_ds_tools.engine_tools`, and the DS
-ledger-summary renderers. :func:`serve` loads the dataset from the launch
-options and serves the server over HTTPS (the container's entrypoint,
-``python -m governor_ds_tools``).
+ledger-summary renderers. :func:`serve` reads the launcher's environment
+(:class:`~governor_ds_tools.settings.ContainerSettings`), opens the run store,
+loads the dataset from the launch options and serves the server over HTTPS
+(the container's entrypoint, ``python -m governor_ds_tools``).
 
 The summary renderers are GOVERNOR's ``StateLedger.summary`` special cases,
 which the kit left to the domain (record 0006): the README shows only its
@@ -20,6 +21,14 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from governor_core.ports.run_store import RUN_STORE_PORT
+from governor_core.registry import Registry
+from governor_ds_tools import __version__
+from governor_ds_tools.dispatch import run_in_child, run_tool
+from governor_ds_tools.engine_tools import register_engine_tools
+from governor_ds_tools.loading import load_initial
+from governor_ds_tools.registry import TOOLS, DsTool, Mode
+from governor_ds_tools.settings import ContainerSettings, LaunchSettings
 from governor_mcp_kit.http import ServeSettings
 from governor_mcp_kit.http import serve as serve_http
 from governor_mcp_kit.jobs import JobManager
@@ -28,16 +37,12 @@ from governor_mcp_kit.run_files import RunFiles
 from governor_mcp_kit.schemas import ToolOutput
 from governor_mcp_kit.server import KitServer, ToolContext
 
-from governor_ds_tools import __version__
-from governor_ds_tools.dispatch import run_in_child, run_tool
-from governor_ds_tools.engine_tools import register_engine_tools
-from governor_ds_tools.loading import load_initial
-from governor_ds_tools.registry import TOOLS, DsTool, Mode
-from governor_ds_tools.settings import LaunchSettings
-
 __all__ = [
+    "RUN_STORE_ADAPTER",
     "SERVER_NAME",
     "build_server",
+    "load",
+    "run_files",
     "readme_renderer",
     "serve",
     "stale_best_model_renderer",
@@ -46,6 +51,8 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 SERVER_NAME = "ds-tools"
+RUN_STORE_ADAPTER = "fs"
+"""The ``governor.run_store`` adapter the container uses: ``runstore-fs`` on the mounted root."""
 
 # Any: ledger values are arbitrary Python objects.
 
@@ -135,18 +142,30 @@ async def load(kit: KitServer, settings: LaunchSettings) -> None:
     logger.info("Loaded %d ledger entries from %s", len(entries), settings.data_path)
 
 
-async def _main(settings: LaunchSettings, serve_settings: ServeSettings) -> None:
-    kit = build_server(settings)
+async def _main(settings: LaunchSettings, serve_settings: ServeSettings, files: RunFiles) -> None:
+    kit = build_server(settings, files=files)
     await load(kit, settings)
     await serve_http(kit, serve_settings)
 
 
-def serve() -> None:
-    """The container's entrypoint: load the dataset, then serve HTTPS until stopped.
+def run_files(container: ContainerSettings) -> RunFiles:
+    """The run's files on the run store the launcher mounted (``runstore-fs``, by entry point).
 
-    The run's ``RunStore`` is not wired yet: checkpoints are refused until the
-    launcher and run store (1.9) mount it.
+    The store is found through the core's registry, so this package never
+    imports the adapter (import-linter); the run store fails closed, so a
+    missing root stops the container at start.
     """
+    store = Registry(RUN_STORE_PORT).create(
+        RUN_STORE_ADAPTER, {"root": str(container.run_store_root)}
+    )
+    return RunFiles(store, container.run_id)
+
+
+def serve() -> None:
+    """The container's entrypoint: load the dataset, then serve HTTPS until stopped."""
     logging.basicConfig(level=logging.INFO)
-    settings = LaunchSettings()  # type: ignore[call-arg]  # data_path comes from the environment
-    asyncio.run(_main(settings, ServeSettings()))
+    container = ContainerSettings()  # fields come from the environment
+    if container.target != SERVER_NAME:
+        raise SystemExit(f"MRG_TARGET is {container.target!r}; this image serves {SERVER_NAME!r}")
+    settings = container.launch()
+    asyncio.run(_main(settings, ServeSettings(), run_files(container)))

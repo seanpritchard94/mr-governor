@@ -1,4 +1,4 @@
-"""Tests for add_group_stats — within-group aggregate features merged back.
+"""Tests for add_group_stats, within-group aggregate features merged back.
 
 The CLTV agent filed `add_group_aggregation_features` as a tool_request
 in 2026-04-20 ("Compute within-group statistics (mean, std, median,
@@ -10,14 +10,15 @@ the leak guards the audit highlighted.
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from governor_mcp_kit.ledger import StateLedger
-from governor_ds_tools.tools.feature_eng import add_group_stats
 from governor_ds_tools.schemas import AddGroupStatsParams
+from governor_ds_tools.tools.feature_eng import add_group_stats
+from governor_mcp_kit.ledger import StateLedger
 
 
 def _ledger_with(
@@ -46,12 +47,14 @@ def _f1_like_dataset(n: int = 200) -> pd.DataFrame:
     races = rng.choice(["R1", "R2", "R3"], size=n)
     laptime = rng.normal(90, 5, n)
     target = rng.integers(0, 2, n)
-    return pd.DataFrame({
-        "Driver": drivers,
-        "Race": races,
-        "LapTime": laptime,
-        "PitNextLap": target,
-    })
+    return pd.DataFrame(
+        {
+            "Driver": drivers,
+            "Race": races,
+            "LapTime": laptime,
+            "PitNextLap": target,
+        }
+    )
 
 
 class TestAddGroupStatsBasic:
@@ -80,10 +83,12 @@ class TestAddGroupStatsBasic:
         assert "Driver" in out.columns
 
     def test_per_group_mean_is_correct(self) -> None:
-        df = pd.DataFrame({
-            "Driver": ["A", "A", "B", "B"],
-            "LapTime": [90.0, 92.0, 100.0, 102.0],
-        })
+        df = pd.DataFrame(
+            {
+                "Driver": ["A", "A", "B", "B"],
+                "LapTime": [90.0, 92.0, 100.0, 102.0],
+            }
+        )
         ledger = _ledger_with(df)
 
         async def _go() -> pd.DataFrame:
@@ -126,10 +131,12 @@ class TestAddGroupStatsBasic:
     def test_nunique_counts_distinct_values_per_group(self) -> None:
         # The mandatory-compound signal: how many tire compounds a driver
         # has used in a race. Driver A uses two compounds, B uses one.
-        df = pd.DataFrame({
-            "Driver": ["A", "A", "A", "B", "B"],
-            "Compound": ["SOFT", "SOFT", "HARD", "MEDIUM", "MEDIUM"],
-        })
+        df = pd.DataFrame(
+            {
+                "Driver": ["A", "A", "A", "B", "B"],
+                "Compound": ["SOFT", "SOFT", "HARD", "MEDIUM", "MEDIUM"],
+            }
+        )
         ledger = _ledger_with(df)
 
         async def _go() -> pd.DataFrame:
@@ -151,10 +158,12 @@ class TestAddGroupStatsBasic:
         assert all(out.loc[out["Driver"] == "B", col] == 1)
 
     def test_var_matches_pandas(self) -> None:
-        df = pd.DataFrame({
-            "Driver": ["A", "A", "A", "B", "B", "B"],
-            "LapTime": [90.0, 92.0, 94.0, 100.0, 100.0, 100.0],
-        })
+        df = pd.DataFrame(
+            {
+                "Driver": ["A", "A", "A", "B", "B", "B"],
+                "LapTime": [90.0, 92.0, 94.0, 100.0, 100.0, 100.0],
+            }
+        )
         ledger = _ledger_with(df)
 
         async def _go() -> pd.DataFrame:
@@ -176,10 +185,12 @@ class TestAddGroupStatsBasic:
         assert all(out.loc[out["Driver"] == "B", col] == 0.0)
 
     def test_sanitizes_value_col_names_with_spaces(self) -> None:
-        df = pd.DataFrame({
-            "Driver": ["A", "A", "B", "B"],
-            "LapTime (s)": [90.0, 92.0, 100.0, 102.0],
-        })
+        df = pd.DataFrame(
+            {
+                "Driver": ["A", "A", "B", "B"],
+                "LapTime (s)": [90.0, 92.0, 100.0, 102.0],
+            }
+        )
         ledger = _ledger_with(df)
 
         async def _go() -> list[str]:
@@ -303,7 +314,7 @@ class TestAddGroupStatsLeakGuards:
 
 
 class TestAddGroupStatsSplitGuard:
-    """Refuses when a downstream split is already committed — group
+    """Refuses when a downstream split is already committed, group
     stats computed across the full frame would leak test values into
     test rows' per-group aggregate features."""
 
@@ -344,7 +355,9 @@ class TestAddGroupStatsValidation:
         ],
     )
     def test_validation_errors(
-        self, kwargs: dict, expected_msg_fragment: str,
+        self,
+        kwargs: dict[str, Any],
+        expected_msg_fragment: str,
     ) -> None:
         df = _f1_like_dataset()
         ledger = _ledger_with(df)

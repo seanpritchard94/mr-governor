@@ -1,4 +1,4 @@
-"""Tests for the fit_mlp tool — sklearn MLPClassifier in a StandardScaler pipeline.
+"""Tests for the fit_mlp tool, sklearn MLPClassifier in a StandardScaler pipeline.
 
 fit_mlp is the primary non-tree base for stack diversity. The contract:
 
@@ -18,9 +18,9 @@ import asyncio
 import numpy as np
 import pandas as pd
 
-from governor_mcp_kit.ledger import StateLedger
-from governor_ds_tools.tools.classification import fit_mlp
 from governor_ds_tools.schemas import FitMLPParams
+from governor_ds_tools.tools.classification import fit_mlp
+from governor_mcp_kit.ledger import StateLedger
 
 
 def _ledger_with(df: pd.DataFrame) -> StateLedger:
@@ -44,11 +44,13 @@ def _binary_dataset(n: int = 400) -> pd.DataFrame:
 
 def _regression_dataset(n: int = 200) -> pd.DataFrame:
     rng = np.random.default_rng(0)
-    return pd.DataFrame({
-        "x0": rng.normal(0, 1, n),
-        "x1": rng.normal(0, 1, n),
-        "target": rng.normal(0, 1, n),
-    })
+    return pd.DataFrame(
+        {
+            "x0": rng.normal(0, 1, n),
+            "x1": rng.normal(0, 1, n),
+            "target": rng.normal(0, 1, n),
+        }
+    )
 
 
 def _dataset_with_category(n: int = 300) -> pd.DataFrame:
@@ -65,10 +67,12 @@ class TestFitMLPBasic:
         .predict() go through the scaler automatically, and each CV
         fold's scaler is fit on that fold's training data only."""
         ledger = _ledger_with(_binary_dataset())
-        asyncio.run(fit_mlp(
-            ledger,
-            FitMLPParams(dataset="dataset", target_col="target"),
-        ))
+        asyncio.run(
+            fit_mlp(
+                ledger,
+                FitMLPParams(dataset="dataset", target_col="target"),
+            )
+        )
 
         async def _read() -> object:
             return await ledger.get("model")
@@ -87,17 +91,21 @@ class TestFitMLPBasic:
         unseen rows. Catches a future regression where the model is
         stored but fit_transform was never called."""
         ledger = _ledger_with(_binary_dataset())
-        asyncio.run(fit_mlp(
-            ledger,
-            FitMLPParams(dataset="dataset", target_col="target"),
-        ))
+        asyncio.run(
+            fit_mlp(
+                ledger,
+                FitMLPParams(dataset="dataset", target_col="target"),
+            )
+        )
 
         async def _predict() -> np.ndarray:
             model = await ledger.get("model")
-            x_test = pd.DataFrame({
-                "x0": np.linspace(-2, 2, 10),
-                "x1": np.linspace(-2, 2, 10),
-            })
+            x_test = pd.DataFrame(
+                {
+                    "x0": np.linspace(-2, 2, 10),
+                    "x1": np.linspace(-2, 2, 10),
+                }
+            )
             return model.predict_proba(x_test)
 
         proba = asyncio.run(_predict())
@@ -109,10 +117,12 @@ class TestFitMLPBasic:
 class TestFitMLPGuards:
     def test_rejects_regression_target(self) -> None:
         ledger = _ledger_with(_regression_dataset())
-        result = asyncio.run(fit_mlp(
-            ledger,
-            FitMLPParams(dataset="dataset", target_col="target"),
-        ))
+        result = asyncio.run(
+            fit_mlp(
+                ledger,
+                FitMLPParams(dataset="dataset", target_col="target"),
+            )
+        )
         assert "classification-only" in result.message.lower()
 
     def test_handles_category_dtype_columns(self) -> None:
@@ -120,26 +130,31 @@ class TestFitMLPGuards:
         upstream (same path fit_logistic_regression uses). Without
         that, MLPClassifier would crash on category dtype."""
         ledger = _ledger_with(_dataset_with_category())
-        result = asyncio.run(fit_mlp(
-            ledger,
-            FitMLPParams(dataset="dataset", target_col="target"),
-        ))
+        result = asyncio.run(
+            fit_mlp(
+                ledger,
+                FitMLPParams(dataset="dataset", target_col="target"),
+            )
+        )
         assert "Error" not in result.message
         assert "MLPClassifier" in result.message
 
 
 class TestFitMLPParamOverrides:
     def test_user_params_reach_mlp(self) -> None:
-        """User-supplied params override the defaults — important for
+        """User-supplied params override the defaults, important for
         Tuning so the agent can search wider/deeper architectures."""
         ledger = _ledger_with(_binary_dataset())
-        asyncio.run(fit_mlp(
-            ledger,
-            FitMLPParams(
-                dataset="dataset", target_col="target",
-                params={"hidden_layer_sizes": (32,), "alpha": 0.01},
-            ),
-        ))
+        asyncio.run(
+            fit_mlp(
+                ledger,
+                FitMLPParams(
+                    dataset="dataset",
+                    target_col="target",
+                    params={"hidden_layer_sizes": (32,), "alpha": 0.01},
+                ),
+            )
+        )
 
         async def _read() -> object:
             return await ledger.get("model")
@@ -148,5 +163,3 @@ class TestFitMLPParamOverrides:
         clf = model.named_steps["classifier"]
         assert clf.get_params()["hidden_layer_sizes"] == (32,)
         assert clf.get_params()["alpha"] == 0.01
-
-

@@ -17,7 +17,7 @@ import pandas as pd
 import pytest
 from sklearn.linear_model import LogisticRegression
 
-from governor_mcp_kit.ledger import StateLedger
+from governor_ds_tools.schemas import CalcMetricsParams
 from governor_ds_tools.tools._helpers import (
     _KNOWN_METRIC_NAMES,
     _resolve_winning_metric,
@@ -25,7 +25,7 @@ from governor_ds_tools.tools._helpers import (
     is_supported_target_metric,
 )
 from governor_ds_tools.tools.evaluation import calc_metrics
-from governor_ds_tools.schemas import CalcMetricsParams
+from governor_mcp_kit.ledger import StateLedger
 
 
 def _trained_lr() -> tuple[LogisticRegression, pd.DataFrame, pd.DataFrame]:
@@ -39,8 +39,9 @@ def _trained_lr() -> tuple[LogisticRegression, pd.DataFrame, pd.DataFrame]:
     return model, train, test
 
 
-def _ledger_with(model: LogisticRegression, dataset: pd.DataFrame,
-                 test: pd.DataFrame, metric: str) -> StateLedger:
+def _ledger_with(
+    model: LogisticRegression, dataset: pd.DataFrame, test: pd.DataFrame, metric: str
+) -> StateLedger:
     ledger = StateLedger()
 
     async def _setup() -> None:
@@ -59,7 +60,10 @@ class TestComputeReportMetrics:
         y_pred = np.array([0, 0, 1, 1])
         # Without y_proba, roc_auc must be skipped silently.
         out = compute_report_metrics(
-            ["roc_auc", "accuracy"], y_true, y_pred, is_classification=True,
+            ["roc_auc", "accuracy"],
+            y_true,
+            y_pred,
+            is_classification=True,
         )
         assert "roc_auc" not in out
         assert out["accuracy"] == 1.0
@@ -70,8 +74,11 @@ class TestComputeReportMetrics:
         # Two-column proba: P(class=0), P(class=1).
         y_proba = np.array([[0.9, 0.1], [0.8, 0.2], [0.2, 0.8], [0.1, 0.9]])
         out = compute_report_metrics(
-            ["roc_auc"], y_true, y_pred,
-            is_classification=True, y_proba=y_proba,
+            ["roc_auc"],
+            y_true,
+            y_pred,
+            is_classification=True,
+            y_proba=y_proba,
         )
         assert out["roc_auc"] == pytest.approx(1.0)
 
@@ -80,8 +87,11 @@ class TestComputeReportMetrics:
         y_pred = y_true
         y_proba = np.eye(3)[y_true].astype(float)  # perfect probabilities
         out = compute_report_metrics(
-            ["roc_auc"], y_true, y_pred,
-            is_classification=True, y_proba=y_proba,
+            ["roc_auc"],
+            y_true,
+            y_pred,
+            is_classification=True,
+            y_proba=y_proba,
         )
         assert out["roc_auc"] == pytest.approx(1.0)
 
@@ -90,8 +100,11 @@ class TestComputeReportMetrics:
         y_pred = y_true
         y_proba = np.array([[0.9, 0.1], [0.8, 0.2], [0.2, 0.8], [0.1, 0.9]])
         out = compute_report_metrics(
-            ["auc"], y_true, y_pred,
-            is_classification=True, y_proba=y_proba,
+            ["auc"],
+            y_true,
+            y_pred,
+            is_classification=True,
+            y_proba=y_proba,
         )
         assert out["auc"] == pytest.approx(1.0)
 
@@ -100,11 +113,14 @@ class TestCalcMetricsRocAuc:
     def test_calc_metrics_computes_roc_auc_when_model_supports_predict_proba(self) -> None:
         model, train, test = _trained_lr()
         ledger = _ledger_with(model, train, test, metric="roc_auc")
-        result = asyncio.run(calc_metrics(
-            ledger, CalcMetricsParams(model="model", target_col="y"),
-        ))
+        result = asyncio.run(
+            calc_metrics(
+                ledger,
+                CalcMetricsParams(model="model", target_col="y"),
+            )
+        )
         assert "Error:" not in result.message
-        # Message no longer contains N/A for the target — must report a value.
+        # Message no longer contains N/A for the target, must report a value.
         assert "Target metric (roc_auc): N/A" not in result.message
         assert "roc_auc" in result.message
         # And the ledger flag flipped to True.

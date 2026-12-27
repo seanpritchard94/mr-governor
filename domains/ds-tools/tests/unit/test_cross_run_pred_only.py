@@ -157,11 +157,7 @@ def test_wrong_pred_hash_excluded(prior_runs: Path) -> None:
         ref_pred_n_rows=50,
         ref_pred_hash="ppp",
     )
-    all_names = (
-        [n for n, _ in oof]
-        + [n for n, _ in pred]
-        + [n for n, _ in pred_only]
-    )
+    all_names = [n for n, _ in oof] + [n for n, _ in pred] + [n for n, _ in pred_only]
     assert "run-a/fit_lgbm_iter3" not in all_names
 
 
@@ -212,11 +208,7 @@ def test_exclude_dir_skips_current_run(prior_runs: Path) -> None:
         ref_pred_hash="ppp",
         exclude_dir=str(prior_runs / "run-a"),
     )
-    all_names = (
-        [n for n, _ in oof]
-        + [n for n, _ in pred]
-        + [n for n, _ in pred_only]
-    )
+    all_names = [n for n, _ in oof] + [n for n, _ in pred] + [n for n, _ in pred_only]
     assert not any(n.startswith("run-a/") for n in all_names)
     # run-b is untouched by the exclusion.
     assert "run-b/fit_lgbm" in [n for n, _ in oof]

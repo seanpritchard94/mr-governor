@@ -4,7 +4,7 @@ The 2026-05-17 F1 pit-stop run collapsed 439,140 rows to 2,190 because
 add_lag_features used to call ``dropna(subset=created)`` after creating
 lag/rolling columns. With ``group_cols=[Driver,Race,Year,Stint]`` and
 lags up to 3 plus rolling window 5, the first ~5 rows of every stint
-were erased — nearly all of them, since most stints are short. The
+were erased, nearly all of them, since most stints are short. The
 collapse also pulled the positive-class rate from 19.8% to 0.9%, which
 left the held-out test set with 4 positives and made roc_auc N/A for
 every model the run produced. The tool now preserves every row, leaves
@@ -18,9 +18,9 @@ import asyncio
 
 import pandas as pd
 
-from governor_mcp_kit.ledger import StateLedger
-from governor_ds_tools.tools.feature_eng import add_lag_features
 from governor_ds_tools.schemas import AddLagFeaturesParams
+from governor_ds_tools.tools.feature_eng import add_lag_features
+from governor_mcp_kit.ledger import StateLedger
 
 
 def _ledger_with(df: pd.DataFrame) -> StateLedger:
@@ -42,23 +42,27 @@ def test_preserves_all_rows_when_grouped() -> None:
     # old behavior would have dropped the first 3 rows of every group,
     # leaving just one row per group (3 rows total). New behavior
     # keeps all 12.
-    df = pd.DataFrame({
-        "group": ["a"] * 4 + ["b"] * 4 + ["c"] * 4,
-        "t": list(range(4)) * 3,
-        "value": list(range(1, 13)),
-    })
+    df = pd.DataFrame(
+        {
+            "group": ["a"] * 4 + ["b"] * 4 + ["c"] * 4,
+            "t": list(range(4)) * 3,
+            "value": list(range(1, 13)),
+        }
+    )
     ledger = _ledger_with(df)
-    result = asyncio.run(add_lag_features(
-        ledger,
-        AddLagFeaturesParams(
-            dataset="dataset",
-            column="value",
-            lags=[1, 2, 3],
-            rolling_windows=[3],
-            time_col="t",
-            group_cols=["group"],
-        ),
-    ))
+    result = asyncio.run(
+        add_lag_features(
+            ledger,
+            AddLagFeaturesParams(
+                dataset="dataset",
+                column="value",
+                lags=[1, 2, 3],
+                rolling_windows=[3],
+                time_col="t",
+                group_cols=["group"],
+            ),
+        )
+    )
     assert "Error:" not in result.message
     out = asyncio.run(_get(ledger))
     assert len(out) == 12, f"expected 12 rows, got {len(out)}"
@@ -73,21 +77,25 @@ def test_preserves_all_rows_when_grouped() -> None:
 
 
 def test_message_reports_nan_counts_and_recommends_impute() -> None:
-    df = pd.DataFrame({
-        "group": ["a"] * 5 + ["b"] * 5,
-        "value": list(range(10)),
-    })
+    df = pd.DataFrame(
+        {
+            "group": ["a"] * 5 + ["b"] * 5,
+            "value": list(range(10)),
+        }
+    )
     ledger = _ledger_with(df)
-    result = asyncio.run(add_lag_features(
-        ledger,
-        AddLagFeaturesParams(
-            dataset="dataset",
-            column="value",
-            lags=[1, 2],
-            rolling_windows=[],
-            group_cols=["group"],
-        ),
-    ))
+    result = asyncio.run(
+        add_lag_features(
+            ledger,
+            AddLagFeaturesParams(
+                dataset="dataset",
+                column="value",
+                lags=[1, 2],
+                rolling_windows=[],
+                group_cols=["group"],
+            ),
+        )
+    )
     # lag_1 leaves 2 NaN (1 per group); lag_2 leaves 4 NaN (2 per group)
     assert "value_lag_1" in result.message
     assert "value_lag_2" in result.message
@@ -97,15 +105,17 @@ def test_message_reports_nan_counts_and_recommends_impute() -> None:
 def test_ungrouped_preserves_rows() -> None:
     df = pd.DataFrame({"value": list(range(1, 11))})
     ledger = _ledger_with(df)
-    result = asyncio.run(add_lag_features(
-        ledger,
-        AddLagFeaturesParams(
-            dataset="dataset",
-            column="value",
-            lags=[1, 2],
-            rolling_windows=[3],
-        ),
-    ))
+    result = asyncio.run(
+        add_lag_features(
+            ledger,
+            AddLagFeaturesParams(
+                dataset="dataset",
+                column="value",
+                lags=[1, 2],
+                rolling_windows=[3],
+            ),
+        )
+    )
     assert "Error:" not in result.message
     out = asyncio.run(_get(ledger))
     assert len(out) == 10
@@ -120,23 +130,27 @@ def test_negative_lags_create_lead_columns_grouped() -> None:
     # lags=[-1] is a lead: each row gets the NEXT value within its
     # group, named value_lead_1 (not value_lag_-1). The last row of
     # each group has no successor → NaN.
-    df = pd.DataFrame({
-        "group": ["a"] * 3 + ["b"] * 3,
-        "t": list(range(3)) * 2,
-        "value": [10, 20, 30, 40, 50, 60],
-    })
+    df = pd.DataFrame(
+        {
+            "group": ["a"] * 3 + ["b"] * 3,
+            "t": list(range(3)) * 2,
+            "value": [10, 20, 30, 40, 50, 60],
+        }
+    )
     ledger = _ledger_with(df)
-    result = asyncio.run(add_lag_features(
-        ledger,
-        AddLagFeaturesParams(
-            dataset="dataset",
-            column="value",
-            lags=[-1, 1],
-            rolling_windows=[],
-            time_col="t",
-            group_cols=["group"],
-        ),
-    ))
+    result = asyncio.run(
+        add_lag_features(
+            ledger,
+            AddLagFeaturesParams(
+                dataset="dataset",
+                column="value",
+                lags=[-1, 1],
+                rolling_windows=[],
+                time_col="t",
+                group_cols=["group"],
+            ),
+        )
+    )
     assert "Error:" not in result.message
     out = asyncio.run(_get(ledger)).sort_values(["group", "t"]).reset_index(drop=True)
     assert "value_lead_1" in out.columns
@@ -156,15 +170,17 @@ def test_negative_lags_create_lead_columns_grouped() -> None:
 def test_negative_lags_create_lead_columns_ungrouped() -> None:
     df = pd.DataFrame({"value": [1, 2, 3, 4]})
     ledger = _ledger_with(df)
-    result = asyncio.run(add_lag_features(
-        ledger,
-        AddLagFeaturesParams(
-            dataset="dataset",
-            column="value",
-            lags=[-2],
-            rolling_windows=[],
-        ),
-    ))
+    result = asyncio.run(
+        add_lag_features(
+            ledger,
+            AddLagFeaturesParams(
+                dataset="dataset",
+                column="value",
+                lags=[-2],
+                rolling_windows=[],
+            ),
+        )
+    )
     assert "Error:" not in result.message
     out = asyncio.run(_get(ledger))
     assert "value_lead_2" in out.columns
@@ -175,19 +191,21 @@ def test_negative_lags_create_lead_columns_ungrouped() -> None:
 
 
 def test_no_nan_when_lags_fit_inside_groups() -> None:
-    # A single-group frame larger than max lag — message should not
+    # A single-group frame larger than max lag, message should not
     # nudge toward impute_nulls when there are no NaNs.
     df = pd.DataFrame({"value": list(range(20))})
     ledger = _ledger_with(df)
-    result = asyncio.run(add_lag_features(
-        ledger,
-        AddLagFeaturesParams(
-            dataset="dataset",
-            column="value",
-            lags=[1],
-            rolling_windows=[],
-        ),
-    ))
+    result = asyncio.run(
+        add_lag_features(
+            ledger,
+            AddLagFeaturesParams(
+                dataset="dataset",
+                column="value",
+                lags=[1],
+                rolling_windows=[],
+            ),
+        )
+    )
     out = asyncio.run(_get(ledger))
     assert len(out) == 20
     # Even the cleanest case has 1 NaN from the lag_1 shift on row 0.
@@ -207,24 +225,28 @@ def test_row_order_restored_after_grouped_lag() -> None:
     same alignment hash.
     """
     # Interleaved groups so a group-sort genuinely reorders rows.
-    df = pd.DataFrame({
-        "group": ["b", "a", "b", "a", "c", "a", "c", "b", "c"],
-        "t": [2, 1, 1, 3, 2, 2, 1, 3, 3],
-        "value": list(range(9)),
-        "probe": list("rstuvwxyz"),
-    })
+    df = pd.DataFrame(
+        {
+            "group": ["b", "a", "b", "a", "c", "a", "c", "b", "c"],
+            "t": [2, 1, 1, 3, 2, 2, 1, 3, 3],
+            "value": list(range(9)),
+            "probe": list("rstuvwxyz"),
+        }
+    )
     ledger = _ledger_with(df.copy())
-    result = asyncio.run(add_lag_features(
-        ledger,
-        AddLagFeaturesParams(
-            dataset="dataset",
-            column="value",
-            lags=[1],
-            rolling_windows=[],
-            time_col="t",
-            group_cols=["group"],
-        ),
-    ))
+    result = asyncio.run(
+        add_lag_features(
+            ledger,
+            AddLagFeaturesParams(
+                dataset="dataset",
+                column="value",
+                lags=[1],
+                rolling_windows=[],
+                time_col="t",
+                group_cols=["group"],
+            ),
+        )
+    )
     assert "Error:" not in result.message
     out = asyncio.run(_get(ledger))
     # Original order and index intact; only the new column added.
@@ -232,7 +254,7 @@ def test_row_order_restored_after_grouped_lag() -> None:
     assert list(out.index) == list(df.index)
     assert "__add_lag_features_orig_order" not in out.columns
     # Lags are still computed in (group, t) order: group 'a' sorted by t
-    # is rows t=1,2,3 with values 1, 5, 3 — so the t=2 row lags t=1.
+    # is rows t=1,2,3 with values 1, 5, 3, so the t=2 row lags t=1.
     a_t2 = out[(out["group"] == "a") & (out["t"] == 2)]
     assert a_t2["value_lag_1"].iloc[0] == 1
     a_t3 = out[(out["group"] == "a") & (out["t"] == 3)]

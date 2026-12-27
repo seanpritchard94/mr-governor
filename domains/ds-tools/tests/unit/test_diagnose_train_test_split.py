@@ -11,13 +11,14 @@ formalizes that diagnosis.
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
-from governor_mcp_kit.ledger import StateLedger
-from governor_ds_tools.tools.eda import diagnose_train_test_split
 from governor_ds_tools.schemas import DiagnoseTrainTestSplitParams
+from governor_ds_tools.tools.eda import diagnose_train_test_split
+from governor_mcp_kit.ledger import StateLedger
 
 
 def _ledger_with(**frames: pd.DataFrame) -> StateLedger:
@@ -34,13 +35,14 @@ def _ledger_with(**frames: pd.DataFrame) -> StateLedger:
 def _run(ledger: StateLedger, **params: object) -> str:
     result = asyncio.run(
         diagnose_train_test_split(
-            ledger, DiagnoseTrainTestSplitParams(**params),  # type: ignore[arg-type]
+            ledger,
+            DiagnoseTrainTestSplitParams(**params),
         ),
     )
     return result.message or ""
 
 
-def _get_artifact(ledger: StateLedger, key: str) -> dict:
+def _get_artifact(ledger: StateLedger, key: str) -> dict[str, Any]:
     return asyncio.run(ledger.get(key))
 
 
@@ -52,7 +54,7 @@ def _get_artifact(ledger: StateLedger, key: str) -> dict:
 def test_stratified_random_within_nested_key_recommends_finest_key() -> None:
     # Five drivers × three races × four stints × ~6 laps each = 360 rows.
     # Split half train / half test by alternating row index within each
-    # (Driver, Race, Year, Stint) — exactly s6e5's structure: every test
+    # (Driver, Race, Year, Stint), exactly s6e5's structure: every test
     # row has sibling train rows in the same finest unit.
     rng = np.random.default_rng(0)
     rows = []
@@ -60,14 +62,16 @@ def test_stratified_random_within_nested_key_recommends_finest_key() -> None:
         for race in ["R1", "R2", "R3"]:
             for stint in range(1, 5):
                 for lap in range(6):
-                    rows.append({
-                        "Driver": driver,
-                        "Race": race,
-                        "Year": 2024,
-                        "Stint": stint,
-                        "LapNumber": lap,
-                        "TyreLife": float(lap + rng.normal(0, 0.1)),
-                    })
+                    rows.append(
+                        {
+                            "Driver": driver,
+                            "Race": race,
+                            "Year": 2024,
+                            "Stint": stint,
+                            "LapNumber": lap,
+                            "TyreLife": float(lap + rng.normal(0, 0.1)),
+                        }
+                    )
     df = pd.DataFrame(rows)
     df["_rid"] = np.arange(len(df))
     train = df[df["_rid"] % 2 == 0].drop(columns=["_rid"]).reset_index(drop=True)
@@ -96,22 +100,28 @@ def test_stratified_random_within_nested_key_recommends_finest_key() -> None:
 
 def test_grouped_by_entity_reports_grouped_verdict() -> None:
     # Three drivers in train; three DIFFERENT drivers in test. No overlap.
-    train = pd.DataFrame({
-        "Driver": ["A", "A", "B", "B", "C", "C"] * 3,
-        "Race": ["R1"] * 18,
-        "Year": [2024] * 18,
-        "value": list(range(18)),
-    })
-    test = pd.DataFrame({
-        "Driver": ["X", "X", "Y", "Y", "Z", "Z"] * 2,
-        "Race": ["R1"] * 12,
-        "Year": [2024] * 12,
-        "value": list(range(12)),
-    })
+    train = pd.DataFrame(
+        {
+            "Driver": ["A", "A", "B", "B", "C", "C"] * 3,
+            "Race": ["R1"] * 18,
+            "Year": [2024] * 18,
+            "value": list(range(18)),
+        }
+    )
+    test = pd.DataFrame(
+        {
+            "Driver": ["X", "X", "Y", "Y", "Z", "Z"] * 2,
+            "Race": ["R1"] * 12,
+            "Year": [2024] * 12,
+            "value": list(range(12)),
+        }
+    )
 
     ledger = _ledger_with(dataset=train, test=test)
     msg = _run(
-        ledger, train="dataset", test="test",
+        ledger,
+        train="dataset",
+        test="test",
         candidate_group_keys=[["Driver"], ["Driver", "Race"]],
     )
 
@@ -141,20 +151,26 @@ def test_missing_test_dataset_returns_helpful_error() -> None:
 def test_unclear_verdict_when_overlap_is_partial() -> None:
     # Half-overlap regime: train + test share half their (Driver, Year)
     # pairs, but each unique pair appears in only one frame.
-    train = pd.DataFrame({
-        "Driver": ["A", "A", "B", "B", "C", "C", "D", "D"],
-        "Year": [2024] * 8,
-        "value": list(range(8)),
-    })
-    test = pd.DataFrame({
-        "Driver": ["A", "B", "E", "F"],
-        "Year": [2024] * 4,
-        "value": list(range(4)),
-    })
+    train = pd.DataFrame(
+        {
+            "Driver": ["A", "A", "B", "B", "C", "C", "D", "D"],
+            "Year": [2024] * 8,
+            "value": list(range(8)),
+        }
+    )
+    test = pd.DataFrame(
+        {
+            "Driver": ["A", "B", "E", "F"],
+            "Year": [2024] * 4,
+            "value": list(range(4)),
+        }
+    )
 
     ledger = _ledger_with(dataset=train, test=test)
     msg = _run(
-        ledger, train="dataset", test="test",
+        ledger,
+        train="dataset",
+        test="test",
         candidate_group_keys=[["Driver"]],
         min_overlap_for_stratified=0.80,
     )
@@ -167,21 +183,27 @@ def test_unclear_verdict_when_overlap_is_partial() -> None:
 
 
 def test_skipped_keys_listed_when_column_missing() -> None:
-    train = pd.DataFrame({
-        "Driver": ["A", "B"] * 6,
-        "Stint": [1, 2] * 6,
-        "value": list(range(12)),
-    })
-    test = pd.DataFrame({
-        # Test set lacks the Stint column — that candidate key must be
-        # reported as skipped rather than crashing the tool.
-        "Driver": ["A", "B"] * 3,
-        "value": list(range(6)),
-    })
+    train = pd.DataFrame(
+        {
+            "Driver": ["A", "B"] * 6,
+            "Stint": [1, 2] * 6,
+            "value": list(range(12)),
+        }
+    )
+    test = pd.DataFrame(
+        {
+            # Test set lacks the Stint column, that candidate key must be
+            # reported as skipped rather than crashing the tool.
+            "Driver": ["A", "B"] * 3,
+            "value": list(range(6)),
+        }
+    )
 
     ledger = _ledger_with(dataset=train, test=test)
     msg = _run(
-        ledger, train="dataset", test="test",
+        ledger,
+        train="dataset",
+        test="test",
         candidate_group_keys=[["Driver"], ["Driver", "Stint"]],
     )
 
@@ -205,18 +227,24 @@ def test_category_dtype_does_not_inflate_overlap_with_phantom_levels() -> None:
     # of "shared" data that don't actually exist. observed=True correctly
     # reports 0 shared groups and a GROUPED verdict.
     levels = pd.CategoricalDtype(categories=["A", "B", "C", "D"], ordered=False)
-    train = pd.DataFrame({
-        "Driver": pd.Series(["A", "A", "B", "B"] * 3, dtype=levels),
-        "value": list(range(12)),
-    })
-    test = pd.DataFrame({
-        "Driver": pd.Series(["C", "D"] * 3, dtype=levels),
-        "value": list(range(6)),
-    })
+    train = pd.DataFrame(
+        {
+            "Driver": pd.Series(["A", "A", "B", "B"] * 3, dtype=levels),
+            "value": list(range(12)),
+        }
+    )
+    test = pd.DataFrame(
+        {
+            "Driver": pd.Series(["C", "D"] * 3, dtype=levels),
+            "value": list(range(6)),
+        }
+    )
 
     ledger = _ledger_with(dataset=train, test=test)
     _run(
-        ledger, train="dataset", test="test",
+        ledger,
+        train="dataset",
+        test="test",
         candidate_group_keys=[["Driver"]],
     )
     artifact = _get_artifact(ledger, "dataset_test_split_diagnostic")

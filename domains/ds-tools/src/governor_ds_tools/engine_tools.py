@@ -31,13 +31,12 @@ import pandas as pd
 from pydantic import Field
 
 from governor_core.types.json import JsonObject, JsonValue
-from governor_mcp_kit.schemas import ToolFailure, ToolOutput, ToolParams
-from governor_mcp_kit.server import KitServer, ToolContext
-
 from governor_ds_tools.ledger import Ledger
 from governor_ds_tools.loading import PRIMARY_KEY, content_fingerprint, schema_hash
 from governor_ds_tools.settings import LaunchSettings
 from governor_ds_tools.tools._helpers import is_supported_target_metric
+from governor_mcp_kit.schemas import ToolFailure, ToolOutput, ToolParams
+from governor_mcp_kit.server import KitServer, ToolContext
 
 __all__ = ["ENGINE_TOOL_NAMES", "OPTIONAL_CAPABILITIES", "config_entries", "register_engine_tools"]
 
@@ -108,8 +107,8 @@ def target_profile(frame: pd.DataFrame, target_col: str) -> JsonObject | None:
     if target_col not in frame.columns:
         return None
     column = frame[target_col]
-    if isinstance(column, pd.DataFrame):  # a duplicated column name
-        return None
+    if isinstance(column, pd.DataFrame):  # a duplicated column name  # type: ignore[unreachable]  # pandas-stubs type df[name] as a Series; a duplicated name gives a DataFrame
+        return None  # type: ignore[unreachable]  # see above
     values = column.dropna()
     return {
         "numeric": bool(pd.api.types.is_numeric_dtype(values)),
@@ -213,9 +212,7 @@ def register_engine_tools(kit: KitServer, settings: LaunchSettings) -> None:
         present: list[JsonValue] = []
         missing: JsonObject = {}
         for name, modules in OPTIONAL_CAPABILITIES.items():
-            absent: list[JsonValue] = [
-                m for m in modules if importlib.util.find_spec(m) is None
-            ]
+            absent: list[JsonValue] = [m for m in modules if importlib.util.find_spec(m) is None]
             if absent:
                 missing[name] = absent
             else:

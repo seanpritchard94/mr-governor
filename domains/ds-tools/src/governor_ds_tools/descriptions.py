@@ -12,10 +12,10 @@ __all__ = ["TOOL_DESCRIPTIONS"]
 TOOL_DESCRIPTIONS: dict[str, str] = {
     "list_datasets": "List all datasets in the ledger with shape and column info.",
     "get_stats": "Compute summary statistics for a dataset.",
-    "plot_corr": "Compute correlation matrix and rank top pairs. Pass `columns` (list of column names) to restrict the matrix to a subset — required when the dataset has more than ~50 numeric columns to avoid memory and performance issues.",
+    "plot_corr": "Compute correlation matrix and rank top pairs. Pass `columns` (list of column names) to restrict the matrix to a subset, required when the dataset has more than ~50 numeric columns to avoid memory and performance issues.",
     "detect_sentinels": (
         "Scan columns for suspicious literal values that may be missing-value "
-        "sentinels (e.g. -9, 0, '?', 'NA'). Reports only — does not mutate."
+        "sentinels (e.g. -9, 0, '?', 'NA'). Reports only, does not mutate."
     ),
     "diagnose_train_test_split": (
         "Classify a train/test split as STRATIFIED-RANDOM (rows split "
@@ -53,7 +53,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "drop_columns": "Drop columns from the dataset.",
     "binarize_target": (
         "Collapse a multi-class target into 0/1. Use when K≥3 with severe "
-        "minority imbalance at small n_train — the K-class framing may not "
+        "minority imbalance at small n_train, the K-class framing may not "
         "be learnable at that scale. Original column preserved as "
         "{column}_orig."
     ),
@@ -61,7 +61,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
         "Cast a column to a different dtype (datetime, int, float, str, "
         "category). With errors='coerce' this ALSO unifies mixed string "
         "representations ('0' and '0.0' both become 0.0) and coerces sentinel "
-        "strings like '?' or 'NA' to NaN — one call handles typing + sentinel "
+        "strings like '?' or 'NA' to NaN, one call handles typing + sentinel "
         "cleanup together. Call impute_nulls next to fill the NaNs it produces."
     ),
     "concat_train_test": (
@@ -74,7 +74,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
         "Row-STACK a same-schema *labelled* external dataset onto the primary "
         "frame (extra training rows), as opposed to merge_datasets which "
         "column-joins (extra features). Use when an auxiliary table shares the "
-        "observation schema AND carries the target — e.g. the original real-"
+        "observation schema AND carries the target, e.g. the original real-"
         "world dataset a synthetic competition was derived from. External rows "
         "are tagged _split='augment' so they flow through all downstream FE with "
         "the competition rows; build_augmented_split is the terminal step that "
@@ -98,7 +98,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
         "Compute a new column from a multi-column arithmetic formula "
         "(+, -, *, /, **, parentheses) with scalar constants. Where "
         "create_interaction_term only handles two-column binary ops, "
-        "this evaluates a free-form expression — e.g. "
+        "this evaluates a free-form expression, e.g. "
         "'TyreLife / (20*Compound_SOFT + 30*Compound_MEDIUM)'. Column "
         "names with spaces wrap in backticks."
     ),
@@ -140,7 +140,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
         "order_col), one new column per (value_col, group) combination. "
         "Fills the slope/trend gap that neither add_group_stats "
         "(order-agnostic reducers like mean/max) nor add_lag_features "
-        "(rolling means) can express — captures how a value is changing "
+        "(rolling means) can express, captures how a value is changing "
         "across an ordered axis within each group (e.g. per-stint lap-"
         "time slope on s6e5, per-customer claim-frequency trend, "
         "per-store weekly-sales drift). Refuses the target column in "
@@ -151,7 +151,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "aggregate_dataset": (
         "Group a dataset by keys and reduce non-grouped columns (max, sum, "
         "mean, first, any, etc). Use on an auxiliary lookup table that has "
-        "multiple rows per join key BEFORE merging — preserves signal that "
+        "multiple rows per join key BEFORE merging, preserves signal that "
         "merge_datasets(on_right_duplicates='first') would silently drop."
     ),
     "add_group_stats": (
@@ -185,7 +185,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     ),
     "restore_unresampled_split": (
         "Clear any resample-produced train/test split so the next fit_* "
-        "draws a fresh non-oversampled stratified 80/20. Engine-only — "
+        "draws a fresh non-oversampled stratified 80/20. Engine-only, "
         "invoked automatically on Modeling → Tuning success transitions "
         "so stack_models / blend_models / optuna_search can run without "
         "OOF leakage from synthetic minority rows."
@@ -201,13 +201,13 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "fit_seed_ensemble": (
         "Train N copies of the same model family (xgboost/lightgbm/catboost/"
         "random_forest) with different random seeds and average their "
-        "predictions. Cheap variance reduction on a single strong baseline — "
+        "predictions. Cheap variance reduction on a single strong baseline, "
         "typical gain 0.002-0.004 on rank-based metrics. Use AFTER "
         "hyperparameter search has settled the shared params. Stored as "
         "'model' and 'model_seed_ensemble'."
     ),
     "fit_decision_tree": (
-        "Train a sklearn DecisionTree — single interpretable tree. Useful as a "
+        "Train a sklearn DecisionTree, single interpretable tree. Useful as a "
         "very-small-data baseline or as an ensemble member with different "
         "inductive bias. Stored as 'model' and 'model_decision_tree'."
     ),
@@ -219,11 +219,11 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     ),
     "fit_knn": (
         "Train a StandardScaler + KNeighbors pipeline. Weakest standalone model "
-        "but maximal diversity — prediction errors are structurally different from "
+        "but maximal diversity, prediction errors are structurally different from "
         "any tree or linear model (typical rho ~0.85 vs GBDTs). Valuable as a "
         "stack/blend component precisely because it's weak in an uncorrelated way. "
         "Use model_key to fit multiple k-values in one iteration (e.g. "
-        "model_key='model_knn_k3', 'model_knn_k30') — each gets its own ledger "
+        "model_key='model_knn_k3', 'model_knn_k30'), each gets its own ledger "
         "slot and OOF array. Stored as 'model' and the model_key (default 'model_knn')."
     ),
     "fit_logistic_regression": (
@@ -244,7 +244,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     ),
     "fit_realmlp": (
         "Train a PyTabKit RealMLP-TD classifier (Holzmüller et al., NeurIPS 2024). "
-        "Classification-only. The STRONG non-tree base for ensemble diversity — "
+        "Classification-only. The STRONG non-tree base for ensemble diversity, "
         "competitive with tuned GBMs as a single model on tabular benchmarks, no "
         "per-dataset HPO required. Use when a GBM stack has plateaued and the "
         "pairwise correlations between bases are above ~0.96. RealMLP normalizes "
@@ -252,10 +252,10 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
         "Stored as 'model' and 'model_realmlp'."
     ),
     "fit_tabm": (
-        "Train a PyTabKit TabM classifier (Gorishniy et al., ICLR 2025) — an "
+        "Train a PyTabKit TabM classifier (Gorishniy et al., ICLR 2025), an "
         "MLP with k parameter-efficient sub-models averaged internally. "
         "Classification-only. The SECOND strong neural base: call it alongside "
-        "fit_realmlp, not instead of it — the two architectures decorrelate "
+        "fit_realmlp, not instead of it, the two architectures decorrelate "
         "from each other as well as from GBDTs. Defaults: arch_type='tabm-mini', "
         "tabm_k=32, n_blocks=3, n_epochs=40, patience=4, batch_size=512, "
         "n_cv=1. Normalizes its own inputs (no Pipeline wrapping). "
@@ -265,7 +265,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
         "Train a StandardScaler + LinearRegression pipeline for regression targets. "
         "Regression-only. Supports regularization='none' (OLS) | 'ridge' (L2, default) | "
         "'lasso' (L1) | 'elasticnet'. Primary value is stack_models diversity when "
-        "gradient boosters have saturated on the same feature space — linear inductive "
+        "gradient boosters have saturated on the same feature space, linear inductive "
         "bias produces uncorrelated errors. Stored as 'model' and 'model_linear_regression'."
     ),
     "grid_search": "Run GridSearchCV over XGBoost. Stored as 'model' and 'model_xgboost'.",
@@ -285,7 +285,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
         "saved automatically by each fit_* call. Pass models=None to use all "
         "available, or specify a subset. Set load_prior_oofs=true to also "
         "include OOF arrays from prior runs (results/*/oofs/) for cross-run "
-        "stacking — dramatically increases diversity."
+        "stacking, dramatically increases diversity."
     ),
     "diversity_report": (
         "Pairwise Spearman correlation between all OOF predictions, plus "
@@ -296,10 +296,10 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
         "Rank-average the holdout outputs of two or more fitted ensembles "
         "(default: logit_stack + hill_climb). They combine the same base "
         "OOFs by different mechanisms, so averaging their per-row RANKS "
-        "smooths the residual disagreement — a cheap final polish. Also "
+        "smooths the residual disagreement, a cheap final polish. Also "
         "rank-averages the paired unlabeled-test arrays into "
         "'rank_average_pred' for generate_submission. CAUTION: outputs are "
-        "averaged ranks, NOT calibrated probabilities — only ranking "
+        "averaged ranks, NOT calibrated probabilities, only ranking "
         "metrics (roc_auc, average_precision) are meaningful on them."
     ),
     "stack_models": "Build a stacking ensemble: OOF predictions from base models + meta-learner (LogisticRegression/Ridge). Superior to simple blending.",
@@ -323,7 +323,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
         "applies the weights at predict time. Useful when class imbalance "
         "caps minority-class recall. Requires predict_proba. "
         "'metric' accepts only balanced_accuracy / f1_macro / f1_weighted "
-        "— threshold-independent metrics (roc_auc, log_loss, "
+        ",  threshold-independent metrics (roc_auc, log_loss, "
         "average_precision) cannot be optimized this way. If your workflow "
         "targets roc_auc, OMIT the metric arg."
     ),
@@ -334,7 +334,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
         "configured target metric plus task-appropriate distribution fields "
         "(positive-class rate / per-class rates / target mean+std) and flags "
         "any group whose target distribution diverges from the rest by more "
-        "than the regime threshold — the failure mode where the model uses "
+        "than the regime threshold, the failure mode where the model uses "
         "the column as an implicit regime indicator and overall metric "
         "looks fine while one slice collapses. Use on any categorical "
         "column suspected of carrying a regime signal (Year, Region, "

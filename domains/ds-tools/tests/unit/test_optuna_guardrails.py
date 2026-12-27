@@ -6,7 +6,7 @@ because the agent passed ``eval_metric="BalancedAccuracy"`` and
 library's auto-inferred multiclass objective (CatBoost's BalancedAccuracy
 is binary-only; LightGBM's balanced_accuracy isn't a valid native metric
 name) and all three CV fits fail with cryptic errors. Optuna's trial
-selection uses the sklearn ``scoring`` argument — these overrides change
+selection uses the sklearn ``scoring`` argument, these overrides change
 nothing about what it optimizes, only what the model trains against
 internally. Reject them.
 """
@@ -18,20 +18,22 @@ import asyncio
 import pandas as pd
 import pytest
 
-from governor_mcp_kit.ledger import StateLedger
-from governor_ds_tools.tools.classification import optuna_search
 from governor_ds_tools.schemas import OptunaSearchParams
+from governor_ds_tools.tools.classification import optuna_search
+from governor_mcp_kit.ledger import StateLedger
 
 
 def _make_ledger_with_small_dataset() -> StateLedger:
     ledger = StateLedger()
     # Small multiclass dataset so the tool reaches the override-validation
     # path without spending time on actual CV.
-    df = pd.DataFrame({
-        "x1": list(range(30)),
-        "x2": [i * 0.5 for i in range(30)],
-        "y": [i % 3 for i in range(30)],
-    })
+    df = pd.DataFrame(
+        {
+            "x1": list(range(30)),
+            "x2": [i * 0.5 for i in range(30)],
+            "y": [i % 3 for i in range(30)],
+        }
+    )
 
     async def _setup() -> None:
         await ledger.put("dataset", df)
@@ -93,7 +95,7 @@ class TestForbiddenOverrides:
 
     @pytest.mark.parametrize("model_type", ["xgboost", "lightgbm", "catboost"])
     def test_early_stopping_rounds_rejected(self, model_type: str) -> None:
-        """early_stopping_rounds breaks cross_val_score — no eval_set per fold.
+        """early_stopping_rounds breaks cross_val_score, no eval_set per fold.
 
         Seen in the 2026-04-21 CLTV run: ``param_overrides={'random_state':
         42, 'early_stopping_rounds': 50}`` produced ``ValueError: Must have
@@ -178,17 +180,19 @@ class TestWallClockTimeout:
             _DEFAULT_OPTUNA_TIMEOUT_S,
         )
 
-        # 30 minutes — every optuna_search in the 2026-06-11 s6e5 run
+        # 30 minutes, every optuna_search in the 2026-06-11 s6e5 run
         # (350k rows) timed out mid-search at the old 600s default, so
         # the search never converged. 1800s gives 300k+-row studies
         # room for 20-30 trials while still bounding a bad search.
         assert _DEFAULT_OPTUNA_TIMEOUT_S == 1800
 
     def test_schema_default_is_none(self) -> None:
-        """``None`` means "use the workflow default" — callers that don't
+        """``None`` means "use the workflow default", callers that don't
         set timeout_seconds get the 1800s cap automatically."""
         p = OptunaSearchParams(
-            dataset="dataset", target_col="y", model_type="lightgbm",
+            dataset="dataset",
+            target_col="y",
+            model_type="lightgbm",
         )
         assert p.timeout_seconds is None
 
@@ -205,7 +209,7 @@ class TestWallClockTimeout:
             # Even on a 30-row dataset 50 trials is way more work than
             # the runtime budget allows. Optuna's wall-clock timer is
             # not strict-cut between trials, so this stops after the
-            # first trial finishes — but always well below 50.
+            # first trial finishes, but always well below 50.
             timeout_seconds=1,
         )
         result = asyncio.run(optuna_search(ledger, params))

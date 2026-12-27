@@ -34,7 +34,7 @@ async def impute_nulls(ledger: Ledger, params: ImputeNullsParams) -> ToolResult:
     When ``treat_values_as_null`` is supplied, each listed value is
     coerced to NaN in the target columns before the imputation strategy
     runs. This is the single-shot fix for sentinels that survived
-    ``cast_dtype(errors='coerce')`` — e.g. a numeric ``0`` meaning
+    ``cast_dtype(errors='coerce')``, e.g. a numeric ``0`` meaning
     "missing" in cholesterol, or a stray ``-9`` the README warned about.
     """
     from governor_ds_tools.tools._helpers import record_dataset_mutation
@@ -93,10 +93,12 @@ async def impute_nulls(ledger: Ledger, params: ImputeNullsParams) -> ToolResult:
 
     await ledger.put(params.dataset, df)
     await record_dataset_mutation(
-        ledger, "impute_nulls", params,
+        ledger,
+        "impute_nulls",
+        params,
         reason=f"impute_nulls rewrote {cols} with {params.strategy!r}",
     )
-    # Report nulls remaining in the columns we actually operated on —
+    # Report nulls remaining in the columns we actually operated on:
     # not the dataset-wide aggregate, which is what the old "Remaining
     # nulls: N" message returned. The 2026-04-22 run's log showed a
     # column-targeted impute reporting ~1.1M remaining nulls (the
@@ -106,7 +108,8 @@ async def impute_nulls(ledger: Ledger, params: ImputeNullsParams) -> ToolResult:
     coerced_note = (
         f" Coerced {pre_nulls_added} value(s) to NaN via "
         f"treat_values_as_null={params.treat_values_as_null} before imputing."
-        if pre_nulls_added else ""
+        if pre_nulls_added
+        else ""
     )
     return ToolResult(
         message=f"{msg}{coerced_note} Remaining nulls in {cols}: {remaining_in_cols}.",
@@ -115,7 +118,7 @@ async def impute_nulls(ledger: Ledger, params: ImputeNullsParams) -> ToolResult:
 
 # sklearn's KNNImputer is O(n²) in compute (chunked pairwise distances),
 # so the cost climbs fast. 50K × ~10 features runs in ~25s on modern
-# hardware — comfortably under the MCP client's 5-min read timeout.
+# hardware, comfortably under the MCP client's 5-min read timeout.
 # 100K starts to approach that limit; larger sizes reliably trip it.
 _IMPUTE_KNN_MAX_ROWS = 50_000
 
@@ -124,7 +127,7 @@ async def impute_knn(ledger: Ledger, params: ImputeKnnParams) -> ToolResult:
     """Impute missing values using k-nearest-neighbors on the other columns.
 
     Preserves local structure where mode/median collapses the column
-    onto a single statistic — particularly valuable for high-
+    onto a single statistic, particularly valuable for high-
     missingness medical columns (e.g. heart-disease ``ca`` at 66%,
     ``thal`` at 53%) where the observed-value distribution carries
     signal that simple imputation erases.
@@ -136,7 +139,7 @@ async def impute_knn(ledger: Ledger, params: ImputeKnnParams) -> ToolResult:
     df: pd.DataFrame = (await ledger.get(params.dataset)).copy()
 
     # Row-count guard. KNNImputer.fit_transform computes an O(n²)
-    # pairwise-distance matrix — on the 2026-04-22 store-sales run
+    # pairwise-distance matrix, on the 2026-04-22 store-sales run
     # (3,000,888 rows × ~10 numeric columns) it stalled past the MCP
     # client's 5-minute read timeout, which tore down the whole
     # session mid-workflow. At this scale KNN also stops being useful:
@@ -147,7 +150,7 @@ async def impute_knn(ledger: Ledger, params: ImputeKnnParams) -> ToolResult:
             message=(
                 f"Error: impute_knn refuses {len(df):,} rows (max: "
                 f"{_IMPUTE_KNN_MAX_ROWS:,}). KNN distance computation is "
-                f"O(n²) — it stalls the tool server on large frames and the "
+                f"O(n²), it stalls the tool server on large frames and the "
                 f"neighborhoods become meaningless at this scale. Use "
                 f"impute_nulls(strategy='median') for numeric columns or "
                 f"impute_nulls(strategy='mode') for categoricals instead."
@@ -179,13 +182,14 @@ async def impute_knn(ledger: Ledger, params: ImputeKnnParams) -> ToolResult:
     from governor_ds_tools.tools._helpers import _ROW_UID_COLUMN
 
     numeric_df = df.select_dtypes(include="number").drop(
-        columns=[_ROW_UID_COLUMN], errors="ignore",
+        columns=[_ROW_UID_COLUMN],
+        errors="ignore",
     )
     if numeric_df.shape[1] == 0:
         return ToolResult(
             message=(
                 "Error: impute_knn needs numeric columns. The dataset has "
-                "none — cast string columns first with cast_dtype."
+                "none, cast string columns first with cast_dtype."
             ),
         )
 
@@ -198,9 +202,7 @@ async def impute_knn(ledger: Ledger, params: ImputeKnnParams) -> ToolResult:
                     f"{missing_cols}. Available: {list(df.columns)}"
                 ),
             )
-        non_numeric = [
-            c for c in target_cols if c not in numeric_df.columns
-        ]
+        non_numeric = [c for c in target_cols if c not in numeric_df.columns]
         if non_numeric:
             return ToolResult(
                 message=(
@@ -218,11 +220,13 @@ async def impute_knn(ledger: Ledger, params: ImputeKnnParams) -> ToolResult:
     # by all available signal, not just the columns being imputed.
     imputed = imputer.fit_transform(numeric_df)
     imputed_df = pd.DataFrame(
-        imputed, columns=numeric_df.columns, index=numeric_df.index,
+        imputed,
+        columns=numeric_df.columns,
+        index=numeric_df.index,
     )
 
     # Write back only the target columns (or every numeric column with
-    # NaN when columns=None). Preserves untouched columns' dtypes —
+    # NaN when columns=None). Preserves untouched columns' dtypes:
     # KNNImputer returns float64 universally.
     cols_to_write = (
         target_cols
@@ -239,7 +243,9 @@ async def impute_knn(ledger: Ledger, params: ImputeKnnParams) -> ToolResult:
 
     await ledger.put(params.dataset, df)
     await record_dataset_mutation(
-        ledger, "impute_knn", params,
+        ledger,
+        "impute_knn",
+        params,
         reason=(
             f"impute_knn filled {sum(n for _, n in imputed_counts)} value(s) "
             f"across {len(imputed_counts)} column(s)"
@@ -251,7 +257,8 @@ async def impute_knn(ledger: Ledger, params: ImputeKnnParams) -> ToolResult:
     coerced = (
         f" Coerced {pre_nulls_added} sentinel value(s) to NaN via "
         f"treat_values_as_null={params.treat_values_as_null} first."
-        if pre_nulls_added else ""
+        if pre_nulls_added
+        else ""
     )
     return ToolResult(
         message=(
@@ -262,11 +269,12 @@ async def impute_knn(ledger: Ledger, params: ImputeKnnParams) -> ToolResult:
 
 
 async def replace_values(
-    ledger: Ledger, params: ReplaceValuesParams,
+    ledger: Ledger,
+    params: ReplaceValuesParams,
 ) -> ToolResult:
     """Replace literal values in a column with NaN (default) or a target value.
 
-    Use for sentinel cleanup the typing path can't reach — e.g. ``chol=0``
+    Use for sentinel cleanup the typing path can't reach, e.g. ``chol=0``
     in the heart-disease dataset, where the value is physiologically
     impossible but numerically valid. For remapping labels, pass an
     explicit ``to`` value instead of leaving it null.
@@ -327,12 +335,12 @@ async def replace_values(
         replaced_series = series.replace(values_list, target)
         change_desc = (
             f"with NaN (+{max(0, int(replaced_series.isna().sum()) - before_nulls)} "
-            f"new nulls — call impute_nulls next to fill them)"
+            f"new nulls, call impute_nulls next to fill them)"
             if params.to is None
             else f"with {params.to!r}"
         )
 
-    # Preserve numeric dtype when NaN is the target — pandas' replace
+    # Preserve numeric dtype when NaN is the target, pandas' replace
     # upgrades to object if the original was an integer column, which
     # would break downstream numeric tools.
     dtype_promoted = False
@@ -343,8 +351,7 @@ async def replace_values(
         and replaced_series.dtype == "object"
         and params.mapping
         and all(
-            isinstance(v, (int, float)) and not isinstance(v, bool)
-            for v in params.mapping.values()
+            isinstance(v, (int, float)) and not isinstance(v, bool) for v in params.mapping.values()
         )
     ):
         # String → numeric remap. pandas.Series.replace leaves these as
@@ -353,7 +360,7 @@ async def replace_values(
         # numeric AND nothing in the column is non-numeric after the
         # remap, promote to float64 here. The no-new-NaNs check guards
         # against silently turning unmapped string categories into
-        # NaN — if any survive, we leave the column as object and let
+        # NaN, if any survive, we leave the column as object and let
         # the caller decide.
         before_na = int(replaced_series.isna().sum())
         numeric = pd.to_numeric(replaced_series, errors="coerce")
@@ -373,14 +380,13 @@ async def replace_values(
 
     await ledger.put(params.dataset, df)
     await record_dataset_mutation(
-        ledger, "replace_values", params,
+        ledger,
+        "replace_values",
+        params,
         reason=f"replace_values rewrote {params.column!r} ({before_matches} rows)",
     )
 
-    promoted_note = (
-        f" Dtype promoted to {df[params.column].dtype}."
-        if dtype_promoted else ""
-    )
+    promoted_note = f" Dtype promoted to {df[params.column].dtype}." if dtype_promoted else ""
     if params.mapping is not None:
         return ToolResult(
             message=(
@@ -397,7 +403,8 @@ async def replace_values(
 
 
 async def add_percentile_indicator(
-    ledger: Ledger, params: AddPercentileIndicatorParams,
+    ledger: Ledger,
+    params: AddPercentileIndicatorParams,
 ) -> ToolResult:
     """Add a binary 0/1 flag column marking rows above/below a threshold.
 
@@ -446,7 +453,7 @@ async def add_percentile_indicator(
         return ToolResult(
             message=(
                 f"Error: column {params.column!r} has dtype "
-                f"{series.dtype} — add_percentile_indicator only operates "
+                f"{series.dtype}, add_percentile_indicator only operates "
                 f"on numeric columns. Cast it with cast_dtype first if "
                 f"appropriate."
             ),
@@ -467,7 +474,7 @@ async def add_percentile_indicator(
         bound_desc = f"p{pct_int}={bound:.4f}"
         default_suffix = f"{params.direction}_p{pct_int}"
     else:
-        bound = float(params.threshold)  # type: ignore[arg-type]
+        bound = float(params.threshold)  # type: ignore[arg-type]  # validated as numeric above, as GOVERNOR
         bound_desc = f"threshold={bound:.4f}"
         default_suffix = f"{params.direction}_{params.threshold}"
 
@@ -486,11 +493,11 @@ async def add_percentile_indicator(
         )
 
     # Inclusive on the threshold matches what the LLM expects from
-    # the README's "top 1%" framing — a row exactly at the p99 cut
+    # the README's "top 1%" framing, a row exactly at the p99 cut
     # should be in the indicator set, not just-below it.
     mask = series >= bound if params.direction == "above" else series <= bound
 
-    # NaN cells default to 0 — Series comparisons return False on NaN
+    # NaN cells default to 0, Series comparisons return False on NaN
     # already, but make the intent explicit so the indicator dtype
     # stays integer.
     indicator = mask.fillna(False).astype(int)
@@ -498,10 +505,11 @@ async def add_percentile_indicator(
 
     await ledger.put(params.dataset, df)
     await record_dataset_mutation(
-        ledger, "add_percentile_indicator", params,
+        ledger,
+        "add_percentile_indicator",
+        params,
         reason=(
-            f"add_percentile_indicator added {output_name!r} "
-            f"({params.direction} {bound_desc})"
+            f"add_percentile_indicator added {output_name!r} ({params.direction} {bound_desc})"
         ),
     )
 
@@ -518,19 +526,20 @@ async def add_percentile_indicator(
 
 
 async def winsorize_columns(
-    ledger: Ledger, params: WinsorizeColumnsParams,
+    ledger: Ledger,
+    params: WinsorizeColumnsParams,
 ) -> ToolResult:
     """Clip numeric column tails by percentile or hard limits.
 
     Percentile mode: ``lower_quantile`` / ``upper_quantile`` compute the
     matching quantile per column and clip values outside the band to
     the band edge. Hard-limit mode: ``clip_min`` / ``clip_max`` apply
-    fixed bounds directly. The two modes are mutually exclusive — pass
+    fixed bounds directly. The two modes are mutually exclusive, pass
     one pair per call. Either bound is optional within a mode (e.g.
     only ``upper_quantile=0.99`` clips the right tail only).
 
     Use when extreme outliers distort tree-model split candidates or
-    log_transform's distribution — replace_values can't match a range,
+    log_transform's distribution, replace_values can't match a range,
     and dropping rows costs class-balance signal. The 2026-05-17 F1
     pit-stop run hit this on LapTime (s) (max 2507s vs mean 91s, from
     safety-car / red-flag laps) and surfaced it as a tool_request.
@@ -576,23 +585,19 @@ async def winsorize_columns(
         )
 
     if has_pct:
-        if params.lower_quantile is not None and not (
-            0.0 <= params.lower_quantile < 1.0
-        ):
+        if params.lower_quantile is not None and not (0.0 <= params.lower_quantile < 1.0):
             return ToolResult(
                 message=(
                     f"Error: lower_quantile={params.lower_quantile} must be "
-                    f"in [0.0, 1.0). It names the bottom clip point — e.g. "
+                    f"in [0.0, 1.0). It names the bottom clip point, e.g. "
                     f"0.01 clips values below the 1st percentile."
                 ),
             )
-        if params.upper_quantile is not None and not (
-            0.0 < params.upper_quantile <= 1.0
-        ):
+        if params.upper_quantile is not None and not (0.0 < params.upper_quantile <= 1.0):
             return ToolResult(
                 message=(
                     f"Error: upper_quantile={params.upper_quantile} must be "
-                    f"in (0.0, 1.0]. It names the top clip point — e.g. "
+                    f"in (0.0, 1.0]. It names the top clip point, e.g. "
                     f"0.99 clips values above the 99th percentile."
                 ),
             )
@@ -629,7 +634,7 @@ async def winsorize_columns(
         if series.dtype.kind not in ("i", "u", "f"):
             return ToolResult(
                 message=(
-                    f"Error: column {col!r} has dtype {series.dtype} — "
+                    f"Error: column {col!r} has dtype {series.dtype}, "
                     f"winsorize_columns only operates on numeric columns. "
                     f"Cast it with cast_dtype first if appropriate."
                 ),
@@ -659,15 +664,14 @@ async def winsorize_columns(
 
     await ledger.put(params.dataset, df)
     await record_dataset_mutation(
-        ledger, "winsorize_columns", params,
-        reason=(
-            f"winsorize_columns clipped tails of {list(params.columns)}"
-        ),
+        ledger,
+        "winsorize_columns",
+        params,
+        reason=(f"winsorize_columns clipped tails of {list(params.columns)}"),
     )
 
     mode_desc = (
-        f"percentile mode (lower={params.lower_quantile}, "
-        f"upper={params.upper_quantile})"
+        f"percentile mode (lower={params.lower_quantile}, upper={params.upper_quantile})"
         if has_pct
         else f"hard-limit mode (min={params.clip_min}, max={params.clip_max})"
     )
@@ -699,7 +703,9 @@ async def drop_columns(ledger: Ledger, params: DropColsParams) -> ToolResult:
     df = df.drop(columns=params.columns, errors="ignore")
     await ledger.put(params.dataset, df)
     await record_dataset_mutation(
-        ledger, "drop_columns", params,
+        ledger,
+        "drop_columns",
+        params,
         reason=f"drop_columns removed {params.columns}",
     )
     return ToolResult(
@@ -708,7 +714,8 @@ async def drop_columns(ledger: Ledger, params: DropColsParams) -> ToolResult:
 
 
 async def binarize_target(
-    ledger: Ledger, params: BinarizeTargetParams,
+    ledger: Ledger,
+    params: BinarizeTargetParams,
 ) -> ToolResult:
     """Collapse a multi-class target into a 0/1 column in place.
 
@@ -721,10 +728,7 @@ async def binarize_target(
 
     if params.column not in df.columns:
         return ToolResult(
-            message=(
-                f"Error: column {params.column!r} not found. "
-                f"Available: {list(df.columns)}"
-            ),
+            message=(f"Error: column {params.column!r} not found. Available: {list(df.columns)}"),
         )
 
     original = df[params.column]
@@ -751,6 +755,7 @@ async def binarize_target(
                     "from original label → 0 or 1."
                 ),
             )
+
         # params.mapping is typed dict[str, object] through OptionalDict;
         # values are 0/1 but may arrive as Python int/float/str. Narrow
         # to a single int per value via a typed coercion helper.
@@ -764,9 +769,9 @@ async def binarize_target(
             raise TypeError(
                 f"Mapping value must be int/float/str, got {type(v).__name__}",
             )
-        mapping: dict[str, int] = {
-            k: _to_int(v) for k, v in params.mapping.items()
-        }
+
+        mapping: dict[str, int] = {k: _to_int(v) for k, v in params.mapping.items()}
+
         # Keys in JSON always arrive as strings; allow the mapping to use
         # either the string or native type of the underlying values.
         def _lookup(val: object) -> int | float:
@@ -776,11 +781,10 @@ async def binarize_target(
             if str_key in mapping:
                 return mapping[str_key]
             return float("nan")
+
         binarized = original.map(_lookup)
         if binarized.isna().any():
-            unmapped = sorted(
-                {v for v in original.unique() if _lookup(v) != _lookup(v)}
-            )
+            unmapped = sorted({v for v in original.unique() if _lookup(v) != _lookup(v)})
             return ToolResult(
                 message=(
                     f"Error: rule='custom' mapping missing entries for "
@@ -798,7 +802,9 @@ async def binarize_target(
     # rows, so binarize is not replayed at inference. The model itself
     # already emits 0/1 predictions.
     await record_dataset_mutation(
-        ledger, "binarize_target", params,
+        ledger,
+        "binarize_target",
+        params,
         reason=f"binarize_target collapsed {params.column!r} to 0/1",
         training_only=True,
     )
@@ -846,7 +852,7 @@ async def cast_dtype(ledger: Ledger, params: CastDtypeParams) -> ToolResult:
     elif params.dtype in ("int", "float") and params.errors == "coerce":
         # pd.to_numeric handles the coercion; the astype below normalises
         # to the user-requested dtype. For integer targets we use the
-        # nullable Int64 so NaN survives — the caller can then impute.
+        # nullable Int64 so NaN survives, the caller can then impute.
         before_na = int(df[params.column].isna().sum())
         numeric = pd.to_numeric(df[params.column], errors="coerce")
         coerced_count = int(numeric.isna().sum()) - before_na
@@ -859,13 +865,16 @@ async def cast_dtype(ledger: Ledger, params: CastDtypeParams) -> ToolResult:
 
     await ledger.put(params.dataset, df)
     await record_dataset_mutation(
-        ledger, "cast_dtype", params,
+        ledger,
+        "cast_dtype",
+        params,
         reason=f"cast_dtype changed {params.column!r} to {params.dtype}",
     )
     coerce_note = (
-        f" {coerced_count} unparseable value(s) coerced to NaN — "
+        f" {coerced_count} unparseable value(s) coerced to NaN, "
         f"call impute_nulls next to handle them."
-        if coerced_count > 0 else ""
+        if coerced_count > 0
+        else ""
     )
     return ToolResult(
         message=(
@@ -896,7 +905,8 @@ _AUGMENT_INDICATOR_COLUMN = "is_external"
 
 
 async def concat_train_test(
-    ledger: Ledger, params: ConcatTrainTestParams,
+    ledger: Ledger,
+    params: ConcatTrainTestParams,
 ) -> ToolResult:
     """Combine a labelled train frame with an unlabelled holdout frame.
 
@@ -908,7 +918,7 @@ async def concat_train_test(
     * a ``_split`` marker column distinguishing 'train' from 'test'
 
     The original ``test`` key is left in the ledger (the ledger has
-    no delete) but should not be used after this call — the combined
+    no delete) but should not be used after this call, the combined
     frame is now canonical. The marker column is reserved; downstream
     FE tools shouldn't reference it explicitly. ``resample`` refuses
     to run while the marker is present, which forces the caller
@@ -921,8 +931,7 @@ async def concat_train_test(
     if params.train == params.test:
         return ToolResult(
             message=(
-                f"Error: train and test must be distinct ledger keys "
-                f"(both were {params.train!r})."
+                f"Error: train and test must be distinct ledger keys (both were {params.train!r})."
             ),
         )
 
@@ -930,9 +939,7 @@ async def concat_train_test(
         train_df: pd.DataFrame = await ledger.get(params.train)
     except KeyError:
         return ToolResult(
-            message=(
-                f"Error: train dataset {params.train!r} not found in the ledger."
-            ),
+            message=(f"Error: train dataset {params.train!r} not found in the ledger."),
         )
     try:
         test_df: pd.DataFrame = await ledger.get(params.test)
@@ -940,16 +947,14 @@ async def concat_train_test(
         return ToolResult(
             message=(
                 f"Error: test dataset {params.test!r} not found in the ledger. "
-                "Re-launch the runner with --ignore-files=\"sample_submission.csv\" "
+                'Re-launch the runner with --ignore-files="sample_submission.csv" '
                 "so test.csv is preloaded as the 'test' key."
             ),
         )
 
-    if not isinstance(train_df, pd.DataFrame) or not isinstance(test_df, pd.DataFrame):
-        return ToolResult(
-            message=(
-                f"Error: both {params.train!r} and {params.test!r} must be DataFrames."
-            ),
+    if not isinstance(train_df, pd.DataFrame) or not isinstance(test_df, pd.DataFrame):  # type: ignore[redundant-expr]  # ledger values are untyped at run time
+        return ToolResult(  # type: ignore[unreachable]  # kept: the ledger may hold any object
+            message=(f"Error: both {params.train!r} and {params.test!r} must be DataFrames."),
         )
 
     if params.target_col not in train_df.columns:
@@ -971,7 +976,7 @@ async def concat_train_test(
 
     # Schema compatibility: train should equal test ∪ {target_col}. Any
     # extra columns on either side indicate the frames don't actually
-    # represent the same observation schema — refuse and tell the
+    # represent the same observation schema, refuse and tell the
     # caller which side has the divergence. The reserved row-uid column
     # is exempt: a re_concat after build_augmented_split legitimately
     # carries it on both (or only one) side.
@@ -986,9 +991,7 @@ async def concat_train_test(
         if extra_in_train:
             problems.append(f"train has extras: {extra_in_train}")
         if extra_in_test:
-            problems.append(
-                f"test has extras (not present in train): {extra_in_test}"
-            )
+            problems.append(f"test has extras (not present in train): {extra_in_test}")
         return ToolResult(
             message=(
                 f"Error: feature column mismatch between {params.train!r} and "
@@ -1013,13 +1016,11 @@ async def concat_train_test(
 
     test_copy = test_df.copy()
     # Construct the holdout-half target as a typed series of NaNs so
-    # the dtype is fixed BEFORE concat — broadcasting pd.NA into a new
+    # the dtype is fixed BEFORE concat, broadcasting pd.NA into a new
     # column would default to object dtype and contaminate the union.
     # pd.NA is the right sentinel for Int64 (nullable), np.nan for
     # ordinary float64; pandas rejects pd.NA into float64.
-    nan_value: Any = (
-        pd.NA if str(canonical_target_dtype) == "Int64" else np.nan
-    )
+    nan_value: Any = pd.NA if str(canonical_target_dtype) == "Int64" else np.nan
     test_copy[params.target_col] = pd.Series(
         [nan_value] * len(test_copy),
         dtype=canonical_target_dtype,
@@ -1029,12 +1030,10 @@ async def concat_train_test(
     # One-sided row uids can't be unified meaningfully (e.g. a plain fit
     # assigned uids to the train frame, but the raw test CSV has none):
     # drop the column so ensure_row_uids below assigns the whole panel
-    # fresh — and invalidates any pin made under the old ids. Without
+    # fresh, and invalidates any pin made under the old ids. Without
     # this, `test_copy[train_copy.columns]` raises KeyError on the
     # missing column.
-    if (_ROW_UID_COLUMN in train_copy.columns) != (
-        _ROW_UID_COLUMN in test_copy.columns
-    ):
+    if (_ROW_UID_COLUMN in train_copy.columns) != (_ROW_UID_COLUMN in test_copy.columns):
         train_copy = train_copy.drop(columns=[_ROW_UID_COLUMN], errors="ignore")
         test_copy = test_copy.drop(columns=[_ROW_UID_COLUMN], errors="ignore")
     # Match the column order of train so the unified frame's column
@@ -1048,14 +1047,16 @@ async def concat_train_test(
     # alignment hashes key on it; sorting the unlabelled half by uid later
     # restores the original test-file order for submission mapping.
     # ensure_row_uids keeps valid pre-existing uids (the re_concat path),
-    # and regenerates on missing/NaN/duplicates — clearing every pin.
+    # and regenerates on missing/NaN/duplicates, clearing every pin.
     from governor_ds_tools.tools._helpers import ensure_row_uids
 
     unified, _uids_created = await ensure_row_uids(ledger, unified)
 
     await ledger.put(params.output_name, unified)
     await record_dataset_mutation(
-        ledger, "concat_train_test", params,
+        ledger,
+        "concat_train_test",
+        params,
         reason=(
             f"concat_train_test unified {params.train!r} ({len(train_copy)} rows) "
             f"and {params.test!r} ({len(test_copy)} rows) into {params.output_name!r}"
@@ -1070,7 +1071,7 @@ async def concat_train_test(
             f"on {len(test_copy):,} holdout rows; dtype is "
             f"{unified[params.target_col].dtype}. Added {_SPLIT_MARKER_COLUMN!r} "
             f"marker column. Subsequent FE on {params.output_name!r} will see the "
-            f"full panel — encoders, group_stats, and lags will produce consistent "
+            f"full panel, encoders, group_stats, and lags will produce consistent "
             f"statistics across both halves. Call split_off_unlabelled before "
             f"signalling success out of FeatureEngineering."
         ),
@@ -1085,7 +1086,7 @@ def _canonical_target_dtype(target: pd.Series) -> Any:
     ``Int64`` so the holdout-half NaN survives. Non-integer floats
     stay float64. Categorical / object / string targets fall back to
     ``object`` so the NaN constructor below can use ``pd.NA`` /
-    ``np.nan`` interchangeably without dtype-coercion errors —
+    ``np.nan`` interchangeably without dtype-coercion errors:
     casting a categorical target to ``object`` for the unified
     duration is acceptable, since label_encode / target_encode in
     the FE phase will rebuild the proper representation downstream.
@@ -1101,12 +1102,13 @@ def _canonical_target_dtype(target: pd.Series) -> Any:
 
 
 async def split_off_unlabelled(
-    ledger: Ledger, params: SplitOffUnlabelledParams,
+    ledger: Ledger,
+    params: SplitOffUnlabelledParams,
 ) -> ToolResult:
     """Partition a unified frame back into labelled train + unlabelled holdout.
 
     See :class:`SplitOffUnlabelledParams`. Must be called before
-    ``resample`` — the unified frame's NaN target rows would otherwise
+    ``resample``, the unified frame's NaN target rows would otherwise
     break the stratified split.
     """
     from governor_ds_tools.tools._helpers import (
@@ -1124,7 +1126,7 @@ async def split_off_unlabelled(
         return ToolResult(
             message=(
                 f"Error: {params.dataset!r} has no {_SPLIT_MARKER_COLUMN!r} "
-                f"column — either concat_train_test was never called, or "
+                f"column, either concat_train_test was never called, or "
                 f"split_off_unlabelled has already run. No action taken."
             ),
         )
@@ -1140,7 +1142,7 @@ async def split_off_unlabelled(
                     f"Error: {params.dataset!r} carries external-augmentation "
                     f"rows (_split='{_AUGMENT_SPLIT_VALUE}') from "
                     f"augment_with_external. Use build_augmented_split instead of "
-                    f"split_off_unlabelled — it routes the external rows into "
+                    f"split_off_unlabelled, it routes the external rows into "
                     f"train_data and keeps the eval holdout on the competition "
                     f"distribution (and still peels off any unlabelled rows)."
                 ),
@@ -1149,7 +1151,7 @@ async def split_off_unlabelled(
             message=(
                 f"Error: {_SPLIT_MARKER_COLUMN!r} contains unexpected values "
                 f"{unexpected[:5]} (expected 'train' or 'test' only). Refusing "
-                f"to split — investigate the upstream FE step that mutated this "
+                f"to split, investigate the upstream FE step that mutated this "
                 f"column."
             ),
         )
@@ -1175,7 +1177,9 @@ async def split_off_unlabelled(
     await ledger.put(params.dataset, train_part)
     await ledger.put(params.output_name, test_part)
     await record_dataset_mutation(
-        ledger, "split_off_unlabelled", params,
+        ledger,
+        "split_off_unlabelled",
+        params,
         reason=(
             f"split_off_unlabelled restored labelled/holdout separation: "
             f"{params.dataset!r}={len(train_part)} rows, "
@@ -1195,7 +1199,8 @@ async def split_off_unlabelled(
 
 
 async def augment_with_external(
-    ledger: Ledger, params: AugmentWithExternalParams,
+    ledger: Ledger,
+    params: AugmentWithExternalParams,
 ) -> ToolResult:
     """Row-stack a labelled external dataset onto the primary frame.
 
@@ -1233,12 +1238,9 @@ async def augment_with_external(
             ),
         )
 
-    if not isinstance(primary, pd.DataFrame) or not isinstance(external, pd.DataFrame):
-        return ToolResult(
-            message=(
-                f"Error: both {params.dataset!r} and {params.external!r} must be "
-                f"DataFrames."
-            ),
+    if not isinstance(primary, pd.DataFrame) or not isinstance(external, pd.DataFrame):  # type: ignore[redundant-expr]  # ledger values are untyped at run time
+        return ToolResult(  # type: ignore[unreachable]  # kept: the ledger may hold any object
+            message=(f"Error: both {params.dataset!r} and {params.external!r} must be DataFrames."),
         )
 
     target = params.target_col
@@ -1253,7 +1255,7 @@ async def augment_with_external(
         return ToolResult(
             message=(
                 f"Error: external frame {params.external!r} has no {target!r} "
-                f"column. augment_with_external only adds *labelled* rows — an "
+                f"column. augment_with_external only adds *labelled* rows, an "
                 f"unlabelled auxiliary table is not training signal. If you meant "
                 f"to add columns, use merge_datasets instead."
             ),
@@ -1268,7 +1270,7 @@ async def augment_with_external(
         )
 
     # Validate any pre-existing _split values (from concat_train_test) are
-    # the expected 'train'/'test' — refuse if augmentation already ran or
+    # the expected 'train'/'test', refuse if augmentation already ran or
     # the column was mutated, so we don't double-append.
     if _SPLIT_MARKER_COLUMN in primary.columns:
         existing_vals = set(primary[_SPLIT_MARKER_COLUMN].dropna().unique())
@@ -1278,7 +1280,7 @@ async def augment_with_external(
                 message=(
                     f"Error: {params.dataset!r} already has {_SPLIT_MARKER_COLUMN!r} "
                     f"values {sorted(unexpected)} (expected only 'train'/'test'). "
-                    f"augment_with_external looks already-applied — refusing to "
+                    f"augment_with_external looks already-applied, refusing to "
                     f"double-append external rows."
                 ),
             )
@@ -1293,9 +1295,7 @@ async def augment_with_external(
     reserved = {_SPLIT_MARKER_COLUMN, _AUGMENT_INDICATOR_COLUMN}
     primary_cols = [c for c in primary.columns if c not in reserved]
     filled_cols = [c for c in primary_cols if c not in external.columns]
-    dropped_cols = [
-        c for c in external.columns if c not in primary_cols and c not in reserved
-    ]
+    dropped_cols = [c for c in external.columns if c not in primary_cols and c not in reserved]
     ext_aligned = external.reindex(columns=primary_cols)
 
     # Match the primary's target dtype so a concat_train_test-upgraded
@@ -1303,7 +1303,7 @@ async def augment_with_external(
     # stays integer rather than upcasting to float on the NaN-free path).
     target_dtype = primary[target].dtype
     # Fall back to leaving the external target as-is on failure; pandas picks
-    # a common dtype on concat. Rare — only if labels aren't castable.
+    # a common dtype on concat. Rare, only if labels aren't castable.
     with contextlib.suppress(ValueError, TypeError):
         ext_aligned[target] = ext_aligned[target].astype(target_dtype)
 
@@ -1330,17 +1330,17 @@ async def augment_with_external(
         if uid_numeric.notna().all():
             start = min(0, int(uid_numeric.min())) - 1
             ext_aligned[_ROW_UID_COLUMN] = np.arange(
-                start, start - len(ext_aligned), -1, dtype=np.int64,
+                start,
+                start - len(ext_aligned),
+                -1,
+                dtype=np.int64,
             )
 
     indicator_note = ""
     if params.add_indicator:
         primary[_AUGMENT_INDICATOR_COLUMN] = 0
         ext_aligned[_AUGMENT_INDICATOR_COLUMN] = 1
-        indicator_note = (
-            f" Added {_AUGMENT_INDICATOR_COLUMN!r} 0/1 feature (1 on external "
-            f"rows)."
-        )
+        indicator_note = f" Added {_AUGMENT_INDICATOR_COLUMN!r} 0/1 feature (1 on external rows)."
 
     combined = pd.concat([primary, ext_aligned], ignore_index=True)
     combined, _uids_created = await ensure_row_uids(ledger, combined)
@@ -1348,7 +1348,9 @@ async def augment_with_external(
     # training_only: external rows are a training-time enrichment with no
     # equivalent on inference rows; a production prediction pipeline skips it.
     await record_dataset_mutation(
-        ledger, "augment_with_external", params,
+        ledger,
+        "augment_with_external",
+        params,
         reason=(
             f"augment_with_external appended {len(ext_aligned):,} external rows "
             f"to {params.dataset!r}"
@@ -1361,20 +1363,24 @@ async def augment_with_external(
     comp_rate = float(comp_labelled.mean()) if len(comp_labelled) else float("nan")
     fill_note = (
         f" Filled {len(filled_cols)} primary-only column(s) with NaN on the "
-        f"external rows: {filled_cols}." if filled_cols else ""
+        f"external rows: {filled_cols}."
+        if filled_cols
+        else ""
     )
     drop_note = (
         f" Dropped {len(dropped_cols)} external-only column(s) not in the "
-        f"primary schema: {dropped_cols}." if dropped_cols else ""
+        f"primary schema: {dropped_cols}."
+        if dropped_cols
+        else ""
     )
     return ToolResult(
         message=(
             f"Augmented {params.dataset!r} with {len(ext_aligned):,} labelled "
             f"rows from {params.external!r} (tagged _split='augment'). "
             f"Rows: {len(primary):,} -> {len(combined):,}. "
-            f"Target rate — competition {comp_rate:.4f}, external {ext_rate:.4f}. "
+            f"Target rate, competition {comp_rate:.4f}, external {ext_rate:.4f}. "
             f"External rows now flow through FE with the competition rows. "
-            f"Run build_augmented_split as the terminal step before fit_* — it "
+            f"Run build_augmented_split as the terminal step before fit_*, it "
             f"keeps the eval holdout on the competition distribution."
             f"{indicator_note}{fill_note}{drop_note}"
         ),
@@ -1382,7 +1388,8 @@ async def augment_with_external(
 
 
 async def re_concat(
-    ledger: Ledger, params: ReConcatParams,
+    ledger: Ledger,
+    params: ReConcatParams,
 ) -> ToolResult:
     """Re-unify labelled + unlabelled frames after a Modeling backtrack.
 
@@ -1395,7 +1402,7 @@ async def re_concat(
     and ``_split``-marker semantics stay in one place.
 
     Call this **immediately** on FE re-entry, before any new FE that
-    would diverge the two frames' column sets — the underlying concat
+    would diverge the two frames' column sets, the underlying concat
     requires their feature schemas to match. If you've already added
     new columns to one half, drop them or roll back FE first.
     """
@@ -1405,9 +1412,7 @@ async def re_concat(
         await ledger.get(params.labelled)
     except KeyError:
         return ToolResult(
-            message=(
-                f"Error: labelled dataset {params.labelled!r} not found in the ledger."
-            ),
+            message=(f"Error: labelled dataset {params.labelled!r} not found in the ledger."),
         )
     try:
         unlabelled_df: pd.DataFrame = await ledger.get(params.unlabelled)
@@ -1452,7 +1457,7 @@ async def re_concat(
             message=(
                 f"Re-unified {params.labelled!r} + {params.unlabelled!r} into "
                 f"{params.output_name!r} for further transductive FE. "
-                f"{msg[len('Concatenated '):]}"
+                f"{msg[len('Concatenated ') :]}"
             ),
         )
     return ToolResult(message=msg)

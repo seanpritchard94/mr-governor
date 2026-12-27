@@ -1,11 +1,11 @@
-"""Tests for the fit_tabm tool — PyTabKit TabM via the RealMLP subprocess path.
+"""Tests for the fit_tabm tool, PyTabKit TabM via the RealMLP subprocess path.
 
 fit_tabm reuses fit_realmlp's subprocess isolation (TabM also trains
 through PyTorch Lightning, so the libomp/asyncio hazard is identical).
 The contract under test:
 
 1. The worker's ``estimator`` payload key selects TabM_D_Classifier,
-   and — critically — DEFAULTS to RealMLP when absent, so payloads and
+   and, critically, DEFAULTS to RealMLP when absent, so payloads and
    wrapper instances pickled by prior runs keep refitting/predicting.
 2. ``_RealMLPSubprocessModel`` carries the estimator choice through
    sklearn clone/get_params, with the same prior-pickle fallback.
@@ -15,7 +15,7 @@ The contract under test:
    (TabM is classification-only; regression must not see it).
 
 The real pytabkit fit is NOT exercised here for the same reason as in
-``test_realmlp_subprocess.py`` — Lightning SIGSEGVs under pytest on
+``test_realmlp_subprocess.py``, Lightning SIGSEGVs under pytest on
 macOS ARM. Worker-level estimator selection is tested by injecting
 fake ``torch``/``pytabkit`` modules; tool-level plumbing by stubbing
 the subprocess helpers.
@@ -32,13 +32,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from governor_mcp_kit.ledger import StateLedger
+from governor_ds_tools.schemas import FitTabMParams
 from governor_ds_tools.tools import classification as cls_module
 from governor_ds_tools.tools.classification import (
     _RealMLPSubprocessModel,
     fit_tabm,
 )
-from governor_ds_tools.schemas import FitTabMParams
+from governor_mcp_kit.ledger import StateLedger
 
 # ---------------------------------------------------------------------------
 # Worker-level estimator selection (fake torch/pytabkit, in-process)
@@ -66,13 +66,9 @@ class FakeTabM(_FakeEstimatorBase):
 
 def _install_fake_torch_and_pytabkit(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_torch = types.ModuleType("torch")
-    fake_torch.get_num_threads = lambda: 1  # type: ignore[attr-defined]
-    fake_torch.get_num_interop_threads = lambda: 1  # type: ignore[attr-defined]
-    fake_torch.set_num_threads = lambda n: None  # type: ignore[attr-defined]
-    fake_torch.set_num_interop_threads = lambda n: None  # type: ignore[attr-defined]
     fake_pytabkit = types.ModuleType("pytabkit")
-    fake_pytabkit.RealMLP_TD_Classifier = FakeRealMLP  # type: ignore[attr-defined]
-    fake_pytabkit.TabM_D_Classifier = FakeTabM  # type: ignore[attr-defined]
+    fake_pytabkit.RealMLP_TD_Classifier = FakeRealMLP  # type: ignore[attr-defined]  # a stand-in module
+    fake_pytabkit.TabM_D_Classifier = FakeTabM  # type: ignore[attr-defined]  # a stand-in module
     monkeypatch.setitem(sys.modules, "torch", fake_torch)
     monkeypatch.setitem(sys.modules, "pytabkit", fake_pytabkit)
 
@@ -92,9 +88,10 @@ def _tiny_xy() -> tuple[pd.DataFrame, pd.Series]:
 
 
 def test_worker_defaults_to_realmlp_when_estimator_key_absent(
-    tmp_path: Any, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Payloads pickled by prior runs predate the ``estimator`` key —
+    """Payloads pickled by prior runs predate the ``estimator`` key:
     they must keep fitting RealMLP, not error or silently switch."""
     _install_fake_torch_and_pytabkit(monkeypatch)
     x, y = _tiny_xy()
@@ -107,13 +104,15 @@ def test_worker_defaults_to_realmlp_when_estimator_key_absent(
 
 
 def test_worker_selects_tabm_when_requested(
-    tmp_path: Any, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _install_fake_torch_and_pytabkit(monkeypatch)
     x, y = _tiny_xy()
     model = _run_fit_payload(
         {
-            "x_train": x, "y_train": y,
+            "x_train": x,
+            "y_train": y,
             "realmlp_params": {"tabm_k": 32, "n_cv": 1},
             "estimator": "tabm",
         },
@@ -125,14 +124,17 @@ def test_worker_selects_tabm_when_requested(
 
 
 def test_worker_explicit_realmlp_still_selects_realmlp(
-    tmp_path: Any, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _install_fake_torch_and_pytabkit(monkeypatch)
     x, y = _tiny_xy()
     model = _run_fit_payload(
         {
-            "x_train": x, "y_train": y,
-            "realmlp_params": {}, "estimator": "realmlp",
+            "x_train": x,
+            "y_train": y,
+            "realmlp_params": {},
+            "estimator": "realmlp",
         },
         tmp_path,
     )
@@ -147,17 +149,20 @@ def test_worker_explicit_realmlp_still_selects_realmlp(
 class TestWrapperEstimatorParam:
     def test_get_params_carries_estimator(self) -> None:
         m = _RealMLPSubprocessModel(
-            realmlp_params={"n_cv": 1}, estimator="tabm",
+            realmlp_params={"n_cv": 1},
+            estimator="tabm",
         )
         assert m.get_params() == {
-            "realmlp_params": {"n_cv": 1}, "estimator": "tabm",
+            "realmlp_params": {"n_cv": 1},
+            "estimator": "tabm",
         }
 
     def test_sklearn_clone_preserves_estimator(self) -> None:
         from sklearn.base import clone
 
         m = _RealMLPSubprocessModel(
-            realmlp_params={"tabm_k": 8}, estimator="tabm",
+            realmlp_params={"tabm_k": 8},
+            estimator="tabm",
         )
         cloned = clone(m)
         assert cloned.estimator == "tabm"
@@ -167,7 +172,7 @@ class TestWrapperEstimatorParam:
         self,
     ) -> None:
         """Instances unpickled from runs that predate the ``estimator``
-        param have no instance attribute — the class-level default must
+        param have no instance attribute, the class-level default must
         resolve them to 'realmlp' so refit/predict paths are unchanged."""
         m = _RealMLPSubprocessModel(realmlp_params={"n_cv": 1})
         # Simulate the pre-TabM pickle: __init__ never ran with an
@@ -177,14 +182,14 @@ class TestWrapperEstimatorParam:
         assert m.get_params()["estimator"] == "realmlp"
 
     def test_refit_sends_estimator_in_payload(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """The clone-then-refit path (train_final_model / stack_models)
         must forward the estimator choice to the worker."""
         captured: dict[str, Any] = {}
 
-        def fake_worker(*, payload: Any, mode: str, label: str,
-                        progress: Any) -> Any:
+        def fake_worker(*, payload: Any, mode: str, label: str, progress: Any) -> Any:
             captured["payload"] = payload
             captured["label"] = label
             return FakeTabM()
@@ -228,10 +233,15 @@ def _stub_subprocess_helpers(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     captured: dict[str, Any] = {}
 
-    async def fake_fit(*, x_train: Any, y_train: Any,
-                       realmlp_params: dict[str, Any], progress: Any,
-                       estimator: str = "realmlp",
-                       label: str = "fit_realmlp") -> Any:
+    async def fake_fit(
+        *,
+        x_train: Any,
+        y_train: Any,
+        realmlp_params: dict[str, Any],
+        progress: Any,
+        estimator: str = "realmlp",
+        label: str = "fit_realmlp",
+    ) -> Any:
         captured["realmlp_params"] = realmlp_params
         captured["estimator"] = estimator
         captured["label"] = label
@@ -249,13 +259,17 @@ def _stub_subprocess_helpers(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
 class TestFitTabMTool:
     def test_stores_model_tabm_with_notebook_defaults(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         captured = _stub_subprocess_helpers(monkeypatch)
         ledger = _ledger_with(_binary_dataset())
-        result = asyncio.run(fit_tabm(
-            ledger, FitTabMParams(dataset="dataset", target_col="target"),
-        ))
+        result = asyncio.run(
+            fit_tabm(
+                ledger,
+                FitTabMParams(dataset="dataset", target_col="target"),
+            )
+        )
         assert "Error" not in result.message
         assert "model_tabm" in result.message
         # 5th-place-notebook defaults reach the worker payload.
@@ -278,17 +292,22 @@ class TestFitTabMTool:
         assert model.estimator == "tabm"
 
     def test_user_params_override_defaults(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         captured = _stub_subprocess_helpers(monkeypatch)
         ledger = _ledger_with(_binary_dataset())
-        asyncio.run(fit_tabm(
-            ledger,
-            FitTabMParams(
-                dataset="dataset", target_col="target", n_cv=5,
-                params={"tabm_k": 8, "n_epochs": 10},
-            ),
-        ))
+        asyncio.run(
+            fit_tabm(
+                ledger,
+                FitTabMParams(
+                    dataset="dataset",
+                    target_col="target",
+                    n_cv=5,
+                    params={"tabm_k": 8, "n_epochs": 10},
+                ),
+            )
+        )
         p = captured["realmlp_params"]
         assert p["tabm_k"] == 8
         assert p["n_epochs"] == 10
@@ -297,20 +316,22 @@ class TestFitTabMTool:
         assert p["arch_type"] == "tabm-mini"
 
     def test_rejects_regression_target(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         _stub_subprocess_helpers(monkeypatch)
         rng = np.random.default_rng(0)
-        df = pd.DataFrame({
-            "x0": rng.normal(0, 1, 100),
-            "target": rng.normal(0, 1, 100),
-        })
+        df = pd.DataFrame(
+            {
+                "x0": rng.normal(0, 1, 100),
+                "target": rng.normal(0, 1, 100),
+            }
+        )
         ledger = _ledger_with(df)
-        result = asyncio.run(fit_tabm(
-            ledger, FitTabMParams(dataset="dataset", target_col="target"),
-        ))
+        result = asyncio.run(
+            fit_tabm(
+                ledger,
+                FitTabMParams(dataset="dataset", target_col="target"),
+            )
+        )
         assert "classification-only" in result.message
-
-
-
-

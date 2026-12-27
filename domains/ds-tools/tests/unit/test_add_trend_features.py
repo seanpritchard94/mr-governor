@@ -1,23 +1,24 @@
-"""Tests for add_trend_features — per-group OLS slope features.
+"""Tests for add_trend_features, per-group OLS slope features.
 
 Fills the slope/trend gap that neither add_group_stats (order-agnostic
 mean/std/var) nor add_lag_features (rolling means only) could express.
 The canonical s6e5 use is the slope of a stint's lap times vs LapNumber
-— a steepening trend is a pit precursor — surfaced as a documented lift
+,  a steepening trend is a pit precursor, surfaced as a documented lift
 in the top public write-up that no existing primitive could compute.
 """
 
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from governor_mcp_kit.ledger import StateLedger
-from governor_ds_tools.tools.feature_eng import add_trend_features
 from governor_ds_tools.schemas import AddTrendFeaturesParams
+from governor_ds_tools.tools.feature_eng import add_trend_features
+from governor_mcp_kit.ledger import StateLedger
 
 
 def _ledger_with(
@@ -57,11 +58,13 @@ def _msg(ledger: StateLedger, params: AddTrendFeaturesParams) -> str:
 
 class TestAddTrendFeaturesBasic:
     def test_creates_named_slope_column(self) -> None:
-        df = pd.DataFrame({
-            "Stint": [1, 1, 1, 2, 2, 2],
-            "LapNumber": [1, 2, 3, 1, 2, 3],
-            "LapTime": [90.0, 92.0, 94.0, 100.0, 98.0, 96.0],
-        })
+        df = pd.DataFrame(
+            {
+                "Stint": [1, 1, 1, 2, 2, 2],
+                "LapNumber": [1, 2, 3, 1, 2, 3],
+                "LapTime": [90.0, 92.0, 94.0, 100.0, 98.0, 96.0],
+            }
+        )
         out = _run(
             _ledger_with(df),
             AddTrendFeaturesParams(
@@ -77,11 +80,13 @@ class TestAddTrendFeaturesBasic:
 
     def test_slope_values_are_correct(self) -> None:
         # Stint 1 rises +2/lap, Stint 2 falls -2/lap.
-        df = pd.DataFrame({
-            "Stint": [1, 1, 1, 2, 2, 2],
-            "LapNumber": [1, 2, 3, 1, 2, 3],
-            "LapTime": [90.0, 92.0, 94.0, 100.0, 98.0, 96.0],
-        })
+        df = pd.DataFrame(
+            {
+                "Stint": [1, 1, 1, 2, 2, 2],
+                "LapNumber": [1, 2, 3, 1, 2, 3],
+                "LapTime": [90.0, 92.0, 94.0, 100.0, 98.0, 96.0],
+            }
+        )
         out = _run(
             _ledger_with(df),
             AddTrendFeaturesParams(
@@ -101,11 +106,13 @@ class TestAddTrendFeaturesBasic:
         rng = np.random.default_rng(0)
         lap = np.arange(1, 21, dtype=float)
         laptime = 88.0 + 0.7 * lap + rng.normal(0, 0.3, size=lap.size)
-        df = pd.DataFrame({
-            "Stint": np.ones(lap.size, dtype=int),
-            "LapNumber": lap,
-            "LapTime": laptime,
-        })
+        df = pd.DataFrame(
+            {
+                "Stint": np.ones(lap.size, dtype=int),
+                "LapNumber": lap,
+                "LapTime": laptime,
+            }
+        )
         out = _run(
             _ledger_with(df),
             AddTrendFeaturesParams(
@@ -122,11 +129,13 @@ class TestAddTrendFeaturesBasic:
     def test_row_count_unchanged(self) -> None:
         rng = np.random.default_rng(1)
         n = 400
-        df = pd.DataFrame({
-            "Stint": rng.integers(1, 5, n),
-            "LapNumber": rng.integers(1, 30, n),
-            "LapTime": rng.normal(90, 5, n),
-        })
+        df = pd.DataFrame(
+            {
+                "Stint": rng.integers(1, 5, n),
+                "LapNumber": rng.integers(1, 30, n),
+                "LapTime": rng.normal(90, 5, n),
+            }
+        )
         out = _run(
             _ledger_with(df),
             AddTrendFeaturesParams(
@@ -139,12 +148,14 @@ class TestAddTrendFeaturesBasic:
         assert len(out) == n
 
     def test_multiple_value_cols_each_produce_a_column(self) -> None:
-        df = pd.DataFrame({
-            "Stint": [1, 1, 1],
-            "LapNumber": [1, 2, 3],
-            "LapTime": [90.0, 92.0, 94.0],
-            "Position": [5.0, 4.0, 3.0],
-        })
+        df = pd.DataFrame(
+            {
+                "Stint": [1, 1, 1],
+                "LapNumber": [1, 2, 3],
+                "LapTime": [90.0, 92.0, 94.0],
+                "Position": [5.0, 4.0, 3.0],
+            }
+        )
         out = _run(
             _ledger_with(df),
             AddTrendFeaturesParams(
@@ -158,11 +169,13 @@ class TestAddTrendFeaturesBasic:
         assert "trend_Position__Stint_slope_vs_LapNumber" in out.columns
 
     def test_sanitizes_names_with_spaces(self) -> None:
-        df = pd.DataFrame({
-            "Stint": [1, 1, 1],
-            "Lap Number": [1, 2, 3],
-            "LapTime (s)": [90.0, 92.0, 94.0],
-        })
+        df = pd.DataFrame(
+            {
+                "Stint": [1, 1, 1],
+                "Lap Number": [1, 2, 3],
+                "LapTime (s)": [90.0, 92.0, 94.0],
+            }
+        )
         out = _run(
             _ledger_with(df),
             AddTrendFeaturesParams(
@@ -178,11 +191,13 @@ class TestAddTrendFeaturesBasic:
         # Calling twice with identical params (retry / FE re-entry) must
         # overwrite the existing slope column cleanly, not crash or produce
         # `_x`/`_y` suffixed duplicates.
-        df = pd.DataFrame({
-            "Stint": [1, 1, 1, 2, 2, 2],
-            "LapNumber": [1, 2, 3, 1, 2, 3],
-            "LapTime": [90.0, 92.0, 94.0, 100.0, 98.0, 96.0],
-        })
+        df = pd.DataFrame(
+            {
+                "Stint": [1, 1, 1, 2, 2, 2],
+                "LapNumber": [1, 2, 3, 1, 2, 3],
+                "LapTime": [90.0, 92.0, 94.0, 100.0, 98.0, 96.0],
+            }
+        )
         ledger = _ledger_with(df)
         params = AddTrendFeaturesParams(
             dataset="dataset",
@@ -204,14 +219,16 @@ class TestAddTrendFeaturesBasic:
         assert np.allclose(out.loc[out["Stint"] == 1, col], 2.0)
 
     def test_refuses_value_cols_that_sanitize_to_same_name(self) -> None:
-        # 'LapTime (s)' and 'LapTime [s]' both sanitize to 'LapTime_s' —
+        # 'LapTime (s)' and 'LapTime [s]' both sanitize to 'LapTime_s':
         # the two slope columns would collide. Refuse with a clear error.
-        df = pd.DataFrame({
-            "Stint": [1, 1, 1],
-            "LapNumber": [1, 2, 3],
-            "LapTime (s)": [90.0, 92.0, 94.0],
-            "LapTime [s]": [90.0, 92.0, 94.0],
-        })
+        df = pd.DataFrame(
+            {
+                "Stint": [1, 1, 1],
+                "LapNumber": [1, 2, 3],
+                "LapTime (s)": [90.0, 92.0, 94.0],
+                "LapTime [s]": [90.0, 92.0, 94.0],
+            }
+        )
         msg = _msg(
             _ledger_with(df),
             AddTrendFeaturesParams(
@@ -228,11 +245,13 @@ class TestAddTrendFeaturesBasic:
 class TestAddTrendFeaturesUndefinedSlopes:
     def test_single_point_group_is_nan(self) -> None:
         # Stint 2 has one row -> slope undefined -> NaN.
-        df = pd.DataFrame({
-            "Stint": [1, 1, 1, 2],
-            "LapNumber": [1, 2, 3, 1],
-            "LapTime": [90.0, 92.0, 94.0, 100.0],
-        })
+        df = pd.DataFrame(
+            {
+                "Stint": [1, 1, 1, 2],
+                "LapNumber": [1, 2, 3, 1],
+                "LapTime": [90.0, 92.0, 94.0, 100.0],
+            }
+        )
         out = _run(
             _ledger_with(df),
             AddTrendFeaturesParams(
@@ -248,11 +267,13 @@ class TestAddTrendFeaturesUndefinedSlopes:
 
     def test_zero_x_variance_group_is_nan(self) -> None:
         # Stint 2's two rows share LapNumber=5 -> no x-variance -> NaN.
-        df = pd.DataFrame({
-            "Stint": [1, 1, 2, 2],
-            "LapNumber": [1, 2, 5, 5],
-            "LapTime": [90.0, 92.0, 100.0, 110.0],
-        })
+        df = pd.DataFrame(
+            {
+                "Stint": [1, 1, 2, 2],
+                "LapNumber": [1, 2, 5, 5],
+                "LapTime": [90.0, 92.0, 100.0, 110.0],
+            }
+        )
         out = _run(
             _ledger_with(df),
             AddTrendFeaturesParams(
@@ -266,11 +287,13 @@ class TestAddTrendFeaturesUndefinedSlopes:
         assert out.loc[out["Stint"] == 2, col].isna().all()
 
     def test_message_reports_nan_count(self) -> None:
-        df = pd.DataFrame({
-            "Stint": [1, 1, 1, 2],
-            "LapNumber": [1, 2, 3, 1],
-            "LapTime": [90.0, 92.0, 94.0, 100.0],
-        })
+        df = pd.DataFrame(
+            {
+                "Stint": [1, 1, 1, 2],
+                "LapNumber": [1, 2, 3, 1],
+                "LapTime": [90.0, 92.0, 94.0, 100.0],
+            }
+        )
         msg = _msg(
             _ledger_with(df),
             AddTrendFeaturesParams(
@@ -285,11 +308,13 @@ class TestAddTrendFeaturesUndefinedSlopes:
 
 class TestAddTrendFeaturesLeakGuards:
     def test_refuses_target_in_value_cols(self) -> None:
-        df = pd.DataFrame({
-            "Stint": [1, 1, 1],
-            "LapNumber": [1, 2, 3],
-            "PitNextLap": [0, 0, 1],
-        })
+        df = pd.DataFrame(
+            {
+                "Stint": [1, 1, 1],
+                "LapNumber": [1, 2, 3],
+                "PitNextLap": [0, 0, 1],
+            }
+        )
         msg = _msg(
             _ledger_with(df, target_col="PitNextLap"),
             AddTrendFeaturesParams(
@@ -303,11 +328,13 @@ class TestAddTrendFeaturesLeakGuards:
         assert "PitNextLap" in msg
 
     def test_refuses_workflow_group_col(self) -> None:
-        df = pd.DataFrame({
-            "Race": ["R1", "R1", "R1"],
-            "LapNumber": [1, 2, 3],
-            "LapTime": [90.0, 92.0, 94.0],
-        })
+        df = pd.DataFrame(
+            {
+                "Race": ["R1", "R1", "R1"],
+                "LapNumber": [1, 2, 3],
+                "LapTime": [90.0, 92.0, 94.0],
+            }
+        )
         msg = _msg(
             _ledger_with(df, group_col="Race"),
             AddTrendFeaturesParams(
@@ -321,11 +348,13 @@ class TestAddTrendFeaturesLeakGuards:
         assert "NaN" in msg
 
     def test_refuses_when_split_committed(self) -> None:
-        df = pd.DataFrame({
-            "Stint": [1, 1, 1, 2, 2, 2],
-            "LapNumber": [1, 2, 3, 1, 2, 3],
-            "LapTime": [90.0, 92.0, 94.0, 100.0, 98.0, 96.0],
-        })
+        df = pd.DataFrame(
+            {
+                "Stint": [1, 1, 1, 2, 2, 2],
+                "LapNumber": [1, 2, 3, 1, 2, 3],
+                "LapTime": [90.0, 92.0, 94.0, 100.0, 98.0, 96.0],
+            }
+        )
         ledger = _ledger_with(df)
 
         async def _go() -> str:
@@ -348,10 +377,12 @@ class TestAddTrendFeaturesLeakGuards:
         assert "leakage" in msg.lower()
 
     def test_refuses_order_col_in_value_cols(self) -> None:
-        df = pd.DataFrame({
-            "Stint": [1, 1, 1],
-            "LapNumber": [1, 2, 3],
-        })
+        df = pd.DataFrame(
+            {
+                "Stint": [1, 1, 1],
+                "LapNumber": [1, 2, 3],
+            }
+        )
         msg = _msg(
             _ledger_with(df),
             AddTrendFeaturesParams(
@@ -365,10 +396,12 @@ class TestAddTrendFeaturesLeakGuards:
         assert "value_cols" in msg
 
     def test_refuses_order_col_in_group_cols(self) -> None:
-        df = pd.DataFrame({
-            "LapNumber": [1, 2, 3],
-            "LapTime": [90.0, 92.0, 94.0],
-        })
+        df = pd.DataFrame(
+            {
+                "LapNumber": [1, 2, 3],
+                "LapTime": [90.0, 92.0, 94.0],
+            }
+        )
         msg = _msg(
             _ledger_with(df),
             AddTrendFeaturesParams(
@@ -391,12 +424,14 @@ class TestAddTrendFeaturesValidation:
             ({"order_col": "Ghost"}, "order_col 'Ghost' not found"),
         ],
     )
-    def test_validation_errors(self, kwargs: dict, fragment: str) -> None:
-        df = pd.DataFrame({
-            "Stint": [1, 1, 1],
-            "LapNumber": [1, 2, 3],
-            "LapTime": [90.0, 92.0, 94.0],
-        })
+    def test_validation_errors(self, kwargs: dict[str, Any], fragment: str) -> None:
+        df = pd.DataFrame(
+            {
+                "Stint": [1, 1, 1],
+                "LapNumber": [1, 2, 3],
+                "LapTime": [90.0, 92.0, 94.0],
+            }
+        )
         base = {
             "dataset": "dataset",
             "group_cols": ["Stint"],

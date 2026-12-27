@@ -1,6 +1,6 @@
 """Multiclass softmax focal loss objective for LightGBM and XGBoost.
 
-Focal loss — Lin et al., "Focal Loss for Dense Object Detection" (2017) — is
+Focal loss, Lin et al., "Focal Loss for Dense Object Detection" (2017), is
 cross-entropy re-weighted by ``(1 - p_y)^gamma``, where ``p_y`` is the
 predicted probability of the true class. Correctly-classified examples
 (p_y close to 1) receive near-zero loss contribution; the training signal
@@ -9,7 +9,7 @@ concentrates on the examples the model currently gets wrong.
 On severely imbalanced classification problems this typically outperforms
 SMOTE + class weighting for gradient-boosted trees, because it modifies
 the training objective directly rather than synthesising neighbours of
-already-scarce minority samples (which trees don't benefit from much —
+already-scarce minority samples (which trees don't benefit from much:
 SMOTE just places more points in regions the decision boundary already
 covers).
 
@@ -72,7 +72,7 @@ def _binary_focal_grad_hess(
     """Gradient and Hessian of *binary* focal loss w.r.t. the raw logit.
 
     XGBoost / LightGBM pass a 1D logit vector for binary objectives,
-    not a 2D probability matrix — the multiclass path's softmax
+    not a 2D probability matrix, the multiclass path's softmax
     indexing crashes with ``IndexError: index 1 is out of bounds``.
     This computes gradients directly in logit space using the
     sigmoid link.
@@ -102,8 +102,7 @@ def _binary_focal_grad_hess(
     log_pt = np.log(pt)
 
     d_loss_d_pt = alpha_t * (
-        gamma * np.power(one_minus_pt, gamma - 1) * log_pt
-        - np.power(one_minus_pt, gamma) / pt
+        gamma * np.power(one_minus_pt, gamma - 1) * log_pt - np.power(one_minus_pt, gamma) / pt
     )
     d_pt_d_z = (2.0 * y_float - 1.0) * p * (1.0 - p)
     grad = d_loss_d_pt * d_pt_d_z
@@ -144,11 +143,10 @@ def _focal_grad_hess(
     one_minus_py = 1.0 - p_y
     log_py = np.log(p_y)
 
-    # dL/dp_y — both terms are ≤ 0 when p_y is underconfident on the true
+    # dL/dp_y, both terms are ≤ 0 when p_y is underconfident on the true
     # class, which is what drives the gradient to raise p_y toward 1.
     d_loss_d_py = alpha_y * (
-        gamma * np.power(one_minus_py, gamma - 1) * log_py
-        - np.power(one_minus_py, gamma) / p_y
+        gamma * np.power(one_minus_py, gamma - 1) * log_py - np.power(one_minus_py, gamma) / p_y
     )
 
     # dL/dz_j = (dL/dp_y) * p_y * (delta_yj - p_j)
@@ -179,7 +177,7 @@ def resolve_alpha(
         counts = np.bincount(y_train.astype(int), minlength=n_classes).astype(float)
         # Replace zero counts with 1 to avoid div-by-zero on unseen classes.
         counts = np.where(counts == 0, 1.0, counts)
-        return len(y_train) / (n_classes * counts)
+        return len(y_train) / (n_classes * counts)  # type: ignore[no-any-return]  # numpy's division result is untyped
     if len(alpha) != n_classes:
         msg = (
             f"focal_alpha has length {len(alpha)} but there are {n_classes} "
@@ -195,7 +193,7 @@ class LightGBMFocalClassifier:
     standard sklearn classifier for downstream tools.
 
     LightGBM 4.x's ``LGBMClassifier.predict()`` returns raw scores (not
-    argmax'd class labels) when a custom objective is set — it warns
+    argmax'd class labels) when a custom objective is set, it warns
     ``"Cannot compute class probabilities or labels due to the usage of
     customized objective function. Returning raw scores instead."`` and
     then does exactly that. Every tool downstream (``calc_metrics``,
@@ -207,8 +205,8 @@ class LightGBMFocalClassifier:
     ``predict_proba`` to apply the missing softmax/argmax, and forwards
     every other attribute to the underlying model. It's the minimum
     surgery that keeps the focal-trained model composable with the rest
-    of the modeling toolkit. XGBoost does not have this issue — its
-    sklearn wrapper argmaxes internally — so there's no equivalent
+    of the modeling toolkit. XGBoost does not have this issue, its
+    sklearn wrapper argmaxes internally, so there's no equivalent
     adapter on that side.
     """
 
@@ -231,7 +229,7 @@ class LightGBMFocalClassifier:
 
     def predict(self, x: Any) -> NDArray[Any]:
         idx = np.argmax(self.predict_proba(x), axis=1)
-        return cast("NDArray[Any]", self._classes[idx])
+        return self._classes[idx]
 
     def score(self, x: Any, y: Any) -> float:
         # sklearn's default ``.score`` routes through ``self.predict``, but
@@ -274,7 +272,8 @@ def make_focal_objective(
     is_binary = len(alpha) == 2
 
     def objective(
-        y_true: NDArray[Any], y_pred: NDArray[Any],
+        y_true: NDArray[Any],
+        y_pred: NDArray[Any],
     ) -> tuple[NDArray[Any], NDArray[Any]]:
         y = y_true.astype(int)
         if is_binary:

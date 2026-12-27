@@ -18,7 +18,18 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from governor_mcp_kit.ledger import StateLedger
+from governor_ds_tools.schemas import (
+    AddBinnedFeatureParams,
+    AddMissingIndicatorParams,
+    BinarizeTargetParams,
+    CreateInteractionTermParams,
+    DetectSentinelsParams,
+    DropColsParams,
+    ImputeKnnParams,
+    ImputeNullsParams,
+    ReplaceValuesParams,
+    ResampleParams,
+)
 from governor_ds_tools.tools._helpers import (
     clear_best_model_stale_flag,
     get_best_model_stale_reason,
@@ -40,18 +51,7 @@ from governor_ds_tools.tools.feature_eng import (
     create_interaction_term,
     resample,
 )
-from governor_ds_tools.schemas import (
-    AddBinnedFeatureParams,
-    AddMissingIndicatorParams,
-    BinarizeTargetParams,
-    CreateInteractionTermParams,
-    DetectSentinelsParams,
-    DropColsParams,
-    ImputeKnnParams,
-    ImputeNullsParams,
-    ReplaceValuesParams,
-    ResampleParams,
-)
+from governor_mcp_kit.ledger import StateLedger
 
 
 def _ledger_with(df: pd.DataFrame) -> StateLedger:
@@ -116,7 +116,9 @@ class TestSmoteSizeGate:
         df = _imbalanced(n=600)
         ledger = _ledger_with(df)
         params = ResampleParams(
-            dataset="dataset", target_col="target", method="random_oversample",
+            dataset="dataset",
+            target_col="target",
+            method="random_oversample",
         )
         result = asyncio.run(resample(ledger, params))
         assert "Error:" not in result.message
@@ -129,11 +131,13 @@ class TestSmoteSizeGate:
 
 class TestDetectSentinels:
     def test_numeric_zero_surfaced(self) -> None:
-        # 20 rows where chol=0 in 5 (25%) — above the 1% floor.
-        df = pd.DataFrame({
-            "chol": [0] * 5 + list(range(100, 115)),
-            "age": list(range(40, 60)),
-        })
+        # 20 rows where chol=0 in 5 (25%), above the 1% floor.
+        df = pd.DataFrame(
+            {
+                "chol": [0] * 5 + list(range(100, 115)),
+                "age": list(range(40, 60)),
+            }
+        )
         ledger = _ledger_with(df)
         result = asyncio.run(
             detect_sentinels(ledger, DetectSentinelsParams(dataset="dataset")),
@@ -166,7 +170,7 @@ class TestDetectSentinels:
         pd.testing.assert_frame_equal(before, after)
 
     def test_below_threshold_filtered_out(self) -> None:
-        # One zero in 200 rows (0.5%) — below the 1% default.
+        # One zero in 200 rows (0.5%), below the 1% default.
         df = pd.DataFrame({"x": [0, *list(range(1, 200))]})
         ledger = _ledger_with(df)
         result = asyncio.run(
@@ -206,9 +210,11 @@ class TestDetectSentinels:
 
     def test_out_of_range_sentinel_in_categorical_column(self) -> None:
         # Category codes 0..3 with -9 as a sentinel: 0 stays valid, -9 is flagged.
-        df = pd.DataFrame({
-            "disease": [0] * 30 + [1] * 20 + [2] * 20 + [3] * 20 + [-9] * 10,
-        })
+        df = pd.DataFrame(
+            {
+                "disease": [0] * 30 + [1] * 20 + [2] * 20 + [3] * 20 + [-9] * 10,
+            }
+        )
         ledger = _ledger_with(df)
         result = asyncio.run(
             detect_sentinels(ledger, DetectSentinelsParams(dataset="dataset")),
@@ -297,15 +303,19 @@ class TestStaleModelGate:
 
         async def _flow() -> None:
             await mark_best_model_stale(ledger, "reason")
-            # Nothing to invalidate — no flag stored.
+            # Nothing to invalidate, no flag stored.
             assert await get_best_model_stale_reason(ledger) is None
 
         asyncio.run(_flow())
 
     def test_fe_mutation_marks_stale(self) -> None:
-        df = pd.DataFrame({
-            "a": range(20), "b": range(20, 40), "target": [0, 1] * 10,
-        })
+        df = pd.DataFrame(
+            {
+                "a": range(20),
+                "b": range(20, 40),
+                "target": [0, 1] * 10,
+            }
+        )
         ledger = _ledger_with(df)
 
         async def _seed() -> None:
@@ -313,12 +323,17 @@ class TestStaleModelGate:
 
         asyncio.run(_seed())
 
-        asyncio.run(create_interaction_term(
-            ledger,
-            CreateInteractionTermParams(
-                dataset="dataset", col_a="a", col_b="b", operation="multiply",
-            ),
-        ))
+        asyncio.run(
+            create_interaction_term(
+                ledger,
+                CreateInteractionTermParams(
+                    dataset="dataset",
+                    col_a="a",
+                    col_b="b",
+                    operation="multiply",
+                ),
+            )
+        )
 
         async def _check() -> str | None:
             return await get_best_model_stale_reason(ledger)
@@ -338,7 +353,9 @@ class TestStaleModelGate:
 
         async def _check() -> str | None:
             return await reject_if_best_model_stale(
-                ledger, "best_model", "calc_metrics",
+                ledger,
+                "best_model",
+                "calc_metrics",
             )
 
         msg = asyncio.run(_check())
@@ -357,7 +374,9 @@ class TestStaleModelGate:
 
         async def _check() -> str | None:
             return await reject_if_best_model_stale(
-                ledger, "model_xgboost", "calc_metrics",
+                ledger,
+                "model_xgboost",
+                "calc_metrics",
             )
 
         assert asyncio.run(_check()) is None
@@ -383,9 +402,12 @@ class TestStaleModelGate:
 
         asyncio.run(_seed())
 
-        asyncio.run(drop_columns(
-            ledger, DropColsParams(dataset="dataset", columns=["b"]),
-        ))
+        asyncio.run(
+            drop_columns(
+                ledger,
+                DropColsParams(dataset="dataset", columns=["b"]),
+            )
+        )
 
         async def _check() -> str | None:
             return await get_best_model_stale_reason(ledger)
@@ -437,7 +459,9 @@ class TestCvOnResampledGuard:
 
         async def _check() -> str | None:
             return await reject_if_cv_on_resampled(
-                ledger, "dataset", "optuna_search",
+                ledger,
+                "dataset",
+                "optuna_search",
             )
 
         assert asyncio.run(_check()) is None
@@ -447,7 +471,9 @@ class TestCvOnResampledGuard:
 
         async def _check() -> str | None:
             return await reject_if_cv_on_resampled(
-                ledger, "train_data", "optuna_search",
+                ledger,
+                "train_data",
+                "optuna_search",
             )
 
         assert asyncio.run(_check()) is None
@@ -465,20 +491,24 @@ class TestCvOnResampledGuard:
 
 class TestImputeWithTreatValuesAsNull:
     def test_coerces_numeric_sentinels_before_median(self) -> None:
-        df = pd.DataFrame({
-            "chol": [0, 0, 0, 100, 150, 200, 250, 300, 0, 180],
-            "age":  [40, 45, 50, 55, 60, 65, 50, 55, 60, 65],
-        })
+        df = pd.DataFrame(
+            {
+                "chol": [0, 0, 0, 100, 150, 200, 250, 300, 0, 180],
+                "age": [40, 45, 50, 55, 60, 65, 50, 55, 60, 65],
+            }
+        )
         ledger = _ledger_with(df)
-        result = asyncio.run(impute_nulls(
-            ledger,
-            ImputeNullsParams(
-                dataset="dataset",
-                strategy="median",
-                columns=["chol"],
-                treat_values_as_null=[0],
-            ),
-        ))
+        result = asyncio.run(
+            impute_nulls(
+                ledger,
+                ImputeNullsParams(
+                    dataset="dataset",
+                    strategy="median",
+                    columns=["chol"],
+                    treat_values_as_null=[0],
+                ),
+            )
+        )
         assert "Error:" not in result.message
 
         async def _get() -> pd.DataFrame:
@@ -492,10 +522,12 @@ class TestImputeWithTreatValuesAsNull:
     def test_no_sentinel_list_preserves_existing_behavior(self) -> None:
         df = pd.DataFrame({"x": [1.0, 2.0, float("nan"), 4.0]})
         ledger = _ledger_with(df)
-        result = asyncio.run(impute_nulls(
-            ledger,
-            ImputeNullsParams(dataset="dataset", strategy="median"),
-        ))
+        result = asyncio.run(
+            impute_nulls(
+                ledger,
+                ImputeNullsParams(dataset="dataset", strategy="median"),
+            )
+        )
         assert "Error:" not in result.message
 
         async def _get() -> pd.DataFrame:
@@ -508,15 +540,17 @@ class TestImputeWithTreatValuesAsNull:
     def test_message_reports_coerced_count(self) -> None:
         df = pd.DataFrame({"x": [0, 0, 5, 10, 15]})
         ledger = _ledger_with(df)
-        result = asyncio.run(impute_nulls(
-            ledger,
-            ImputeNullsParams(
-                dataset="dataset",
-                strategy="median",
-                columns=["x"],
-                treat_values_as_null=[0],
-            ),
-        ))
+        result = asyncio.run(
+            impute_nulls(
+                ledger,
+                ImputeNullsParams(
+                    dataset="dataset",
+                    strategy="median",
+                    columns=["x"],
+                    treat_values_as_null=[0],
+                ),
+            )
+        )
         assert "Coerced 2 value(s) to NaN" in result.message
 
 
@@ -529,10 +563,12 @@ class TestReplaceValues:
     def test_default_replaces_with_nan(self) -> None:
         df = pd.DataFrame({"chol": [0, 100, 0, 200], "age": [40, 50, 60, 55]})
         ledger = _ledger_with(df)
-        result = asyncio.run(replace_values(
-            ledger,
-            ReplaceValuesParams(dataset="dataset", column="chol", values=[0]),
-        ))
+        result = asyncio.run(
+            replace_values(
+                ledger,
+                ReplaceValuesParams(dataset="dataset", column="chol", values=[0]),
+            )
+        )
         assert "Error:" not in result.message
         assert "2 occurrence(s)" in result.message
         assert "NaN" in result.message
@@ -546,15 +582,17 @@ class TestReplaceValues:
     def test_explicit_to_remaps_labels(self) -> None:
         df = pd.DataFrame({"status": ["?", "active", "?", "inactive"]})
         ledger = _ledger_with(df)
-        result = asyncio.run(replace_values(
-            ledger,
-            ReplaceValuesParams(
-                dataset="dataset",
-                column="status",
-                values=["?"],
-                to="unknown",
-            ),
-        ))
+        result = asyncio.run(
+            replace_values(
+                ledger,
+                ReplaceValuesParams(
+                    dataset="dataset",
+                    column="status",
+                    values=["?"],
+                    to="unknown",
+                ),
+            )
+        )
         assert "Error:" not in result.message
 
         async def _get() -> pd.DataFrame:
@@ -566,10 +604,12 @@ class TestReplaceValues:
     def test_missing_column_errors(self) -> None:
         df = pd.DataFrame({"a": [1, 2, 3]})
         ledger = _ledger_with(df)
-        result = asyncio.run(replace_values(
-            ledger,
-            ReplaceValuesParams(dataset="dataset", column="nope", values=[1]),
-        ))
+        result = asyncio.run(
+            replace_values(
+                ledger,
+                ReplaceValuesParams(dataset="dataset", column="nope", values=[1]),
+            )
+        )
         assert "Error:" in result.message
         assert "not found" in result.message
 
@@ -582,10 +622,12 @@ class TestReplaceValues:
 
         asyncio.run(_seed())
 
-        asyncio.run(replace_values(
-            ledger,
-            ReplaceValuesParams(dataset="dataset", column="x", values=[0]),
-        ))
+        asyncio.run(
+            replace_values(
+                ledger,
+                ReplaceValuesParams(dataset="dataset", column="x", values=[0]),
+            )
+        )
 
         from governor_ds_tools.tools._helpers import (
             get_best_model_stale_reason,
@@ -609,18 +651,24 @@ class TestImputeKnn:
         # Two tight clusters in feature space; the NaN lies in the
         # 'high' cluster so KNN should return a value close to that
         # cluster's mean, not the global median.
-        df = pd.DataFrame({
-            "x": [1.0, 1.0, 1.0, 10.0, 10.0, 10.0],
-            "y": [1.0, 1.0, 1.0, 10.0, 10.0, 10.0],
-            "z": [0.1, 0.2, 0.15, float("nan"), 9.5, 10.5],
-        })
+        df = pd.DataFrame(
+            {
+                "x": [1.0, 1.0, 1.0, 10.0, 10.0, 10.0],
+                "y": [1.0, 1.0, 1.0, 10.0, 10.0, 10.0],
+                "z": [0.1, 0.2, 0.15, float("nan"), 9.5, 10.5],
+            }
+        )
         ledger = _ledger_with(df)
-        result = asyncio.run(impute_knn(
-            ledger,
-            ImputeKnnParams(
-                dataset="dataset", columns=["z"], n_neighbors=2,
-            ),
-        ))
+        result = asyncio.run(
+            impute_knn(
+                ledger,
+                ImputeKnnParams(
+                    dataset="dataset",
+                    columns=["z"],
+                    n_neighbors=2,
+                ),
+            )
+        )
         assert "Error:" not in result.message
 
         async def _get() -> pd.DataFrame:
@@ -633,21 +681,25 @@ class TestImputeKnn:
         assert out.loc[3, "z"] > 5.0
 
     def test_treat_values_as_null_coerces_first(self) -> None:
-        df = pd.DataFrame({
-            "x": [1.0, 1.0, 2.0, 2.0, 10.0, 10.0],
-            "y": [100.0, 100.0, 200.0, 200.0, 0.0, 50.0],
-        })
+        df = pd.DataFrame(
+            {
+                "x": [1.0, 1.0, 2.0, 2.0, 10.0, 10.0],
+                "y": [100.0, 100.0, 200.0, 200.0, 0.0, 50.0],
+            }
+        )
         ledger = _ledger_with(df)
-        # 0.0 in 'y' is the sentinel — should be imputed, not kept.
-        asyncio.run(impute_knn(
-            ledger,
-            ImputeKnnParams(
-                dataset="dataset",
-                columns=["y"],
-                n_neighbors=1,
-                treat_values_as_null=[0.0],
-            ),
-        ))
+        # 0.0 in 'y' is the sentinel, should be imputed, not kept.
+        asyncio.run(
+            impute_knn(
+                ledger,
+                ImputeKnnParams(
+                    dataset="dataset",
+                    columns=["y"],
+                    n_neighbors=1,
+                    treat_values_as_null=[0.0],
+                ),
+            )
+        )
 
         async def _get() -> pd.DataFrame:
             return await ledger.get("dataset")
@@ -658,23 +710,29 @@ class TestImputeKnn:
         assert out.loc[4, "y"] == 50.0
 
     def test_non_numeric_column_errors(self) -> None:
-        df = pd.DataFrame({
-            "a": ["x", "y", "z"],
-            "b": [1, 2, 3],
-        })
+        df = pd.DataFrame(
+            {
+                "a": ["x", "y", "z"],
+                "b": [1, 2, 3],
+            }
+        )
         ledger = _ledger_with(df)
-        result = asyncio.run(impute_knn(
-            ledger,
-            ImputeKnnParams(dataset="dataset", columns=["a"]),
-        ))
+        result = asyncio.run(
+            impute_knn(
+                ledger,
+                ImputeKnnParams(dataset="dataset", columns=["a"]),
+            )
+        )
         assert "Error:" in result.message
         assert "non-numeric" in result.message
 
     def test_marks_best_model_stale(self) -> None:
-        df = pd.DataFrame({
-            "x": [1.0, 2.0, 3.0, 4.0, 5.0],
-            "y": [10.0, float("nan"), 30.0, 40.0, 50.0],
-        })
+        df = pd.DataFrame(
+            {
+                "x": [1.0, 2.0, 3.0, 4.0, 5.0],
+                "y": [10.0, float("nan"), 30.0, 40.0, 50.0],
+            }
+        )
         ledger = _ledger_with(df)
 
         async def _seed() -> None:
@@ -682,10 +740,12 @@ class TestImputeKnn:
 
         asyncio.run(_seed())
 
-        asyncio.run(impute_knn(
-            ledger,
-            ImputeKnnParams(dataset="dataset", columns=["y"], n_neighbors=2),
-        ))
+        asyncio.run(
+            impute_knn(
+                ledger,
+                ImputeKnnParams(dataset="dataset", columns=["y"], n_neighbors=2),
+            )
+        )
 
         from governor_ds_tools.tools._helpers import (
             get_best_model_stale_reason,
@@ -708,10 +768,12 @@ class TestAddMissingIndicator:
     def test_basic_nan_mask(self) -> None:
         df = pd.DataFrame({"ca": [0, 1, float("nan"), 2, float("nan")]})
         ledger = _ledger_with(df)
-        result = asyncio.run(add_missing_indicator(
-            ledger,
-            AddMissingIndicatorParams(dataset="dataset", columns=["ca"]),
-        ))
+        result = asyncio.run(
+            add_missing_indicator(
+                ledger,
+                AddMissingIndicatorParams(dataset="dataset", columns=["ca"]),
+            )
+        )
         assert "Error:" not in result.message
 
         async def _get() -> pd.DataFrame:
@@ -724,12 +786,16 @@ class TestAddMissingIndicator:
     def test_values_as_null_counts_sentinels(self) -> None:
         df = pd.DataFrame({"chol": [0, 100, 0, 200, 150]})
         ledger = _ledger_with(df)
-        result = asyncio.run(add_missing_indicator(
-            ledger,
-            AddMissingIndicatorParams(
-                dataset="dataset", columns=["chol"], values_as_null=[0],
-            ),
-        ))
+        result = asyncio.run(
+            add_missing_indicator(
+                ledger,
+                AddMissingIndicatorParams(
+                    dataset="dataset",
+                    columns=["chol"],
+                    values_as_null=[0],
+                ),
+            )
+        )
         assert "Error:" not in result.message
 
         async def _get() -> pd.DataFrame:
@@ -737,17 +803,19 @@ class TestAddMissingIndicator:
 
         out = asyncio.run(_get())
         assert list(out["chol_missing"]) == [1, 0, 1, 0, 0]
-        # Source column is unchanged — caller is expected to impute
+        # Source column is unchanged, caller is expected to impute
         # separately.
         assert list(out["chol"]) == [0, 100, 0, 200, 150]
 
     def test_missing_column_errors(self) -> None:
         df = pd.DataFrame({"a": [1, 2, 3]})
         ledger = _ledger_with(df)
-        result = asyncio.run(add_missing_indicator(
-            ledger,
-            AddMissingIndicatorParams(dataset="dataset", columns=["nope"]),
-        ))
+        result = asyncio.run(
+            add_missing_indicator(
+                ledger,
+                AddMissingIndicatorParams(dataset="dataset", columns=["nope"]),
+            )
+        )
         assert "Error:" in result.message
         assert "not found" in result.message
 
@@ -760,10 +828,12 @@ class TestAddMissingIndicator:
 
         asyncio.run(_seed())
 
-        asyncio.run(add_missing_indicator(
-            ledger,
-            AddMissingIndicatorParams(dataset="dataset", columns=["x"]),
-        ))
+        asyncio.run(
+            add_missing_indicator(
+                ledger,
+                AddMissingIndicatorParams(dataset="dataset", columns=["x"]),
+            )
+        )
 
         from governor_ds_tools.tools._helpers import (
             get_best_model_stale_reason,
@@ -786,10 +856,12 @@ class TestAddBinnedFeature:
     def test_quantile_strategy_default_name(self) -> None:
         df = pd.DataFrame({"age": list(range(20, 80))})
         ledger = _ledger_with(df)
-        result = asyncio.run(add_binned_feature(
-            ledger,
-            AddBinnedFeatureParams(dataset="dataset", column="age", n_bins=4),
-        ))
+        result = asyncio.run(
+            add_binned_feature(
+                ledger,
+                AddBinnedFeatureParams(dataset="dataset", column="age", n_bins=4),
+            )
+        )
         assert "Error:" not in result.message
 
         async def _get() -> pd.DataFrame:
@@ -805,16 +877,18 @@ class TestAddBinnedFeature:
     def test_custom_strategy_with_edges(self) -> None:
         df = pd.DataFrame({"age": [30, 40, 50, 55, 60, 70, 80]})
         ledger = _ledger_with(df)
-        result = asyncio.run(add_binned_feature(
-            ledger,
-            AddBinnedFeatureParams(
-                dataset="dataset",
-                column="age",
-                strategy="custom",
-                bin_edges=[45, 55, 65],
-                output_name="age_bucket",
-            ),
-        ))
+        result = asyncio.run(
+            add_binned_feature(
+                ledger,
+                AddBinnedFeatureParams(
+                    dataset="dataset",
+                    column="age",
+                    strategy="custom",
+                    bin_edges=[45, 55, 65],
+                    output_name="age_bucket",
+                ),
+            )
+        )
         assert "Error:" not in result.message
 
         async def _get() -> pd.DataFrame:
@@ -830,20 +904,24 @@ class TestAddBinnedFeature:
     def test_custom_strategy_requires_edges(self) -> None:
         df = pd.DataFrame({"x": [1.0, 2.0, 3.0]})
         ledger = _ledger_with(df)
-        result = asyncio.run(add_binned_feature(
-            ledger,
-            AddBinnedFeatureParams(dataset="dataset", column="x", strategy="custom"),
-        ))
+        result = asyncio.run(
+            add_binned_feature(
+                ledger,
+                AddBinnedFeatureParams(dataset="dataset", column="x", strategy="custom"),
+            )
+        )
         assert "Error:" in result.message
         assert "bin_edges" in result.message
 
     def test_non_numeric_column_errors(self) -> None:
         df = pd.DataFrame({"label": ["a", "b", "c"]})
         ledger = _ledger_with(df)
-        result = asyncio.run(add_binned_feature(
-            ledger,
-            AddBinnedFeatureParams(dataset="dataset", column="label"),
-        ))
+        result = asyncio.run(
+            add_binned_feature(
+                ledger,
+                AddBinnedFeatureParams(dataset="dataset", column="label"),
+            )
+        )
         assert "Error:" in result.message
         assert "numeric" in result.message
 
@@ -855,10 +933,12 @@ class TestAddBinnedFeature:
             await ledger.put("best_model", object())
 
         asyncio.run(_seed())
-        asyncio.run(add_binned_feature(
-            ledger,
-            AddBinnedFeatureParams(dataset="dataset", column="x", n_bins=3),
-        ))
+        asyncio.run(
+            add_binned_feature(
+                ledger,
+                AddBinnedFeatureParams(dataset="dataset", column="x", n_bins=3),
+            )
+        )
 
         from governor_ds_tools.tools._helpers import (
             get_best_model_stale_reason,
@@ -876,14 +956,16 @@ def test_resample_writes_config_marker() -> None:
     df = _imbalanced(n=600)
     ledger = _ledger_with(df)
 
-    result = asyncio.run(resample(
-        ledger,
-        ResampleParams(
-            dataset="dataset",
-            target_col="target",
-            method="random_oversample",
-        ),
-    ))
+    result = asyncio.run(
+        resample(
+            ledger,
+            ResampleParams(
+                dataset="dataset",
+                target_col="target",
+                method="random_oversample",
+            ),
+        )
+    )
     assert "Error:" not in result.message
 
     async def _get_config() -> dict[str, Any]:

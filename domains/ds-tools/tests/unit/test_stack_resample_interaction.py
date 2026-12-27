@@ -30,10 +30,10 @@ import pandas as pd
 from lightgbm import LGBMClassifier
 from xgboost import XGBClassifier
 
-from governor_mcp_kit.ledger import StateLedger
+from governor_ds_tools.schemas import StackModelsParams
 from governor_ds_tools.tools._helpers import detect_leakage_signature
 from governor_ds_tools.tools.classification import stack_models
-from governor_ds_tools.schemas import StackModelsParams
+from governor_mcp_kit.ledger import StateLedger
 
 
 def _binary_dataset(n: int = 800, minority_frac: float = 0.2) -> pd.DataFrame:
@@ -61,10 +61,12 @@ class TestStackRejectsResampled:
         df = _binary_dataset()
         feats = ["x0", "x1", "x2"]
         m1 = XGBClassifier(n_estimators=20, max_depth=3, random_state=42).fit(
-            df[feats], df["target"],
+            df[feats],
+            df["target"],
         )
         m2 = LGBMClassifier(n_estimators=20, verbose=-1, random_state=42).fit(
-            df[feats], df["target"],
+            df[feats],
+            df["target"],
         )
         ledger = StateLedger()
 
@@ -72,10 +74,13 @@ class TestStackRejectsResampled:
             await ledger.put("dataset", df)
             # The resample tool's signature: writes train_data / test_data
             # and sets _config_resampled. Simulate that state directly.
-            await ledger.put("_config_resampled", {
-                "method": "random_oversample",
-                "source_dataset": "dataset",
-            })
+            await ledger.put(
+                "_config_resampled",
+                {
+                    "method": "random_oversample",
+                    "source_dataset": "dataset",
+                },
+            )
             await ledger.put("train_data", df.iloc[:600].copy())
             await ledger.put("test_data", df.iloc[600:].copy())
             await ledger.put("model_xgboost", m1)
@@ -85,7 +90,9 @@ class TestStackRejectsResampled:
                 ledger,
                 StackModelsParams(
                     models=["model_xgboost", "model_lightgbm"],
-                    dataset="dataset", target_col="target", cv=3,
+                    dataset="dataset",
+                    target_col="target",
+                    cv=3,
                 ),
             )
             return result.message
@@ -107,10 +114,12 @@ class TestStackAllowedWithoutResample:
         df = _binary_dataset()
         feats = ["x0", "x1", "x2"]
         m1 = XGBClassifier(n_estimators=20, max_depth=3, random_state=42).fit(
-            df[feats], df["target"],
+            df[feats],
+            df["target"],
         )
         m2 = LGBMClassifier(n_estimators=20, verbose=-1, random_state=42).fit(
-            df[feats], df["target"],
+            df[feats],
+            df["target"],
         )
         ledger = StateLedger()
 
@@ -124,7 +133,9 @@ class TestStackAllowedWithoutResample:
                 ledger,
                 StackModelsParams(
                     models=["model_xgboost", "model_lightgbm"],
-                    dataset="dataset", target_col="target", cv=3,
+                    dataset="dataset",
+                    target_col="target",
+                    cv=3,
                 ),
             )
             return result.message
@@ -141,24 +152,28 @@ class TestStackAllowedWithoutResample:
 
 class TestDetectLeakageSignature:
     def test_returns_none_when_oof_holdout_close(self) -> None:
-        """Tight gaps (within sampling noise) produce no warning — the
+        """Tight gaps (within sampling noise) produce no warning, the
         common case when no leakage is present."""
         # 0.001 gap on a 10K-row holdout: SE ~= 0.01, 3*SE = 0.03, gap
         # well under threshold.
         result = detect_leakage_signature(
-            oof_score=0.9460, holdout_score=0.9450,
-            n_holdout=10_000, metric_name="roc_auc",
+            oof_score=0.9460,
+            holdout_score=0.9450,
+            n_holdout=10_000,
+            metric_name="roc_auc",
         )
         assert result is None
 
     def test_warns_when_gap_exceeds_threshold(self) -> None:
         """Large gap (3+ standard errors above the holdout) surfaces
         a diagnostic. The 2026-05-25 run hit 4-7pp gaps on an 88K
-        holdout — SE ~0.003, so 4pp is roughly 12*SE, well past
+        holdout, SE ~0.003, so 4pp is roughly 12*SE, well past
         the 3*SE warning threshold."""
         result = detect_leakage_signature(
-            oof_score=0.9700, holdout_score=0.9300,
-            n_holdout=88_000, metric_name="roc_auc",
+            oof_score=0.9700,
+            holdout_score=0.9300,
+            n_holdout=88_000,
+            metric_name="roc_auc",
         )
         assert result is not None
         assert "WARNING" in result
@@ -169,21 +184,25 @@ class TestDetectLeakageSignature:
     def test_lower_better_metric_direction(self) -> None:
         """For rmse / log_loss, 'OOF beats holdout' means OOF < holdout
         (lower is better). The direction-check must flip accordingly."""
-        # OOF rmse 0.20, holdout rmse 0.30 on 10K rows — same suspicious
+        # OOF rmse 0.20, holdout rmse 0.30 on 10K rows, same suspicious
         # direction as AUC 0.97/0.93. Should warn.
         result = detect_leakage_signature(
-            oof_score=0.20, holdout_score=0.30,
-            n_holdout=10_000, metric_name="rmse",
+            oof_score=0.20,
+            holdout_score=0.30,
+            n_holdout=10_000,
+            metric_name="rmse",
         )
         assert result is not None
         assert "WARNING" in result
 
     def test_holdout_better_than_oof_does_not_warn(self) -> None:
         """The reverse direction (holdout > OOF for AUC) is "CV was
-        pessimistic" — usually fine, not a leak. Should NOT warn."""
+        pessimistic", usually fine, not a leak. Should NOT warn."""
         result = detect_leakage_signature(
-            oof_score=0.9300, holdout_score=0.9700,
-            n_holdout=88_000, metric_name="roc_auc",
+            oof_score=0.9300,
+            holdout_score=0.9700,
+            n_holdout=88_000,
+            metric_name="roc_auc",
         )
         assert result is None
 
@@ -191,8 +210,10 @@ class TestDetectLeakageSignature:
         """Below n=100 the SE estimate itself is too noisy; the helper
         gives up rather than spam false warnings on small holdouts."""
         result = detect_leakage_signature(
-            oof_score=0.97, holdout_score=0.50,
-            n_holdout=50, metric_name="roc_auc",
+            oof_score=0.97,
+            holdout_score=0.50,
+            n_holdout=50,
+            metric_name="roc_auc",
         )
         assert result is None
 
@@ -201,10 +222,11 @@ class TestDetectLeakageSignature:
 # (Fix A) reject_stack_if_resampled doesn't false-positive after FE
 # ---------------------------------------------------------------------------
 
+
 class TestLiveStateCheck:
     """The 2026-05-26-19:35 F1 run kept getting stack_models refused even
     on Tuning visits where FE had mutated the dataset since the original
-    resample. ``_config_resampled`` is sticky — set by resample, never
+    resample. ``_config_resampled`` is sticky, set by resample, never
     cleared by anything else. Once FE invalidates ``train_data`` (column
     drift), ``load_or_split_train_test`` silently regenerates a fresh
     non-resampled split, but the sticky flag still triggered the refusal.
@@ -225,26 +247,36 @@ class TestLiveStateCheck:
             # Original dataset (post-FE, with columns a, b, c, target).
             await ledger.put(
                 "dataset",
-                pd.DataFrame({
-                    "a": range(100), "b": range(100, 200),
-                    "c": range(200, 300), "target": [0, 1] * 50,
-                }),
+                pd.DataFrame(
+                    {
+                        "a": range(100),
+                        "b": range(100, 200),
+                        "c": range(200, 300),
+                        "target": [0, 1] * 50,
+                    }
+                ),
             )
-            # Pre-FE train_data: has only columns a, b, target — feature
+            # Pre-FE train_data: has only columns a, b, target, feature
             # drift, so this cached split is STALE relative to dataset.
             await ledger.put(
                 "train_data",
-                pd.DataFrame({
-                    "a": range(80), "b": range(80, 160),
-                    "target": [0, 1] * 40,
-                }),
+                pd.DataFrame(
+                    {
+                        "a": range(80),
+                        "b": range(80, 160),
+                        "target": [0, 1] * 40,
+                    }
+                ),
             )
             await ledger.put(
                 "test_data",
-                pd.DataFrame({
-                    "a": range(20), "b": range(20, 40),
-                    "target": [0, 1] * 10,
-                }),
+                pd.DataFrame(
+                    {
+                        "a": range(20),
+                        "b": range(20, 40),
+                        "target": [0, 1] * 10,
+                    }
+                ),
             )
             # Sticky resample flag from a prior FE cycle.
             await ledger.put(
@@ -252,12 +284,14 @@ class TestLiveStateCheck:
                 {"method": "random_oversample", "source_dataset": "dataset"},
             )
             return await reject_stack_if_resampled(
-                ledger, "stack_models",
-                dataset_ref="dataset", target_col="target",
+                ledger,
+                "stack_models",
+                dataset_ref="dataset",
+                target_col="target",
             )
 
         msg = asyncio.run(_run())
-        # No refusal — the cached split is stale, so the live training
+        # No refusal, the cached split is stale, so the live training
         # data the stack will use is fresh and non-resampled.
         assert msg is None
 
@@ -272,30 +306,44 @@ class TestLiveStateCheck:
             ledger = StateLedger()
             await ledger.put(
                 "dataset",
-                pd.DataFrame({
-                    "a": range(100), "b": range(100, 200), "target": [0, 1] * 50,
-                }),
+                pd.DataFrame(
+                    {
+                        "a": range(100),
+                        "b": range(100, 200),
+                        "target": [0, 1] * 50,
+                    }
+                ),
             )
-            # train_data has the SAME feature columns — resample is live.
+            # train_data has the SAME feature columns, resample is live.
             await ledger.put(
                 "train_data",
-                pd.DataFrame({
-                    "a": range(80), "b": range(80, 160), "target": [0, 1] * 40,
-                }),
+                pd.DataFrame(
+                    {
+                        "a": range(80),
+                        "b": range(80, 160),
+                        "target": [0, 1] * 40,
+                    }
+                ),
             )
             await ledger.put(
                 "test_data",
-                pd.DataFrame({
-                    "a": range(20), "b": range(20, 40), "target": [0, 1] * 10,
-                }),
+                pd.DataFrame(
+                    {
+                        "a": range(20),
+                        "b": range(20, 40),
+                        "target": [0, 1] * 10,
+                    }
+                ),
             )
             await ledger.put(
                 "_config_resampled",
                 {"method": "random_oversample", "source_dataset": "dataset"},
             )
             return await reject_stack_if_resampled(
-                ledger, "stack_models",
-                dataset_ref="dataset", target_col="target",
+                ledger,
+                "stack_models",
+                dataset_ref="dataset",
+                target_col="target",
             )
 
         msg = asyncio.run(_run())
@@ -334,8 +382,10 @@ class TestLiveStateCheck:
         async def _run() -> str | None:
             ledger = StateLedger()
             return await reject_stack_if_resampled(
-                ledger, "stack_models",
-                dataset_ref="dataset", target_col="target",
+                ledger,
+                "stack_models",
+                dataset_ref="dataset",
+                target_col="target",
             )
 
         msg = asyncio.run(_run())
@@ -371,26 +421,35 @@ class TestRowCountTieBreaker:
             ledger = StateLedger()
             await ledger.put(
                 "dataset",
-                pd.DataFrame({
-                    "a": range(1000), "b": range(1000, 2000),
-                    "target": [0, 1] * 500,
-                }),
+                pd.DataFrame(
+                    {
+                        "a": range(1000),
+                        "b": range(1000, 2000),
+                        "target": [0, 1] * 500,
+                    }
+                ),
             )
             # Mimics a fit_* fresh-split write: 80% of 1000 = 800 rows,
             # same column set as dataset.
             await ledger.put(
                 "train_data",
-                pd.DataFrame({
-                    "a": range(800), "b": range(800, 1600),
-                    "target": [0, 1] * 400,
-                }),
+                pd.DataFrame(
+                    {
+                        "a": range(800),
+                        "b": range(800, 1600),
+                        "target": [0, 1] * 400,
+                    }
+                ),
             )
             await ledger.put(
                 "test_data",
-                pd.DataFrame({
-                    "a": range(200), "b": range(200, 400),
-                    "target": [0, 1] * 100,
-                }),
+                pd.DataFrame(
+                    {
+                        "a": range(200),
+                        "b": range(200, 400),
+                        "target": [0, 1] * 100,
+                    }
+                ),
             )
             # Cached resample recorded 1500 rows (oversample inflated),
             # but train_data now has 800 → mismatch ⇒ flag stale.
@@ -403,8 +462,10 @@ class TestRowCountTieBreaker:
                 },
             )
             return await reject_stack_if_resampled(
-                ledger, "stack_models",
-                dataset_ref="dataset", target_col="target",
+                ledger,
+                "stack_models",
+                dataset_ref="dataset",
+                target_col="target",
             )
 
         msg = asyncio.run(_run())
@@ -424,24 +485,33 @@ class TestRowCountTieBreaker:
             ledger = StateLedger()
             await ledger.put(
                 "dataset",
-                pd.DataFrame({
-                    "a": range(100), "b": range(100, 200),
-                    "target": [0, 1] * 50,
-                }),
+                pd.DataFrame(
+                    {
+                        "a": range(100),
+                        "b": range(100, 200),
+                        "target": [0, 1] * 50,
+                    }
+                ),
             )
             await ledger.put(
                 "train_data",
-                pd.DataFrame({
-                    "a": range(160), "b": range(160, 320),  # inflated
-                    "target": [0, 1] * 80,
-                }),
+                pd.DataFrame(
+                    {
+                        "a": range(160),
+                        "b": range(160, 320),  # inflated
+                        "target": [0, 1] * 80,
+                    }
+                ),
             )
             await ledger.put(
                 "test_data",
-                pd.DataFrame({
-                    "a": range(20), "b": range(20, 40),
-                    "target": [0, 1] * 10,
-                }),
+                pd.DataFrame(
+                    {
+                        "a": range(20),
+                        "b": range(20, 40),
+                        "target": [0, 1] * 10,
+                    }
+                ),
             )
             await ledger.put(
                 "_config_resampled",
@@ -452,8 +522,10 @@ class TestRowCountTieBreaker:
                 },
             )
             return await reject_stack_if_resampled(
-                ledger, "stack_models",
-                dataset_ref="dataset", target_col="target",
+                ledger,
+                "stack_models",
+                dataset_ref="dataset",
+                target_col="target",
             )
 
         msg = asyncio.run(_run())
@@ -463,7 +535,7 @@ class TestRowCountTieBreaker:
     def test_missing_train_rows_after_falls_back_to_refuse(self) -> None:
         """Defensive: if the resample config doesn't record
         train_rows_after (older runs, truncated state), we can't do the
-        row-count check. Fall back to refusal — safer than silently
+        row-count check. Fall back to refusal, safer than silently
         allowing a possibly-leaky stack."""
         from governor_ds_tools.tools._helpers import (
             reject_stack_if_resampled,
@@ -473,33 +545,44 @@ class TestRowCountTieBreaker:
             ledger = StateLedger()
             await ledger.put(
                 "dataset",
-                pd.DataFrame({
-                    "a": range(100), "b": range(100, 200),
-                    "target": [0, 1] * 50,
-                }),
+                pd.DataFrame(
+                    {
+                        "a": range(100),
+                        "b": range(100, 200),
+                        "target": [0, 1] * 50,
+                    }
+                ),
             )
             await ledger.put(
                 "train_data",
-                pd.DataFrame({
-                    "a": range(80), "b": range(80, 160),
-                    "target": [0, 1] * 40,
-                }),
+                pd.DataFrame(
+                    {
+                        "a": range(80),
+                        "b": range(80, 160),
+                        "target": [0, 1] * 40,
+                    }
+                ),
             )
             await ledger.put(
                 "test_data",
-                pd.DataFrame({
-                    "a": range(20), "b": range(20, 40),
-                    "target": [0, 1] * 10,
-                }),
+                pd.DataFrame(
+                    {
+                        "a": range(20),
+                        "b": range(20, 40),
+                        "target": [0, 1] * 10,
+                    }
+                ),
             )
-            # No train_rows_after field — can't tie-break.
+            # No train_rows_after field, can't tie-break.
             await ledger.put(
                 "_config_resampled",
                 {"method": "smote", "source_dataset": "dataset"},
             )
             return await reject_stack_if_resampled(
-                ledger, "stack_models",
-                dataset_ref="dataset", target_col="target",
+                ledger,
+                "stack_models",
+                dataset_ref="dataset",
+                target_col="target",
             )
 
         msg = asyncio.run(_run())
@@ -531,35 +614,45 @@ class TestConfigResampledInvariant:
 
         import pandas as pd
 
-        from governor_mcp_kit.ledger import StateLedger
         from governor_ds_tools.tools._helpers import (
             load_or_split_train_test,
         )
+        from governor_mcp_kit.ledger import StateLedger
 
         async def _run() -> dict[str, object]:
             ledger = StateLedger()
-            # Dataset has a, b, c. Pre-existing train_data has only a, b —
+            # Dataset has a, b, c. Pre-existing train_data has only a, b:
             # column drift simulates a post-resample FE that added c.
             await ledger.put(
                 "dataset",
-                pd.DataFrame({
-                    "a": range(100), "b": range(100, 200),
-                    "c": range(200, 300), "target": [0, 1] * 50,
-                }),
+                pd.DataFrame(
+                    {
+                        "a": range(100),
+                        "b": range(100, 200),
+                        "c": range(200, 300),
+                        "target": [0, 1] * 50,
+                    }
+                ),
             )
             await ledger.put(
                 "train_data",
-                pd.DataFrame({
-                    "a": range(80), "b": range(80, 160),
-                    "target": [0, 1] * 40,
-                }),
+                pd.DataFrame(
+                    {
+                        "a": range(80),
+                        "b": range(80, 160),
+                        "target": [0, 1] * 40,
+                    }
+                ),
             )
             await ledger.put(
                 "test_data",
-                pd.DataFrame({
-                    "a": range(20), "b": range(20, 40),
-                    "target": [0, 1] * 10,
-                }),
+                pd.DataFrame(
+                    {
+                        "a": range(20),
+                        "b": range(20, 40),
+                        "target": [0, 1] * 10,
+                    }
+                ),
             )
             await ledger.put(
                 "_config_resampled",
@@ -570,14 +663,17 @@ class TestConfigResampledInvariant:
                 },
             )
             split = await load_or_split_train_test(
-                ledger, "dataset", "target", caller="test",
+                ledger,
+                "dataset",
+                "target",
+                caller="test",
             )
             config_after = await ledger.get("_config_resampled")
             return {"status": split.split_status, "config": config_after}
 
         result = asyncio.run(_run())
         assert result["status"] == "fresh_stale"
-        # Tombstone written — guard treats None as "no resample state."
+        # Tombstone written, guard treats None as "no resample state."
         assert result["config"] is None
 
     def test_clears_flag_on_fresh_no_prior_split(self) -> None:
@@ -591,19 +687,22 @@ class TestConfigResampledInvariant:
 
         import pandas as pd
 
-        from governor_mcp_kit.ledger import StateLedger
         from governor_ds_tools.tools._helpers import (
             load_or_split_train_test,
         )
+        from governor_mcp_kit.ledger import StateLedger
 
         async def _run() -> dict[str, object]:
             ledger = StateLedger()
             await ledger.put(
                 "dataset",
-                pd.DataFrame({
-                    "a": range(100), "b": range(100, 200),
-                    "target": [0, 1] * 50,
-                }),
+                pd.DataFrame(
+                    {
+                        "a": range(100),
+                        "b": range(100, 200),
+                        "target": [0, 1] * 50,
+                    }
+                ),
             )
             # No train_data / test_data yet.
             await ledger.put(
@@ -611,7 +710,10 @@ class TestConfigResampledInvariant:
                 {"method": "smote", "source_dataset": "dataset"},
             )
             split = await load_or_split_train_test(
-                ledger, "dataset", "target", caller="test",
+                ledger,
+                "dataset",
+                "target",
+                caller="test",
             )
             config_after = await ledger.get("_config_resampled")
             return {"status": split.split_status, "config": config_after}
@@ -630,34 +732,43 @@ class TestConfigResampledInvariant:
 
         import pandas as pd
 
-        from governor_mcp_kit.ledger import StateLedger
         from governor_ds_tools.tools._helpers import (
             load_or_split_train_test,
         )
+        from governor_mcp_kit.ledger import StateLedger
 
         async def _run() -> dict[str, object]:
             ledger = StateLedger()
             await ledger.put(
                 "dataset",
-                pd.DataFrame({
-                    "a": range(100), "b": range(100, 200),
-                    "target": [0, 1] * 50,
-                }),
+                pd.DataFrame(
+                    {
+                        "a": range(100),
+                        "b": range(100, 200),
+                        "target": [0, 1] * 50,
+                    }
+                ),
             )
             # Same column set → load_or_split should reuse.
             await ledger.put(
                 "train_data",
-                pd.DataFrame({
-                    "a": range(80), "b": range(80, 160),
-                    "target": [0, 1] * 40,
-                }),
+                pd.DataFrame(
+                    {
+                        "a": range(80),
+                        "b": range(80, 160),
+                        "target": [0, 1] * 40,
+                    }
+                ),
             )
             await ledger.put(
                 "test_data",
-                pd.DataFrame({
-                    "a": range(20), "b": range(20, 40),
-                    "target": [0, 1] * 10,
-                }),
+                pd.DataFrame(
+                    {
+                        "a": range(20),
+                        "b": range(20, 40),
+                        "target": [0, 1] * 10,
+                    }
+                ),
             )
             await ledger.put(
                 "_config_resampled",
@@ -668,7 +779,10 @@ class TestConfigResampledInvariant:
                 },
             )
             split = await load_or_split_train_test(
-                ledger, "dataset", "target", caller="test",
+                ledger,
+                "dataset",
+                "target",
+                caller="test",
             )
             config_after = await ledger.get("_config_resampled")
             return {"status": split.split_status, "config": config_after}
@@ -684,41 +798,51 @@ class TestConfigResampledInvariant:
         reject_stack_if_resampled allows the stack (no flag → no refusal).
 
         This is the principled fix that makes Fix C's row-count
-        tie-breaker unnecessary in the common case — the flag itself
+        tie-breaker unnecessary in the common case, the flag itself
         no longer lies."""
         import asyncio
 
         import pandas as pd
 
-        from governor_mcp_kit.ledger import StateLedger
         from governor_ds_tools.tools._helpers import (
             load_or_split_train_test,
             reject_stack_if_resampled,
         )
+        from governor_mcp_kit.ledger import StateLedger
 
         async def _run() -> str | None:
             ledger = StateLedger()
             await ledger.put(
                 "dataset",
-                pd.DataFrame({
-                    "a": range(100), "b": range(100, 200),
-                    "c": range(200, 300), "target": [0, 1] * 50,
-                }),
+                pd.DataFrame(
+                    {
+                        "a": range(100),
+                        "b": range(100, 200),
+                        "c": range(200, 300),
+                        "target": [0, 1] * 50,
+                    }
+                ),
             )
             # train_data has stale columns (no 'c' yet).
             await ledger.put(
                 "train_data",
-                pd.DataFrame({
-                    "a": range(160), "b": range(160, 320),  # resampled
-                    "target": [0, 1] * 80,
-                }),
+                pd.DataFrame(
+                    {
+                        "a": range(160),
+                        "b": range(160, 320),  # resampled
+                        "target": [0, 1] * 80,
+                    }
+                ),
             )
             await ledger.put(
                 "test_data",
-                pd.DataFrame({
-                    "a": range(20), "b": range(20, 40),
-                    "target": [0, 1] * 10,
-                }),
+                pd.DataFrame(
+                    {
+                        "a": range(20),
+                        "b": range(20, 40),
+                        "target": [0, 1] * 10,
+                    }
+                ),
             )
             await ledger.put(
                 "_config_resampled",
@@ -731,12 +855,17 @@ class TestConfigResampledInvariant:
             # Fit-* would call load_or_split first; this is the moment
             # the flag gets cleared.
             await load_or_split_train_test(
-                ledger, "dataset", "target", caller="test",
+                ledger,
+                "dataset",
+                "target",
+                caller="test",
             )
-            # Now stack_models runs its L1 check — flag should be None.
+            # Now stack_models runs its L1 check, flag should be None.
             return await reject_stack_if_resampled(
-                ledger, "stack_models",
-                dataset_ref="dataset", target_col="target",
+                ledger,
+                "stack_models",
+                dataset_ref="dataset",
+                target_col="target",
             )
 
         msg = asyncio.run(_run())

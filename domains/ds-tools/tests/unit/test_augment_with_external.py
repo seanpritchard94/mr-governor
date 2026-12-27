@@ -12,12 +12,19 @@ deployment distribution.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Coroutine
+from typing import Any
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from governor_mcp_kit.ledger import StateLedger
+from governor_ds_tools.schemas import (
+    AugmentWithExternalParams,
+    BuildAugmentedSplitParams,
+    ConcatTrainTestParams,
+    SplitOffUnlabelledParams,
+)
 from governor_ds_tools.tools._helpers import load_or_split_train_test
 from governor_ds_tools.tools.cleaning import (
     _AUGMENT_INDICATOR_COLUMN,
@@ -28,12 +35,7 @@ from governor_ds_tools.tools.cleaning import (
     split_off_unlabelled,
 )
 from governor_ds_tools.tools.feature_eng import build_augmented_split
-from governor_ds_tools.schemas import (
-    AugmentWithExternalParams,
-    BuildAugmentedSplitParams,
-    ConcatTrainTestParams,
-    SplitOffUnlabelledParams,
-)
+from governor_mcp_kit.ledger import StateLedger
 
 
 def _ledger_with(**frames: object) -> StateLedger:
@@ -47,34 +49,38 @@ def _ledger_with(**frames: object) -> StateLedger:
     return ledger
 
 
-def _run(coro):
+def _run[T](coro: Coroutine[Any, Any, T]) -> T:
     return asyncio.run(coro)
 
 
-def _get(ledger: StateLedger, key: str):
+def _get(ledger: StateLedger, key: str) -> Any:  # Any: ledger values are untyped
     return asyncio.run(ledger.get(key))
 
 
 def _competition(n: int = 60, seed: int = 0) -> pd.DataFrame:
     rng = np.random.default_rng(seed)
-    return pd.DataFrame({
-        "id": np.arange(n),
-        "Driver": rng.choice(["A", "B", "C"], size=n),
-        "TyreLife": rng.integers(1, 30, size=n).astype(float),
-        "PitNextLap": rng.integers(0, 2, size=n),
-    })
+    return pd.DataFrame(
+        {
+            "id": np.arange(n),
+            "Driver": rng.choice(["A", "B", "C"], size=n),
+            "TyreLife": rng.integers(1, 30, size=n).astype(float),
+            "PitNextLap": rng.integers(0, 2, size=n),
+        }
+    )
 
 
 def _external(n: int = 40, seed: int = 1) -> pd.DataFrame:
     rng = np.random.default_rng(seed)
     # No `id` column (primary-only); an extra Normalized column the
     # primary lacks (external-only, should be dropped).
-    return pd.DataFrame({
-        "Driver": rng.choice(["A", "B", "C"], size=n),
-        "TyreLife": rng.integers(1, 30, size=n).astype(float),
-        "Normalized_TyreLife": rng.random(size=n),
-        "PitNextLap": rng.integers(0, 2, size=n),
-    })
+    return pd.DataFrame(
+        {
+            "Driver": rng.choice(["A", "B", "C"], size=n),
+            "TyreLife": rng.integers(1, 30, size=n).astype(float),
+            "Normalized_TyreLife": rng.random(size=n),
+            "PitNextLap": rng.integers(0, 2, size=n),
+        }
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -88,7 +94,9 @@ def test_augment_appends_rows_and_marks_split() -> None:
         augment_with_external(
             ledger,
             AugmentWithExternalParams(
-                dataset="dataset", external="ext", target_col="PitNextLap",
+                dataset="dataset",
+                external="ext",
+                target_col="PitNextLap",
             ),
         ),
     )
@@ -111,7 +119,9 @@ def test_augment_harmonizes_columns() -> None:
         augment_with_external(
             ledger,
             AugmentWithExternalParams(
-                dataset="dataset", external="ext", target_col="PitNextLap",
+                dataset="dataset",
+                external="ext",
+                target_col="PitNextLap",
             ),
         ),
     )
@@ -131,7 +141,9 @@ def test_augment_no_indicator_when_disabled() -> None:
         augment_with_external(
             ledger,
             AugmentWithExternalParams(
-                dataset="dataset", external="ext", target_col="PitNextLap",
+                dataset="dataset",
+                external="ext",
+                target_col="PitNextLap",
                 add_indicator=False,
             ),
         ),
@@ -147,12 +159,14 @@ def test_augment_refuses_unlabelled_external() -> None:
         augment_with_external(
             ledger,
             AugmentWithExternalParams(
-                dataset="dataset", external="ext", target_col="PitNextLap",
+                dataset="dataset",
+                external="ext",
+                target_col="PitNextLap",
             ),
         ),
     )
     assert "Error" in result.message
-    assert "no 'PitNextLap'" in result.message or "no \'PitNextLap\'" in result.message
+    assert "no 'PitNextLap'" in result.message or "no 'PitNextLap'" in result.message
 
 
 def test_augment_composes_with_concat_train_test() -> None:
@@ -164,7 +178,9 @@ def test_augment_composes_with_concat_train_test() -> None:
         concat_train_test(
             ledger,
             ConcatTrainTestParams(
-                train="dataset", test="test", target_col="PitNextLap",
+                train="dataset",
+                test="test",
+                target_col="PitNextLap",
             ),
         ),
     )
@@ -172,14 +188,18 @@ def test_augment_composes_with_concat_train_test() -> None:
         augment_with_external(
             ledger,
             AugmentWithExternalParams(
-                dataset="dataset", external="ext", target_col="PitNextLap",
+                dataset="dataset",
+                external="ext",
+                target_col="PitNextLap",
             ),
         ),
     )
     assert "Error" not in result.message
     out = _get(ledger, "dataset")
     assert set(out[_SPLIT_MARKER_COLUMN].unique()) == {
-        "train", "test", _AUGMENT_SPLIT_VALUE,
+        "train",
+        "test",
+        _AUGMENT_SPLIT_VALUE,
     }
 
 
@@ -194,7 +214,9 @@ def _augmented_dataset() -> StateLedger:
         augment_with_external(
             ledger,
             AugmentWithExternalParams(
-                dataset="dataset", external="ext", target_col="PitNextLap",
+                dataset="dataset",
+                external="ext",
+                target_col="PitNextLap",
             ),
         ),
     )
@@ -237,7 +259,9 @@ def test_build_split_peels_unlabelled() -> None:
         concat_train_test(
             ledger,
             ConcatTrainTestParams(
-                train="dataset", test="test", target_col="PitNextLap",
+                train="dataset",
+                test="test",
+                target_col="PitNextLap",
             ),
         ),
     )
@@ -245,7 +269,9 @@ def test_build_split_peels_unlabelled() -> None:
         augment_with_external(
             ledger,
             AugmentWithExternalParams(
-                dataset="dataset", external="ext", target_col="PitNextLap",
+                dataset="dataset",
+                external="ext",
+                target_col="PitNextLap",
             ),
         ),
     )
@@ -305,7 +331,10 @@ def test_fresh_split_refuses_when_augment_rows_present() -> None:
     with pytest.raises(ValueError, match="build_augmented_split"):
         _run(
             load_or_split_train_test(
-                ledger, "dataset", "PitNextLap", caller="fit_lightgbm",
+                ledger,
+                "dataset",
+                "PitNextLap",
+                caller="fit_lightgbm",
             ),
         )
 
@@ -327,7 +356,10 @@ def test_reused_split_after_build_is_leakage_free() -> None:
     )
     split = _run(
         load_or_split_train_test(
-            ledger, "dataset", "PitNextLap", caller="fit_lightgbm",
+            ledger,
+            "dataset",
+            "PitNextLap",
+            caller="fit_lightgbm",
         ),
     )
     assert split.reused_split is True
@@ -339,7 +371,8 @@ def test_split_off_unlabelled_redirects_on_augment_rows() -> None:
     ledger = _augmented_dataset()
     result = _run(
         split_off_unlabelled(
-            ledger, SplitOffUnlabelledParams(dataset="dataset"),
+            ledger,
+            SplitOffUnlabelledParams(dataset="dataset"),
         ),
     )
     assert "Error" in result.message

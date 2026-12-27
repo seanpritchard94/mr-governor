@@ -11,11 +11,19 @@ siblings. The transductive-FE workflow is concat → FE on unified frame
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Coroutine
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
-from governor_mcp_kit.ledger import StateLedger
+from governor_ds_tools.schemas import (
+    ConcatTrainTestParams,
+    DropColsParams,
+    LabelEncodeParams,
+    ResampleParams,
+    SplitOffUnlabelledParams,
+)
 from governor_ds_tools.tools.cleaning import (
     concat_train_test,
     drop_columns,
@@ -25,13 +33,7 @@ from governor_ds_tools.tools.feature_eng import (
     label_encode,
     resample,
 )
-from governor_ds_tools.schemas import (
-    ConcatTrainTestParams,
-    DropColsParams,
-    LabelEncodeParams,
-    ResampleParams,
-    SplitOffUnlabelledParams,
-)
+from governor_mcp_kit.ledger import StateLedger
 
 
 def _ledger_with(**frames: pd.DataFrame) -> StateLedger:
@@ -45,11 +47,11 @@ def _ledger_with(**frames: pd.DataFrame) -> StateLedger:
     return ledger
 
 
-def _run(coro):
+def _run[T](coro: Coroutine[Any, Any, T]) -> T:
     return asyncio.run(coro)
 
 
-def _get(ledger: StateLedger, key: str):
+def _get(ledger: StateLedger, key: str) -> Any:  # Any: ledger values are untyped
     return asyncio.run(ledger.get(key))
 
 
@@ -59,22 +61,28 @@ def _get(ledger: StateLedger, key: str):
 
 
 def test_concat_unifies_frames_and_marks_split() -> None:
-    train = pd.DataFrame({
-        "Driver": ["A", "B", "A"],
-        "TyreLife": [3.0, 5.0, 7.0],
-        "PitNextLap": [0, 1, 0],
-    })
-    test = pd.DataFrame({
-        "Driver": ["C", "A"],
-        "TyreLife": [4.0, 6.0],
-    })
+    train = pd.DataFrame(
+        {
+            "Driver": ["A", "B", "A"],
+            "TyreLife": [3.0, 5.0, 7.0],
+            "PitNextLap": [0, 1, 0],
+        }
+    )
+    test = pd.DataFrame(
+        {
+            "Driver": ["C", "A"],
+            "TyreLife": [4.0, 6.0],
+        }
+    )
     ledger = _ledger_with(dataset=train, test=test)
 
     result = _run(
         concat_train_test(
             ledger,
             ConcatTrainTestParams(
-                train="dataset", test="test", target_col="PitNextLap",
+                train="dataset",
+                test="test",
+                target_col="PitNextLap",
             ),
         ),
     )
@@ -84,7 +92,11 @@ def test_concat_unifies_frames_and_marks_split() -> None:
     unified = _get(ledger, "dataset")
     assert len(unified) == 5
     assert set(unified.columns) == {
-        "Driver", "TyreLife", "PitNextLap", "_split", "_row_uid",
+        "Driver",
+        "TyreLife",
+        "PitNextLap",
+        "_split",
+        "_row_uid",
     }
     assert (unified["_split"] == "train").sum() == 3
     assert (unified["_split"] == "test").sum() == 2
@@ -100,15 +112,24 @@ def test_concat_unifies_frames_and_marks_split() -> None:
 
 def test_concat_preserves_float_target_as_float() -> None:
     # Non-integer-coded targets stay as float (regression case).
-    train = pd.DataFrame({
-        "x": [1.0, 2.0, 3.0],
-        "y": [1.5, 2.7, 3.1],  # float target, not integer-valued
-    })
+    train = pd.DataFrame(
+        {
+            "x": [1.0, 2.0, 3.0],
+            "y": [1.5, 2.7, 3.1],  # float target, not integer-valued
+        }
+    )
     test = pd.DataFrame({"x": [4.0, 5.0]})
     ledger = _ledger_with(dataset=train, test=test)
-    _run(concat_train_test(ledger, ConcatTrainTestParams(
-        train="dataset", test="test", target_col="y",
-    )))
+    _run(
+        concat_train_test(
+            ledger,
+            ConcatTrainTestParams(
+                train="dataset",
+                test="test",
+                target_col="y",
+            ),
+        )
+    )
     unified = _get(ledger, "dataset")
     assert pd.api.types.is_float_dtype(unified["y"])
 
@@ -123,9 +144,16 @@ def test_concat_rejects_schema_mismatch() -> None:
     test = pd.DataFrame({"a": [1, 2], "extra_col": [10, 20]})  # missing 'b'
     ledger = _ledger_with(dataset=train, test=test)
 
-    result = _run(concat_train_test(ledger, ConcatTrainTestParams(
-        train="dataset", test="test", target_col="y",
-    )))
+    result = _run(
+        concat_train_test(
+            ledger,
+            ConcatTrainTestParams(
+                train="dataset",
+                test="test",
+                target_col="y",
+            ),
+        )
+    )
     msg = result.message or ""
     assert "feature column mismatch" in msg
     assert "extras" in msg
@@ -135,9 +163,16 @@ def test_concat_rejects_missing_test_key() -> None:
     train = pd.DataFrame({"a": [1, 2], "y": [0, 1]})
     ledger = _ledger_with(dataset=train)
 
-    result = _run(concat_train_test(ledger, ConcatTrainTestParams(
-        train="dataset", test="test", target_col="y",
-    )))
+    result = _run(
+        concat_train_test(
+            ledger,
+            ConcatTrainTestParams(
+                train="dataset",
+                test="test",
+                target_col="y",
+            ),
+        )
+    )
     msg = result.message or ""
     assert "test dataset 'test' not found" in msg
     assert "--ignore-files" in msg  # mentions the operator workaround
@@ -148,9 +183,16 @@ def test_concat_rejects_existing_split_column() -> None:
     test = pd.DataFrame({"a": [3]})
     ledger = _ledger_with(dataset=train, test=test)
 
-    result = _run(concat_train_test(ledger, ConcatTrainTestParams(
-        train="dataset", test="test", target_col="y",
-    )))
+    result = _run(
+        concat_train_test(
+            ledger,
+            ConcatTrainTestParams(
+                train="dataset",
+                test="test",
+                target_col="y",
+            ),
+        )
+    )
     assert "reserved" in (result.message or "")
 
 
@@ -159,9 +201,16 @@ def test_concat_rejects_missing_target_col() -> None:
     test = pd.DataFrame({"a": [3]})
     ledger = _ledger_with(dataset=train, test=test)
 
-    result = _run(concat_train_test(ledger, ConcatTrainTestParams(
-        train="dataset", test="test", target_col="missing",
-    )))
+    result = _run(
+        concat_train_test(
+            ledger,
+            ConcatTrainTestParams(
+                train="dataset",
+                test="test",
+                target_col="missing",
+            ),
+        )
+    )
     assert "target_col 'missing' not found" in (result.message or "")
 
 
@@ -171,19 +220,30 @@ def test_concat_rejects_missing_target_col() -> None:
 
 
 def test_split_off_round_trips_with_engineered_columns_preserved() -> None:
-    train = pd.DataFrame({
-        "Driver": ["A", "B", "A"],
-        "TyreLife": [3.0, 5.0, 7.0],
-        "PitNextLap": [0, 1, 0],
-    })
-    test = pd.DataFrame({
-        "Driver": ["C", "A"],
-        "TyreLife": [4.0, 6.0],
-    })
+    train = pd.DataFrame(
+        {
+            "Driver": ["A", "B", "A"],
+            "TyreLife": [3.0, 5.0, 7.0],
+            "PitNextLap": [0, 1, 0],
+        }
+    )
+    test = pd.DataFrame(
+        {
+            "Driver": ["C", "A"],
+            "TyreLife": [4.0, 6.0],
+        }
+    )
     ledger = _ledger_with(dataset=train, test=test)
-    _run(concat_train_test(ledger, ConcatTrainTestParams(
-        train="dataset", test="test", target_col="PitNextLap",
-    )))
+    _run(
+        concat_train_test(
+            ledger,
+            ConcatTrainTestParams(
+                train="dataset",
+                test="test",
+                target_col="PitNextLap",
+            ),
+        )
+    )
 
     # Simulate an FE step on the unified frame that adds an engineered
     # column. The column should land on BOTH halves and survive split_off.
@@ -191,9 +251,12 @@ def test_split_off_round_trips_with_engineered_columns_preserved() -> None:
     unified["TyreLife_doubled"] = unified["TyreLife"] * 2
     asyncio.run(ledger.put("dataset", unified))
 
-    result = _run(split_off_unlabelled(
-        ledger, SplitOffUnlabelledParams(dataset="dataset"),
-    ))
+    result = _run(
+        split_off_unlabelled(
+            ledger,
+            SplitOffUnlabelledParams(dataset="dataset"),
+        )
+    )
     assert "Split" in (result.message or "")
 
     final_train = _get(ledger, "dataset")
@@ -212,9 +275,12 @@ def test_split_off_round_trips_with_engineered_columns_preserved() -> None:
 def test_split_off_refuses_when_no_split_column() -> None:
     df = pd.DataFrame({"a": [1, 2], "y": [0, 1]})
     ledger = _ledger_with(dataset=df)
-    result = _run(split_off_unlabelled(
-        ledger, SplitOffUnlabelledParams(dataset="dataset"),
-    ))
+    result = _run(
+        split_off_unlabelled(
+            ledger,
+            SplitOffUnlabelledParams(dataset="dataset"),
+        )
+    )
     assert "no '_split' column" in (result.message or "")
 
 
@@ -228,29 +294,45 @@ def test_label_encode_on_unified_frame_is_consistent_across_halves() -> None:
     # Setup mirrors the s6e5 bug: train has drivers {A, B}, test has
     # {B, C}. Encoded separately, "B" gets a different int in each.
     # Encoded once on the unified frame, "B" gets one int, end-to-end.
-    train = pd.DataFrame({
-        "Driver": ["A", "B", "A", "B"],
-        "PitNextLap": [0, 1, 0, 1],
-    })
+    train = pd.DataFrame(
+        {
+            "Driver": ["A", "B", "A", "B"],
+            "PitNextLap": [0, 1, 0, 1],
+        }
+    )
     test = pd.DataFrame({"Driver": ["B", "C"]})
     ledger = _ledger_with(dataset=train, test=test)
 
-    _run(concat_train_test(ledger, ConcatTrainTestParams(
-        train="dataset", test="test", target_col="PitNextLap",
-    )))
-    _run(label_encode(ledger, LabelEncodeParams(
-        dataset="dataset", column="Driver",
-    )))
-    _run(split_off_unlabelled(
-        ledger, SplitOffUnlabelledParams(dataset="dataset"),
-    ))
+    _run(
+        concat_train_test(
+            ledger,
+            ConcatTrainTestParams(
+                train="dataset",
+                test="test",
+                target_col="PitNextLap",
+            ),
+        )
+    )
+    _run(
+        label_encode(
+            ledger,
+            LabelEncodeParams(
+                dataset="dataset",
+                column="Driver",
+            ),
+        )
+    )
+    _run(
+        split_off_unlabelled(
+            ledger,
+            SplitOffUnlabelledParams(dataset="dataset"),
+        )
+    )
 
     final_train = _get(ledger, "dataset")
     final_test = _get(ledger, "unlabelled_test")
     # "B" must have the same integer in both halves.
-    b_train_values = final_train.loc[
-        final_train.index[[1, 3]], "Driver"
-    ].unique()
+    b_train_values = final_train.loc[final_train.index[[1, 3]], "Driver"].unique()
     b_test_values = final_test.loc[final_test.index[[0]], "Driver"].unique()
     assert set(b_train_values) == set(b_test_values), (
         f"label_encode produced inconsistent integer for 'B': "
@@ -267,25 +349,43 @@ def test_resample_refuses_when_split_column_present() -> None:
     # Build a unified frame; do NOT call split_off_unlabelled. Resample
     # must refuse with a message that names the fix.
     rng = np.random.default_rng(0)
-    train = pd.DataFrame({
-        "x1": rng.normal(size=200),
-        "x2": rng.normal(size=200),
-        # 50/50 class balance so the stratified split is trivially fine
-        # if (counterfactually) the guard didn't fire.
-        "y": [0, 1] * 100,
-    })
-    test = pd.DataFrame({
-        "x1": rng.normal(size=50),
-        "x2": rng.normal(size=50),
-    })
+    train = pd.DataFrame(
+        {
+            "x1": rng.normal(size=200),
+            "x2": rng.normal(size=200),
+            # 50/50 class balance so the stratified split is trivially fine
+            # if (counterfactually) the guard didn't fire.
+            "y": [0, 1] * 100,
+        }
+    )
+    test = pd.DataFrame(
+        {
+            "x1": rng.normal(size=50),
+            "x2": rng.normal(size=50),
+        }
+    )
     ledger = _ledger_with(dataset=train, test=test)
-    _run(concat_train_test(ledger, ConcatTrainTestParams(
-        train="dataset", test="test", target_col="y",
-    )))
+    _run(
+        concat_train_test(
+            ledger,
+            ConcatTrainTestParams(
+                train="dataset",
+                test="test",
+                target_col="y",
+            ),
+        )
+    )
 
-    result = _run(resample(ledger, ResampleParams(
-        dataset="dataset", target_col="y", method="random_oversample",
-    )))
+    result = _run(
+        resample(
+            ledger,
+            ResampleParams(
+                dataset="dataset",
+                target_col="y",
+                method="random_oversample",
+            ),
+        )
+    )
     msg = result.message or ""
     assert "'_split' marker column" in msg
     assert "split_off_unlabelled" in msg
@@ -302,18 +402,28 @@ def test_drop_columns_refuses_to_drop_split_marker() -> None:
     train = pd.DataFrame({"x": [1.0, 2.0, 3.0], "PitNextLap": [0, 1, 0]})
     test = pd.DataFrame({"x": [4.0, 5.0]})
     ledger = _ledger_with(dataset=train, test=test)
-    _run(concat_train_test(ledger, ConcatTrainTestParams(
-        train="dataset", test="test", target_col="PitNextLap",
-    )))
+    _run(
+        concat_train_test(
+            ledger,
+            ConcatTrainTestParams(
+                train="dataset",
+                test="test",
+                target_col="PitNextLap",
+            ),
+        )
+    )
 
-    result = _run(drop_columns(
-        ledger, DropColsParams(dataset="dataset", columns=["_split"]),
-    ))
+    result = _run(
+        drop_columns(
+            ledger,
+            DropColsParams(dataset="dataset", columns=["_split"]),
+        )
+    )
     msg = result.message or ""
     assert msg.startswith("Error:")
     assert "_split" in msg
     assert "split_off_unlabelled" in msg
-    # The marker must still be present — the drop was refused, not partial.
+    # The marker must still be present, the drop was refused, not partial.
     assert "_split" in _get(ledger, "dataset").columns
 
 
@@ -325,14 +435,24 @@ def test_drop_columns_refuses_when_split_mixed_with_other_columns() -> None:
     )
     test = pd.DataFrame({"x": [4.0, 5.0], "junk": [9, 9]})
     ledger = _ledger_with(dataset=train, test=test)
-    _run(concat_train_test(ledger, ConcatTrainTestParams(
-        train="dataset", test="test", target_col="PitNextLap",
-    )))
+    _run(
+        concat_train_test(
+            ledger,
+            ConcatTrainTestParams(
+                train="dataset",
+                test="test",
+                target_col="PitNextLap",
+            ),
+        )
+    )
 
-    result = _run(drop_columns(
-        ledger, DropColsParams(dataset="dataset", columns=["junk", "_split"]),
-    ))
+    result = _run(
+        drop_columns(
+            ledger,
+            DropColsParams(dataset="dataset", columns=["junk", "_split"]),
+        )
+    )
     assert (result.message or "").startswith("Error:")
     cols = _get(ledger, "dataset").columns
     assert "_split" in cols
-    assert "junk" in cols  # untouched — the whole call was refused
+    assert "junk" in cols  # untouched, the whole call was refused

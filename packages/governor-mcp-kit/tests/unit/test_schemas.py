@@ -108,3 +108,20 @@ def test_a_failure_carries_the_core_refusal_code() -> None:
 def test_data_may_not_hold_message() -> None:
     with pytest.raises(ValidationError):
         ToolOutput(message="m", data={"message": "x"})
+
+
+class DefaultRefParams(ToolParams):
+    test_data: LedgerRef = "test_data"
+
+
+def test_only_refs_the_caller_sent_are_checked() -> None:
+    # GOVERNOR checked only the arguments a call carried: a default ref names
+    # a key the tool handles itself when it is absent (1.2).
+    ledger = StateLedger()
+
+    async def body() -> None:
+        await validate_object_refs(DefaultRefParams(), ledger)
+        with pytest.raises(InvalidObjectRefError):
+            await validate_object_refs(DefaultRefParams(test_data="test_data"), ledger)
+
+    asyncio.run(body())

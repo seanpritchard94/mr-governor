@@ -16,15 +16,16 @@ figure Kaggle datasets aren't catastrophically weakened.
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 import numpy as np
 import pandas as pd
 from lightgbm import LGBMClassifier
 from xgboost import XGBClassifier
 
-from governor_mcp_kit.ledger import StateLedger
-from governor_ds_tools.tools.classification import stack_models
 from governor_ds_tools.schemas import StackModelsParams
+from governor_ds_tools.tools.classification import stack_models
+from governor_mcp_kit.ledger import StateLedger
 
 
 def _binary_dataset(n: int = 800, seed: int = 0) -> pd.DataFrame:
@@ -36,19 +37,21 @@ def _binary_dataset(n: int = 800, seed: int = 0) -> pd.DataFrame:
     return pd.DataFrame({"x0": x[:, 0], "x1": x[:, 1], "x2": x[:, 2], "target": y})
 
 
-def _run_stack() -> tuple[StateLedger, dict, list]:
+def _run_stack() -> tuple[StateLedger, dict[str, Any], list[Any]]:
     df = _binary_dataset()
     feats = ["x0", "x1", "x2"]
     m1 = XGBClassifier(n_estimators=20, max_depth=3, random_state=42).fit(
-        df[feats], df["target"],
+        df[feats],
+        df["target"],
     )
     m2 = LGBMClassifier(n_estimators=20, verbose=-1, random_state=42).fit(
-        df[feats], df["target"],
+        df[feats],
+        df["target"],
     )
 
     ledger = StateLedger()
 
-    async def _go() -> tuple[dict, list]:
+    async def _go() -> tuple[dict[str, Any], list[Any]]:
         await ledger.put("dataset", df)
         await ledger.put("test_data", df.iloc[:200].copy())
         await ledger.put("model_xgboost", m1)
@@ -58,7 +61,9 @@ def _run_stack() -> tuple[StateLedger, dict, list]:
             ledger,
             StackModelsParams(
                 models=["model_xgboost", "model_lightgbm"],
-                dataset="dataset", target_col="target", cv=3,
+                dataset="dataset",
+                target_col="target",
+                cv=3,
             ),
         )
         bundle = await ledger.get("stacked_model")
@@ -78,7 +83,7 @@ def test_bundle_bases_are_refits_not_passed_in_objects() -> None:
     m1, m2, _aux = originals_and_aux
     refit_bases = bundle["base_models"]
     assert len(refit_bases) == 2
-    # Refits are fresh estimator instances — identity must differ from
+    # Refits are fresh estimator instances, identity must differ from
     # the originally passed-in bases.
     assert refit_bases[0] is not m1
     assert refit_bases[1] is not m2
@@ -129,7 +134,7 @@ def test_oof_and_holdout_roc_auc_within_a_sane_window() -> None:
     """The fix's whole point: OOF and holdout roc_auc should land
     within ~10pp of each other on a small synthetic stack. The 5/22
     and 5/23 F1 runs were 30-40pp apart on raw OOF vs holdout (and
-    3-4pp on the meta's scored values) — the bigger sanity threshold
+    3-4pp on the meta's scored values), the bigger sanity threshold
     here accommodates the 800-row dataset's CV-fold variance while
     still catching a future regression that drops the refit pass
     entirely.
@@ -137,10 +142,12 @@ def test_oof_and_holdout_roc_auc_within_a_sane_window() -> None:
     df = _binary_dataset()
     feats = ["x0", "x1", "x2"]
     m1 = XGBClassifier(n_estimators=20, max_depth=3, random_state=42).fit(
-        df[feats], df["target"],
+        df[feats],
+        df["target"],
     )
     m2 = LGBMClassifier(n_estimators=20, verbose=-1, random_state=42).fit(
-        df[feats], df["target"],
+        df[feats],
+        df["target"],
     )
     ledger = StateLedger()
 
@@ -154,7 +161,9 @@ def test_oof_and_holdout_roc_auc_within_a_sane_window() -> None:
             ledger,
             StackModelsParams(
                 models=["model_xgboost", "model_lightgbm"],
-                dataset="dataset", target_col="target", cv=3,
+                dataset="dataset",
+                target_col="target",
+                cv=3,
             ),
         )
         return result.message
@@ -169,12 +178,12 @@ def test_oof_and_holdout_roc_auc_within_a_sane_window() -> None:
     assert oof_match is not None, f"no OOF mean in: {msg}"
     test_auc = float(test_match.group(1))
     oof_auc = float(oof_match.group(1))
-    # Generous window — 10pp catches a regression that re-introduces
+    # Generous window, 10pp catches a regression that re-introduces
     # the original-bases inference path while tolerating small-N noise.
     gap = abs(oof_auc - test_auc)
     assert gap < 0.10, (
         f"OOF roc_auc ({oof_auc:.4f}) and holdout roc_auc ({test_auc:.4f}) "
-        f"differ by {gap:.4f} — the distribution-alignment refit pass "
+        f"differ by {gap:.4f}, the distribution-alignment refit pass "
         f"may have regressed."
     )
 
@@ -194,12 +203,13 @@ def test_regression_branch_also_refits_bases() -> None:
     feats = ["x0", "x1", "x2"]
     m1 = LinearRegression().fit(df[feats], df["target"])
     m2 = DecisionTreeRegressor(max_depth=4, random_state=42).fit(
-        df[feats], df["target"],
+        df[feats],
+        df["target"],
     )
 
     ledger = StateLedger()
 
-    async def _go() -> dict:
+    async def _go() -> dict[str, Any]:
         await ledger.put("dataset", df)
         await ledger.put("test_data", df.iloc[:100].copy())
         await ledger.put("model_linear", m1)
@@ -209,7 +219,9 @@ def test_regression_branch_also_refits_bases() -> None:
             ledger,
             StackModelsParams(
                 models=["model_linear", "model_tree"],
-                dataset="dataset", target_col="target", cv=3,
+                dataset="dataset",
+                target_col="target",
+                cv=3,
             ),
         )
         return await ledger.get("stacked_model")
@@ -217,7 +229,7 @@ def test_regression_branch_also_refits_bases() -> None:
     bundle = asyncio.run(_go())
     refit_bases = bundle["base_models"]
     assert len(refit_bases) == 2
-    # Refits are fresh instances — identity differs from originals.
+    # Refits are fresh instances, identity differs from originals.
     assert refit_bases[0] is not m1
     assert refit_bases[1] is not m2
     # Regression bundle has no n_classes and meta is Ridge.

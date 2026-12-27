@@ -14,19 +14,13 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from collections.abc import Coroutine
+from typing import Any
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from governor_mcp_kit.ledger import StateLedger
-from governor_ds_tools.tools.classification import fit_realmlp
-from governor_ds_tools.tools.cleaning import (
-    concat_train_test,
-    re_concat,
-    split_off_unlabelled,
-)
-from governor_ds_tools.tools.feature_eng import add_group_stats
 from governor_ds_tools.schemas import (
     AddGroupStatsParams,
     ConcatTrainTestParams,
@@ -34,6 +28,14 @@ from governor_ds_tools.schemas import (
     ReConcatParams,
     SplitOffUnlabelledParams,
 )
+from governor_ds_tools.tools.classification import fit_realmlp
+from governor_ds_tools.tools.cleaning import (
+    concat_train_test,
+    re_concat,
+    split_off_unlabelled,
+)
+from governor_ds_tools.tools.feature_eng import add_group_stats
+from governor_mcp_kit.ledger import StateLedger
 
 
 def _ledger_with(**frames: pd.DataFrame) -> StateLedger:
@@ -47,16 +49,16 @@ def _ledger_with(**frames: pd.DataFrame) -> StateLedger:
     return ledger
 
 
-def _run(coro):
+def _run[T](coro: Coroutine[Any, Any, T]) -> T:
     return asyncio.run(coro)
 
 
-def _get(ledger: StateLedger, key: str):
+def _get(ledger: StateLedger, key: str) -> Any:  # Any: ledger values are untyped
     return asyncio.run(ledger.get(key))
 
 
 # ---------------------------------------------------------------------------
-# fit_realmlp — smoke test on a small synthetic classification dataset.
+# fit_realmlp, smoke test on a small synthetic classification dataset.
 # ---------------------------------------------------------------------------
 
 
@@ -81,8 +83,10 @@ def test_fit_realmlp_trains_and_records_metric() -> None:
 
     result = _run(
         fit_realmlp(
-            ledger, FitRealMLPParams(
-                dataset="dataset", target_col="y",
+            ledger,
+            FitRealMLPParams(
+                dataset="dataset",
+                target_col="y",
                 # n_epochs=1 + device=cpu + verbosity=0 keeps the test
                 # fast (~1s) and deterministic; the goal is wiring
                 # validation, not measuring RealMLP's accuracy.
@@ -94,7 +98,7 @@ def test_fit_realmlp_trains_and_records_metric() -> None:
     assert "Trained RealMLP-TD" in msg
     assert "Stored as 'model' and 'model_realmlp'" in msg
     # Default target metric on a binary problem is accuracy unless
-    # the workflow overrides — check both the message and that the
+    # the workflow overrides, check both the message and that the
     # metric was recorded.
     assert result.metrics is not None
     assert len(result.metrics) >= 1
@@ -108,7 +112,9 @@ def test_fit_realmlp_schema_round_trips_params() -> None:
     # RealMLP estimator construction. Doesn't actually fit anything,
     # so it sidesteps the Lightning/asyncio interaction.
     p = FitRealMLPParams(
-        dataset="dataset", target_col="y", n_cv=3,
+        dataset="dataset",
+        target_col="y",
+        n_cv=3,
         params={"n_epochs": 1, "device": "cpu"},
     )
     assert p.dataset == "dataset"
@@ -119,11 +125,13 @@ def test_fit_realmlp_schema_round_trips_params() -> None:
 
 
 def test_fit_realmlp_rejects_regression_target() -> None:
-    df = pd.DataFrame({
-        "x1": np.random.default_rng(0).normal(size=300),
-        # Continuous target — clearly not classification.
-        "y": np.random.default_rng(0).normal(size=300) * 100,
-    })
+    df = pd.DataFrame(
+        {
+            "x1": np.random.default_rng(0).normal(size=300),
+            # Continuous target, clearly not classification.
+            "y": np.random.default_rng(0).normal(size=300) * 100,
+        }
+    )
     ledger = _ledger_with(dataset=df)
     result = _run(
         fit_realmlp(ledger, FitRealMLPParams(dataset="dataset", target_col="y")),
@@ -132,7 +140,7 @@ def test_fit_realmlp_rejects_regression_target() -> None:
 
 
 # ---------------------------------------------------------------------------
-# re_concat — round-trip after split_off_unlabelled.
+# re_concat, round-trip after split_off_unlabelled.
 # ---------------------------------------------------------------------------
 
 
@@ -140,23 +148,37 @@ def test_re_concat_round_trip_after_split_off() -> None:
     # End-to-end: concat → split_off → re_concat → split_off again.
     # After all of that, dataset and unlabelled_test should match the
     # post-first-split-off state on row counts and columns.
-    train = pd.DataFrame({
-        "Driver": ["A", "B", "A", "B"],
-        "TyreLife": [3.0, 5.0, 7.0, 9.0],
-        "PitNextLap": [0, 1, 0, 1],
-    })
-    test = pd.DataFrame({
-        "Driver": ["A", "B"],
-        "TyreLife": [4.0, 6.0],
-    })
+    train = pd.DataFrame(
+        {
+            "Driver": ["A", "B", "A", "B"],
+            "TyreLife": [3.0, 5.0, 7.0, 9.0],
+            "PitNextLap": [0, 1, 0, 1],
+        }
+    )
+    test = pd.DataFrame(
+        {
+            "Driver": ["A", "B"],
+            "TyreLife": [4.0, 6.0],
+        }
+    )
     ledger = _ledger_with(dataset=train, test=test)
 
-    _run(concat_train_test(ledger, ConcatTrainTestParams(
-        train="dataset", test="test", target_col="PitNextLap",
-    )))
-    _run(split_off_unlabelled(
-        ledger, SplitOffUnlabelledParams(dataset="dataset"),
-    ))
+    _run(
+        concat_train_test(
+            ledger,
+            ConcatTrainTestParams(
+                train="dataset",
+                test="test",
+                target_col="PitNextLap",
+            ),
+        )
+    )
+    _run(
+        split_off_unlabelled(
+            ledger,
+            SplitOffUnlabelledParams(dataset="dataset"),
+        )
+    )
     after_first_split = _get(ledger, "dataset").copy()
     after_first_holdout = _get(ledger, "unlabelled_test").copy()
 
@@ -167,10 +189,13 @@ def test_re_concat_round_trip_after_split_off() -> None:
     assert "_split" in unified.columns
     assert len(unified) == len(after_first_split) + len(after_first_holdout)
 
-    # Split off again — should restore exactly the prior partition.
-    _run(split_off_unlabelled(
-        ledger, SplitOffUnlabelledParams(dataset="dataset"),
-    ))
+    # Split off again, should restore exactly the prior partition.
+    _run(
+        split_off_unlabelled(
+            ledger,
+            SplitOffUnlabelledParams(dataset="dataset"),
+        )
+    )
     re_split_train = _get(ledger, "dataset")
     re_split_holdout = _get(ledger, "unlabelled_test")
     assert len(re_split_train) == len(after_first_split)
@@ -182,15 +207,24 @@ def test_re_concat_refuses_when_schemas_drift() -> None:
     # After split_off, the agent adds a new column to `dataset` only.
     # re_concat must refuse (delegating through concat_train_test's
     # schema check) and tell the caller what went wrong.
-    train = pd.DataFrame({
-        "x": [1.0, 2.0, 3.0],
-        "y": [0, 1, 0],
-    })
+    train = pd.DataFrame(
+        {
+            "x": [1.0, 2.0, 3.0],
+            "y": [0, 1, 0],
+        }
+    )
     test = pd.DataFrame({"x": [4.0, 5.0]})
     ledger = _ledger_with(dataset=train, test=test)
-    _run(concat_train_test(ledger, ConcatTrainTestParams(
-        train="dataset", test="test", target_col="y",
-    )))
+    _run(
+        concat_train_test(
+            ledger,
+            ConcatTrainTestParams(
+                train="dataset",
+                test="test",
+                target_col="y",
+            ),
+        )
+    )
     _run(split_off_unlabelled(ledger, SplitOffUnlabelledParams(dataset="dataset")))
 
     # Drift: add a column to labelled only.
@@ -214,9 +248,16 @@ def test_re_concat_does_not_corrupt_unlabelled_on_schema_drift_refusal() -> None
     train = pd.DataFrame({"x": [1.0, 2.0, 3.0], "y": [0, 1, 0]})
     test = pd.DataFrame({"x": [4.0, 5.0]})
     ledger = _ledger_with(dataset=train, test=test)
-    _run(concat_train_test(ledger, ConcatTrainTestParams(
-        train="dataset", test="test", target_col="y",
-    )))
+    _run(
+        concat_train_test(
+            ledger,
+            ConcatTrainTestParams(
+                train="dataset",
+                test="test",
+                target_col="y",
+            ),
+        )
+    )
     _run(split_off_unlabelled(ledger, SplitOffUnlabelledParams(dataset="dataset")))
 
     # Snapshot the unlabelled frame as it exists after split_off.
@@ -258,27 +299,45 @@ def test_add_group_stats_bypasses_leak_guard_in_transductive_mode() -> None:
     # (has _split marker), agent re-runs add_group_stats expecting it
     # to work. Without the guard relaxation this refuses; with it,
     # group stats are computed using both train+test rows.
-    train = pd.DataFrame({
-        "Driver": ["A", "A", "B", "B"],
-        "TyreLife": [3.0, 5.0, 4.0, 6.0],
-        "y": [0, 1, 0, 1],
-    })
-    test = pd.DataFrame({
-        "Driver": ["A", "B"],
-        "TyreLife": [7.0, 8.0],
-    })
+    train = pd.DataFrame(
+        {
+            "Driver": ["A", "A", "B", "B"],
+            "TyreLife": [3.0, 5.0, 4.0, 6.0],
+            "y": [0, 1, 0, 1],
+        }
+    )
+    test = pd.DataFrame(
+        {
+            "Driver": ["A", "B"],
+            "TyreLife": [7.0, 8.0],
+        }
+    )
     ledger = _ledger_with(dataset=train, test=test)
-    _run(concat_train_test(ledger, ConcatTrainTestParams(
-        train="dataset", test="test", target_col="y",
-    )))
+    _run(
+        concat_train_test(
+            ledger,
+            ConcatTrainTestParams(
+                train="dataset",
+                test="test",
+                target_col="y",
+            ),
+        )
+    )
 
     # Plant a non-empty train_data so the existing guard would trigger.
     asyncio.run(ledger.put("train_data", train.copy()))
 
-    result = _run(add_group_stats(ledger, AddGroupStatsParams(
-        dataset="dataset", group_cols=["Driver"], value_cols=["TyreLife"],
-        aggs=["mean", "max"],
-    )))
+    result = _run(
+        add_group_stats(
+            ledger,
+            AddGroupStatsParams(
+                dataset="dataset",
+                group_cols=["Driver"],
+                value_cols=["TyreLife"],
+                aggs=["mean", "max"],
+            ),
+        )
+    )
     msg = result.message or ""
     # Bypass means the call succeeds rather than returning the refusal.
     assert "Error" not in msg, f"expected bypass under transductive mode, got: {msg}"
@@ -299,21 +358,30 @@ def test_add_group_stats_bypasses_leak_guard_in_transductive_mode() -> None:
 
 def test_add_group_stats_still_refuses_when_split_committed_outside_transductive_mode() -> None:
     # Regression: the guard relaxation must NOT weaken protection for
-    # the legitimate case it was guarding against — dataset has no
+    # the legitimate case it was guarding against, dataset has no
     # `_split` marker (no concat_train_test ran) but train_data exists
     # (a real resample committed). Refusal must still fire.
-    df = pd.DataFrame({
-        "Driver": ["A", "A", "B", "B"] * 5,
-        "TyreLife": list(range(20)),
-        "y": [0, 1] * 10,
-    })
+    df = pd.DataFrame(
+        {
+            "Driver": ["A", "A", "B", "B"] * 5,
+            "TyreLife": list(range(20)),
+            "y": [0, 1] * 10,
+        }
+    )
     ledger = _ledger_with(dataset=df)
     asyncio.run(ledger.put("train_data", df.iloc[:16].copy()))
 
-    result = _run(add_group_stats(ledger, AddGroupStatsParams(
-        dataset="dataset", group_cols=["Driver"], value_cols=["TyreLife"],
-        aggs=["mean"],
-    )))
+    result = _run(
+        add_group_stats(
+            ledger,
+            AddGroupStatsParams(
+                dataset="dataset",
+                group_cols=["Driver"],
+                value_cols=["TyreLife"],
+                aggs=["mean"],
+            ),
+        )
+    )
     msg = result.message or ""
     assert "refused" in msg, f"guard should still fire outside transductive mode: {msg}"
     assert "train_data" in msg

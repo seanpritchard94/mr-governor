@@ -10,15 +10,16 @@ Evaluation success.
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 import numpy as np
 import pandas as pd
 from lightgbm import LGBMClassifier
 from sklearn.linear_model import LinearRegression
 
-from governor_mcp_kit.ledger import StateLedger
-from governor_ds_tools.tools.evaluation import eval_report
 from governor_ds_tools.schemas import EvalReportParams
+from governor_ds_tools.tools.evaluation import eval_report
+from governor_mcp_kit.ledger import StateLedger
 
 
 def _binary_setup() -> StateLedger:
@@ -29,7 +30,8 @@ def _binary_setup() -> StateLedger:
     train = pd.DataFrame({"x0": x[:, 0], "x1": x[:, 1], "x2": x[:, 2], "y": y})
     test = train.iloc[:100].copy()
     model = LGBMClassifier(n_estimators=20, verbose=-1, random_state=42).fit(
-        train[["x0", "x1", "x2"]], train["y"],
+        train[["x0", "x1", "x2"]],
+        train["y"],
     )
     ledger = StateLedger()
 
@@ -52,7 +54,8 @@ def _multiclass_setup() -> StateLedger:
     train = pd.DataFrame({"x0": x[:, 0], "x1": x[:, 1], "x2": x[:, 2], "y": y})
     test = train.iloc[:100].copy()
     model = LGBMClassifier(n_estimators=20, verbose=-1, random_state=42).fit(
-        train[["x0", "x1", "x2"]], train["y"],
+        train[["x0", "x1", "x2"]],
+        train["y"],
     )
     ledger = StateLedger()
 
@@ -69,7 +72,7 @@ def _regression_setup() -> StateLedger:
     rng = np.random.default_rng(0)
     n = 300
     x = rng.normal(size=(n, 3))
-    y = (x @ np.array([1.5, -0.7, 0.3]) + rng.normal(scale=0.5, size=n))
+    y = x @ np.array([1.5, -0.7, 0.3]) + rng.normal(scale=0.5, size=n)
     train = pd.DataFrame({"x0": x[:, 0], "x1": x[:, 1], "x2": x[:, 2], "y": y})
     test = train.iloc[:100].copy()
     model = LinearRegression().fit(train[["x0", "x1", "x2"]], train["y"])
@@ -84,16 +87,19 @@ def _regression_setup() -> StateLedger:
     return ledger
 
 
-async def _read_report(ledger: StateLedger) -> dict:
+async def _read_report(ledger: StateLedger) -> dict[str, Any]:
     return await ledger.get("eval_report")
 
 
 class TestBinaryClassification:
     def test_emits_confusion_matrix_and_per_class(self) -> None:
         ledger = _binary_setup()
-        result = asyncio.run(eval_report(
-            ledger, EvalReportParams(model="model", target_col="y"),
-        ))
+        result = asyncio.run(
+            eval_report(
+                ledger,
+                EvalReportParams(model="model", target_col="y"),
+            )
+        )
         assert "Error:" not in result.message
         report = asyncio.run(_read_report(ledger))
         assert report["task"] == "classification"
@@ -113,9 +119,12 @@ class TestBinaryClassification:
 
     def test_emits_roc_pr_calibration(self) -> None:
         ledger = _binary_setup()
-        asyncio.run(eval_report(
-            ledger, EvalReportParams(model="model", target_col="y"),
-        ))
+        asyncio.run(
+            eval_report(
+                ledger,
+                EvalReportParams(model="model", target_col="y"),
+            )
+        )
         report = asyncio.run(_read_report(ledger))
         # ROC and PR curves with downsampled arrays + AUC scalars.
         roc = report["roc_curve"]
@@ -139,12 +148,16 @@ class TestBinaryClassification:
 
     def test_curve_downsampling_caps_points(self) -> None:
         ledger = _binary_setup()
-        asyncio.run(eval_report(
-            ledger,
-            EvalReportParams(
-                model="model", target_col="y", max_curve_points=20,
-            ),
-        ))
+        asyncio.run(
+            eval_report(
+                ledger,
+                EvalReportParams(
+                    model="model",
+                    target_col="y",
+                    max_curve_points=20,
+                ),
+            )
+        )
         report = asyncio.run(_read_report(ledger))
         roc = report["roc_curve"]
         assert len(roc["fpr"]) <= 20
@@ -153,9 +166,12 @@ class TestBinaryClassification:
 class TestMulticlassClassification:
     def test_emits_per_class_roc(self) -> None:
         ledger = _multiclass_setup()
-        result = asyncio.run(eval_report(
-            ledger, EvalReportParams(model="model", target_col="y"),
-        ))
+        result = asyncio.run(
+            eval_report(
+                ledger,
+                EvalReportParams(model="model", target_col="y"),
+            )
+        )
         assert "Error:" not in result.message
         report = asyncio.run(_read_report(ledger))
         assert report["task"] == "classification"
@@ -172,9 +188,12 @@ class TestMulticlassClassification:
 class TestRegression:
     def test_emits_residual_stats_and_qq(self) -> None:
         ledger = _regression_setup()
-        result = asyncio.run(eval_report(
-            ledger, EvalReportParams(model="model", target_col="y"),
-        ))
+        result = asyncio.run(
+            eval_report(
+                ledger,
+                EvalReportParams(model="model", target_col="y"),
+            )
+        )
         assert "Error:" not in result.message
         report = asyncio.run(_read_report(ledger))
         assert report["task"] == "regression"
@@ -212,17 +231,22 @@ class TestValidation:
             await ledger.put("model", model)
 
         asyncio.run(_setup())
-        result = asyncio.run(eval_report(
-            ledger, EvalReportParams(model="model", target_col="y"),
-        ))
+        result = asyncio.run(
+            eval_report(
+                ledger,
+                EvalReportParams(model="model", target_col="y"),
+            )
+        )
         assert "Error:" in result.message
         assert "test_data" in result.message
 
     def test_rejects_missing_target_column(self) -> None:
         ledger = _binary_setup()
-        result = asyncio.run(eval_report(
-            ledger,
-            EvalReportParams(model="model", target_col="not_a_column"),
-        ))
+        result = asyncio.run(
+            eval_report(
+                ledger,
+                EvalReportParams(model="model", target_col="not_a_column"),
+            )
+        )
         assert "Error:" in result.message
         assert "not_a_column" in result.message

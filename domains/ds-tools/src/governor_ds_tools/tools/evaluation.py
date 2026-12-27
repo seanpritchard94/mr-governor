@@ -40,13 +40,14 @@ _LIGHTGBM_NAME_WHITESPACE_RE = re.compile(r"\s+")
 def _normalize_tree_feature_name(name: str) -> str:
     """Return a name comparable across original vs LightGBM-sanitized forms.
 
-    Collapses any whitespace run to a single underscore — the exact
+    Collapses any whitespace run to a single underscore, the exact
     transformation LightGBM applies inside ``feature_names_in_``.
     XGBoost preserves names as-is and so is unaffected by this
     normalization. Used by ``_check_feature_schema`` to compare
     column-name sets in a model-library-agnostic way.
     """
     return _LIGHTGBM_NAME_WHITESPACE_RE.sub("_", name)
+
 
 if TYPE_CHECKING:
     from governor_ds_tools.ledger import Ledger
@@ -73,7 +74,7 @@ def _model_expected_features(model: Any) -> list[str] | None:
         try:
             return list(model.feature_names_in_)
         except Exception:  # noqa: S110
-            # Model implements the attribute but accessing it raised —
+            # Model implements the attribute but accessing it raised:
             # fall through to the next detection path. Silent here
             # because the caller gets an unambiguous ``None`` result
             # from the outer function, which is the informative signal.
@@ -90,7 +91,7 @@ def _model_expected_features(model: Any) -> list[str] | None:
         try:
             return list(model.feature_names_)
         except Exception:  # noqa: S110
-            # Model implements the attribute but accessing it raised —
+            # Model implements the attribute but accessing it raised:
             # fall through to the next detection path. Silent here
             # because the caller gets an unambiguous ``None`` result
             # from the outer function, which is the informative signal.
@@ -100,7 +101,7 @@ def _model_expected_features(model: Any) -> list[str] | None:
         try:
             return list(model.feature_name_)
         except Exception:  # noqa: S110
-            # Model implements the attribute but accessing it raised —
+            # Model implements the attribute but accessing it raised:
             # fall through to the next detection path. Silent here
             # because the caller gets an unambiguous ``None`` result
             # from the outer function, which is the informative signal.
@@ -109,7 +110,9 @@ def _model_expected_features(model: Any) -> list[str] | None:
 
 
 def _check_feature_schema(
-    model: Any, feature_cols: list[str], caller: str,
+    model: Any,
+    feature_cols: list[str],
+    caller: str,
 ) -> str | None:
     """Return an error message if the model's expected feature schema
     doesn't match the current columns. ``None`` means compatible (or
@@ -117,7 +120,7 @@ def _check_feature_schema(
 
     This catches the drift that otherwise surfaces as cryptic library
     messages like "At position 22 should be feature with name X
-    (found Y)" — symptoms of a best_model being scored against a
+    (found Y)", symptoms of a best_model being scored against a
     dataset whose features have been added, dropped, or reordered since
     the model was fit.
     """
@@ -132,7 +135,7 @@ def _check_feature_schema(
     if set(expected_norm.keys()) == set(actual_norm.keys()):
         # Same columns in different order is fine for most models, but a
         # few (CatBoost, sometimes XGBoost) are position-sensitive. We
-        # keep the order-mismatch warning soft — caller can reorder.
+        # keep the order-mismatch warning soft, caller can reorder.
         return None
     missing_norm = sorted(set(expected_norm.keys()) - set(actual_norm.keys()))
     extra_norm = sorted(set(actual_norm.keys()) - set(expected_norm.keys()))
@@ -186,7 +189,9 @@ async def cross_val(
     model = await ledger.get(params.model)
     y = df[params.target_col]
     feature_cols, _dropped, _has_cat = prepare_tree_features(
-        df, {params.target_col}, caller="cross_val",
+        df,
+        {params.target_col},
+        caller="cross_val",
     )
     x = df[feature_cols]
 
@@ -196,7 +201,9 @@ async def cross_val(
     group_col = await get_group_col(ledger)
     groups = df[group_col] if group_col and group_col in df.columns else None
     cv_strategy, cv_groups, cv_label = build_cv_strategy(
-        n_splits=params.cv, is_classification=cls, groups=groups,
+        n_splits=params.cv,
+        is_classification=cls,
+        groups=groups,
     )
 
     progress(
@@ -204,9 +211,14 @@ async def cross_val(
         f"model={type(model).__name__}, scoring={scoring or 'default'}"
     )
     scores = cross_val_score(
-        model, x, y, cv=cv_strategy, scoring=scoring, groups=cv_groups,
+        model,
+        x,
+        y,
+        cv=cv_strategy,
+        scoring=scoring,
+        groups=cv_groups,
     )
-    progress(f"CV complete — mean: {scores.mean():.4f} +/- {scores.std():.4f}")
+    progress(f"CV complete, mean: {scores.mean():.4f} +/- {scores.std():.4f}")
     mean_score = float(scores.mean())
     std_score = float(scores.std())
     result: dict[str, Any] = {
@@ -229,14 +241,14 @@ def _align_columns_to_base(base: Any, x: Any) -> Any:
 
     CatBoost matches features by *position*, not by name, and errors
     with "At position N should be feature with name X (found Y)" when
-    the column order differs between fit and predict — even when the
+    the column order differs between fit and predict, even when the
     column SET is identical. The 2026-05-21-13-11-53 F1 pit-stop run
     burned ~13 minutes of CV-folding time on this before failing. The
     other libraries (XGBoost/LightGBM/sklearn) tolerate reordering by
     matching on name, so the reorder is a no-op for them.
 
     Falls back to returning x unchanged when the base has no stored
-    feature schema (rare — only the lowest-level Booster / regression
+    feature schema (rare, only the lowest-level Booster / regression
     wrappers), in which case predict will raise its own error.
     """
     expected = _model_expected_features(base)
@@ -286,7 +298,7 @@ def _stacking_meta_features(bundle: dict[str, Any], x: Any) -> Any:
             x_for_base = _align_columns_to_base(base, x)
             proba = base.predict_proba(x_for_base)
             start_col = m_idx * n_classes
-            meta_features[:, start_col:start_col + n_classes] = proba
+            meta_features[:, start_col : start_col + n_classes] = proba
     else:
         meta_features = np.zeros((len(x), len(base_models)))
         for m_idx, base in enumerate(base_models):
@@ -305,8 +317,8 @@ def _predict_stacking_bundle_proba(bundle: dict[str, Any], x: Any) -> Any:
     """Class-probability predictions from a stacking bundle (classification only).
 
     Returns ``None`` for regression bundles or when the meta-learner
-    has no predict_proba (which shouldn't happen — stack_models picks
-    LogisticRegression as the classifier meta — but we guard anyway).
+    has no predict_proba (which shouldn't happen, stack_models picks
+    LogisticRegression as the classifier meta, but we guard anyway).
     Used by calc_metrics + the stack_models scoring path so roc_auc
     and other probability-based metrics actually evaluate the stack
     instead of silently falling back to 0.0.
@@ -382,7 +394,9 @@ async def _eval_logit_stack(
         )
     y_true = df[params.target_col]
     feature_cols, _dropped, _has_cat = prepare_tree_features(
-        df, {params.target_col}, caller="eval_report",
+        df,
+        {params.target_col},
+        caller="eval_report",
     )
     x = df[feature_cols]
 
@@ -403,7 +417,9 @@ async def _eval_logit_stack(
             return None
 
         try:
-            x_base = x if _handles_native_categoricals(base_model) else encode_categoricals_as_codes(x)
+            x_base = (
+                x if _handles_native_categoricals(base_model) else encode_categoricals_as_codes(x)
+            )
             if is_cls:
                 predict_proba_fn = getattr(base_model, "predict_proba", None)
                 if callable(predict_proba_fn):
@@ -435,7 +451,9 @@ async def _eval_logit_stack(
 
     if is_cls:
         report, lines = _classification_eval_report(
-            y_true, y_pred, y_proba,
+            y_true,
+            y_pred,
+            y_proba,
             max_curve_points=params.max_curve_points,
             calibration_n_bins=params.calibration_n_bins,
         )
@@ -466,22 +484,19 @@ def _predict_seed_ensemble(bundle: dict[str, Any], x: Any) -> Any:
     if cls:
         proba = _predict_seed_ensemble_proba(bundle, x)
         if proba is None:
-            # Should be impossible — the bundle's bases must support
+            # Should be impossible, the bundle's bases must support
             # predict_proba for classification. Fall back to a vote.
-            preds = np.column_stack([
-                base.predict(_align_columns_to_base(base, x))
-                for base in base_models
-            ])
+            preds = np.column_stack(
+                [base.predict(_align_columns_to_base(base, x)) for base in base_models]
+            )
             from scipy import stats as _st
+
             return _st.mode(preds, axis=1, keepdims=False).mode
         # classes_ should be identical across seeds (same y_train).
         classes = np.asarray(base_models[0].classes_)
         return classes[np.argmax(proba, axis=1)]
     # Regression: just average raw predictions per row.
-    preds = np.column_stack([
-        base.predict(_align_columns_to_base(base, x))
-        for base in base_models
-    ])
+    preds = np.column_stack([base.predict(_align_columns_to_base(base, x)) for base in base_models])
     return preds.mean(axis=1)
 
 
@@ -527,7 +542,7 @@ async def calc_metrics(ledger: Ledger, params: CalcMetricsParams) -> ToolResult:
 
     # Refuse to score final_model on a held-out split. train_final_model
     # retrains on 100% of the data by design, so the rows in test_data
-    # are in final_model's training set — the resulting "1.0 on
+    # are in final_model's training set, the resulting "1.0 on
     # test_data" is a memorization score, not a generalisation score.
     # It misleads reviewers and, as the 2026-04-20 heart-disease run
     # showed, silently defeats _detect_suspected_leak by inflating the
@@ -543,7 +558,7 @@ async def calc_metrics(ledger: Ledger, params: CalcMetricsParams) -> ToolResult:
                     "Error: calc_metrics refused on 'final_model'. "
                     "train_final_model retrains on 100% of the data, so "
                     "the rows in test_data are in final_model's training "
-                    "set — scoring it there is a memorization check, not "
+                    "set, scoring it there is a memorization check, not "
                     "a generalisation estimate, and typically returns a "
                     "misleading ~1.0. For a generalisation estimate of "
                     "the same configuration, use cross_val or score "
@@ -614,7 +629,9 @@ async def calc_metrics(ledger: Ledger, params: CalcMetricsParams) -> ToolResult:
     df: pd.DataFrame = await ledger.get(params.test_data)
     y_true = df[params.target_col]
     feature_cols, _dropped, _has_cat = prepare_tree_features(
-        df, {params.target_col}, caller="calc_metrics",
+        df,
+        {params.target_col},
+        caller="calc_metrics",
     )
     x = df[feature_cols]
 
@@ -665,7 +682,7 @@ async def calc_metrics(ledger: Ledger, params: CalcMetricsParams) -> ToolResult:
         # Stacking bundles route through the meta-learner's predict_proba
         # via _predict_stacking_bundle_proba so AUC scoring no longer
         # silently falls back to "no proba available". Silently skip on
-        # any failure — a degenerate test split (single class present)
+        # any failure, a degenerate test split (single class present)
         # or a missing predict_proba shouldn't crash the whole call.
         y_proba: Any = None
         if _is_stacking_bundle(model):
@@ -697,14 +714,16 @@ async def calc_metrics(ledger: Ledger, params: CalcMetricsParams) -> ToolResult:
                 elif y_proba_arr.ndim == 2:
                     metrics["roc_auc"] = float(
                         roc_auc_score(
-                            y_true, y_proba_arr,
-                            multi_class="ovr", average="weighted",
+                            y_true,
+                            y_proba_arr,
+                            multi_class="ovr",
+                            average="weighted",
                         ),
                     )
             except Exception:
                 logger.debug("roc_auc skipped: scorer raised", exc_info=True)
 
-        # Per-class recall breakdown — critical for identifying minority-class bottlenecks
+        # Per-class recall breakdown, critical for identifying minority-class bottlenecks
         classes = sorted(y_true.unique())
         n_total = len(y_true)
         per_class: dict[str, dict[str, Any]] = {}
@@ -727,7 +746,7 @@ async def calc_metrics(ledger: Ledger, params: CalcMetricsParams) -> ToolResult:
             "mae": float(mean_absolute_error(y_true, y_pred)),
         }
 
-    # Optional per-segment breakdown — catches the "one slice silently
+    # Optional per-segment breakdown, catches the "one slice silently
     # dominates overall metric" failure mode (s6e5 2023 regime year, etc.).
     # See _compute_segment_breakdown for the regime-indicator detection
     # threshold (positive-class-rate divergence > 5×).
@@ -752,27 +771,34 @@ async def calc_metrics(ledger: Ledger, params: CalcMetricsParams) -> ToolResult:
     # Mark the configured target metric as "computed at least once" the
     # moment calc_metrics returns a real value for it. summary.json
     # reads this flag back out so reviewers can tell, at a glance,
-    # whether the run ever evaluated the metric the user asked for —
+    # whether the run ever evaluated the metric the user asked for:
     # vs. silently falling back to a default. The 2026-05-17 F1 run
     # exposed the failure mode: --metric roc_auc was set but the
     # report-metric pipeline doesn't compute roc_auc, so every
     # calc_metrics call showed "Target metric (roc_auc): N/A" and
     # summary.json's "target_metric: accuracy" gave no indication that
     # the configured metric had never landed.
-    if configured_metric and configured_metric in metrics and isinstance(
-        metrics[configured_metric], (int, float),
+    if (
+        configured_metric
+        and configured_metric in metrics
+        and isinstance(
+            metrics[configured_metric],
+            (int, float),
+        )
     ):
         await ledger.put("_target_metric_ever_computed", True)
     lines = ["Metrics:"]
     for k, v in metrics.items():
-        # Skip nested-dict entries — they're formatted separately
+        # Skip nested-dict entries, they're formatted separately
         # below (per_class_recall, breakdown_by_*).
         if not isinstance(v, (int, float)):
             continue
         marker = " ← TARGET" if configured_metric and k == configured_metric else ""
         lines.append(f"  {k}: {v:.4f}{marker}")
     if configured_metric:
-        lines.append(f"\nTarget metric ({configured_metric}): {metrics.get(configured_metric, 'N/A')}")
+        lines.append(
+            f"\nTarget metric ({configured_metric}): {metrics.get(configured_metric, 'N/A')}"
+        )
     # Per-class recall breakdown (classification only)
     if "per_class_recall" in metrics:
         lines.append("\nPer-class recall:")
@@ -780,8 +806,7 @@ async def calc_metrics(ledger: Ledger, params: CalcMetricsParams) -> ToolResult:
         min_cls = ""
         for cls_name, info in metrics["per_class_recall"].items():
             lines.append(
-                f"  {cls_name}: {info['recall']:.4f}  "
-                f"({info['count']} samples, {info['pct']}%)"
+                f"  {cls_name}: {info['recall']:.4f}  ({info['count']} samples, {info['pct']}%)"
             )
             if info["recall"] < min_recall:
                 min_recall = info["recall"]
@@ -789,7 +814,7 @@ async def calc_metrics(ledger: Ledger, params: CalcMetricsParams) -> ToolResult:
         if min_cls:
             lines.append(f"\nBottleneck class: {min_cls} (recall {min_recall:.4f})")
 
-    # Per-segment breakdown — surface the table + the regime-divergence
+    # Per-segment breakdown, surface the table + the regime-divergence
     # warning. Per-group field shape depends on task: binary shows
     # pos_rate; multiclass shows class_rates; regression shows
     # target_mean ± target_std. See _compute_segment_breakdown for the
@@ -813,8 +838,7 @@ async def calc_metrics(ledger: Ledger, params: CalcMetricsParams) -> ToolResult:
                 flagged.append(str(group_key))
             extras_str = "  " + " ".join(extras) if extras else ""
             lines.append(
-                f"  {group_key}: {metric_label}={score_str}  "
-                f"(n={info['count']}){extras_str}"
+                f"  {group_key}: {metric_label}={score_str}  (n={info['count']}){extras_str}"
             )
         if flagged:
             lines.append(
@@ -838,7 +862,7 @@ async def calc_metrics(ledger: Ledger, params: CalcMetricsParams) -> ToolResult:
 # Divergence threshold for breakdown_by. A slice whose target
 # distribution diverges from the overall distribution by more than
 # this factor is almost certainly being used by the model as a
-# regime indicator — the overall metric will look fine while the
+# regime indicator, the overall metric will look fine while the
 # slice itself collapses. For binary classification the divergence
 # is the positive-class-rate ratio; for multiclass it's the max
 # per-class rate ratio; for regression it's a 2σ standardized mean
@@ -885,19 +909,16 @@ def _compute_segment_breakdown(
       ``target_std``, ``regime_flag`` (set when the standardized
       mean shift exceeds the σ threshold).
 
-    NaN values in the breakdown column are silently excluded —
+    NaN values in the breakdown column are silently excluded:
     grouping by NaN doesn't have a sensible interpretation.
     """
     import numpy as np
 
     if breakdown_by not in df.columns:
-        return None, (
-            f"column {breakdown_by!r} not in test_data. "
-            f"Available: {list(df.columns)}"
-        )
+        return None, (f"column {breakdown_by!r} not in test_data. Available: {list(df.columns)}")
     if breakdown_by == target_col:
         return None, (
-            f"breakdown_by={breakdown_by!r} matches the target column — "
+            f"breakdown_by={breakdown_by!r} matches the target column, "
             f"that's the per-class breakdown which is already in the output."
         )
 
@@ -922,10 +943,11 @@ def _compute_segment_breakdown(
     seg_arr = seg.to_numpy()
 
     metric_name, score_fn = _pick_breakdown_metric(
-        configured_metric, is_classification,
+        configured_metric,
+        is_classification,
     )
 
-    # Pre-compute overall distribution statistics — used per-group to
+    # Pre-compute overall distribution statistics, used per-group to
     # produce the regime-divergence flag, in a task-shape-aware way.
     overall_stats = _overall_distribution_stats(y_true_arr, is_classification)
 
@@ -965,7 +987,7 @@ def _compute_segment_breakdown(
                 ),
             )
         except Exception:
-            # Single-class slice, degenerate split, etc. — record the
+            # Single-class slice, degenerate split, etc., record the
             # group with N/A score rather than failing the whole call.
             info["score"] = "N/A"
 
@@ -989,7 +1011,8 @@ def _compute_segment_breakdown(
 
 
 def _overall_distribution_stats(
-    y_true_arr: Any, is_classification: bool,
+    y_true_arr: Any,
+    is_classification: bool,
 ) -> dict[str, Any]:
     """Compute the overall distribution stats used for per-group divergence.
 
@@ -1063,7 +1086,8 @@ def _attach_distribution_fields(
         pos_rate_g = float(np.mean(y_true_g == pos_label)) if pos_label is not None else 0.0
         info["pos_rate"] = pos_rate_g
         info["regime_flag"] = _binary_regime_flag(
-            pos_rate_g=pos_rate_g, overall_pos_rate=overall_pos_rate,
+            pos_rate_g=pos_rate_g,
+            overall_pos_rate=overall_pos_rate,
         )
     elif task == "multiclass":
         overall_rates = overall_stats.get("overall_class_rates") or {}
@@ -1072,7 +1096,8 @@ def _attach_distribution_fields(
             rates_g[c] = float(np.mean(y_true_g == c))
         info["class_rates"] = {str(c): r for c, r in rates_g.items()}
         info["regime_flag"] = _multiclass_regime_flag(
-            rates_g=rates_g, overall_rates=overall_rates,
+            rates_g=rates_g,
+            overall_rates=overall_rates,
         )
     else:  # regression
         mean_g = float(np.mean(y_true_g))
@@ -1085,19 +1110,21 @@ def _attach_distribution_fields(
             info["regime_flag"] = False
         else:
             info["regime_flag"] = _regression_regime_flag(
-                y_true_g=y_true_g, y_true_rest=y_true_rest,
+                y_true_g=y_true_g,
+                y_true_rest=y_true_rest,
             )
 
 
 def _binary_regime_flag(
-    pos_rate_g: float, overall_pos_rate: float | None,
+    pos_rate_g: float,
+    overall_pos_rate: float | None,
 ) -> bool:
     """True when the segment's positive-class rate diverges from overall."""
     if overall_pos_rate is None or overall_pos_rate < 0.001:
         # Overall too rare to compare meaningfully; can't flag.
         return False
     if pos_rate_g <= 0.0:
-        # Slice has zero positives but overall has some — that IS
+        # Slice has zero positives but overall has some, that IS
         # regime divergence (infinite ratio).
         return True
     ratio = max(pos_rate_g / overall_pos_rate, overall_pos_rate / pos_rate_g)
@@ -1105,20 +1132,21 @@ def _binary_regime_flag(
 
 
 def _multiclass_regime_flag(
-    rates_g: dict[Any, float], overall_rates: dict[Any, float],
+    rates_g: dict[Any, float],
+    overall_rates: dict[Any, float],
 ) -> bool:
     """True when ANY class's per-segment rate diverges from overall by >5×.
 
     Generalises the binary case by taking the maximum per-class
     divergence. Class rates that are too rare in the overall (<0.001)
-    are skipped — they're noise-dominated.
+    are skipped, they're noise-dominated.
     """
     for c, overall_r in overall_rates.items():
         if overall_r < 0.001:
             continue
         seg_r = rates_g.get(c, 0.0)
         if seg_r <= 0.0:
-            # Class absent from this segment but present overall —
+            # Class absent from this segment but present overall:
             # treat as divergent (mirrors the binary zero-positives
             # case).
             return True
@@ -1140,7 +1168,7 @@ def _regression_regime_flag(
     the shift itself, so a holiday-week segment with mean 10× the
     overall might still come in at only ~1.4σ. Cohen's d takes the
     pooled within-segment spread as the reference, which stays small
-    when the within-segment variance is small — the right signal.
+    when the within-segment variance is small, the right signal.
 
     The 2.0 threshold corresponds to a "very large" effect size by
     Cohen's conventions and matches the regime intuition: the segment
@@ -1158,19 +1186,19 @@ def _regression_regime_flag(
     pooled_var = (var_g + var_r) / 2.0
     if pooled_var < 1e-12:
         # Both populations are degenerate (zero variance). Treat any
-        # mean shift as divergent — the model would have to memorise
+        # mean shift as divergent, the model would have to memorise
         # the segment label to reproduce it.
         return abs(mean_g - mean_r) > 1e-9
-    pooled_std = pooled_var ** 0.5
+    pooled_std = pooled_var**0.5
     cohens_d = abs(mean_g - mean_r) / pooled_std
-    return cohens_d > _REGRESSION_MEAN_SHIFT_THRESHOLD_SIGMA
+    return cohens_d > _REGRESSION_MEAN_SHIFT_THRESHOLD_SIGMA  # type: ignore[no-any-return]  # a numpy comparison is a numpy bool
 
 
 def _render_breakdown_extras(info: dict[str, Any], task_shape: str) -> list[str]:
     """Render the task-specific extras column for a per-segment row.
 
     Returned strings get joined with spaces and tacked onto the
-    summary line — keeps the line builder small.
+    summary line, keeps the line builder small.
     """
     extras: list[str] = []
     if task_shape == "binary":
@@ -1197,18 +1225,15 @@ def _regime_divergence_explainer(task_shape: str) -> str:
     if task_shape == "binary":
         return "positive-class rate diverges from overall by >5×."
     if task_shape == "multiclass":
-        return (
-            "at least one per-class rate diverges from overall by >5×."
-        )
+        return "at least one per-class rate diverges from overall by >5×."
     if task_shape == "regression":
-        return (
-            "target mean diverges from overall by more than 2σ."
-        )
+        return "target mean diverges from overall by more than 2σ."
     return "target distribution diverges from overall."
 
 
 def _pick_breakdown_metric(
-    configured_metric: str | None, is_classification: bool,
+    configured_metric: str | None,
+    is_classification: bool,
 ) -> tuple[str, Any]:
     """Pick a per-segment metric function matching the configured target.
 
@@ -1225,6 +1250,7 @@ def _pick_breakdown_metric(
 
     if is_classification:
         if configured_metric == "roc_auc":
+
             def _auc(yt: Any, _yp: Any, ypr: Any) -> float:
                 if ypr is None:
                     msg = "roc_auc requires predict_proba on this slice"
@@ -1233,35 +1259,36 @@ def _pick_breakdown_metric(
                     return float(roc_auc_score(yt, ypr[:, 1]))
                 return float(
                     roc_auc_score(
-                        yt, ypr, multi_class="ovr", average="weighted",
+                        yt,
+                        ypr,
+                        multi_class="ovr",
+                        average="weighted",
                     ),
                 )
+
             return "roc_auc", _auc
 
-        return "balanced_accuracy", (
-            lambda yt, yp, _ypr: float(balanced_accuracy_score(yt, yp))
-        )
+        return "balanced_accuracy", (lambda yt, yp, _ypr: float(balanced_accuracy_score(yt, yp)))
 
     if configured_metric == "rmse":
-        return "rmse", (
-            lambda yt, yp, _ypr: float(mean_squared_error(yt, yp) ** 0.5)
-        )
+        return "rmse", (lambda yt, yp, _ypr: float(mean_squared_error(yt, yp) ** 0.5))
     if configured_metric == "r2":
         return "r2", (lambda yt, yp, _ypr: float(r2_score(yt, yp)))
     if configured_metric == "mae":
         return "mae", (lambda yt, yp, _ypr: float(mean_absolute_error(yt, yp)))
-    return "rmse", (
-        lambda yt, yp, _ypr: float(mean_squared_error(yt, yp) ** 0.5)
-    )
+    return "rmse", (lambda yt, yp, _ypr: float(mean_squared_error(yt, yp) ** 0.5))
 
 
 def _downsample_curve(
-    xs: Any, ys: Any, thresholds: Any, max_points: int,
+    xs: Any,
+    ys: Any,
+    thresholds: Any,
+    max_points: int,
 ) -> tuple[list[float], list[float], list[float]]:
     """Uniformly subsample three parallel arrays to at most max_points.
 
     ROC and PR curves from sklearn return one point per unique
-    threshold — on a 100k-row test set that can be tens of thousands
+    threshold, on a 100k-row test set that can be tens of thousands
     of points, which is wasteful for the ledger artifact and the
     summary message. Pick evenly-spaced indices; always keep the first
     and last point so the curve endpoints survive the downsample.
@@ -1277,13 +1304,18 @@ def _downsample_curve(
     idx = np.linspace(0, n - 1, max_points).round().astype(int)
     idx = np.unique(idx)  # de-dup at endpoints
     return (
-        xs_a[idx].tolist(), ys_a[idx].tolist(), thr_a[idx].tolist(),
+        xs_a[idx].tolist(),
+        ys_a[idx].tolist(),
+        thr_a[idx].tolist(),
     )
 
 
 def _classification_eval_report(
-    y_true: Any, y_pred: Any, y_proba: Any,
-    max_curve_points: int, calibration_n_bins: int,
+    y_true: Any,
+    y_pred: Any,
+    y_proba: Any,
+    max_curve_points: int,
+    calibration_n_bins: int,
 ) -> tuple[dict[str, Any], list[str]]:
     """Build the structured artifact + human-readable summary lines
     for a classification evaluation report."""
@@ -1302,7 +1334,7 @@ def _classification_eval_report(
     lines: list[str] = ["Evaluation report (classification)"]
     lines.append(f"  test samples: {len(y_true):,}, classes: {classes}")
 
-    # Confusion matrix — sklearn returns row=true, col=pred.
+    # Confusion matrix, sklearn returns row=true, col=pred.
     cm = skm.confusion_matrix(y_true, y_pred, labels=classes)
     report["confusion_matrix"] = cm.tolist()
     lines.append("\nConfusion matrix (rows=true, cols=pred):")
@@ -1314,10 +1346,14 @@ def _classification_eval_report(
             f"  true {c!s:<6} " + " ".join(f"{v:>10}" for v in row),
         )
 
-    # Per-class precision/recall/F1/support — sklearn's classification_report
+    # Per-class precision/recall/F1/support, sklearn's classification_report
     # in dict form gives us everything cleanly.
     cls_report = skm.classification_report(
-        y_true, y_pred, labels=classes, output_dict=True, zero_division=0,
+        y_true,
+        y_pred,
+        labels=classes,
+        output_dict=True,
+        zero_division=0,
     )
     per_class: dict[str, dict[str, float]] = {}
     for cls_val in classes:
@@ -1354,8 +1390,7 @@ def _classification_eval_report(
     if "macro_avg" in report:
         m = report["macro_avg"]
         lines.append(
-            f"  {'macro':<8} {m['precision']:>8.4f}   {m['recall']:>8.4f}  "
-            f"{m['f1']:>8.4f}"
+            f"  {'macro':<8} {m['precision']:>8.4f}   {m['recall']:>8.4f}  {m['f1']:>8.4f}"
         )
 
     # ROC + PR curves require probabilities.
@@ -1375,29 +1410,37 @@ def _classification_eval_report(
         pos_score = y_proba_arr[:, 1]
         fpr, tpr, roc_thr = skm.roc_curve(y_true, pos_score)
         roc_fpr, roc_tpr, roc_thr_pts = _downsample_curve(
-            fpr, tpr, roc_thr, max_curve_points,
+            fpr,
+            tpr,
+            roc_thr,
+            max_curve_points,
         )
         roc_auc = float(skm.roc_auc_score(y_true, pos_score))
         report["roc_curve"] = {
-            "fpr": roc_fpr, "tpr": roc_tpr, "thresholds": roc_thr_pts,
+            "fpr": roc_fpr,
+            "tpr": roc_tpr,
+            "thresholds": roc_thr_pts,
             "auc": roc_auc,
         }
         prec, rec, pr_thr = skm.precision_recall_curve(y_true, pos_score)
         # precision_recall_curve returns one fewer threshold than
-        # precision/recall — pad with NaN at the end so the three
+        # precision/recall, pad with NaN at the end so the three
         # arrays line up.
         pr_thr_padded = [*pr_thr, float("nan")]
         pr_prec, pr_rec, pr_thr_pts = _downsample_curve(
-            prec, rec, pr_thr_padded, max_curve_points,
+            prec,
+            rec,
+            pr_thr_padded,
+            max_curve_points,
         )
         avg_prec = float(skm.average_precision_score(y_true, pos_score))
         report["pr_curve"] = {
-            "precision": pr_prec, "recall": pr_rec,
-            "thresholds": pr_thr_pts, "average_precision": avg_prec,
+            "precision": pr_prec,
+            "recall": pr_rec,
+            "thresholds": pr_thr_pts,
+            "average_precision": avg_prec,
         }
-        lines.append(
-            f"\nROC AUC: {roc_auc:.4f}  |  PR average precision: {avg_prec:.4f}"
-        )
+        lines.append(f"\nROC AUC: {roc_auc:.4f}  |  PR average precision: {avg_prec:.4f}")
         lines.append(
             f"  curves downsampled to <={max_curve_points} points; "
             f"full arrays live in ledger key 'eval_report'"
@@ -1405,9 +1448,12 @@ def _classification_eval_report(
 
         # Calibration: expected vs observed positive rate per bin.
         from sklearn.calibration import calibration_curve
+
         try:
             obs, expected = calibration_curve(
-                y_true, pos_score, n_bins=calibration_n_bins,
+                y_true,
+                pos_score,
+                n_bins=calibration_n_bins,
                 strategy="uniform",
             )
             report["calibration_curve"] = {
@@ -1426,7 +1472,7 @@ def _classification_eval_report(
             logger.debug("calibration_curve failed", exc_info=True)
             report["calibration_curve"] = None
     else:
-        # Multiclass — emit per-class one-vs-rest ROC + PR.
+        # Multiclass, emit per-class one-vs-rest ROC + PR.
         roc_per_class: dict[str, dict[str, Any]] = {}
         pr_per_class: dict[str, dict[str, Any]] = {}
         for cls_idx, cls_val in enumerate(classes):
@@ -1438,19 +1484,28 @@ def _classification_eval_report(
             try:
                 fpr, tpr, roc_thr = skm.roc_curve(y_binary, score)
                 roc_fpr, roc_tpr, roc_thr_pts = _downsample_curve(
-                    fpr, tpr, roc_thr, max_curve_points,
+                    fpr,
+                    tpr,
+                    roc_thr,
+                    max_curve_points,
                 )
                 roc_per_class[str(cls_val)] = {
-                    "fpr": roc_fpr, "tpr": roc_tpr, "thresholds": roc_thr_pts,
+                    "fpr": roc_fpr,
+                    "tpr": roc_tpr,
+                    "thresholds": roc_thr_pts,
                     "auc": float(skm.roc_auc_score(y_binary, score)),
                 }
                 prec, rec, pr_thr = skm.precision_recall_curve(y_binary, score)
                 pr_thr_padded = [*pr_thr, float("nan")]
                 pr_prec, pr_rec, pr_thr_pts = _downsample_curve(
-                    prec, rec, pr_thr_padded, max_curve_points,
+                    prec,
+                    rec,
+                    pr_thr_padded,
+                    max_curve_points,
                 )
                 pr_per_class[str(cls_val)] = {
-                    "precision": pr_prec, "recall": pr_rec,
+                    "precision": pr_prec,
+                    "recall": pr_rec,
                     "thresholds": pr_thr_pts,
                     "average_precision": float(
                         skm.average_precision_score(y_binary, score),
@@ -1458,29 +1513,25 @@ def _classification_eval_report(
                 }
             except Exception:
                 logger.debug(
-                    "per-class curve failed for class %s", cls_val,
+                    "per-class curve failed for class %s",
+                    cls_val,
                     exc_info=True,
                 )
         report["roc_curve"] = {"per_class": roc_per_class}
         report["pr_curve"] = {"per_class": pr_per_class}
-        # Calibration on multiclass is messy — skip rather than mislead.
+        # Calibration on multiclass is messy, skip rather than mislead.
         report["calibration_curve"] = None
         if roc_per_class:
-            mean_auc = sum(
-                v["auc"] for v in roc_per_class.values()
-            ) / len(roc_per_class)
-            lines.append(
-                f"\nROC AUC (one-vs-rest, mean across classes): {mean_auc:.4f}"
-            )
-            lines.append(
-                "  per-class ROC/PR curves stored in ledger key 'eval_report'"
-            )
+            mean_auc = sum(v["auc"] for v in roc_per_class.values()) / len(roc_per_class)
+            lines.append(f"\nROC AUC (one-vs-rest, mean across classes): {mean_auc:.4f}")
+            lines.append("  per-class ROC/PR curves stored in ledger key 'eval_report'")
 
     return report, lines
 
 
 def _regression_eval_report(
-    y_true: Any, y_pred: Any,
+    y_true: Any,
+    y_pred: Any,
 ) -> tuple[dict[str, Any], list[str]]:
     """Build the structured artifact + human-readable summary lines
     for a regression evaluation report."""
@@ -1502,10 +1553,10 @@ def _regression_eval_report(
         "residuals": {
             "mean": float(residuals.mean()),
             "std": float(residuals.std(ddof=1)) if len(residuals) > 1 else 0.0,
-            "skew": float(scistats.skew(residuals, bias=False))
-            if len(residuals) > 2 else 0.0,
+            "skew": float(scistats.skew(residuals, bias=False)) if len(residuals) > 2 else 0.0,
             "kurtosis": float(scistats.kurtosis(residuals, bias=False))
-            if len(residuals) > 3 else 0.0,
+            if len(residuals) > 3
+            else 0.0,
         },
         "abs_residual_quartiles": {
             "p25": float(np.quantile(abs_residuals, 0.25)),
@@ -1529,10 +1580,7 @@ def _regression_eval_report(
 
     lines: list[str] = ["Evaluation report (regression)"]
     lines.append(f"  test samples: {len(y_true_a):,}")
-    lines.append(
-        f"  rmse: {report['rmse']:.4f}  mae: {report['mae']:.4f}  "
-        f"r2: {report['r2']:.4f}"
-    )
+    lines.append(f"  rmse: {report['rmse']:.4f}  mae: {report['mae']:.4f}  r2: {report['r2']:.4f}")
     r = report["residuals"]
     lines.append(
         f"\nResiduals (pred - actual):"
@@ -1541,7 +1589,7 @@ def _regression_eval_report(
     )
     if abs(r["mean"]) > 0.05 * r["std"]:
         lines.append(
-            "  ⚠️ residual mean is non-trivially nonzero — predictions are "
+            "  ⚠️ residual mean is non-trivially nonzero, predictions are "
             "biased relative to the target."
         )
     aq = report["abs_residual_quartiles"]
@@ -1593,7 +1641,9 @@ async def eval_report(ledger: Ledger, params: EvalReportParams) -> ToolResult:
 
     if _is_logit_stack_bundle(model):
         result = await _eval_logit_stack(
-            ledger, model, params,
+            ledger,
+            model,
+            params,
         )
         if result is not None:
             return result
@@ -1638,7 +1688,9 @@ async def eval_report(ledger: Ledger, params: EvalReportParams) -> ToolResult:
         )
     y_true = df[params.target_col]
     feature_cols, _dropped, _has_cat = prepare_tree_features(
-        df, {params.target_col}, caller="eval_report",
+        df,
+        {params.target_col},
+        caller="eval_report",
     )
     x = df[feature_cols]
 
@@ -1676,7 +1728,9 @@ async def eval_report(ledger: Ledger, params: EvalReportParams) -> ToolResult:
                 except Exception:
                     y_proba = None
         report, lines = _classification_eval_report(
-            y_true, y_pred, y_proba,
+            y_true,
+            y_pred,
+            y_proba,
             max_curve_points=params.max_curve_points,
             calibration_n_bins=params.calibration_n_bins,
         )
@@ -1690,7 +1744,8 @@ async def eval_report(ledger: Ledger, params: EvalReportParams) -> ToolResult:
 
 
 async def drop_low_importance_features(
-    ledger: Ledger, params: DropLowImportanceFeaturesParams,
+    ledger: Ledger,
+    params: DropLowImportanceFeaturesParams,
 ) -> ToolResult:
     """Drop features below an importance threshold (or keep only top-N) in place.
 
@@ -1702,7 +1757,9 @@ async def drop_low_importance_features(
     from governor_ds_tools.tools._helpers import reject_if_best_model_stale
 
     stale_err = await reject_if_best_model_stale(
-        ledger, params.model, "drop_low_importance_features",
+        ledger,
+        params.model,
+        "drop_low_importance_features",
     )
     if stale_err:
         return ToolResult(message=stale_err, refusal_code=BEST_MODEL_STALE)
@@ -1732,7 +1789,9 @@ async def drop_low_importance_features(
         )
 
     ranked = sorted(
-        zip(names, importances, strict=True), key=lambda t: t[1], reverse=True,
+        zip(names, importances, strict=True),
+        key=lambda t: t[1],
+        reverse=True,
     )
     protected = set(params.protect)
 
@@ -1742,9 +1801,7 @@ async def drop_low_importance_features(
         selection_note = f"keep_top={keep_n}"
     else:
         threshold = params.threshold if params.threshold is not None else 0.001
-        to_drop = [
-            name for name, imp in ranked if imp < threshold and name not in protected
-        ]
+        to_drop = [name for name, imp in ranked if imp < threshold and name not in protected]
         selection_note = f"threshold={threshold}"
 
     # Only drop columns that actually exist on the dataset; silently ignore
@@ -1760,16 +1817,14 @@ async def drop_low_importance_features(
         )
 
         # Record the resolved drop as plain ``drop_columns`` so a replay
-        # doesn't need to refit a model just to recompute importance —
+        # doesn't need to refit a model just to recompute importance:
         # the tool's decision has already been made, the recipe just
         # needs the list.
         await record_dataset_mutation(
-            ledger, "drop_columns",
+            ledger,
+            "drop_columns",
             {"dataset": params.dataset, "columns": list(to_drop_present)},
-            reason=(
-                f"drop_low_importance_features removed "
-                f"{len(to_drop_present)} column(s)"
-            ),
+            reason=(f"drop_low_importance_features removed {len(to_drop_present)} column(s)"),
         )
 
     msg_parts = [
@@ -1778,8 +1833,7 @@ async def drop_low_importance_features(
     ]
     if skipped:
         msg_parts.append(
-            f"Skipped {skipped} importance-ranked names that aren't on the "
-            f"dataset anymore.",
+            f"Skipped {skipped} importance-ranked names that aren't on the dataset anymore.",
         )
     if len(to_drop_present) <= 20:
         msg_parts.append(f"Dropped: {to_drop_present}")
@@ -1798,7 +1852,9 @@ async def feature_importance(ledger: Ledger, params: FeatureImportanceParams) ->
     from governor_ds_tools.tools._helpers import reject_if_best_model_stale
 
     stale_err = await reject_if_best_model_stale(
-        ledger, params.model, "feature_importance",
+        ledger,
+        params.model,
+        "feature_importance",
     )
     if stale_err:
         return ToolResult(message=stale_err, refusal_code=BEST_MODEL_STALE)
@@ -1816,9 +1872,7 @@ async def feature_importance(ledger: Ledger, params: FeatureImportanceParams) ->
     else:
         names = [f"feature_{i}" for i in range(len(importances))]
 
-    ranked = sorted(
-        zip(names, importances, strict=True), key=lambda t: t[1], reverse=True
-    )
+    ranked = sorted(zip(names, importances, strict=True), key=lambda t: t[1], reverse=True)
 
     lines = [f"Feature Importance (top {params.top_n}):"]
     max_imp = ranked[0][1] if ranked else 1.0
@@ -1874,7 +1928,7 @@ async def generate_submission(
         )
 
     if not isinstance(id_df, pd.DataFrame):
-        return ToolResult(
+        return ToolResult(  # type: ignore[unreachable]  # kept: the ledger may hold any object
             message=f"Error: {params.id_source!r} is not a DataFrame.",
         )
 
@@ -1888,7 +1942,7 @@ async def generate_submission(
 
     preds_arr = np.asarray(preds)
 
-    # For binary classification, predict_proba returns (n, 2) — take
+    # For binary classification, predict_proba returns (n, 2), take
     # the positive-class column.
     if preds_arr.ndim == 2 and preds_arr.shape[1] == 2:
         pred_values = preds_arr[:, 1]
@@ -1906,10 +1960,12 @@ async def generate_submission(
             ),
         )
 
-    submission = pd.DataFrame({
-        params.id_col: id_df[params.id_col].values,
-        params.prediction_col: pred_values,
-    })
+    submission = pd.DataFrame(
+        {
+            params.id_col: id_df[params.id_col].values,
+            params.prediction_col: pred_values,
+        }
+    )
 
     out = Path(params.output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -1917,7 +1973,7 @@ async def generate_submission(
 
     return ToolResult(
         message=(
-            f"Submission written to {out} — {len(submission)} rows, "
+            f"Submission written to {out}, {len(submission)} rows, "
             f"columns: [{params.id_col}, {params.prediction_col}]."
         ),
     )

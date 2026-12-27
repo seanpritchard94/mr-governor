@@ -18,16 +18,16 @@ import pandas as pd
 from lightgbm import LGBMClassifier
 from xgboost import XGBClassifier
 
-from governor_mcp_kit.ledger import StateLedger
+from governor_ds_tools.schemas import (
+    BlendModelsParams,
+    FitSeedEnsembleParams,
+)
 from governor_ds_tools.tools.classification import (
     blend_models,
     fit_seed_ensemble,
 )
 from governor_ds_tools.tools.evaluation import _is_seed_ensemble
-from governor_ds_tools.schemas import (
-    BlendModelsParams,
-    FitSeedEnsembleParams,
-)
+from governor_mcp_kit.ledger import StateLedger
 
 
 def _imbalanced_binary_dataset(n: int = 800, minority_frac: float = 0.3) -> pd.DataFrame:
@@ -49,10 +49,12 @@ def test_blend_models_handles_seed_ensemble_bundle() -> None:
     # 'best_model', mirroring how fit_seed_ensemble's result is the
     # tracker's best at the moment blend_models is called.
     m_xgb = XGBClassifier(n_estimators=20, max_depth=3, random_state=42).fit(
-        df[feats], df["target"],
+        df[feats],
+        df["target"],
     )
     m_lgb = LGBMClassifier(n_estimators=20, verbose=-1, random_state=42).fit(
-        df[feats], df["target"],
+        df[feats],
+        df["target"],
     )
 
     ledger = StateLedger()
@@ -68,14 +70,18 @@ def test_blend_models_handles_seed_ensemble_bundle() -> None:
 
     # Build a real seed-ensemble bundle and alias it as 'best_model',
     # the exact key the failing s6e5 run referenced.
-    asyncio.run(fit_seed_ensemble(
-        ledger,
-        FitSeedEnsembleParams(
-            dataset="dataset", target_col="target",
-            model_type="lightgbm", n_seeds=3,
-            params={"n_estimators": 15},
-        ),
-    ))
+    asyncio.run(
+        fit_seed_ensemble(
+            ledger,
+            FitSeedEnsembleParams(
+                dataset="dataset",
+                target_col="target",
+                model_type="lightgbm",
+                n_seeds=3,
+                params={"n_estimators": 15},
+            ),
+        )
+    )
 
     async def _alias_best() -> None:
         bundle = await ledger.get("model_seed_ensemble")
@@ -84,13 +90,16 @@ def test_blend_models_handles_seed_ensemble_bundle() -> None:
 
     asyncio.run(_alias_best())
 
-    result = asyncio.run(blend_models(
-        ledger,
-        BlendModelsParams(
-            models=["best_model", "model_xgboost", "model_lightgbm"],
-            dataset="dataset", target_col="target",
-        ),
-    ))
+    result = asyncio.run(
+        blend_models(
+            ledger,
+            BlendModelsParams(
+                models=["best_model", "model_xgboost", "model_lightgbm"],
+                dataset="dataset",
+                target_col="target",
+            ),
+        )
+    )
 
     assert "Error:" not in result.message, result.message
     assert "AttributeError" not in result.message

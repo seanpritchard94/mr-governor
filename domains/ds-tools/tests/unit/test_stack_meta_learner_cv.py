@@ -17,9 +17,9 @@ from lightgbm import LGBMClassifier
 from sklearn.linear_model import LogisticRegressionCV
 from xgboost import XGBClassifier
 
-from governor_mcp_kit.ledger import StateLedger
-from governor_ds_tools.tools.classification import stack_models
 from governor_ds_tools.schemas import StackModelsParams
+from governor_ds_tools.tools.classification import stack_models
+from governor_mcp_kit.ledger import StateLedger
 
 
 def _imbalanced_binary_dataset(n: int = 800, minority_frac: float = 0.3) -> pd.DataFrame:
@@ -35,10 +35,12 @@ def _build_stack_bundle(metric: str = "roc_auc") -> tuple[StateLedger, object]:
     df = _imbalanced_binary_dataset()
     feats = ["x0", "x1", "x2"]
     m1 = XGBClassifier(n_estimators=20, max_depth=3, random_state=42).fit(
-        df[feats], df["target"],
+        df[feats],
+        df["target"],
     )
     m2 = LGBMClassifier(n_estimators=20, verbose=-1, random_state=42).fit(
-        df[feats], df["target"],
+        df[feats],
+        df["target"],
     )
     ledger = StateLedger()
 
@@ -50,13 +52,17 @@ def _build_stack_bundle(metric: str = "roc_auc") -> tuple[StateLedger, object]:
         await ledger.put("_config_target_metric", metric)
 
     asyncio.run(_setup())
-    asyncio.run(stack_models(
-        ledger,
-        StackModelsParams(
-            models=["model_xgboost", "model_lightgbm"],
-            dataset="dataset", target_col="target", cv=3,
-        ),
-    ))
+    asyncio.run(
+        stack_models(
+            ledger,
+            StackModelsParams(
+                models=["model_xgboost", "model_lightgbm"],
+                dataset="dataset",
+                target_col="target",
+                cv=3,
+            ),
+        )
+    )
 
     async def _read_bundle() -> object:
         return await ledger.get("stacked_model")
@@ -70,13 +76,13 @@ def test_stack_meta_is_logistic_regression_cv() -> None:
     _ledger, bundle = _build_stack_bundle()
     meta = bundle["meta"]
     assert isinstance(meta, LogisticRegressionCV), (
-        f"meta was {type(meta).__name__} — should be LogisticRegressionCV "
+        f"meta was {type(meta).__name__}, should be LogisticRegressionCV "
         f"so C is picked from a grid rather than defaulting to 1.0"
     )
 
 
 def test_stack_meta_picked_c_from_grid() -> None:
-    """The CV-fit must have populated C_ — proof a grid was searched
+    """The CV-fit must have populated C_, proof a grid was searched
     rather than the fixed C=1.0 of plain LogisticRegression."""
     _ledger, bundle = _build_stack_bundle()
     meta = bundle["meta"]
@@ -95,10 +101,12 @@ def test_stack_message_names_logistic_regression_cv() -> None:
     df = _imbalanced_binary_dataset()
     feats = ["x0", "x1", "x2"]
     m1 = XGBClassifier(n_estimators=20, max_depth=3, random_state=42).fit(
-        df[feats], df["target"],
+        df[feats],
+        df["target"],
     )
     m2 = LGBMClassifier(n_estimators=20, verbose=-1, random_state=42).fit(
-        df[feats], df["target"],
+        df[feats],
+        df["target"],
     )
     ledger = StateLedger()
 
@@ -110,13 +118,17 @@ def test_stack_message_names_logistic_regression_cv() -> None:
         await ledger.put("_config_target_metric", "roc_auc")
 
     asyncio.run(_setup())
-    result = asyncio.run(stack_models(
-        ledger,
-        StackModelsParams(
-            models=["model_xgboost", "model_lightgbm"],
-            dataset="dataset", target_col="target", cv=3,
-        ),
-    ))
+    result = asyncio.run(
+        stack_models(
+            ledger,
+            StackModelsParams(
+                models=["model_xgboost", "model_lightgbm"],
+                dataset="dataset",
+                target_col="target",
+                cv=3,
+            ),
+        )
+    )
     assert "Error:" not in result.message
     # The message mentions the meta-learner class name when it
     # describes the stacking ensemble. Check for the new class.

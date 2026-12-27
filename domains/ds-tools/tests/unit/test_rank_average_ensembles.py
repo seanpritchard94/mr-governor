@@ -1,4 +1,4 @@
-"""Tests for rank_average_ensembles — the 5th-place s6e5 finishing trick.
+"""Tests for rank_average_ensembles, the 5th-place s6e5 finishing trick.
 
 logit_stack and hill_climb_ensemble combine the same base OOFs by
 different mechanisms (learned linear weights vs greedy selection);
@@ -25,11 +25,11 @@ from typing import Any
 import numpy as np
 import pytest
 
-from governor_mcp_kit.ledger import StateLedger
+from governor_ds_tools.schemas import RankAverageEnsemblesParams
 from governor_ds_tools.tools.classification import (
     rank_average_ensembles,
 )
-from governor_ds_tools.schemas import RankAverageEnsemblesParams
+from governor_mcp_kit.ledger import StateLedger
 
 
 def _make_ledger() -> StateLedger:
@@ -55,7 +55,9 @@ def _proba_2col(pos: np.ndarray) -> np.ndarray:
 
 
 def _seed_classification_ledger(
-    n: int = 200, *, with_preds: bool = True,
+    n: int = 200,
+    *,
+    with_preds: bool = True,
 ) -> tuple[StateLedger, np.ndarray]:
     """Two synthetic ensemble OOFs over the same holdout y.
 
@@ -124,7 +126,8 @@ class TestHappyPath:
         oof2 = _get(ledger, "hill_climb_oof")["y_proba"]
         n = len(y)
         expected_pos = np.mean(
-            [rankdata(oof1[:, 1]) / n, rankdata(oof2[:, 1]) / n], axis=0,
+            [rankdata(oof1[:, 1]) / n, rankdata(oof2[:, 1]) / n],
+            axis=0,
         )
         from sklearn.metrics import roc_auc_score
 
@@ -146,9 +149,14 @@ class TestErrorPaths:
         ledger = _make_ledger()
         rng = np.random.default_rng(0)
         y = rng.integers(0, 2, 50)
-        _put(ledger, "logit_stack_oof", {
-            "y_test": y, "y_proba": _proba_2col(rng.uniform(0, 1, 50)),
-        })
+        _put(
+            ledger,
+            "logit_stack_oof",
+            {
+                "y_test": y,
+                "y_proba": _proba_2col(rng.uniform(0, 1, 50)),
+            },
+        )
         result = _run(ledger)
         assert "Error" in result.message
         assert "hill_climb_oof" in result.message
@@ -159,12 +167,22 @@ class TestErrorPaths:
         rng = np.random.default_rng(0)
         y1 = rng.integers(0, 2, 50)
         y2 = 1 - y1  # same shape, different labels
-        _put(ledger, "logit_stack_oof", {
-            "y_test": y1, "y_proba": _proba_2col(rng.uniform(0, 1, 50)),
-        })
-        _put(ledger, "hill_climb_oof", {
-            "y_test": y2, "y_proba": _proba_2col(rng.uniform(0, 1, 50)),
-        })
+        _put(
+            ledger,
+            "logit_stack_oof",
+            {
+                "y_test": y1,
+                "y_proba": _proba_2col(rng.uniform(0, 1, 50)),
+            },
+        )
+        _put(
+            ledger,
+            "hill_climb_oof",
+            {
+                "y_test": y2,
+                "y_proba": _proba_2col(rng.uniform(0, 1, 50)),
+            },
+        )
         result = _run(ledger)
         assert "Error" in result.message
         assert "mismatch" in result.message
@@ -214,56 +232,76 @@ class TestBundleConsumerGuards:
 
         ledger = _make_ledger()
         _put(ledger, "best_model", self._bundle())
-        _put(ledger, "test_data", pd.DataFrame({
-            "x0": [0.1, 0.2, 0.3, 0.4],
-            "target": [0, 1, 0, 1],
-        }))
+        _put(
+            ledger,
+            "test_data",
+            pd.DataFrame(
+                {
+                    "x0": [0.1, 0.2, 0.3, 0.4],
+                    "target": [0, 1, 0, 1],
+                }
+            ),
+        )
         return ledger
 
     def test_calc_metrics_rejects_bundle_cleanly(self) -> None:
-        from governor_ds_tools.tools.evaluation import calc_metrics
         from governor_ds_tools.schemas import CalcMetricsParams
+        from governor_ds_tools.tools.evaluation import calc_metrics
 
         ledger = self._ledger_with_bundle_and_split()
-        result = asyncio.run(calc_metrics(
-            ledger,
-            CalcMetricsParams(model="best_model", target_col="target"),
-        ))
+        result = asyncio.run(
+            calc_metrics(
+                ledger,
+                CalcMetricsParams(model="best_model", target_col="target"),
+            )
+        )
         assert "Error" in result.message
         assert "rank_average_ensembles" in result.message
         assert "rank_average_pred" in result.message
 
     def test_eval_report_rejects_bundle_cleanly(self) -> None:
-        from governor_ds_tools.tools.evaluation import eval_report
         from governor_ds_tools.schemas import EvalReportParams
+        from governor_ds_tools.tools.evaluation import eval_report
 
         ledger = self._ledger_with_bundle_and_split()
-        result = asyncio.run(eval_report(
-            ledger,
-            EvalReportParams(model="best_model", target_col="target"),
-        ))
+        result = asyncio.run(
+            eval_report(
+                ledger,
+                EvalReportParams(model="best_model", target_col="target"),
+            )
+        )
         assert "Error" in result.message
         assert "rank_average_ensembles" in result.message
 
     def test_train_final_model_rejects_bundle_cleanly(self) -> None:
         import pandas as pd
 
+        from governor_ds_tools.schemas import TrainFinalModelParams
         from governor_ds_tools.tools.classification import (
             train_final_model,
         )
-        from governor_ds_tools.schemas import TrainFinalModelParams
 
         ledger = self._ledger_with_bundle_and_split()
-        _put(ledger, "dataset", pd.DataFrame({
-            "x0": [0.1, 0.2, 0.3, 0.4] * 5,
-            "target": [0, 1, 0, 1] * 5,
-        }))
-        result = asyncio.run(train_final_model(
+        _put(
             ledger,
-            TrainFinalModelParams(
-                model="best_model", dataset="dataset", target_col="target",
+            "dataset",
+            pd.DataFrame(
+                {
+                    "x0": [0.1, 0.2, 0.3, 0.4] * 5,
+                    "target": [0, 1, 0, 1] * 5,
+                }
             ),
-        ))
+        )
+        result = asyncio.run(
+            train_final_model(
+                ledger,
+                TrainFinalModelParams(
+                    model="best_model",
+                    dataset="dataset",
+                    target_col="target",
+                ),
+            )
+        )
         assert "Error" in result.message
         assert "rank_average_ensembles" in result.message
 
@@ -279,5 +317,3 @@ def test_logit_stack_and_hill_climb_persist_their_oofs() -> None:
     assert '"logit_stack_oof"' in logit_src
     hill_src = inspect.getsource(cls_module.hill_climb_ensemble)
     assert '"hill_climb_oof"' in hill_src
-
-

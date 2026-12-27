@@ -1,4 +1,4 @@
-"""Tests for add_polynomial_features — bulk PolynomialFeatures wrapper.
+"""Tests for add_polynomial_features, bulk PolynomialFeatures wrapper.
 
 Requested 7+ times across the 2026-04 heart-disease and CLTV runs;
 the LLM kept reaching for the bulk equivalent of repeated
@@ -13,9 +13,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from governor_mcp_kit.ledger import StateLedger
-from governor_ds_tools.tools.feature_eng import add_polynomial_features
 from governor_ds_tools.schemas import AddPolynomialFeaturesParams
+from governor_ds_tools.tools.feature_eng import add_polynomial_features
+from governor_mcp_kit.ledger import StateLedger
 
 
 def _ledger_with(df: pd.DataFrame) -> StateLedger:
@@ -89,7 +89,9 @@ class TestPolynomialFeaturesShape:
             await add_polynomial_features(
                 ledger,
                 AddPolynomialFeaturesParams(
-                    dataset="dataset", columns=["a", "b"], degree=2,
+                    dataset="dataset",
+                    columns=["a", "b"],
+                    degree=2,
                 ),
             )
             return await ledger.get("dataset")
@@ -134,7 +136,9 @@ class TestPolynomialFeaturesGuards:
             result = await add_polynomial_features(
                 ledger,
                 AddPolynomialFeaturesParams(
-                    dataset="dataset", columns=["x0"], degree=2,
+                    dataset="dataset",
+                    columns=["x0"],
+                    degree=2,
                 ),
             )
             return result.message
@@ -144,17 +148,21 @@ class TestPolynomialFeaturesGuards:
         assert "at least 2 columns" in msg
 
     def test_refuses_non_numeric_inputs(self) -> None:
-        df = pd.DataFrame({
-            "a": [1.0, 2.0, 3.0],
-            "cat": ["x", "y", "z"],
-        })
+        df = pd.DataFrame(
+            {
+                "a": [1.0, 2.0, 3.0],
+                "cat": ["x", "y", "z"],
+            }
+        )
         ledger = _ledger_with(df)
 
         async def _go() -> str:
             result = await add_polynomial_features(
                 ledger,
                 AddPolynomialFeaturesParams(
-                    dataset="dataset", columns=["a", "cat"], degree=2,
+                    dataset="dataset",
+                    columns=["a", "cat"],
+                    degree=2,
                 ),
             )
             return result.message
@@ -171,7 +179,9 @@ class TestPolynomialFeaturesGuards:
             result = await add_polynomial_features(
                 ledger,
                 AddPolynomialFeaturesParams(
-                    dataset="dataset", columns=["x0", "missing"], degree=2,
+                    dataset="dataset",
+                    columns=["x0", "missing"],
+                    degree=2,
                 ),
             )
             return result.message
@@ -203,14 +213,18 @@ class TestPolynomialFeaturesParametrized:
     @pytest.mark.parametrize(
         ("n_cols", "degree", "interaction_only", "expected_new"),
         [
-            (3, 2, False, 6),    # 3 squares + 3 pairs
-            (3, 2, True, 3),     # 3 pairs only
-            (4, 2, False, 10),   # 4 squares + 6 pairs
-            (3, 3, True, 4),     # 3 pairs + 1 triple = 4
+            (3, 2, False, 6),  # 3 squares + 3 pairs
+            (3, 2, True, 3),  # 3 pairs only
+            (4, 2, False, 10),  # 4 squares + 6 pairs
+            (3, 3, True, 4),  # 3 pairs + 1 triple = 4
         ],
     )
     def test_expected_new_column_count(
-        self, n_cols: int, degree: int, interaction_only: bool, expected_new: int,
+        self,
+        n_cols: int,
+        degree: int,
+        interaction_only: bool,
+        expected_new: int,
     ) -> None:
         df = _numeric_dataset(n_cols=n_cols)
         ledger = _ledger_with(df)
@@ -222,7 +236,7 @@ class TestPolynomialFeaturesParametrized:
                 AddPolynomialFeaturesParams(
                     dataset="dataset",
                     columns=[f"x{i}" for i in range(n_cols)],
-                    degree=degree,  # type: ignore[arg-type]
+                    degree=degree,
                     interaction_only=interaction_only,
                 ),
             )

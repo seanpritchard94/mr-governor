@@ -24,7 +24,7 @@ def discover_readme(data_path: str | Path) -> Path | None:
 
     Discovery is case-insensitive. When multiple candidates exist, returns
     the first in sorted order for determinism. Returns ``None`` if none
-    exist or the directory is missing — callers should treat absence as a
+    exist or the directory is missing, callers should treat absence as a
     normal, non-error condition.
     """
     p = Path(data_path)

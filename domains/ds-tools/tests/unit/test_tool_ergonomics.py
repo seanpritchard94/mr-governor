@@ -20,11 +20,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from governor_mcp_kit.ledger import StateLedger
 from governor_ds_tools.tools._helpers import (
     resolve_sklearn_scorer,
     unflip_sklearn_score,
 )
+from governor_mcp_kit.ledger import StateLedger
 
 
 def _ledger_with(df: pd.DataFrame) -> StateLedger:
@@ -84,19 +84,23 @@ class TestUnflipSklearnScore:
 
 class TestCreateInteractionTermDivide:
     def test_divide_by_zero_filled_with_zero(self) -> None:
+        from governor_ds_tools.schemas import CreateInteractionTermParams
         from governor_ds_tools.tools.feature_eng import (
             create_interaction_term,
         )
-        from governor_ds_tools.schemas import CreateInteractionTermParams
 
-        # Row 2 has col_b=0 — that's the divide-by-zero case.
+        # Row 2 has col_b=0, that's the divide-by-zero case.
         df = pd.DataFrame({"a": [10, 20, 30, 40], "b": [2, 4, 0, 5]})
         ledger = _ledger_with(df)
 
         async def _go() -> pd.DataFrame:
             await create_interaction_term(
-                ledger, CreateInteractionTermParams(
-                    dataset="dataset", col_a="a", col_b="b", operation="divide",
+                ledger,
+                CreateInteractionTermParams(
+                    dataset="dataset",
+                    col_a="a",
+                    col_b="b",
+                    operation="divide",
                 ),
             )
             return await ledger.get("dataset")
@@ -112,22 +116,28 @@ class TestCreateInteractionTermDivide:
         assert new_col.iloc[1] == 5.0
 
     def test_inf_also_filled_with_zero(self) -> None:
+        from governor_ds_tools.schemas import CreateInteractionTermParams
         from governor_ds_tools.tools.feature_eng import (
             create_interaction_term,
         )
-        from governor_ds_tools.schemas import CreateInteractionTermParams
 
         # Very small float that causes inf after division
-        df = pd.DataFrame({
-            "a": [1e300, 1.0],
-            "b": [1e-300, 2.0],
-        })
+        df = pd.DataFrame(
+            {
+                "a": [1e300, 1.0],
+                "b": [1e-300, 2.0],
+            }
+        )
         ledger = _ledger_with(df)
 
         async def _go() -> pd.DataFrame:
             await create_interaction_term(
-                ledger, CreateInteractionTermParams(
-                    dataset="dataset", col_a="a", col_b="b", operation="divide",
+                ledger,
+                CreateInteractionTermParams(
+                    dataset="dataset",
+                    col_a="a",
+                    col_b="b",
+                    operation="divide",
                 ),
             )
             return await ledger.get("dataset")
@@ -139,19 +149,23 @@ class TestCreateInteractionTermDivide:
 
     def test_multiply_untouched_by_zero_filling(self) -> None:
         # Multiply never produces NaN/inf from a 0, so the fill path
-        # shouldn't engage — verifies we didn't over-generalize.
+        # shouldn't engage, verifies we didn't over-generalize.
+        from governor_ds_tools.schemas import CreateInteractionTermParams
         from governor_ds_tools.tools.feature_eng import (
             create_interaction_term,
         )
-        from governor_ds_tools.schemas import CreateInteractionTermParams
 
         df = pd.DataFrame({"a": [1, 2, 3], "b": [0, 4, 0]})
         ledger = _ledger_with(df)
 
         async def _go() -> pd.DataFrame:
             await create_interaction_term(
-                ledger, CreateInteractionTermParams(
-                    dataset="dataset", col_a="a", col_b="b", operation="multiply",
+                ledger,
+                CreateInteractionTermParams(
+                    dataset="dataset",
+                    col_a="a",
+                    col_b="b",
+                    operation="multiply",
                 ),
             )
             return await ledger.get("dataset")
@@ -163,20 +177,23 @@ class TestCreateInteractionTermDivide:
 
 class TestReplaceValuesMapping:
     def test_mapping_shape_remaps_in_one_call(self) -> None:
-        from governor_ds_tools.tools.cleaning import replace_values
         from governor_ds_tools.schemas import ReplaceValuesParams
+        from governor_ds_tools.tools.cleaning import replace_values
 
         # income column with the ordering that bit the 2026-04-20 runs.
-        df = pd.DataFrame({
-            "income": ["<=2L", "2L-5L", "5L-10L", "More than 10L", "2L-5L"],
-        })
+        df = pd.DataFrame(
+            {
+                "income": ["<=2L", "2L-5L", "5L-10L", "More than 10L", "2L-5L"],
+            }
+        )
         ledger = _ledger_with(df)
 
         async def _go() -> pd.DataFrame:
             await replace_values(
                 ledger,
                 ReplaceValuesParams(
-                    dataset="dataset", column="income",
+                    dataset="dataset",
+                    column="income",
                     mapping={
                         "<=2L": 0,
                         "2L-5L": 1,
@@ -193,8 +210,8 @@ class TestReplaceValuesMapping:
     def test_mapping_preserves_unmapped_values(self) -> None:
         # Values not in the mapping must stay untouched (common when
         # the caller is only remapping a subset).
-        from governor_ds_tools.tools.cleaning import replace_values
         from governor_ds_tools.schemas import ReplaceValuesParams
+        from governor_ds_tools.tools.cleaning import replace_values
 
         df = pd.DataFrame({"col": ["a", "b", "c", "d"]})
         ledger = _ledger_with(df)
@@ -203,7 +220,8 @@ class TestReplaceValuesMapping:
             await replace_values(
                 ledger,
                 ReplaceValuesParams(
-                    dataset="dataset", column="col",
+                    dataset="dataset",
+                    column="col",
                     mapping={"a": "X", "c": "Y"},
                 ),
             )
@@ -213,8 +231,8 @@ class TestReplaceValuesMapping:
         assert list(out["col"]) == ["X", "b", "Y", "d"]
 
     def test_values_and_mapping_mutually_exclusive(self) -> None:
-        from governor_ds_tools.tools.cleaning import replace_values
         from governor_ds_tools.schemas import ReplaceValuesParams
+        from governor_ds_tools.tools.cleaning import replace_values
 
         df = pd.DataFrame({"col": ["a", "b"]})
         ledger = _ledger_with(df)
@@ -223,8 +241,10 @@ class TestReplaceValuesMapping:
             result = await replace_values(
                 ledger,
                 ReplaceValuesParams(
-                    dataset="dataset", column="col",
-                    values=["a"], to="X",
+                    dataset="dataset",
+                    column="col",
+                    values=["a"],
+                    to="X",
                     mapping={"b": "Y"},
                 ),
             )
@@ -236,8 +256,8 @@ class TestReplaceValuesMapping:
         assert "values" in msg
 
     def test_neither_provided_errors(self) -> None:
-        from governor_ds_tools.tools.cleaning import replace_values
         from governor_ds_tools.schemas import ReplaceValuesParams
+        from governor_ds_tools.tools.cleaning import replace_values
 
         df = pd.DataFrame({"col": ["a", "b"]})
         ledger = _ledger_with(df)
@@ -254,10 +274,10 @@ class TestReplaceValuesMapping:
 
     def test_values_shape_still_works(self) -> None:
         # Regression check: the original call shape (values + to) must
-        # still behave as before — sentinel cleanup is the most common
+        # still behave as before, sentinel cleanup is the most common
         # use and we can't break it.
-        from governor_ds_tools.tools.cleaning import replace_values
         from governor_ds_tools.schemas import ReplaceValuesParams
+        from governor_ds_tools.tools.cleaning import replace_values
 
         df = pd.DataFrame({"col": [0, 1, 0, 2, 0]})
         ledger = _ledger_with(df)
@@ -266,7 +286,9 @@ class TestReplaceValuesMapping:
             await replace_values(
                 ledger,
                 ReplaceValuesParams(
-                    dataset="dataset", column="col", values=[0],
+                    dataset="dataset",
+                    column="col",
+                    values=[0],
                 ),
             )
             out = await ledger.get("dataset")
@@ -289,21 +311,23 @@ class TestGridSearchWithRmse:
 
         import pandas as pd
 
-        from governor_mcp_kit.ledger import StateLedger
-        from governor_ds_tools.tools.classification import grid_search
         from governor_ds_tools.schemas import GridSearchParams
+        from governor_ds_tools.tools.classification import grid_search
+        from governor_mcp_kit.ledger import StateLedger
 
         rng = np.random.default_rng(0)
         n = 300
-        df = pd.DataFrame({
-            "x0": rng.normal(0, 1, n),
-            "x1": rng.normal(0, 1, n),
-            "cltv": rng.uniform(10, 100, n),
-        })
+        df = pd.DataFrame(
+            {
+                "x0": rng.normal(0, 1, n),
+                "x1": rng.normal(0, 1, n),
+                "cltv": rng.uniform(10, 100, n),
+            }
+        )
 
         ledger = StateLedger()
 
-        async def _go() -> tuple[str, dict]:
+        async def _go() -> tuple[str, dict[str, float] | None]:
             await ledger.put("dataset", df)
             await ledger.put("_config_target_metric", "rmse")
             await ledger.put("_config_report_metrics", ["rmse", "r2", "mae"])
@@ -311,7 +335,8 @@ class TestGridSearchWithRmse:
             result = await grid_search(
                 ledger,
                 GridSearchParams(
-                    dataset="dataset", target_col="cltv",
+                    dataset="dataset",
+                    target_col="cltv",
                     model_type="xgboost",
                     param_grid={"n_estimators": [10], "max_depth": [3]},
                 ),
@@ -324,7 +349,7 @@ class TestGridSearchWithRmse:
         assert "InvalidParameterError" not in msg
         assert "Error:" not in msg
         # The reported rmse must be positive (not the negative sklearn
-        # form) — and must be a plausible rmse value.
+        # form), and must be a plausible rmse value.
         assert "rmse" in metrics
         assert metrics["rmse"] > 0
 
@@ -341,23 +366,32 @@ class TestGridSearchWithRmse:
 
 class TestOneHotEncodeSanitizesColumnNames:
     def test_spaces_in_category_become_underscores(self) -> None:
+        from governor_ds_tools.schemas import OneHotEncodeParams
         from governor_ds_tools.tools.feature_eng import (
             one_hot_encode,
         )
-        from governor_ds_tools.schemas import OneHotEncodeParams
 
-        df = pd.DataFrame({
-            "qualification": [
-                "High School", "Bachelors", "Others", "High School", "Bachelors",
-            ] * 4,
-            "target": list(range(20)),
-        })
+        df = pd.DataFrame(
+            {
+                "qualification": [
+                    "High School",
+                    "Bachelors",
+                    "Others",
+                    "High School",
+                    "Bachelors",
+                ]
+                * 4,
+                "target": list(range(20)),
+            }
+        )
         ledger = _ledger_with(df)
 
         async def _go() -> tuple[str, pd.DataFrame]:
             result = await one_hot_encode(
-                ledger, OneHotEncodeParams(
-                    dataset="dataset", columns=["qualification"],
+                ledger,
+                OneHotEncodeParams(
+                    dataset="dataset",
+                    columns=["qualification"],
                 ),
             )
             out = await ledger.get("dataset")
@@ -374,21 +408,25 @@ class TestOneHotEncodeSanitizesColumnNames:
         assert "Sanitized" in msg
 
     def test_already_clean_names_pass_through_unchanged(self) -> None:
+        from governor_ds_tools.schemas import OneHotEncodeParams
         from governor_ds_tools.tools.feature_eng import (
             one_hot_encode,
         )
-        from governor_ds_tools.schemas import OneHotEncodeParams
 
-        df = pd.DataFrame({
-            "policy": ["A", "B", "C", "A", "B"] * 4,
-            "target": list(range(20)),
-        })
+        df = pd.DataFrame(
+            {
+                "policy": ["A", "B", "C", "A", "B"] * 4,
+                "target": list(range(20)),
+            }
+        )
         ledger = _ledger_with(df)
 
         async def _go() -> tuple[str, pd.DataFrame]:
             result = await one_hot_encode(
-                ledger, OneHotEncodeParams(
-                    dataset="dataset", columns=["policy"],
+                ledger,
+                OneHotEncodeParams(
+                    dataset="dataset",
+                    columns=["policy"],
                 ),
             )
             out = await ledger.get("dataset")
@@ -412,49 +450,59 @@ class TestOneHotEncodeSanitizesColumnNames:
 
 class TestCreateInteractionTermBinaryWarning:
     def test_warns_when_col_a_is_binary(self) -> None:
+        from governor_ds_tools.schemas import CreateInteractionTermParams
         from governor_ds_tools.tools.feature_eng import (
             create_interaction_term,
         )
-        from governor_ds_tools.schemas import CreateInteractionTermParams
 
-        df = pd.DataFrame({
-            "is_married": [0, 1, 0, 1, 0, 1] * 4,
-            "income": list(range(24)),
-        })
+        df = pd.DataFrame(
+            {
+                "is_married": [0, 1, 0, 1, 0, 1] * 4,
+                "income": list(range(24)),
+            }
+        )
         ledger = _ledger_with(df)
 
         async def _go() -> str:
             result = await create_interaction_term(
-                ledger, CreateInteractionTermParams(
-                    dataset="dataset", col_a="is_married", col_b="income",
+                ledger,
+                CreateInteractionTermParams(
+                    dataset="dataset",
+                    col_a="is_married",
+                    col_b="income",
                     operation="multiply",
                 ),
             )
             return result.message
 
         msg = asyncio.run(_go())
-        # Feature is still created — warning is advisory, not a reject.
+        # Feature is still created, warning is advisory, not a reject.
         assert "Created interaction term" in msg
         assert "WARNING" in msg
         assert "is_married" in msg
         assert "≤2 unique" in msg
 
     def test_no_warning_when_both_sides_are_continuous(self) -> None:
+        from governor_ds_tools.schemas import CreateInteractionTermParams
         from governor_ds_tools.tools.feature_eng import (
             create_interaction_term,
         )
-        from governor_ds_tools.schemas import CreateInteractionTermParams
 
-        df = pd.DataFrame({
-            "income": list(range(20)),
-            "vintage": [x * 2 for x in range(20)],
-        })
+        df = pd.DataFrame(
+            {
+                "income": list(range(20)),
+                "vintage": [x * 2 for x in range(20)],
+            }
+        )
         ledger = _ledger_with(df)
 
         async def _go() -> str:
             result = await create_interaction_term(
-                ledger, CreateInteractionTermParams(
-                    dataset="dataset", col_a="income", col_b="vintage",
+                ledger,
+                CreateInteractionTermParams(
+                    dataset="dataset",
+                    col_a="income",
+                    col_b="vintage",
                     operation="multiply",
                 ),
             )
@@ -474,19 +522,24 @@ class TestCreateInteractionTermBinaryWarning:
 
 class TestTargetEncodeRejectsBinary:
     def test_rejects_when_all_columns_are_binary(self) -> None:
-        from governor_ds_tools.tools.feature_eng import target_encode
         from governor_ds_tools.schemas import TargetEncodeParams
+        from governor_ds_tools.tools.feature_eng import target_encode
 
-        df = pd.DataFrame({
-            "num_policies": [0, 1, 0, 1, 0, 1] * 8,
-            "cltv": list(range(48)),
-        })
+        df = pd.DataFrame(
+            {
+                "num_policies": [0, 1, 0, 1, 0, 1] * 8,
+                "cltv": list(range(48)),
+            }
+        )
         ledger = _ledger_with(df)
 
         async def _go() -> str:
             result = await target_encode(
-                ledger, TargetEncodeParams(
-                    dataset="dataset", columns=["num_policies"], target_col="cltv",
+                ledger,
+                TargetEncodeParams(
+                    dataset="dataset",
+                    columns=["num_policies"],
+                    target_col="cltv",
                 ),
             )
             return result.message
@@ -500,21 +553,24 @@ class TestTargetEncodeRejectsBinary:
 
     def test_rejects_batch_if_any_column_is_binary(self) -> None:
         """When multiple columns are passed together, a single binary
-        contaminant must surface before any encoding happens — otherwise
+        contaminant must surface before any encoding happens, otherwise
         the caller silently gets partial work and a half-encoded dataset."""
-        from governor_ds_tools.tools.feature_eng import target_encode
         from governor_ds_tools.schemas import TargetEncodeParams
+        from governor_ds_tools.tools.feature_eng import target_encode
 
-        df = pd.DataFrame({
-            "num_policies": [0, 1, 0, 1, 0, 1] * 8,
-            "area": ["N", "S", "E", "W", "N", "S"] * 8,
-            "cltv": list(range(48)),
-        })
+        df = pd.DataFrame(
+            {
+                "num_policies": [0, 1, 0, 1, 0, 1] * 8,
+                "area": ["N", "S", "E", "W", "N", "S"] * 8,
+                "cltv": list(range(48)),
+            }
+        )
         ledger = _ledger_with(df)
 
         async def _go() -> str:
             result = await target_encode(
-                ledger, TargetEncodeParams(
+                ledger,
+                TargetEncodeParams(
                     dataset="dataset",
                     columns=["num_policies", "area"],
                     target_col="cltv",
@@ -530,28 +586,33 @@ class TestTargetEncodeRejectsBinary:
             return await ledger.get("dataset")
 
         out = asyncio.run(_read())
-        # Neither column was mutated on reject path — target_encode would
+        # Neither column was mutated on reject path, target_encode would
         # have rewritten 'area' to float means, so the string values
         # being intact proves nothing partial landed.
         assert set(out["area"].unique().tolist()) == {"N", "S", "E", "W"}
 
     def test_accepts_higher_cardinality_column(self) -> None:
-        from governor_ds_tools.tools.feature_eng import target_encode
         from governor_ds_tools.schemas import TargetEncodeParams
+        from governor_ds_tools.tools.feature_eng import target_encode
 
-        # sklearn's TargetEncoder does 5-fold CV internally — need a
+        # sklearn's TargetEncoder does 5-fold CV internally, need a
         # float target so it picks the regression path (an integer target
         # is treated as classification with StratifiedKFold).
-        df = pd.DataFrame({
-            "area": ["N", "S", "E", "W"] * 50,
-            "cltv": np.linspace(1.0, 100.0, 200),
-        })
+        df = pd.DataFrame(
+            {
+                "area": ["N", "S", "E", "W"] * 50,
+                "cltv": np.linspace(1.0, 100.0, 200),
+            }
+        )
         ledger = _ledger_with(df)
 
         async def _go() -> str:
             result = await target_encode(
-                ledger, TargetEncodeParams(
-                    dataset="dataset", columns=["area"], target_col="cltv",
+                ledger,
+                TargetEncodeParams(
+                    dataset="dataset",
+                    columns=["area"],
+                    target_col="cltv",
                 ),
             )
             return result.message

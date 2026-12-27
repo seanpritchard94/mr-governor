@@ -4,7 +4,7 @@ Three layers of coverage:
 
 1. Analytical gradient matches a numerical finite-difference gradient
    on a small example. This is the only way to catch a sign error or
-   an off-by-one in the chain rule — tree fits will train silently to
+   an off-by-one in the chain rule, tree fits will train silently to
    garbage on a miscomputed gradient.
 2. With ``gamma=0`` and uniform ``alpha``, focal loss must exactly
    reduce to standard cross-entropy (pinning the obvious regression).
@@ -22,7 +22,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from governor_mcp_kit.ledger import StateLedger
+from governor_ds_tools.schemas import FitLightgbmParams, FitXgboostParams
 from governor_ds_tools.tools.classification import (
     fit_lightgbm,
     fit_xgboost,
@@ -35,7 +35,7 @@ from governor_ds_tools.tools.focal_loss import (
     make_focal_objective,
     resolve_alpha,
 )
-from governor_ds_tools.schemas import FitLightgbmParams, FitXgboostParams
+from governor_mcp_kit.ledger import StateLedger
 
 # ---------------------------------------------------------------------------
 # 1. Analytical gradient vs numerical gradient
@@ -43,16 +43,23 @@ from governor_ds_tools.schemas import FitLightgbmParams, FitXgboostParams
 
 
 def _focal_scalar_loss(
-    z: np.ndarray, y: np.ndarray, gamma: float, alpha: np.ndarray,
+    z: np.ndarray,
+    y: np.ndarray,
+    gamma: float,
+    alpha: np.ndarray,
 ) -> float:
-    """Sum of per-sample focal losses — the value whose gradient we check."""
+    """Sum of per-sample focal losses, the value whose gradient we check."""
     p = _softmax(z)
     p_y = np.clip(p[np.arange(len(y)), y], 1e-8, 1.0 - 1e-8)
     return float(np.sum(alpha[y] * np.power(1.0 - p_y, gamma) * (-np.log(p_y))))
 
 
 def _numerical_grad(
-    z: np.ndarray, y: np.ndarray, gamma: float, alpha: np.ndarray, eps: float = 1e-5,
+    z: np.ndarray,
+    y: np.ndarray,
+    gamma: float,
+    alpha: np.ndarray,
+    eps: float = 1e-5,
 ) -> np.ndarray:
     grad = np.zeros_like(z)
     for i in range(z.shape[0]):
@@ -136,7 +143,7 @@ def test_binary_analytical_gradient_matches_numerical(gamma: float) -> None:
     """Finite-difference check on the binary focal gradient.
 
     Because the binary path is a separate implementation from the
-    multiclass path, it needs its own gradient check — a sign error
+    multiclass path, it needs its own gradient check, a sign error
     or off-by-one in the chain rule would silently train the tree
     in the wrong direction.
     """
@@ -193,7 +200,7 @@ class TestResolveAlpha:
 
 
 # ---------------------------------------------------------------------------
-# 4. Callable factory — shape contracts
+# 4. Callable factory, shape contracts
 # ---------------------------------------------------------------------------
 
 
@@ -226,7 +233,7 @@ class TestObjectiveCallable:
         bounds for axis 1 with size 1``."""
         obj = make_focal_objective(gamma=2.0, alpha=np.ones(2))
         y_true = np.array([0, 1, 1, 0, 1])
-        y_pred = np.zeros(5)  # 1D logits — no second axis.
+        y_pred = np.zeros(5)  # 1D logits, no second axis.
         grad, hess = obj(y_true, y_pred)
         assert grad.shape == (5,)
         assert hess.shape == (5,)
@@ -263,7 +270,7 @@ class TestObjectiveCallable:
 
 
 # ---------------------------------------------------------------------------
-# 5. End-to-end — focal_loss=True through the fit_* tools
+# 5. End-to-end, focal_loss=True through the fit_* tools
 # ---------------------------------------------------------------------------
 
 
@@ -276,12 +283,14 @@ def _imbalanced_dataset(n: int = 1200, seed: int = 0) -> pd.DataFrame:
     classes = rng.choice([0, 1, 2], size=n, p=[0.05, 0.45, 0.50])
     means = np.array([[-3.0, -3.0], [0.0, 0.0], [3.0, 3.0]])
     points = means[classes] + rng.normal(scale=1.0, size=(n, 2))
-    return pd.DataFrame({
-        "x1": points[:, 0],
-        "x2": points[:, 1],
-        "noise": rng.normal(size=n),
-        "target": classes,
-    })
+    return pd.DataFrame(
+        {
+            "x1": points[:, 0],
+            "x2": points[:, 1],
+            "noise": rng.normal(size=n),
+            "target": classes,
+        }
+    )
 
 
 def _ledger_with(df: pd.DataFrame) -> StateLedger:
@@ -301,15 +310,17 @@ class TestFitWithFocalLoss:
         installed."""
         df = _imbalanced_dataset()
         ledger = _ledger_with(df)
-        result = asyncio.run(fit_xgboost(
-            ledger,
-            FitXgboostParams(
-                dataset="dataset",
-                target_col="target",
-                focal_loss=True,
-                focal_gamma=2.0,
-            ),
-        ))
+        result = asyncio.run(
+            fit_xgboost(
+                ledger,
+                FitXgboostParams(
+                    dataset="dataset",
+                    target_col="target",
+                    focal_loss=True,
+                    focal_gamma=2.0,
+                ),
+            )
+        )
         assert "focal_loss(gamma=2.0" in result.message
         assert "alpha=" in result.message
         # Score should be computable (training converged, not NaN).
@@ -320,15 +331,17 @@ class TestFitWithFocalLoss:
     def test_lightgbm_focal_loss_wires_objective(self) -> None:
         df = _imbalanced_dataset()
         ledger = _ledger_with(df)
-        result = asyncio.run(fit_lightgbm(
-            ledger,
-            FitLightgbmParams(
-                dataset="dataset",
-                target_col="target",
-                focal_loss=True,
-                focal_gamma=2.0,
-            ),
-        ))
+        result = asyncio.run(
+            fit_lightgbm(
+                ledger,
+                FitLightgbmParams(
+                    dataset="dataset",
+                    target_col="target",
+                    focal_loss=True,
+                    focal_gamma=2.0,
+                ),
+            )
+        )
         assert "focal_loss(gamma=2.0" in result.message
         assert result.metrics is not None
         score = next(iter(result.metrics.values()))
@@ -342,19 +355,26 @@ class TestFitWithFocalLoss:
         n = 400
         x = rng.normal(size=(n, 3))
         y = (x[:, 0] + rng.normal(scale=0.5, size=n) > 0).astype(int)
-        df = pd.DataFrame({
-            "x0": x[:, 0], "x1": x[:, 1], "x2": x[:, 2], "target": y,
-        })
+        df = pd.DataFrame(
+            {
+                "x0": x[:, 0],
+                "x1": x[:, 1],
+                "x2": x[:, 2],
+                "target": y,
+            }
+        )
         ledger = _ledger_with(df)
-        result = asyncio.run(fit_xgboost(
-            ledger,
-            FitXgboostParams(
-                dataset="dataset",
-                target_col="target",
-                focal_loss=True,
-                focal_gamma=2.0,
-            ),
-        ))
+        result = asyncio.run(
+            fit_xgboost(
+                ledger,
+                FitXgboostParams(
+                    dataset="dataset",
+                    target_col="target",
+                    focal_loss=True,
+                    focal_gamma=2.0,
+                ),
+            )
+        )
         assert "Error:" not in result.message
         assert "focal_loss(gamma=2.0" in result.message
         assert result.metrics is not None
@@ -369,19 +389,26 @@ class TestFitWithFocalLoss:
         n = 400
         x = rng.normal(size=(n, 3))
         y = (x[:, 0] + rng.normal(scale=0.5, size=n) > 0).astype(int)
-        df = pd.DataFrame({
-            "x0": x[:, 0], "x1": x[:, 1], "x2": x[:, 2], "target": y,
-        })
+        df = pd.DataFrame(
+            {
+                "x0": x[:, 0],
+                "x1": x[:, 1],
+                "x2": x[:, 2],
+                "target": y,
+            }
+        )
         ledger = _ledger_with(df)
-        result = asyncio.run(fit_lightgbm(
-            ledger,
-            FitLightgbmParams(
-                dataset="dataset",
-                target_col="target",
-                focal_loss=True,
-                focal_gamma=2.0,
-            ),
-        ))
+        result = asyncio.run(
+            fit_lightgbm(
+                ledger,
+                FitLightgbmParams(
+                    dataset="dataset",
+                    target_col="target",
+                    focal_loss=True,
+                    focal_gamma=2.0,
+                ),
+            )
+        )
         assert "Error:" not in result.message
         assert "focal_loss(gamma=2.0" in result.message
         assert result.metrics is not None
@@ -391,21 +418,25 @@ class TestFitWithFocalLoss:
 
     def test_focal_loss_rejects_regression_target(self) -> None:
         """A continuous target shouldn't silently get softmax focal loss
-        applied — we'd get garbage. Tool must reject with a clear error."""
+        applied, we'd get garbage. Tool must reject with a clear error."""
         rng = np.random.default_rng(0)
-        df = pd.DataFrame({
-            "x1": rng.normal(size=200),
-            "target": rng.normal(size=200),  # continuous
-        })
+        df = pd.DataFrame(
+            {
+                "x1": rng.normal(size=200),
+                "target": rng.normal(size=200),  # continuous
+            }
+        )
         ledger = _ledger_with(df)
-        result = asyncio.run(fit_xgboost(
-            ledger,
-            FitXgboostParams(
-                dataset="dataset",
-                target_col="target",
-                focal_loss=True,
-            ),
-        ))
+        result = asyncio.run(
+            fit_xgboost(
+                ledger,
+                FitXgboostParams(
+                    dataset="dataset",
+                    target_col="target",
+                    focal_loss=True,
+                ),
+            )
+        )
         assert "classification" in result.message.lower()
         assert "regression" in result.message.lower()
 
@@ -415,15 +446,17 @@ class TestFitWithFocalLoss:
         This pins the caller-provided-alpha path."""
         df = _imbalanced_dataset()
         ledger = _ledger_with(df)
-        result = asyncio.run(fit_xgboost(
-            ledger,
-            FitXgboostParams(
-                dataset="dataset",
-                target_col="target",
-                focal_loss=True,
-                focal_alpha=[10.0, 1.0, 1.0],
-            ),
-        ))
+        result = asyncio.run(
+            fit_xgboost(
+                ledger,
+                FitXgboostParams(
+                    dataset="dataset",
+                    target_col="target",
+                    focal_loss=True,
+                    focal_alpha=[10.0, 1.0, 1.0],
+                ),
+            )
+        )
         assert "10.0" in result.message
 
     def test_focal_loss_default_off(self) -> None:
@@ -431,10 +464,12 @@ class TestFitWithFocalLoss:
         (protects against accidental default activation)."""
         df = _imbalanced_dataset()
         ledger = _ledger_with(df)
-        result = asyncio.run(fit_xgboost(
-            ledger,
-            FitXgboostParams(dataset="dataset", target_col="target"),
-        ))
+        result = asyncio.run(
+            fit_xgboost(
+                ledger,
+                FitXgboostParams(dataset="dataset", target_col="target"),
+            )
+        )
         assert "focal_loss" not in result.message
 
     def test_lightgbm_focal_model_predicts_labels_not_raw_scores(self) -> None:
@@ -444,14 +479,16 @@ class TestFitWithFocalLoss:
         1D integer class labels like a normal classifier."""
         df = _imbalanced_dataset()
         ledger = _ledger_with(df)
-        asyncio.run(fit_lightgbm(
-            ledger,
-            FitLightgbmParams(
-                dataset="dataset",
-                target_col="target",
-                focal_loss=True,
-            ),
-        ))
+        asyncio.run(
+            fit_lightgbm(
+                ledger,
+                FitLightgbmParams(
+                    dataset="dataset",
+                    target_col="target",
+                    focal_loss=True,
+                ),
+            )
+        )
 
         async def _read() -> object:
             return await ledger.get("model")
@@ -468,18 +505,20 @@ class TestFitWithFocalLoss:
         self,
     ) -> None:
         """predict_proba must return a per-sample probability distribution
-        (rows sum to 1, all values in [0, 1]) — downstream threshold
+        (rows sum to 1, all values in [0, 1]), downstream threshold
         optimization and stacking both rely on this."""
         df = _imbalanced_dataset()
         ledger = _ledger_with(df)
-        asyncio.run(fit_lightgbm(
-            ledger,
-            FitLightgbmParams(
-                dataset="dataset",
-                target_col="target",
-                focal_loss=True,
-            ),
-        ))
+        asyncio.run(
+            fit_lightgbm(
+                ledger,
+                FitLightgbmParams(
+                    dataset="dataset",
+                    target_col="target",
+                    focal_loss=True,
+                ),
+            )
+        )
 
         async def _read() -> object:
             return await ledger.get("model")

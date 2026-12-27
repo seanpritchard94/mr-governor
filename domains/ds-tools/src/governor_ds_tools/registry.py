@@ -33,14 +33,16 @@ from governor_ds_tools import schemas as s
 from governor_ds_tools.descriptions import TOOL_DESCRIPTIONS
 from governor_ds_tools.ledger import Ledger
 from governor_ds_tools.results import ToolResult
-
-from governor_ds_tools.tools import archive
-from governor_ds_tools.tools import classification
-from governor_ds_tools.tools import cleaning
-from governor_ds_tools.tools import eda
-from governor_ds_tools.tools import evaluation
-from governor_ds_tools.tools import feature_eng
-from governor_ds_tools.tools import forecasting
+from governor_ds_tools.tools import (
+    archive,
+    classification,
+    cleaning,
+    eda,
+    evaluation,
+    feature_eng,
+    forecasting,
+)
+from governor_mcp_kit.schemas import ToolParams
 
 __all__ = ["TOOLS", "TOOLS_BY_NAME", "TOOLS_BY_PARAMS", "DsTool", "Mode"]
 
@@ -62,7 +64,7 @@ class DsTool:
 
     name: str
     fn: ToolFunction
-    params: type[s.ToolParams]
+    params: type[ToolParams]
     mode: Mode
 
     @property
@@ -229,6 +231,6 @@ TOOLS: tuple[DsTool, ...] = (
 )
 
 TOOLS_BY_NAME: dict[str, DsTool] = {tool.name: tool for tool in TOOLS}
-TOOLS_BY_PARAMS: dict[type[s.ToolParams], DsTool] = {tool.params: tool for tool in TOOLS}
+TOOLS_BY_PARAMS: dict[type[ToolParams], DsTool] = {tool.params: tool for tool in TOOLS}
 if len(TOOLS_BY_PARAMS) != len(TOOLS):  # pragma: no cover - a registry bug
     raise RuntimeError("two tools share a parameter model; the child job dispatch needs one each")

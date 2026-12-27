@@ -7,12 +7,12 @@ from pathlib import Path
 import pytest
 
 from governor_ds_tools.loading import content_fingerprint
-from governor_ds_tools.settings import LaunchSettings
 from governor_ds_tools.readme import (
     discover_readme,
     discover_readme_bytes,
     read_readme_text,
 )
+from governor_ds_tools.settings import LaunchSettings
 
 
 def test_discover_readme_md_in_dir(tmp_path: Path) -> None:
@@ -87,7 +87,7 @@ def test_fingerprint_changes_with_readme_content(tmp_path: Path) -> None:
     (tmp_path / "README.md").write_text("problem statement v1")
     v1 = _fingerprint(tmp_path)
 
-    (tmp_path / "README.md").write_text("problem statement v2 — edited")
+    (tmp_path / "README.md").write_text("problem statement v2, edited")
     v2 = _fingerprint(tmp_path)
 
     assert no_readme != v1

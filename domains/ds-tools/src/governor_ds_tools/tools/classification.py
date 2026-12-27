@@ -24,7 +24,7 @@ from sklearn.neural_network import MLPClassifier
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
-from xgboost import XGBClassifier, XGBRegressor
+from xgboost import XGBClassifier, XGBRegressor  # type: ignore[attr-defined]  # xgboost does not re-export its estimators
 
 from governor_ds_tools.results import (
     BEST_MODEL_STALE,
@@ -104,11 +104,7 @@ def _maybe_set_catboost_cat_features(
     wins). Without this CatBoost treats category-dtype columns as
     numeric and loses its ordered target-statistics encoding.
     """
-    if (
-        model_type == "catboost"
-        and cat_feature_names
-        and "cat_features" not in params_dict
-    ):
+    if model_type == "catboost" and cat_feature_names and "cat_features" not in params_dict:
         params_dict["cat_features"] = list(cat_feature_names)
 
 
@@ -126,7 +122,7 @@ def _set_catboost_feature_names(model: Any, feature_cols: list[str]) -> None:
 def _clone_without_early_stopping(base: Any) -> Any:
     """Clone an estimator and strip early-stopping params that need an eval_set.
 
-    Uses ``sklearn.base.clone`` as the primary path — direct
+    Uses ``sklearn.base.clone`` as the primary path, direct
     reconstruction via ``type(base)(**base.get_params())`` fails on any
     ``Pipeline`` (its ``get_params(deep=True)`` returns per-step entries
     like ``{'scaler': <obj>, 'regressor__alpha': 1.0}`` that aren't valid
@@ -141,7 +137,7 @@ def _clone_without_early_stopping(base: Any) -> Any:
     even though equality holds. Verified: CatBoost's ``__init__`` accepts
     its own ``get_params(deep=False)`` round-trip cleanly. The
     deep=False guard means the fallback can't accidentally feed a
-    Pipeline's flattened deep-param dict into ``Pipeline.__init__`` —
+    Pipeline's flattened deep-param dict into ``Pipeline.__init__``:
     those land in the sklearn-clone path above.
 
     Used by both ``train_final_model``'s 100%-data retrain and
@@ -149,12 +145,13 @@ def _clone_without_early_stopping(base: Any) -> Any:
     on data with no held-out validation split.
     """
     from sklearn.base import clone
+
     try:
         cloned = clone(base)
     except RuntimeError as exc:
         # Tolerate the CatBoost-style identity-check failure. Any other
         # RuntimeError means something genuinely wrong with the estimator
-        # — re-raise so the caller sees it.
+        # , re-raise so the caller sees it.
         if "Cannot clone object" not in str(exc):
             raise
         cloned = type(base)(**base.get_params(deep=False))
@@ -167,27 +164,31 @@ def _clone_without_early_stopping(base: Any) -> Any:
     # nested 10% val split on top of the CV fold split, training on
     # 81% instead of 90% of fold data. set_params raises on unknown
     # keys so we only strip what's actually exposed.
-    nested_keys = ("early_stopping_rounds", "callbacks", "early_stopping",
-                   "classifier__early_stopping",
-                   "classifier__early_stopping_rounds",
-                   "classifier__callbacks")
+    nested_keys = (
+        "early_stopping_rounds",
+        "callbacks",
+        "early_stopping",
+        "classifier__early_stopping",
+        "classifier__early_stopping_rounds",
+        "classifier__callbacks",
+    )
     available = set(cloned.get_params(deep=True).keys())
     overrides: dict[str, Any] = {}
     for key in nested_keys:
         if key not in available:
             continue
-        # ``early_stopping`` on sklearn MLPClassifier is a boolean —
+        # ``early_stopping`` on sklearn MLPClassifier is a boolean:
         # set False, not None. Everything else accepts None.
-        overrides[key] = (
-            False if key.endswith("early_stopping") else None
-        )
+        overrides[key] = False if key.endswith("early_stopping") else None
     if overrides:
         cloned.set_params(**overrides)
     return cloned
 
 
 def _new_score_beats_prior(
-    current_score: float, prior_best: float, metric_name: str,
+    current_score: float,
+    prior_best: float,
+    metric_name: str,
 ) -> bool:
     """True when ``current_score`` strictly beats ``prior_best`` for ``metric_name``.
 
@@ -223,7 +224,7 @@ def _format_best_model_note(
 
     Stale-replace case: ``maybe_update_best_model`` promotes a fresh fit
     over a stale prior best (one whose feature schema doesn't match the
-    current dataset) even when the fresh score is lower — the stale
+    current dataset) even when the fresh score is lower, the stale
     prior literally can't predict on current data. When that happens
     the previous "beats previous X" message was misleading (it implied
     a genuine improvement). With ``current_score`` supplied we can
@@ -233,25 +234,22 @@ def _format_best_model_note(
     """
     if is_new_best:
         if prior_best is None:
-            return (
-                f" First tracked {metric_name} — saved as 'best_model'."
-            )
-        if (
-            current_score is not None
-            and not _new_score_beats_prior(
-                current_score, prior_best, metric_name,
-            )
+            return f" First tracked {metric_name}, saved as 'best_model'."
+        if current_score is not None and not _new_score_beats_prior(
+            current_score,
+            prior_best,
+            metric_name,
         ):
             # Stale-replace: prior was higher (lower for lower-better
             # metrics) but on an incompatible feature schema. Promote
             # the current fit since the prior can't predict on this
-            # dataset, but say so clearly — the agent should not read
+            # dataset, but say so clearly, the agent should not read
             # this as a "we improved" signal.
             return (
                 f" Replaced stale best_model ({metric_name}={prior_best:.4f} "
                 f"on a prior-schema fit that can't predict on current "
                 f"features) with this fit ({metric_name}={current_score:.4f}). "
-                f"Score is NOT an improvement — the swap is a recovery "
+                f"Score is NOT an improvement, the swap is a recovery "
                 f"from feature-set drift, not progress on the model. "
                 f"Saved as 'best_model'."
             )
@@ -260,11 +258,8 @@ def _format_best_model_note(
                 f" New best {metric_name}={current_score:.4f}: beats previous "
                 f"{prior_best:.4f}. Saved as 'best_model'."
             )
-        return (
-            f" New best {metric_name}: beats previous {prior_best:.4f}. "
-            f"Saved as 'best_model'."
-        )
-    # Not a new best — the prior 'best_model' in the ledger is better than
+        return f" New best {metric_name}: beats previous {prior_best:.4f}. Saved as 'best_model'."
+    # Not a new best, the prior 'best_model' in the ledger is better than
     # what we just fit. Make this loud so the agent uses best_model for
     # downstream evaluation / final training instead of silently overwriting.
     prior_str = f"{prior_best:.4f}" if prior_best is not None else "(unset)"
@@ -298,7 +293,10 @@ async def fit_xgboost(
         return ToolResult(message=reserved_err, refusal_code=RESERVED_SPLIT)
 
     split = await load_or_split_train_test(
-        ledger, params.dataset, params.target_col, caller="fit_xgboost",
+        ledger,
+        params.dataset,
+        params.target_col,
+        caller="fit_xgboost",
     )
     x_train, x_test = split.x_train, split.x_test
     y_train, y_test = split.y_train, split.y_test
@@ -308,11 +306,12 @@ async def fit_xgboost(
     cls = _is_classification(y_train)
 
     # Pull early_stopping_rounds out of the nested params dict if the caller
-    # packed it there instead of using the top-level field — otherwise the
+    # packed it there instead of using the top-level field, otherwise the
     # model gets the constructor arg but we never build eval_set, and
     # model.fit blows up with "early stopping requires a validation dataset".
     user_params, early_stopping_rounds = hoist_early_stopping_rounds(
-        params.params, params.early_stopping_rounds,
+        params.params,
+        params.early_stopping_rounds,
     )
     model_params: dict[str, Any] = {
         "n_estimators": 100,
@@ -331,7 +330,7 @@ async def fit_xgboost(
     # Focal loss wiring: classification only. Replaces the library's
     # built-in softmax objective with an (1-p_y)^gamma weighted variant
     # that concentrates gradient on the examples the model currently
-    # gets wrong — strictly better than class_weight='balanced' alone
+    # gets wrong, strictly better than class_weight='balanced' alone
     # on severely imbalanced problems in most published benchmarks.
     focal_note = ""
     if params.focal_loss:
@@ -343,10 +342,13 @@ async def fit_xgboost(
                 )
             )
         alpha = resolve_alpha(
-            params.focal_alpha, np.asarray(y_train), n_classes,
+            params.focal_alpha,
+            np.asarray(y_train),
+            n_classes,
         )
         model_params["objective"] = make_focal_objective(
-            params.focal_gamma, alpha,
+            params.focal_gamma,
+            alpha,
         )
         if n_classes > 2:
             model_params["num_class"] = n_classes
@@ -383,8 +385,11 @@ async def fit_xgboost(
     await ledger.put("test_data", test_df)
 
     is_new_best, prior_best, prior_metric, score, metric_name = await record_fit_as_best_if_better(
-        ledger, model=model,
-        x_test=x_test, y_test=y_test, is_classification=cls,
+        ledger,
+        model=model,
+        x_test=x_test,
+        y_test=y_test,
+        is_classification=cls,
         feature_columns=list(x_train.columns),
         target_col=params.target_col,
         fit_tool="fit_xgboost",
@@ -394,7 +399,10 @@ async def fit_xgboost(
     es_note = f", early_stopping={early_stopping_rounds}" if early_stopping_rounds else ""
     split_note = format_split_note(split)
     best_note = _format_best_model_note(
-        is_new_best, prior_best, metric_name, prior_metric,
+        is_new_best,
+        prior_best,
+        metric_name,
+        prior_metric,
         current_score=score,
     )
     return ToolResult(
@@ -421,7 +429,10 @@ async def fit_lightgbm(
         return ToolResult(message=reserved_err, refusal_code=RESERVED_SPLIT)
 
     split = await load_or_split_train_test(
-        ledger, params.dataset, params.target_col, caller="fit_lightgbm",
+        ledger,
+        params.dataset,
+        params.target_col,
+        caller="fit_lightgbm",
     )
     x_train, x_test = split.x_train, split.x_test
     y_train, y_test = split.y_train, split.y_test
@@ -431,7 +442,8 @@ async def fit_lightgbm(
 
     # See fit_xgboost for why we hoist early_stopping_rounds here.
     user_params, early_stopping_rounds = hoist_early_stopping_rounds(
-        params.params, params.early_stopping_rounds,
+        params.params,
+        params.early_stopping_rounds,
     )
     model_params: dict[str, Any] = {
         "n_estimators": 100,
@@ -447,7 +459,7 @@ async def fit_lightgbm(
         model_params.pop("bagging_fraction", None)
         model_params.pop("bagging_freq", None)
 
-    # Focal loss wiring — see fit_xgboost for the full rationale.
+    # Focal loss wiring, see fit_xgboost for the full rationale.
     focal_note = ""
     if params.focal_loss:
         if not cls:
@@ -459,10 +471,13 @@ async def fit_lightgbm(
             )
         n_classes = int(pd.concat([y_train, y_test]).nunique())
         alpha = resolve_alpha(
-            params.focal_alpha, np.asarray(y_train), n_classes,
+            params.focal_alpha,
+            np.asarray(y_train),
+            n_classes,
         )
         model_params["objective"] = make_focal_objective(
-            params.focal_gamma, alpha,
+            params.focal_gamma,
+            alpha,
         )
         if n_classes > 2:
             model_params["num_class"] = n_classes
@@ -492,7 +507,7 @@ async def fit_lightgbm(
     progress("LightGBM fit complete, evaluating")
 
     # LightGBM's sklearn wrapper emits raw scores (not labels/probabilities)
-    # from predict/predict_proba when a custom objective is installed — see
+    # from predict/predict_proba when a custom objective is installed, see
     # LightGBMFocalClassifier for the full story. Wrap before storing so
     # every downstream tool sees the conventional interface.
     final_model: Any = model
@@ -510,8 +525,11 @@ async def fit_lightgbm(
     await ledger.put("test_data", test_df)
 
     is_new_best, prior_best, prior_metric, score, metric_name = await record_fit_as_best_if_better(
-        ledger, model=final_model,
-        x_test=x_test, y_test=y_test, is_classification=cls,
+        ledger,
+        model=final_model,
+        x_test=x_test,
+        y_test=y_test,
+        is_classification=cls,
         feature_columns=list(x_train.columns),
         target_col=params.target_col,
         fit_tool="fit_lightgbm",
@@ -521,7 +539,10 @@ async def fit_lightgbm(
     es_note = f", early_stopping={early_stopping_rounds}" if early_stopping_rounds else ""
     split_note = format_split_note(split)
     best_note = _format_best_model_note(
-        is_new_best, prior_best, metric_name, prior_metric,
+        is_new_best,
+        prior_best,
+        metric_name,
+        prior_metric,
         current_score=score,
     )
     return ToolResult(
@@ -548,7 +569,10 @@ async def fit_catboost(
         return ToolResult(message=reserved_err, refusal_code=RESERVED_SPLIT)
 
     split = await load_or_split_train_test(
-        ledger, params.dataset, params.target_col, caller="fit_catboost",
+        ledger,
+        params.dataset,
+        params.target_col,
+        caller="fit_catboost",
     )
     x_train, x_test = split.x_train, split.x_test
     y_train, y_test = split.y_train, split.y_test
@@ -559,14 +583,21 @@ async def fit_catboost(
 
     # See fit_xgboost for why we hoist early_stopping_rounds here.
     user_params, early_stopping_rounds = hoist_early_stopping_rounds(
-        params.params, params.early_stopping_rounds,
+        params.params,
+        params.early_stopping_rounds,
     )
-    # CatBoost rejects having both random_seed and random_state — normalize
+    # CatBoost rejects having both random_seed and random_state, normalize
     if "random_state" in user_params:
         user_params.pop("random_seed", None)
         defaults = {"iterations": 100, "depth": 6, "learning_rate": 0.1, "verbose": 0}
     else:
-        defaults = {"iterations": 100, "depth": 6, "learning_rate": 0.1, "random_seed": 42, "verbose": 0}
+        defaults = {
+            "iterations": 100,
+            "depth": 6,
+            "learning_rate": 0.1,
+            "random_seed": 42,
+            "verbose": 0,
+        }
     model_params: dict[str, Any] = {**defaults, **user_params}
     # CatBoost's default bootstrap (Bayesian) doesn't support subsample
     if "subsample" in model_params and "bootstrap_type" not in model_params:
@@ -580,7 +611,9 @@ async def fit_catboost(
     if early_stopping_rounds is not None:
         model_params["early_stopping_rounds"] = early_stopping_rounds
     _maybe_set_catboost_cat_features(
-        model_params, "catboost", categorical_column_names(x_train),
+        model_params,
+        "catboost",
+        categorical_column_names(x_train),
     )
 
     kind = "classification" if cls else "regression"
@@ -608,8 +641,11 @@ async def fit_catboost(
     await ledger.put("test_data", test_df)
 
     is_new_best, prior_best, prior_metric, score, metric_name = await record_fit_as_best_if_better(
-        ledger, model=model,
-        x_test=x_test, y_test=y_test, is_classification=cls,
+        ledger,
+        model=model,
+        x_test=x_test,
+        y_test=y_test,
+        is_classification=cls,
         feature_columns=feature_cols,
         target_col=params.target_col,
         fit_tool="fit_catboost",
@@ -619,7 +655,10 @@ async def fit_catboost(
     es_note = f", early_stopping={early_stopping_rounds}" if early_stopping_rounds else ""
     split_note = format_split_note(split)
     best_note = _format_best_model_note(
-        is_new_best, prior_best, metric_name, prior_metric,
+        is_new_best,
+        prior_best,
+        metric_name,
+        prior_metric,
         current_score=score,
     )
     return ToolResult(
@@ -660,7 +699,10 @@ async def fit_random_forest(
         return ToolResult(message=reserved_err, refusal_code=RESERVED_SPLIT)
 
     split = await load_or_split_train_test(
-        ledger, params.dataset, params.target_col, caller="fit_random_forest",
+        ledger,
+        params.dataset,
+        params.target_col,
+        caller="fit_random_forest",
     )
     x_train = encode_categoricals_as_codes(split.x_train)
     x_test = encode_categoricals_as_codes(split.x_test)
@@ -694,8 +736,11 @@ async def fit_random_forest(
     await ledger.put("test_data", test_df)
 
     is_new_best, prior_best, prior_metric, score, metric_name = await record_fit_as_best_if_better(
-        ledger, model=model,
-        x_test=x_test, y_test=y_test, is_classification=cls,
+        ledger,
+        model=model,
+        x_test=x_test,
+        y_test=y_test,
+        is_classification=cls,
         feature_columns=list(x_train.columns),
         target_col=params.target_col,
         fit_tool="fit_random_forest",
@@ -704,7 +749,10 @@ async def fit_random_forest(
     encoded_note = " (auto-encoded string labels)" if label_encoder else ""
     split_note = format_split_note(split)
     best_note = _format_best_model_note(
-        is_new_best, prior_best, metric_name, prior_metric,
+        is_new_best,
+        prior_best,
+        metric_name,
+        prior_metric,
         current_score=score,
     )
     return ToolResult(
@@ -736,7 +784,10 @@ async def fit_histgb(
         return ToolResult(message=reserved_err, refusal_code=RESERVED_SPLIT)
 
     split = await load_or_split_train_test(
-        ledger, params.dataset, params.target_col, caller="fit_histgb",
+        ledger,
+        params.dataset,
+        params.target_col,
+        caller="fit_histgb",
     )
     x_train = encode_categoricals_as_codes(split.x_train)
     x_test = encode_categoricals_as_codes(split.x_test)
@@ -745,7 +796,8 @@ async def fit_histgb(
 
     cls = _is_classification(y_train)
     user_params, early_stopping_rounds = hoist_early_stopping_rounds(
-        params.params, params.early_stopping_rounds,
+        params.params,
+        params.early_stopping_rounds,
     )
     model_params: dict[str, Any] = {
         "max_iter": 100,
@@ -780,8 +832,11 @@ async def fit_histgb(
     await ledger.put("test_data", test_df)
 
     is_new_best, prior_best, prior_metric, score, metric_name = await record_fit_as_best_if_better(
-        ledger, model=model,
-        x_test=x_test, y_test=y_test, is_classification=cls,
+        ledger,
+        model=model,
+        x_test=x_test,
+        y_test=y_test,
+        is_classification=cls,
         feature_columns=list(x_train.columns),
         target_col=params.target_col,
         fit_tool="fit_histgb",
@@ -791,7 +846,10 @@ async def fit_histgb(
     es_note = f", early_stopping={early_stopping_rounds}" if early_stopping_rounds else ""
     split_note = format_split_note(split)
     best_note = _format_best_model_note(
-        is_new_best, prior_best, metric_name, prior_metric,
+        is_new_best,
+        prior_best,
+        metric_name,
+        prior_metric,
         current_score=score,
     )
     return ToolResult(
@@ -820,7 +878,10 @@ async def fit_knn(
         return ToolResult(message=reserved_err, refusal_code=RESERVED_SPLIT)
 
     split = await load_or_split_train_test(
-        ledger, params.dataset, params.target_col, caller="fit_knn",
+        ledger,
+        params.dataset,
+        params.target_col,
+        caller="fit_knn",
     )
     x_train = encode_categoricals_as_codes(split.x_train)
     x_test = encode_categoricals_as_codes(split.x_test)
@@ -841,10 +902,12 @@ async def fit_knn(
         f"fitting KNN ({kind}, k={user_params['n_neighbors']}) on "
         f"{len(x_train):,} rows x {x_train.shape[1]} features"
     )
-    model = Pipeline([
-        ("scaler", StandardScaler()),
-        (step_name, estimator_cls(**user_params)),
-    ])
+    model = Pipeline(
+        [
+            ("scaler", StandardScaler()),
+            (step_name, estimator_cls(**user_params)),
+        ]
+    )
     model.fit(x_train, y_train)
     progress("KNN fit complete, evaluating")
 
@@ -862,8 +925,11 @@ async def fit_knn(
     # gets its own OOF slot (e.g. model_knn_k3 → fit_knn_k3).
     oof_tool = model_key.replace("model_", "fit_", 1)
     is_new_best, prior_best, prior_metric, score, metric_name = await record_fit_as_best_if_better(
-        ledger, model=model,
-        x_test=x_test, y_test=y_test, is_classification=cls,
+        ledger,
+        model=model,
+        x_test=x_test,
+        y_test=y_test,
+        is_classification=cls,
         feature_columns=list(x_train.columns),
         target_col=params.target_col,
         fit_tool=oof_tool,
@@ -872,7 +938,10 @@ async def fit_knn(
     encoded_note = " (auto-encoded string labels)" if label_encoder else ""
     split_note = format_split_note(split)
     best_note = _format_best_model_note(
-        is_new_best, prior_best, metric_name, prior_metric,
+        is_new_best,
+        prior_best,
+        metric_name,
+        prior_metric,
         current_score=score,
     )
     return ToolResult(
@@ -892,7 +961,7 @@ async def fit_decision_tree(
     *,
     progress_cb: Callable[[str], None] | None = None,
 ) -> ToolResult:
-    """Train a single sklearn DecisionTree — interpretable baseline."""
+    """Train a single sklearn DecisionTree, interpretable baseline."""
     progress = progress_cb or _noop_progress
 
     reserved_err = reject_reserved_split_dataset(params.dataset, "fit_decision_tree")
@@ -900,7 +969,10 @@ async def fit_decision_tree(
         return ToolResult(message=reserved_err, refusal_code=RESERVED_SPLIT)
 
     split = await load_or_split_train_test(
-        ledger, params.dataset, params.target_col, caller="fit_decision_tree",
+        ledger,
+        params.dataset,
+        params.target_col,
+        caller="fit_decision_tree",
     )
     x_train = encode_categoricals_as_codes(split.x_train)
     x_test = encode_categoricals_as_codes(split.x_test)
@@ -931,8 +1003,11 @@ async def fit_decision_tree(
     await ledger.put("test_data", test_df)
 
     is_new_best, prior_best, prior_metric, score, metric_name = await record_fit_as_best_if_better(
-        ledger, model=model,
-        x_test=x_test, y_test=y_test, is_classification=cls,
+        ledger,
+        model=model,
+        x_test=x_test,
+        y_test=y_test,
+        is_classification=cls,
         feature_columns=list(x_train.columns),
         target_col=params.target_col,
         fit_tool="fit_decision_tree",
@@ -941,7 +1016,10 @@ async def fit_decision_tree(
     encoded_note = " (auto-encoded string labels)" if label_encoder else ""
     split_note = format_split_note(split)
     best_note = _format_best_model_note(
-        is_new_best, prior_best, metric_name, prior_metric,
+        is_new_best,
+        prior_best,
+        metric_name,
+        prior_metric,
         current_score=score,
     )
     return ToolResult(
@@ -971,7 +1049,7 @@ async def _fit_scaled_pipeline(
     """Shared body for fit_logistic_regression / fit_mlp / fit_linear_regression.
 
     These tools all wrap a sklearn estimator in a StandardScaler Pipeline
-    so each CV fold's scaler is fit on that fold's training data only —
+    so each CV fold's scaler is fit on that fold's training data only:
     no leakage of validation statistics. Categoricals are integer-encoded
     upstream because sklearn estimators reject ``category`` dtype.
 
@@ -988,7 +1066,10 @@ async def _fit_scaled_pipeline(
         return ToolResult(message=reserved_err, refusal_code=RESERVED_SPLIT)
 
     split = await load_or_split_train_test(
-        ledger, params.dataset, params.target_col, caller=caller,
+        ledger,
+        params.dataset,
+        params.target_col,
+        caller=caller,
     )
     x_train = encode_categoricals_as_codes(split.x_train)
     x_test = encode_categoricals_as_codes(split.x_test)
@@ -1006,10 +1087,12 @@ async def _fit_scaled_pipeline(
         f"fitting {display_name} ({kind_label}) on {len(x_train):,} rows x "
         f"{x_train.shape[1]} features{progress_detail}"
     )
-    model = Pipeline([
-        ("scaler", StandardScaler()),
-        (step_name, estimator_builder()),
-    ])
+    model = Pipeline(
+        [
+            ("scaler", StandardScaler()),
+            (step_name, estimator_builder()),
+        ]
+    )
     model.fit(x_train, y_train)
     progress(f"{display_name} fit complete, evaluating")
 
@@ -1023,8 +1106,11 @@ async def _fit_scaled_pipeline(
     await ledger.put("test_data", test_df)
 
     is_new_best, prior_best, prior_metric, score, metric_name = await record_fit_as_best_if_better(
-        ledger, model=model,
-        x_test=x_test, y_test=y_test, is_classification=cls,
+        ledger,
+        model=model,
+        x_test=x_test,
+        y_test=y_test,
+        is_classification=cls,
         feature_columns=list(x_train.columns),
         target_col=params.target_col,
         fit_tool=caller,
@@ -1034,7 +1120,10 @@ async def _fit_scaled_pipeline(
     encoded_note = " (auto-encoded string labels)" if label_encoder else ""
     split_note = format_split_note(split)
     best_note = _format_best_model_note(
-        is_new_best, prior_best, metric_name, prior_metric,
+        is_new_best,
+        prior_best,
+        metric_name,
+        prior_metric,
         current_score=score,
     )
     return ToolResult(
@@ -1056,7 +1145,7 @@ async def fit_logistic_regression(
     """Train a StandardScaler + LogisticRegression pipeline.
 
     Linear models are scale-sensitive, so the tool composes a scaler and
-    the classifier into a sklearn Pipeline automatically — the caller
+    the classifier into a sklearn Pipeline automatically, the caller
     can treat it like any other fit_* tool. Regression targets are
     rejected with a clear error (this tool is classifier-only).
     """
@@ -1066,7 +1155,8 @@ async def fit_logistic_regression(
         **(params.params or {}),
     }
     return await _fit_scaled_pipeline(
-        ledger, params,
+        ledger,
+        params,
         caller="fit_logistic_regression",
         model_key="model_logistic_regression",
         display_name="LogisticRegression",
@@ -1129,9 +1219,7 @@ def _run_realmlp_worker(
             estimator_label = "RealMLP-TD"
         n_rows, n_cols = x_train.shape
         n_cv = realmlp_params.get("n_cv", 1)
-        progress(
-            f"fitting {estimator_label} on {n_rows:,} rows × {n_cols} features, n_cv={n_cv}"
-        )
+        progress(f"fitting {estimator_label} on {n_rows:,} rows × {n_cols} features, n_cv={n_cv}")
         model = estimator_cls(**realmlp_params)
         model.fit(x_train, y_train)
         return model
@@ -1150,19 +1238,22 @@ async def _fit_realmlp_in_subprocess(
 ) -> Any:
     """Fit a pytabkit estimator in an isolated subprocess; return it fitted.
 
-    ``estimator`` selects RealMLP-TD (default) or TabM — both run
+    ``estimator`` selects RealMLP-TD (default) or TabM, both run
     through Lightning and need the same isolation. Thin wrapper over
-    :func:`_run_realmlp_worker` — see it and
+    :func:`_run_realmlp_worker`, see it and
     ``governor_server.tools.realmlp_worker`` for the protocol and the
     libomp/Lightning isolation rationale.
     """
     return _run_realmlp_worker(
         payload={
-            "x_train": x_train, "y_train": y_train,
+            "x_train": x_train,
+            "y_train": y_train,
             "realmlp_params": realmlp_params,
             "estimator": estimator,
         },
-        mode="fit", label=label, progress=progress,
+        mode="fit",
+        label=label,
+        progress=progress,
     )
 
 
@@ -1182,9 +1273,11 @@ def _predict_realmlp_in_subprocess(
     which hung ~2 hours at 0% CPU scoring a freshly-fitted model). The
     parent therefore never imports torch.
     """
-    return _run_realmlp_worker(
+    return _run_realmlp_worker(  # type: ignore[no-any-return]  # the worker returns the estimator's untyped predictions
         payload={"model": model, "x": x, "kind": kind},
-        mode="predict", label="fit_realmlp predict", progress=progress,
+        mode="predict",
+        label="fit_realmlp predict",
+        progress=progress,
     )
 
 
@@ -1198,14 +1291,14 @@ class _RealMLPSubprocessModel:
     ``predict``/``predict_proba`` there constructs a Lightning Trainer
     that spins up libomp and deadlocks/SIGSEGVs the parent MCP process.
     We store this wrapper as the model so that **every** downstream
-    consumer — fit-time scoring, ``calc_metrics``, blending, final
+    consumer, fit-time scoring, ``calc_metrics``, blending, final
     submission, and the clone-then-refit paths in ``train_final_model``
-    and ``stack_models`` — transparently gets subprocess isolation
+    and ``stack_models``, transparently gets subprocess isolation
     without each call site needing to know pytabkit models are special.
 
     Estimator contract. To stay clonable by ``sklearn.base.clone`` (used
     by the refit paths above), the constructor arguments are exactly
-    ``realmlp_params`` and ``estimator`` and they are stored unchanged —
+    ``realmlp_params`` and ``estimator`` and they are stored unchanged:
     the sklearn rule that makes ``clone`` reconstruct an equivalent
     object. Fitted state (``_model``, ``classes_``,
     ``feature_names_in_``, ``n_features_in_``)
@@ -1219,7 +1312,7 @@ class _RealMLPSubprocessModel:
     attribute; the class-level default below makes them resolve to
     ``"realmlp"`` after unpickling, so their refit/predict paths are
     unchanged. The ``realmlp_params`` attribute name is likewise kept
-    for both estimators — pickled models depend on it.
+    for both estimators, pickled models depend on it.
 
     The snapshotted attributes let schema checks
     (``_model_expected_features``) and ranking helpers work against the
@@ -1227,7 +1320,7 @@ class _RealMLPSubprocessModel:
 
     NOTE: clone-then-refit costs one full subprocess fit per call.
     ``train_final_model`` does this once (cheap); ``stack_models``
-    does it once per CV fold (K subprocess fits — slow at scale, but
+    does it once per CV fold (K subprocess fits, slow at scale, but
     correct). Prefer blending RealMLP/TabM over stacking them when fit
     time matters.
     """
@@ -1276,26 +1369,30 @@ class _RealMLPSubprocessModel:
         # Refit path (sklearn.clone → fit), used by train_final_model's
         # 100%-data retrain and stack_models' OOF folds. Runs the fit in
         # a subprocess for the same libomp/Lightning reason as the
-        # original fit — the parent never imports torch. getattr covers
+        # original fit, the parent never imports torch. getattr covers
         # instances unpickled from runs that predate ``estimator``.
         estimator = getattr(self, "estimator", "realmlp")
         fitted = _run_realmlp_worker(
             payload={
-                "x_train": x, "y_train": y,
+                "x_train": x,
+                "y_train": y,
                 "realmlp_params": self.realmlp_params or {},
                 "estimator": estimator,
             },
             mode="fit",
             label=f"fit_{'tabm' if estimator == 'tabm' else 'realmlp'} (refit)",
             progress=self._progress,
-            )
+        )
         feature_names = list(getattr(x, "columns", range(np.asarray(x).shape[1])))
-        self._attach_fitted(fitted, feature_names)
+        self._attach_fitted(fitted, feature_names)  # type: ignore[arg-type]  # pandas column labels are typed loosely
         return self
 
     def predict_proba(self, x: Any) -> np.ndarray:
         return _predict_realmlp_in_subprocess(
-            model=self._model, x=x, kind="proba", progress=self._progress,
+            model=self._model,
+            x=x,
+            kind="proba",
+            progress=self._progress,
         )
 
     def predict(self, x: Any) -> np.ndarray:
@@ -1308,7 +1405,7 @@ class _RealMLPSubprocessModel:
         return classes[idx] if classes is not None else idx
 
     def get_params(self, deep: bool = True) -> dict[str, Any]:
-        # The constructor params — what sklearn.clone reads and feeds
+        # The constructor params, what sklearn.clone reads and feeds
         # back to __init__. extract_fit_params() records this as the
         # recipe's hyperparameters. The class-level ``estimator``
         # default resolves the attribute for pre-TabM pickles.
@@ -1335,7 +1432,7 @@ async def fit_realmlp(
 
     See :class:`FitRealMLPParams` for the architectural-diversity
     rationale. RealMLP normalizes its own inputs, so this tool does
-    NOT wrap it in a StandardScaler — unlike fit_mlp / fit_logistic_
+    NOT wrap it in a StandardScaler, unlike fit_mlp / fit_logistic_
     regression. Categoricals are coerced to integer codes upstream
     (same pattern as fit_mlp).
     """
@@ -1346,7 +1443,10 @@ async def fit_realmlp(
         return ToolResult(message=reserved_err, refusal_code=RESERVED_SPLIT)
 
     split = await load_or_split_train_test(
-        ledger, params.dataset, params.target_col, caller="fit_realmlp",
+        ledger,
+        params.dataset,
+        params.target_col,
+        caller="fit_realmlp",
     )
     x_train = encode_categoricals_as_codes(split.x_train)
     x_test = encode_categoricals_as_codes(split.x_test)
@@ -1365,7 +1465,7 @@ async def fit_realmlp(
 
     # Build the RealMLP estimator's params. n_cv defaults to 1 (single
     # fit) to parallel fit_lightgbm / fit_catboost; bump for smoother
-    # OOF. User-supplied params override the tuned defaults — most
+    # OOF. User-supplied params override the tuned defaults, most
     # callers should leave that empty.
     user_params = dict(params.params or {})
     realmlp_params: dict[str, Any] = {
@@ -1391,8 +1491,10 @@ async def fit_realmlp(
     #
     # See ``governor_server.tools.realmlp_worker`` for the protocol.
     fitted = await _fit_realmlp_in_subprocess(
-        x_train=x_train, y_train=y_train,
-        realmlp_params=realmlp_params, progress=progress,
+        x_train=x_train,
+        y_train=y_train,
+        realmlp_params=realmlp_params,
+        progress=progress,
     )
     progress("RealMLP fit complete, evaluating")
 
@@ -1410,7 +1512,9 @@ async def fit_realmlp(
     # imports torch. Pass realmlp_params so a later clone-then-refit
     # (train_final_model / stack_models) can rebuild the estimator.
     model = _RealMLPSubprocessModel.from_fitted(
-        fitted, feature_names=list(x_train.columns), realmlp_params=realmlp_params,
+        fitted,
+        feature_names=list(x_train.columns),
+        realmlp_params=realmlp_params,
     )
 
     await ledger.put("model", model)
@@ -1423,8 +1527,11 @@ async def fit_realmlp(
     await ledger.put("test_data", test_df)
 
     is_new_best, prior_best, prior_metric, score, metric_name = await record_fit_as_best_if_better(
-        ledger, model=model,
-        x_test=x_test, y_test=y_test, is_classification=cls,
+        ledger,
+        model=model,
+        x_test=x_test,
+        y_test=y_test,
+        is_classification=cls,
         feature_columns=list(x_train.columns),
         target_col=params.target_col,
         fit_tool="fit_realmlp",
@@ -1434,7 +1541,10 @@ async def fit_realmlp(
     encoded_note = " (auto-encoded string labels)" if label_encoder else ""
     split_note = format_split_note(split)
     best_note = _format_best_model_note(
-        is_new_best, prior_best, metric_name, prior_metric,
+        is_new_best,
+        prior_best,
+        metric_name,
+        prior_metric,
         current_score=score,
     )
     return ToolResult(
@@ -1471,7 +1581,10 @@ async def fit_tabm(
         return ToolResult(message=reserved_err, refusal_code=RESERVED_SPLIT)
 
     split = await load_or_split_train_test(
-        ledger, params.dataset, params.target_col, caller="fit_tabm",
+        ledger,
+        params.dataset,
+        params.target_col,
+        caller="fit_tabm",
     )
     x_train = encode_categoricals_as_codes(split.x_train)
     x_test = encode_categoricals_as_codes(split.x_test)
@@ -1505,15 +1618,20 @@ async def fit_tabm(
     }
 
     fitted = await _fit_realmlp_in_subprocess(
-        x_train=x_train, y_train=y_train,
-        realmlp_params=tabm_params, progress=progress,
-        estimator="tabm", label="fit_tabm",
+        x_train=x_train,
+        y_train=y_train,
+        realmlp_params=tabm_params,
+        progress=progress,
+        estimator="tabm",
+        label="fit_tabm",
     )
     progress("TabM fit complete, evaluating")
 
     model = _RealMLPSubprocessModel.from_fitted(
-        fitted, feature_names=list(x_train.columns),
-        realmlp_params=tabm_params, estimator="tabm",
+        fitted,
+        feature_names=list(x_train.columns),
+        realmlp_params=tabm_params,
+        estimator="tabm",
     )
 
     await ledger.put("model", model)
@@ -1526,8 +1644,11 @@ async def fit_tabm(
     await ledger.put("test_data", test_df)
 
     is_new_best, prior_best, prior_metric, score, metric_name = await record_fit_as_best_if_better(
-        ledger, model=model,
-        x_test=x_test, y_test=y_test, is_classification=cls,
+        ledger,
+        model=model,
+        x_test=x_test,
+        y_test=y_test,
+        is_classification=cls,
         feature_columns=list(x_train.columns),
         target_col=params.target_col,
         fit_tool="fit_tabm",
@@ -1537,7 +1658,10 @@ async def fit_tabm(
     encoded_note = " (auto-encoded string labels)" if label_encoder else ""
     split_note = format_split_note(split)
     best_note = _format_best_model_note(
-        is_new_best, prior_best, metric_name, prior_metric,
+        is_new_best,
+        prior_best,
+        metric_name,
+        prior_metric,
         current_score=score,
     )
     return ToolResult(
@@ -1577,7 +1701,8 @@ async def fit_mlp(
     model_key = params.model_key
     oof_tool = model_key.replace("model_", "fit_", 1)
     return await _fit_scaled_pipeline(
-        ledger, params,
+        ledger,
+        params,
         caller=oof_tool,
         model_key=model_key,
         display_name="MLPClassifier",
@@ -1594,7 +1719,10 @@ async def fit_mlp(
 
 
 def _build_linear_regressor(
-    regularization: str, alpha: float, l1_ratio: float, user_params: dict[str, Any],
+    regularization: str,
+    alpha: float,
+    l1_ratio: float,
+    user_params: dict[str, Any],
 ) -> Any:
     """Construct the sklearn regressor for the chosen regularization."""
     if regularization == "none":
@@ -1605,7 +1733,10 @@ def _build_linear_regressor(
         return Lasso(alpha=alpha, random_state=42, **user_params)
     if regularization == "elasticnet":
         return ElasticNet(
-            alpha=alpha, l1_ratio=l1_ratio, random_state=42, **user_params,
+            alpha=alpha,
+            l1_ratio=l1_ratio,
+            random_state=42,
+            **user_params,
         )
     msg = f"Unknown regularization: {regularization!r}"
     raise ValueError(msg)
@@ -1621,7 +1752,7 @@ async def fit_linear_regression(
 
     Regression-only. Linear models are scale-sensitive, so the tool
     composes a scaler and the regressor into a sklearn Pipeline
-    automatically — the caller can treat it like any other fit_* tool.
+    automatically, the caller can treat it like any other fit_* tool.
     Classification targets are rejected with a clear error (this tool
     is regressor-only; use fit_logistic_regression instead).
     """
@@ -1632,13 +1763,17 @@ async def fit_linear_regression(
         + (f", l1_ratio={params.l1_ratio}" if params.regularization == "elasticnet" else "")
     )
     return await _fit_scaled_pipeline(
-        ledger, params,
+        ledger,
+        params,
         caller="fit_linear_regression",
         model_key="model_linear_regression",
         display_name="LinearRegression",
         kind="regression",
         estimator_builder=lambda: _build_linear_regressor(
-            params.regularization, params.alpha, params.l1_ratio, user_params,
+            params.regularization,
+            params.alpha,
+            params.l1_ratio,
+            user_params,
         ),
         kind_detail=reg_note,
         wrong_target_msg=(
@@ -1690,7 +1825,7 @@ _DEFAULT_GRIDS_CLS: dict[str, dict[str, list[Any]]] = {
         "classifier__weights": ["uniform", "distance"],
     },
     "logistic_regression": {
-        # Grid is on the pipeline's inner classifier — sklearn's step-prefix
+        # Grid is on the pipeline's inner classifier, sklearn's step-prefix
         # syntax is ``classifier__<param>``.
         "classifier__C": [0.01, 0.1, 1.0, 10.0, 100.0],
         "classifier__class_weight": [None, "balanced"],
@@ -1714,25 +1849,28 @@ _DEFAULT_GRIDS_REG: dict[str, dict[str, list[Any]]] = {
         "regressor__weights": ["uniform", "distance"],
     },
     "linear_regression": {
-        # Grid is on the pipeline's inner regressor — sklearn's step-prefix
+        # Grid is on the pipeline's inner regressor, sklearn's step-prefix
         # syntax is ``regressor__<param>``. Ridge alpha sweep covers five
         # orders of magnitude, which is the practical range before the
         # model collapses to the intercept or ignores regularization.
         "regressor__alpha": [0.01, 0.1, 1.0, 10.0, 100.0],
     },
-    # logistic_regression is classifier-only — excluded.
+    # logistic_regression is classifier-only, excluded.
 }
 
 
 def _build_grid_search_estimator(
-    model_type: str, cls: bool, has_cat: bool, n_classes: int,
+    model_type: str,
+    cls: bool,
+    has_cat: bool,
+    n_classes: int,
     cat_feature_names: list[str] | None = None,
 ) -> tuple[Any, str]:
     """Return ``(estimator, model_cls_name)`` for the chosen model_type.
 
     The estimator is a sklearn-compatible object (Pipeline for
     logistic_regression so scaling is applied inside the CV loop rather
-    than once upfront — avoiding leakage from fit statistics into
+    than once upfront, avoiding leakage from fit statistics into
     validation folds).
     """
     if model_type == "xgboost":
@@ -1740,23 +1878,26 @@ def _build_grid_search_estimator(
         if cls:
             eval_metric = "mlogloss" if n_classes > 2 else "logloss"
             return XGBClassifier(
-                random_state=42, eval_metric=eval_metric, **cat_params,
+                random_state=42,
+                eval_metric=eval_metric,
+                **cat_params,
             ), "XGBClassifier"
         return XGBRegressor(random_state=42, **cat_params), "XGBRegressor"
     if model_type == "lightgbm":
         if cls:
             return LGBMClassifier(
-                random_state=42, verbose=-1,
+                random_state=42,
+                verbose=-1,
             ), "LGBMClassifier"
         return LGBMRegressor(random_state=42, verbose=-1), "LGBMRegressor"
     if model_type == "catboost":
         # NOTE: cat_features is intentionally NOT set on the constructor
-        # here. sklearn.clone() — used internally by GridSearchCV /
-        # cross_val_score for every fold and the post-CV refit — refuses
+        # here. sklearn.clone(), used internally by GridSearchCV /
+        # cross_val_score for every fold and the post-CV refit, refuses
         # a CatBoost estimator whose constructor received cat_features
         # ("Cannot clone object ... as the constructor either does not
         # set or modifies parameter cat_features"). Pass cat_features
-        # via .fit(X, y, cat_features=...) instead — the caller does
+        # via .fit(X, y, cat_features=...) instead, the caller does
         # that via grid_search's fit_params dispatch.
         catboost_params: dict[str, Any] = {"random_seed": 42, "verbose": 0}
         if cls:
@@ -1765,10 +1906,12 @@ def _build_grid_search_estimator(
     if model_type == "random_forest":
         if cls:
             return RandomForestClassifier(
-                random_state=42, n_jobs=-1,
+                random_state=42,
+                n_jobs=-1,
             ), "RandomForestClassifier"
         return RandomForestRegressor(
-            random_state=42, n_jobs=-1,
+            random_state=42,
+            n_jobs=-1,
         ), "RandomForestRegressor"
     if model_type == "decision_tree":
         if cls:
@@ -1779,17 +1922,21 @@ def _build_grid_search_estimator(
             HistGradientBoostingClassifier,
             HistGradientBoostingRegressor,
         )
+
         if cls:
             return HistGradientBoostingClassifier(random_state=42), "HistGradientBoostingClassifier"
         return HistGradientBoostingRegressor(random_state=42), "HistGradientBoostingRegressor"
     if model_type == "knn":
         from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor
+
         step_name = "classifier" if cls else "regressor"
         estimator_cls = KNeighborsClassifier if cls else KNeighborsRegressor
-        pipeline = Pipeline([
-            ("scaler", StandardScaler()),
-            (step_name, estimator_cls(n_jobs=-1)),
-        ])
+        pipeline = Pipeline(
+            [
+                ("scaler", StandardScaler()),
+                (step_name, estimator_cls(n_jobs=-1)),
+            ]
+        )
         return pipeline, f"Pipeline(StandardScaler + {estimator_cls.__name__})"
     if model_type == "logistic_regression":
         if not cls:
@@ -1799,12 +1946,18 @@ def _build_grid_search_estimator(
                 "regression grid search instead."
             )
             raise ValueError(msg)
-        pipeline = Pipeline([
-            ("scaler", StandardScaler()),
-            ("classifier", LogisticRegression(
-                random_state=42, max_iter=1000,
-            )),
-        ])
+        pipeline = Pipeline(
+            [
+                ("scaler", StandardScaler()),
+                (
+                    "classifier",
+                    LogisticRegression(
+                        random_state=42,
+                        max_iter=1000,
+                    ),
+                ),
+            ]
+        )
         return pipeline, "Pipeline(StandardScaler + LogisticRegression)"
     if model_type == "linear_regression":
         if cls:
@@ -1814,10 +1967,12 @@ def _build_grid_search_estimator(
                 "classification grid search instead."
             )
             raise ValueError(msg)
-        pipeline = Pipeline([
-            ("scaler", StandardScaler()),
-            ("regressor", Ridge(random_state=42)),
-        ])
+        pipeline = Pipeline(
+            [
+                ("scaler", StandardScaler()),
+                ("regressor", Ridge(random_state=42)),
+            ]
+        )
         return pipeline, "Pipeline(StandardScaler + Ridge)"
     msg = f"Unknown model_type: {model_type!r}"
     raise ValueError(msg)
@@ -1837,7 +1992,7 @@ async def grid_search(
     (regression-only, Ridge alpha sweep). The default grid for each lands at ~20-30
     combinations × 3-fold CV, which completes quickly on small-to-medium
     tabular data. Callers can supply ``param_grid`` to narrow or widen
-    the search — most shouldn't.
+    the search, most shouldn't.
     """
     progress = progress_cb or _noop_progress
 
@@ -1856,7 +2011,10 @@ async def grid_search(
     # Split first so the search + refit happen on x_train and the
     # holdout score is comparable to fit_*'s reported test metric.
     split = await load_or_split_train_test(
-        ledger, params.dataset, params.target_col, caller="grid_search",
+        ledger,
+        params.dataset,
+        params.target_col,
+        caller="grid_search",
     )
     x_train, x_test = split.x_train, split.x_test
     y_train, y_test = split.y_train, split.y_test
@@ -1864,8 +2022,10 @@ async def grid_search(
     has_cat = any(str(dtype) == "category" for dtype in x_train.dtypes)
     # sklearn models (RF/DT/LR) can't read pandas category dtype.
     if params.model_type in {
-        "random_forest", "decision_tree",
-        "logistic_regression", "linear_regression",
+        "random_forest",
+        "decision_tree",
+        "logistic_regression",
+        "linear_regression",
     }:
         x_train = encode_categoricals_as_codes(x_train)
         x_test = encode_categoricals_as_codes(x_test)
@@ -1875,7 +2035,10 @@ async def grid_search(
     cat_feature_names = categorical_column_names(x_train)
     try:
         base, _model_cls = _build_grid_search_estimator(
-            params.model_type, cls, has_cat, n_classes,
+            params.model_type,
+            cls,
+            has_cat,
+            n_classes,
             cat_feature_names=cat_feature_names,
         )
     except ValueError as exc:
@@ -1901,7 +2064,7 @@ async def grid_search(
         grid = _clean_xgb_params(grid)
 
     # Runaway-guard: the only reason to reject here is a pathological grid
-    # size — common "thorough" grids run 100-500 combinations without
+    # size, common "thorough" grids run 100-500 combinations without
     # trouble. 1,440 (= 2⁵·3²·5) is large enough that any common grid
     # passes (e.g. 5×5×5×4×3 = 1,500 just exceeds it; 6×6×6×3 = 648 well
     # under; 4×4×4×4×4 = 1,024 under) while still catching runaway cases
@@ -1913,7 +2076,7 @@ async def grid_search(
     if grid_size > runaway_threshold:
         return ToolResult(
             message=(
-                f"Error: param_grid has {grid_size} combinations — past the "
+                f"Error: param_grid has {grid_size} combinations, past the "
                 f"{runaway_threshold:,}-combination runaway guard, which "
                 f"would fit {grid_size * 3:,} models under 3-fold CV. Narrow "
                 f"the grid or split into multiple focused searches."
@@ -1928,13 +2091,15 @@ async def grid_search(
     configured_metric = await _get_target_metric(ledger)
     sklearn_scorer = resolve_sklearn_scorer(configured_metric)
     # The display name we use in best-model bookkeeping and message
-    # output — keep the workflow-level short form ("rmse") regardless
+    # output, keep the workflow-level short form ("rmse") regardless
     # of the sklearn-internal scorer name.
     gs_metric_name = configured_metric or "score"
     from governor_ds_tools.tools._helpers import build_cv_strategy
 
     cv_strategy, cv_groups, cv_label = build_cv_strategy(
-        n_splits=3, is_classification=cls, groups=split.groups_train,
+        n_splits=3,
+        is_classification=cls,
+        groups=split.groups_train,
     )
 
     progress(
@@ -1960,7 +2125,7 @@ async def grid_search(
         else float(gs.best_score_)
     )
     progress(
-        f"GridSearchCV complete — CV {gs_metric_name}: {cv_score:.4f}, "
+        f"GridSearchCV complete, CV {gs_metric_name}: {cv_score:.4f}, "
         f"best params: {gs.best_params_}"
     )
 
@@ -1978,30 +2143,40 @@ async def grid_search(
 
     # Score on the held-out 20% via the same helper fit_* uses so the
     # number entered into best_model tracking is methodology-comparable.
-    is_new_best, prior_best, prior_metric, holdout_score, metric_name = (
-        await record_fit_as_best_if_better(
-            ledger, model=gs.best_estimator_,
-            x_test=x_test, y_test=y_test, is_classification=cls,
-            feature_columns=feature_cols,
-            target_col=params.target_col,
-            fit_tool="grid_search",
-            fit_params={
-                "model_type": params.model_type,
-                "search_space": params.param_grid,
-                "best_params": dict(best_params),
-            },
-        )
+    (
+        is_new_best,
+        prior_best,
+        prior_metric,
+        holdout_score,
+        metric_name,
+    ) = await record_fit_as_best_if_better(
+        ledger,
+        model=gs.best_estimator_,
+        x_test=x_test,
+        y_test=y_test,
+        is_classification=cls,
+        feature_columns=feature_cols,
+        target_col=params.target_col,
+        fit_tool="grid_search",
+        fit_params={
+            "model_type": params.model_type,
+            "search_space": params.param_grid,
+            "best_params": dict(best_params),
+        },
     )
 
     default_note = " (default grid)" if params.param_grid is None else ""
     best_note = _format_best_model_note(
-        is_new_best, prior_best, metric_name, prior_metric,
+        is_new_best,
+        prior_best,
+        metric_name,
+        prior_metric,
         current_score=holdout_score,
     )
     split_note = format_split_note(split)
     return ToolResult(
         message=(
-            f"GridSearchCV ({params.model_type}) complete — {grid_size} combinations "
+            f"GridSearchCV ({params.model_type}) complete, {grid_size} combinations "
             f"x 3-fold CV{default_note}{split_note}. "
             f"Test {metric_name}: {holdout_score:.4f} (CV mean: {cv_score:.4f}). "
             f"Best params: {best_params}. "
@@ -2045,7 +2220,9 @@ async def blend_models(
 
     y = df[params.target_col]
     feature_cols, _dropped, _has_cat = prepare_tree_features(
-        df, {params.target_col}, caller="blend_models",
+        df,
+        {params.target_col},
+        caller="blend_models",
     )
     x = df[feature_cols]
 
@@ -2075,7 +2252,7 @@ async def blend_models(
     )
 
     # Verify all single-model entries were trained on compatible
-    # features. Bundles are skipped here — their per-base column
+    # features. Bundles are skipped here, their per-base column
     # alignment happens inside the bundle predict helpers. Delegate to
     # the canonical ``_check_feature_schema`` (the same helper
     # calc_metrics uses) rather than maintaining a parallel ad-hoc
@@ -2126,7 +2303,7 @@ async def blend_models(
     # Resolve the metric the workflow is optimizing, then score the
     # blend against it via compute_report_metrics. Replaces a hardcoded
     # accuracy/balanced_accuracy/r2 branch that silently ignored
-    # roc_auc and any other configured metric — the 2026-05-20 F1
+    # roc_auc and any other configured metric, the 2026-05-20 F1
     # pit-stop run hit this when its --metric=roc_auc blend reported
     # accuracy by accident.
     from governor_ds_tools.tools._helpers import (
@@ -2154,36 +2331,54 @@ async def blend_models(
                 avg_ranked_proba = np.mean(ranked, axis=0)
             else:
                 avg_ranked_proba = np.mean(
-                    [rankdata(p) / n_samples for p in proba_list], axis=0,
+                    [rankdata(p) / n_samples for p in proba_list],
+                    axis=0,
                 )
-            y_pred = np.argmax(avg_ranked_proba, axis=1) if avg_ranked_proba.ndim == 2 else (avg_ranked_proba > 0.5).astype(int)
+            y_pred = (
+                np.argmax(avg_ranked_proba, axis=1)
+                if avg_ranked_proba.ndim == 2
+                else (avg_ranked_proba > 0.5).astype(int)
+            )
             computed = compute_report_metrics(
-                [metric_name], y, y_pred,
-                is_classification=True, y_proba=avg_ranked_proba,
+                [metric_name],
+                y,
+                y_pred,
+                is_classification=True,
+                y_proba=avg_ranked_proba,
             )
         else:
             pred_list = [_pred_one(m) for m in models]
             n = len(pred_list[0])
             rank_avg = np.mean(
-                [rankdata(p) / n for p in pred_list], axis=0,
+                [rankdata(p) / n for p in pred_list],
+                axis=0,
             )
             y_pred = rank_avg
             computed = compute_report_metrics(
-                [metric_name], y, y_pred, is_classification=False,
+                [metric_name],
+                y,
+                y_pred,
+                is_classification=False,
             )
     elif cls:
         proba_list = [_proba_one(m) for m in models]
         avg_proba = np.mean(proba_list, axis=0)
         y_pred = np.argmax(avg_proba, axis=1)
         computed = compute_report_metrics(
-            [metric_name], y, y_pred,
-            is_classification=True, y_proba=avg_proba,
+            [metric_name],
+            y,
+            y_pred,
+            is_classification=True,
+            y_proba=avg_proba,
         )
     else:
         pred_list = [_pred_one(m) for m in models]
         y_pred = np.mean(pred_list, axis=0)
         computed = compute_report_metrics(
-            [metric_name], y, y_pred, is_classification=False,
+            [metric_name],
+            y,
+            y_pred,
+            is_classification=False,
         )
     score = float(computed.get(metric_name, 0.0))
 
@@ -2206,12 +2401,12 @@ async def rank_average_ensembles(
     averages the ranks. The two ensembles see the same base OOFs but
     combine them differently (learned linear weights vs greedy
     selection), so their residual disagreement is exactly what rank
-    averaging smooths — the 5th-place s6e5 finishing trick.
+    averaging smooths, the 5th-place s6e5 finishing trick.
 
     Also rank-averages the paired ``{name}_pred`` unlabeled-test arrays
     into ``rank_average_pred`` when all are present and aligned.
 
-    The output is an average of RANKS, not calibrated probabilities —
+    The output is an average of RANKS, not calibrated probabilities:
     only ranking metrics (roc_auc, average_precision) are meaningful on
     it. Thresholding it for accuracy/F1 produces garbage.
     """
@@ -2241,7 +2436,7 @@ async def rank_average_ensembles(
                 f"Error: missing ensemble OOF keys {missing}. Run the "
                 f"corresponding ensembling tools first (logit_stack stores "
                 f"'logit_stack_oof', hill_climb_ensemble stores "
-                f"'hill_climb_oof') — both must have run in this iteration."
+                f"'hill_climb_oof'), both must have run in this iteration."
             ),
         )
 
@@ -2252,7 +2447,7 @@ async def rank_average_ensembles(
             return ToolResult(
                 message=(
                     f"Error: holdout y mismatch between {names[0]!r} and "
-                    f"{name!r} — the ensembles were scored on different "
+                    f"{name!r}, the ensembles were scored on different "
                     f"holdouts. Re-run both ensembling tools in the same "
                     f"iteration so they share a split."
                 ),
@@ -2274,7 +2469,8 @@ async def rank_average_ensembles(
             avg_ranked = np.mean(ranked, axis=0)
         else:
             avg_ranked = np.mean(
-                [rankdata(np.ravel(p)) / n for p in proba_list], axis=0,
+                [rankdata(np.ravel(p)) / n for p in proba_list],
+                axis=0,
             )
         y_pred = (
             np.argmax(avg_ranked, axis=1)
@@ -2282,8 +2478,11 @@ async def rank_average_ensembles(
             else (avg_ranked > 0.5).astype(int)
         )
         computed = compute_report_metrics(
-            [metric_name], y_ref, y_pred,
-            is_classification=True, y_proba=avg_ranked,
+            [metric_name],
+            y_ref,
+            y_pred,
+            is_classification=True,
+            y_proba=avg_ranked,
         )
     else:
         # Mixed-schema tolerance: cls is False when ANY ensemble lacks
@@ -2305,7 +2504,10 @@ async def rank_average_ensembles(
         pred_list = [_rankable(oof) for oof in oofs]
         y_pred = np.mean([rankdata(p) / n for p in pred_list], axis=0)
         computed = compute_report_metrics(
-            [metric_name], y_ref, y_pred, is_classification=False,
+            [metric_name],
+            y_ref,
+            y_pred,
+            is_classification=False,
         )
     score = float(computed.get(metric_name, 0.0))
 
@@ -2339,7 +2541,8 @@ async def rank_average_ensembles(
                     for a in pred_arrays
                 ]
                 rank_pred = np.mean(
-                    [rankdata(p) / n_pred for p in flat], axis=0,
+                    [rankdata(p) / n_pred for p in flat],
+                    axis=0,
                 )
             await ledger.put("rank_average_pred", rank_pred)
             pred_note = (
@@ -2349,12 +2552,11 @@ async def rank_average_ensembles(
         else:
             pred_note = (
                 " WARNING: unlabeled-test prediction arrays have mismatched "
-                "lengths — 'rank_average_pred' not stored."
+                "lengths, 'rank_average_pred' not stored."
             )
     else:
         pred_note = (
-            f" Note: {pred_missing} not in ledger — no unlabeled-test "
-            f"predictions to rank-average."
+            f" Note: {pred_missing} not in ledger, no unlabeled-test predictions to rank-average."
         )
 
     bundle = {
@@ -2364,7 +2566,10 @@ async def rank_average_ensembles(
     await ledger.put("rank_average_ensembles", bundle)
 
     is_new_best, prior_best, prior_metric = await maybe_update_best_model(
-        ledger, bundle, score, metric_name,
+        ledger,
+        bundle,
+        score,
+        metric_name,
         all_metrics={metric_name: score},
         feature_columns=[],
         target_col=params.target_col,
@@ -2372,7 +2577,10 @@ async def rank_average_ensembles(
         fit_params={"ensembles": names},
     )
     best_note = _format_best_model_note(
-        is_new_best, prior_best, metric_name, prior_metric,
+        is_new_best,
+        prior_best,
+        metric_name,
+        prior_metric,
         current_score=score,
     )
     return ToolResult(
@@ -2380,7 +2588,7 @@ async def rank_average_ensembles(
             f"Rank-averaged {len(names)} ensembles ({', '.join(names)}). "
             f"Holdout {metric_name}: {score:.4f}.{pred_note}{best_note} "
             f"CAUTION: the outputs are averaged RANKS, not calibrated "
-            f"probabilities — only ranking metrics (roc_auc, "
+            f"probabilities, only ranking metrics (roc_auc, "
             f"average_precision) are meaningful; do not threshold them "
             f"for accuracy/F1."
         ),
@@ -2432,7 +2640,7 @@ async def _resolve_best_base_model(
         # model_{model_type} (e.g. model_lightgbm), not
         # model_optuna_search.  We can't know model_type from the
         # manifest alone, but the corresponding fit_* entry shares
-        # the same ledger key — and since we iterate by score, we'll
+        # the same ledger key, and since we iterate by score, we'll
         # usually resolve via the fit_* entry first.  As a fallback,
         # try all model_* keys whose suffix matches a manifest model
         # that used the same underlying estimator family.
@@ -2470,7 +2678,9 @@ async def train_final_model(
     )
 
     stale_err = await reject_if_best_model_stale(
-        ledger, params.model, "train_final_model",
+        ledger,
+        params.model,
+        "train_final_model",
     )
     if stale_err:
         return ToolResult(message=stale_err, refusal_code=BEST_MODEL_STALE)
@@ -2480,7 +2690,9 @@ async def train_final_model(
     df: pd.DataFrame = await ledger.get(params.dataset)
     y = df[params.target_col]
     feature_cols, _dropped, _has_cat = prepare_tree_features(
-        df, {params.target_col}, caller="train_final_model",
+        df,
+        {params.target_col},
+        caller="train_final_model",
     )
     x = df[feature_cols]
 
@@ -2489,7 +2701,7 @@ async def train_final_model(
     model = await ledger.get(params.model)
 
     # Stacked-model bundles are dict({"meta": ..., "base_models": [...]}),
-    # not sklearn estimators — they cannot be retrained in a single fit
+    # not sklearn estimators, they cannot be retrained in a single fit
     # because the meta-learner was fitted on out-of-fold predictions from
     # a CV split. Retraining a stack end-to-end would require re-running
     # the OOF procedure on 100% of data, which train_final_model doesn't
@@ -2509,9 +2721,7 @@ async def train_final_model(
             ),
         )
     if isinstance(model, dict) and (
-        "logit_stack_meta" in model
-        or "hill_climb_weights" in model
-        or "rank_average_of" in model
+        "logit_stack_meta" in model or "hill_climb_weights" in model or "rank_average_of" in model
     ):
         if "logit_stack_meta" in model:
             bundle_type = "logit_stack"
@@ -2528,7 +2738,9 @@ async def train_final_model(
             bundle_type = "rank_average_ensembles"
             base_names = list(model.get("rank_average_of", []))
         resolved_model, resolved_key, resolved_score = await _resolve_best_base_model(
-            ledger, base_names or [], progress,
+            ledger,
+            base_names or [],
+            progress,
         )
         if resolved_model is None:
             bases_str = ", ".join(base_names or ["(none)"])
@@ -2541,10 +2753,7 @@ async def train_final_model(
                     f"base-model key (e.g. 'model_lightgbm') instead."
                 ),
             )
-        progress(
-            f"resolved {bundle_type} → {resolved_key} "
-            f"(score={resolved_score:.4f})"
-        )
+        progress(f"resolved {bundle_type} → {resolved_key} (score={resolved_score:.4f})")
         model = resolved_model
     # Seed-ensemble bundles have N copies of one architecture, no meta.
     # Each base was originally fit on the 80/20 training split; retraining
@@ -2554,7 +2763,7 @@ async def train_final_model(
     # fit_seed_ensemble produced a 0.9462 bundle, train_final_model
     # refused with "is already the final artifact", and the final
     # deliverable fell back to whichever single base had been the prior
-    # best — losing the seed-ensemble's variance-reduction gain.
+    # best, losing the seed-ensemble's variance-reduction gain.
     if isinstance(model, dict) and model.get("mode") == "seed_ensemble":
         bundle = model
         new_bases: list[Any] = []
@@ -2576,7 +2785,7 @@ async def train_final_model(
             new_bases.append(fresh_base)
             progress(f"  base {i}/{n_seeds} retrained on full data")
 
-        # feature_names_in_ from the first base — all bases are identical
+        # feature_names_in_ from the first base, all bases are identical
         # architectures, so any one would do (mirrors fit_seed_ensemble).
         first = new_bases[0]
         if hasattr(first, "feature_names_in_"):
@@ -2596,7 +2805,7 @@ async def train_final_model(
             "feature_names_in_": np.asarray(feature_names_in_),
         }
         await ledger.put("final_model", final_bundle)
-        # Same sentinel as the single-fit branch — final_model was
+        # Same sentinel as the single-fit branch, final_model was
         # trained on every row including any in test_data, so scoring
         # it on test_data is a trivial 1.0; calc_metrics keys on this
         # flag to refuse the nonsensical comparison upfront.
@@ -2611,12 +2820,14 @@ async def train_final_model(
 
     model_cls_name = type(model).__name__
 
-    # Train on 100% of data so there is no validation split — strip
+    # Train on 100% of data so there is no validation split, strip
     # any early-stopping params that would otherwise demand one. See
     # ``_clone_without_early_stopping`` for the Pipeline-clone rationale.
     fresh = _clone_without_early_stopping(model)
 
-    progress(f"retraining {model_cls_name} on 100% of data ({len(df):,} rows x {x.shape[1]} features)")
+    progress(
+        f"retraining {model_cls_name} on 100% of data ({len(df):,} rows x {x.shape[1]} features)"
+    )
     fresh.fit(x, y)
     progress(f"{model_cls_name} final training complete")
 
@@ -2648,7 +2859,7 @@ def _resolve_oof_name(ref: str, available: list[str]) -> str | None:
     if ref in available:
         return ref
     if ref.startswith("model_"):
-        candidate = "fit_" + ref[len("model_"):]
+        candidate = "fit_" + ref[len("model_") :]
         if candidate in available:
             return candidate
     for name in available:
@@ -2677,7 +2888,7 @@ def _resolve_oof_names(ref: str, available: list[str]) -> list[str]:
 
     # Try model_ -> fit_ alias then expand.
     if ref.startswith("model_"):
-        bare = "fit_" + ref[len("model_"):]
+        bare = "fit_" + ref[len("model_") :]
         prefix2 = bare + "_iter"
         matches2 = sorted(n for n in available if n.startswith(prefix2))
         if matches2:
@@ -2742,7 +2953,8 @@ async def hill_climb_ensemble(
         if e.get("n_rows") != ref_n or e.get("row_id_hash") != ref_hash:
             logger.warning(
                 "hill_climb_ensemble: skipping %s (row_id_hash mismatch with %s)",
-                name, resolved_names[0],
+                name,
+                resolved_names[0],
             )
             continue
         aligned.append(name)
@@ -2787,25 +2999,35 @@ async def hill_climb_ensemble(
     configured_metric = await _get_target_metric(ledger)
     metric_name = _resolve_winning_metric(configured_metric, is_classification=cls)
 
-    progress(f"hill-climbing over {len(model_names)} models on {len(y_test):,} holdout rows")
+    progress(f"hill-climbing over {len(model_names)} models on {len(y_test):,} holdout rows")  # type: ignore[arg-type]  # y_test is set before this point (checked above)
 
     def _score_blend(indices: list[int]) -> float:
         if cls and all(probas[i] is not None for i in indices):
             avg_proba = np.mean([probas[i] for i in indices], axis=0)
-            avg_pred = np.argmax(avg_proba, axis=1) if avg_proba.ndim == 2 else (avg_proba > 0.5).astype(int)
+            avg_pred = (
+                np.argmax(avg_proba, axis=1)
+                if avg_proba.ndim == 2
+                else (avg_proba > 0.5).astype(int)
+            )
             computed = compute_report_metrics(
-                [metric_name], y_test, avg_pred,
-                is_classification=True, y_proba=avg_proba,
+                [metric_name],
+                y_test,
+                avg_pred,
+                is_classification=True,
+                y_proba=avg_proba,
             )
         else:
             avg_pred = np.mean([preds[i] for i in indices], axis=0)
             computed = compute_report_metrics(
-                [metric_name], y_test, avg_pred,
+                [metric_name],
+                y_test,
+                avg_pred,
                 is_classification=cls,
             )
         return float(computed.get(metric_name, 0.0))
 
     from governor_ds_tools.tools._helpers import _metric_is_lower_better
+
     lower_better = _metric_is_lower_better(metric_name)
 
     selected: list[int] = []
@@ -2826,12 +3048,12 @@ async def hill_climb_ensemble(
         candidates.sort(reverse=not lower_better)
         top_score, top_idx = candidates[0]
 
-        improvement = (
-            best_score - top_score if lower_better else top_score - best_score
-        )
+        improvement = best_score - top_score if lower_better else top_score - best_score
 
         if improvement < params.min_improvement:
-            progress(f"stopped at step {step + 1}: improvement {improvement:.6f} < {params.min_improvement}")
+            progress(
+                f"stopped at step {step + 1}: improvement {improvement:.6f} < {params.min_improvement}"
+            )
             break
         selected.append(top_idx)
         best_score = top_score
@@ -2844,7 +3066,11 @@ async def hill_climb_ensemble(
 
     if cls and all(probas[i] is not None for i in selected):
         final_proba = np.mean([probas[i] for i in selected], axis=0)
-        final_pred = np.argmax(final_proba, axis=1) if final_proba.ndim == 2 else (final_proba > 0.5).astype(int)
+        final_pred = (
+            np.argmax(final_proba, axis=1)
+            if final_proba.ndim == 2
+            else (final_proba > 0.5).astype(int)
+        )
     else:
         final_pred = np.mean([preds[i] for i in selected], axis=0)
         final_proba = None
@@ -2853,11 +3079,13 @@ async def hill_climb_ensemble(
     # can combine ensemble-level results (pairs with 'hill_climb_pred').
     if final_proba is not None:
         await ledger.put(
-            "hill_climb_oof", {"y_test": y_test, "y_proba": final_proba},
+            "hill_climb_oof",
+            {"y_test": y_test, "y_proba": final_proba},
         )
     else:
         await ledger.put(
-            "hill_climb_oof", {"y_test": y_test, "y_pred": final_pred},
+            "hill_climb_oof",
+            {"y_test": y_test, "y_pred": final_pred},
         )
 
     weights = {model_names[i]: selected.count(i) / len(selected) for i in set(selected)}
@@ -2865,7 +3093,7 @@ async def hill_climb_ensemble(
         "hill_climb_weights": weights,
         "hill_climb_selected": [model_names[i] for i in selected],
         "is_classification": cls,
-        "n_classes": int(np.unique(y_test).size) if cls else None,
+        "n_classes": int(np.unique(y_test).size) if cls else None,  # type: ignore[arg-type]  # y_test is set before this point (checked above)
     }
     await ledger.put("model", bundle)
     await ledger.put("hill_climb_ensemble", bundle)
@@ -2877,7 +3105,10 @@ async def hill_climb_ensemble(
         await ledger.put("hill_climb_pred", blended_pred)
 
     is_new_best, prior_best, prior_metric = await maybe_update_best_model(
-        ledger, bundle, best_score, metric_name,
+        ledger,
+        bundle,
+        best_score,
+        metric_name,
         all_metrics={metric_name: best_score},
         feature_columns=[],
         target_col=params.target_col,
@@ -2885,14 +3116,19 @@ async def hill_climb_ensemble(
         fit_params={"selection": selection_counts},
     )
     best_note = _format_best_model_note(
-        is_new_best, prior_best, metric_name, prior_metric,
+        is_new_best,
+        prior_best,
+        metric_name,
+        prior_metric,
         current_score=best_score,
     )
     sel_str = ", ".join(f"{k}×{v}" for k, v in selection_counts.items())
     pred_note = ""
     if all(pred_arrays[i] is not None for i in selected_unique):
-        n_pred = len(pred_arrays[selected_unique[0]])
-        pred_note = f" Blended predictions on {n_pred:,} unlabeled rows stored as 'hill_climb_pred'."
+        n_pred = len(pred_arrays[selected_unique[0]])  # type: ignore[arg-type]  # selected models all have predictions
+        pred_note = (
+            f" Blended predictions on {n_pred:,} unlabeled rows stored as 'hill_climb_pred'."
+        )
     return ToolResult(
         message=(
             f"Hill-climbing ensemble: {len(selected)} selections from "
@@ -2922,21 +3158,24 @@ def _load_pred_array(
                 proba = np.load(pred_proba_path)
                 logits = np.clip(np.log(proba / (1 - proba + 1e-15)), -30, 30)
                 if logits.ndim == 2 and logits.shape[1] == 2:
-                    return logits[:, 1:2]
-                return logits
+                    return logits[:, 1:2]  # type: ignore[no-any-return]  # loaded arrays are untyped
+                return logits  # type: ignore[no-any-return]  # loaded arrays are untyped
             except Exception:
                 logger.debug(
                     "failed to load %s; falling back to pred_pred",
-                    pred_proba_path, exc_info=True,
+                    pred_proba_path,
+                    exc_info=True,
                 )
 
     pred_pred_path = oofs_dir / f"{slug}_pred_pred.npy"
     if pred_pred_path.exists():
         try:
-            return np.load(pred_pred_path).reshape(-1, 1)
+            return np.load(pred_pred_path).reshape(-1, 1)  # type: ignore[no-any-return]  # loaded arrays are untyped
         except Exception:
             logger.debug(
-                "failed to load %s", pred_pred_path, exc_info=True,
+                "failed to load %s",
+                pred_pred_path,
+                exc_info=True,
             )
     return None
 
@@ -2960,18 +3199,18 @@ def _load_prior_run_oofs(
 
     Returns three lists of ``(name, array)`` tuples:
 
-    1. **oof_pairs** — models whose OOF ``row_id_hash`` matches the
+    1. **oof_pairs**, models whose OOF ``row_id_hash`` matches the
        current run.  These participate in meta-learner fitting.
-    2. **pred_pairs** — the corresponding pred arrays for oof_pairs
+    2. **pred_pairs**, the corresponding pred arrays for oof_pairs
        models (test-set predictions).
-    3. **pred_only_pairs** — models whose OOF hash does *not* match
+    3. **pred_only_pairs**, models whose OOF hash does *not* match
        (different train/test split) but whose pred arrays are aligned
        to the current run's prediction data.  These cannot participate
        in meta-learner fitting but contribute to the blended submission.
 
     Models already present in ``current_names`` are skipped.
     ``exclude_dir`` (the current run's results directory) is skipped
-    entirely — its incrementally persisted OOFs are the in-ledger models
+    entirely, its incrementally persisted OOFs are the in-ledger models
     again, and re-loading them double-counts every current model.
     """
     import json as _json
@@ -2999,7 +3238,8 @@ def _load_prior_run_oofs(
         except Exception:
             logger.debug(
                 "skipping unreadable prior-run manifest %s",
-                manifest_path, exc_info=True,
+                manifest_path,
+                exc_info=True,
             )
             continue
 
@@ -3012,12 +3252,11 @@ def _load_prior_run_oofs(
             oofs_dir = run_dir / "oofs"
 
             oof_hash_matches = (
-                entry.get("n_rows") == ref_n_rows
-                and entry.get("row_id_hash") == ref_hash
+                entry.get("n_rows") == ref_n_rows and entry.get("row_id_hash") == ref_hash
             )
 
             if oof_hash_matches:
-                # Full match — load OOF array for meta-learner fitting
+                # Full match, load OOF array for meta-learner fitting
                 oof_arr = None
                 if is_cls:
                     proba_path = oofs_dir / f"{slug}_y_proba.npy"
@@ -3025,7 +3264,9 @@ def _load_prior_run_oofs(
                         try:
                             proba = np.load(proba_path)
                             logits = np.clip(
-                                np.log(proba / (1 - proba + 1e-15)), -30, 30,
+                                np.log(proba / (1 - proba + 1e-15)),
+                                -30,
+                                30,
                             )
                             if logits.ndim == 2 and logits.shape[1] == 2:
                                 oof_arr = logits[:, 1:2]
@@ -3034,7 +3275,8 @@ def _load_prior_run_oofs(
                         except Exception:
                             logger.debug(
                                 "skipping unreadable prior OOF %s",
-                                proba_path, exc_info=True,
+                                proba_path,
+                                exc_info=True,
                             )
                             continue
 
@@ -3046,7 +3288,8 @@ def _load_prior_run_oofs(
                         except Exception:
                             logger.debug(
                                 "skipping unreadable prior OOF %s",
-                                pred_path, exc_info=True,
+                                pred_path,
+                                exc_info=True,
                             )
                             continue
 
@@ -3059,7 +3302,7 @@ def _load_prior_run_oofs(
                 if pred_arr is not None:
                     pred_pairs.append((prior_key, pred_arr))
             else:
-                # OOF hash mismatch — check if pred arrays are aligned
+                # OOF hash mismatch, check if pred arrays are aligned
                 if ref_pred_n_rows is None or ref_pred_hash is None:
                     continue
                 pred_n = entry.get("n_pred_rows")
@@ -3088,7 +3331,7 @@ async def logit_stack(
         compute_report_metrics,
     )
 
-    progress = (progress_cb or _noop_progress)
+    progress = progress_cb or _noop_progress
 
     try:
         manifest: dict[str, Any] = await ledger.get("_oof_manifest")
@@ -3177,7 +3420,11 @@ async def logit_stack(
             _own_results_dir = None
 
         prior_loaded, prior_pred_loaded, prior_pred_only = _load_prior_run_oofs(
-            ref_n_rows, ref_hash, is_cls, selected, progress,
+            ref_n_rows,
+            ref_hash,
+            is_cls,
+            selected,
+            progress,
             ref_pred_n_rows=_rp_n,
             ref_pred_hash=_rp_h,
             exclude_dir=_own_results_dir,
@@ -3213,17 +3460,27 @@ async def logit_stack(
 
     if is_cls:
         oof_meta_proba = cross_val_predict(
-            meta_model, x_meta, y_true, cv=5, method="predict_proba",
+            meta_model,
+            x_meta,
+            y_true,
+            cv=5,
+            method="predict_proba",
         )
         oof_meta_pred = np.argmax(oof_meta_proba, axis=1)
         computed = compute_report_metrics(
-            [metric_name], y_true, oof_meta_pred,
-            is_classification=True, y_proba=oof_meta_proba,
+            [metric_name],
+            y_true,
+            oof_meta_pred,
+            is_classification=True,
+            y_proba=oof_meta_proba,
         )
     else:
         oof_meta_pred = cross_val_predict(meta_model, x_meta, y_true, cv=5)
         computed = compute_report_metrics(
-            [metric_name], y_true, oof_meta_pred, is_classification=False,
+            [metric_name],
+            y_true,
+            oof_meta_pred,
+            is_classification=False,
         )
     oof_score = float(computed.get(metric_name, 0.0))
 
@@ -3231,11 +3488,13 @@ async def logit_stack(
     # ensemble-level outputs (pairs with 'logit_stack_pred' below).
     if is_cls:
         await ledger.put(
-            "logit_stack_oof", {"y_test": y_true, "y_proba": oof_meta_proba},
+            "logit_stack_oof",
+            {"y_test": y_true, "y_proba": oof_meta_proba},
         )
     else:
         await ledger.put(
-            "logit_stack_oof", {"y_test": y_true, "y_pred": oof_meta_pred},
+            "logit_stack_oof",
+            {"y_test": y_true, "y_pred": oof_meta_pred},
         )
 
     meta_model.fit(x_meta, y_true)
@@ -3245,10 +3504,11 @@ async def logit_stack(
     # Prior-run models: already loaded by _load_prior_run_oofs above.
     pred_note = ""
     current_models = [n for n in selected if n not in prior_selected]
-    ref_pred_n = manifest["models"][current_models[0]].get("n_pred_rows") if current_models else None
+    ref_pred_n = (
+        manifest["models"][current_models[0]].get("n_pred_rows") if current_models else None
+    )
     current_has_pred = ref_pred_n is not None and all(
-        manifest["models"][n].get("n_pred_rows") is not None
-        for n in current_models
+        manifest["models"][n].get("n_pred_rows") is not None for n in current_models
     )
     if current_has_pred:
         ref_pred_hash = manifest["models"][current_models[0]].get("pred_row_id_hash")
@@ -3264,7 +3524,9 @@ async def logit_stack(
                 if is_cls and "pred_proba" in oof_data:
                     proba = oof_data["pred_proba"]
                     logits = np.clip(
-                        np.log(proba / (1 - proba + 1e-15)), -30, 30,
+                        np.log(proba / (1 - proba + 1e-15)),
+                        -30,
+                        30,
                     )
                     if logits.ndim == 2 and logits.shape[1] == 2:
                         pred_meta_features.append(logits[:, 1:2])
@@ -3275,12 +3537,8 @@ async def logit_stack(
                     pred_meta_features.append(pred.reshape(-1, 1))
 
             # Append prior-run pred arrays if available and aligned
-            prior_pred_ok = (
-                len(prior_pred_features) == len(prior_selected)
-                and all(
-                    arr.shape[0] == ref_pred_n
-                    for arr in prior_pred_features
-                )
+            prior_pred_ok = len(prior_pred_features) == len(prior_selected) and all(
+                arr.shape[0] == ref_pred_n for arr in prior_pred_features
             )
             if prior_pred_ok:
                 pred_meta_features.extend(prior_pred_features)
@@ -3303,7 +3561,9 @@ async def logit_stack(
                     aligned = [
                         (n, a)
                         for n, a in zip(
-                            pred_only_names, pred_only_features, strict=True,
+                            pred_only_names,
+                            pred_only_features,
+                            strict=True,
                         )
                         if a.shape[0] == ref_pred_n
                     ]
@@ -3313,18 +3573,15 @@ async def logit_stack(
 
                         if is_cls and pred_blended.ndim == 2 and pred_blended.shape[1] == 2:
                             meta_logits = np.clip(
-                                np.log(
-                                    pred_blended[:, 1:2]
-                                    / (pred_blended[:, 0:1] + 1e-15)
-                                ),
-                                -30, 30,
+                                np.log(pred_blended[:, 1:2] / (pred_blended[:, 0:1] + 1e-15)),
+                                -30,
+                                30,
                             )
                         elif is_cls and pred_blended.ndim == 2:
                             meta_logits = np.clip(
-                                np.log(
-                                    pred_blended / (1 - pred_blended + 1e-15)
-                                ),
-                                -30, 30,
+                                np.log(pred_blended / (1 - pred_blended + 1e-15)),
+                                -30,
+                                30,
                             )
                         else:
                             meta_logits = pred_blended.reshape(-1, 1)
@@ -3332,12 +3589,12 @@ async def logit_stack(
                         n_extra = len(aligned_arrs)
                         total = n_meta_models + n_extra
                         blended_logits = (
-                            meta_logits * n_meta_models
-                            + np.sum(aligned_arrs, axis=0)
+                            meta_logits * n_meta_models + np.sum(aligned_arrs, axis=0)
                         ) / total
 
                         if is_cls:
                             from scipy.special import expit
+
                             blended_proba = expit(blended_logits)
                             if pred_blended.ndim == 2 and pred_blended.shape[1] == 2:
                                 pred_blended = np.hstack([1 - blended_proba, blended_proba])
@@ -3364,27 +3621,24 @@ async def logit_stack(
                         f" Blended predictions on {ref_pred_n} unlabeled rows "
                         f"stored as 'logit_stack_pred'."
                     )
-                    progress(
-                        f"blended prediction_data: {x_pred_meta.shape} → "
-                        f"logit_stack_pred"
-                    )
+                    progress(f"blended prediction_data: {x_pred_meta.shape} → logit_stack_pred")
 
                 await ledger.put("logit_stack_pred", pred_blended)
             else:
                 pred_note = (
                     " WARNING: prior-run prediction_data arrays could not "
-                    "be aligned — skipping submission blend."
+                    "be aligned, skipping submission blend."
                 )
         else:
             pred_note = (
                 " WARNING: prediction_data arrays have mismatched row "
-                "counts or hashes across models — skipping submission blend."
+                "counts or hashes across models, skipping submission blend."
             )
 
     if not pred_note and pred_only_names:
         pred_note = (
             f" WARNING: {len(pred_only_names)} pred-only models loaded "
-            f"but no current-run prediction data available — "
+            f"but no current-run prediction data available, "
             f"pred-only models could not be blended."
         )
 
@@ -3397,7 +3651,10 @@ async def logit_stack(
     await ledger.put("logit_stack", bundle)
 
     is_new_best, prior_best, prior_metric = await maybe_update_best_model(
-        ledger, bundle, oof_score, metric_name,
+        ledger,
+        bundle,
+        oof_score,
+        metric_name,
         all_metrics={metric_name: oof_score},
         feature_columns=None,
         target_col=params.target_col,
@@ -3405,7 +3662,10 @@ async def logit_stack(
         fit_params={"C": params.C, "base_models": selected},
     )
     best_note = _format_best_model_note(
-        is_new_best, prior_best, metric_name, prior_metric,
+        is_new_best,
+        prior_best,
+        metric_name,
+        prior_metric,
         current_score=oof_score,
     )
     return ToolResult(
@@ -3464,7 +3724,8 @@ async def diversity_report(
             if e.get("n_rows") != ref_n or e.get("row_id_hash") != ref_hash:
                 logger.warning(
                     "diversity_report: skipping %s (row_id_hash mismatch with %s)",
-                    name, selected[0],
+                    name,
+                    selected[0],
                 )
                 continue
             aligned.append(name)
@@ -3505,6 +3766,7 @@ async def diversity_report(
         _resolve_winning_metric,
         compute_report_metrics,
     )
+
     configured = await _get_target_metric(ledger)
     is_cls = manifest["models"][selected[0]].get("has_proba", False)
     metric_name = _resolve_winning_metric(configured, is_classification=is_cls)
@@ -3515,7 +3777,10 @@ async def diversity_report(
         full_avg = np.mean(all_pred_arrays, axis=0)
         full_pred = (full_avg > 0.5).astype(int) if is_cls else full_avg
         full_computed = compute_report_metrics(
-            [metric_name], y_true, full_pred, is_classification=is_cls,
+            [metric_name],
+            y_true,
+            full_pred,
+            is_classification=is_cls,
             y_proba=full_avg if is_cls else None,
         )
         full_score = float(full_computed.get(metric_name, 0.0))
@@ -3525,7 +3790,10 @@ async def diversity_report(
             loo_avg = np.mean(leave_out, axis=0)
             loo_pred = (loo_avg > 0.5).astype(int) if is_cls else loo_avg
             loo_computed = compute_report_metrics(
-                [metric_name], y_true, loo_pred, is_classification=is_cls,
+                [metric_name],
+                y_true,
+                loo_pred,
+                is_classification=is_cls,
                 y_proba=loo_avg if is_cls else None,
             )
             loo_score = float(loo_computed.get(metric_name, 0.0))
@@ -3558,6 +3826,7 @@ async def diversity_report(
 
 # Default search spaces per model type.  Each value is a callable that
 # takes an optuna.trial.Trial and returns a dict of suggested params.
+
 
 def _xgb_search_space(trial: Any, cls: bool) -> dict[str, Any]:
     """Define XGBoost hyperparameter search space."""
@@ -3632,7 +3901,7 @@ _SEARCH_SPACES: dict[str, Any] = {
 
 # Overrides that should never be set in optuna_search. These are native-library
 # optimization-target parameters (loss function, internal eval metric) that
-# affect training but not Optuna's trial selection — that's controlled by the
+# affect training but not Optuna's trial selection, that's controlled by the
 # ``scoring`` argument to ``cross_val_score``. Passing them is almost always
 # an agent confusing sklearn scorer names with library-native metric names,
 # and produces incompatible multiclass/binary combinations.
@@ -3644,7 +3913,8 @@ _OPTUNA_FORBIDDEN_OVERRIDES: dict[str, set[str]] = {
 
 
 def _find_unknown_override_keys(
-    model_cls: type, overrides: dict[str, Any],
+    model_cls: type,
+    overrides: dict[str, Any],
 ) -> list[str]:
     """Return override keys that the model class cannot accept.
 
@@ -3656,34 +3926,39 @@ def _find_unknown_override_keys(
     import inspect
 
     sig = inspect.signature(model_cls)
-    accepts_kwargs = any(
-        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-    )
+    accepts_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
     if accepts_kwargs:
         return []
     known = {
-        name for name, p in sig.parameters.items()
+        name
+        for name, p in sig.parameters.items()
         if name != "self" and p.kind != inspect.Parameter.VAR_POSITIONAL
     }
     return sorted(k for k in overrides if k not in known)
+
 
 def _build_model_classes() -> dict[str, dict[str, type]]:
     from sklearn.ensemble import (
         HistGradientBoostingClassifier,
         HistGradientBoostingRegressor,
     )
+
     return {
         "xgboost": {"classification": XGBClassifier, "regression": XGBRegressor},
         "lightgbm": {"classification": LGBMClassifier, "regression": LGBMRegressor},
         "catboost": {"classification": CatBoostClassifier, "regression": CatBoostRegressor},
-        "histgb": {"classification": HistGradientBoostingClassifier, "regression": HistGradientBoostingRegressor},
+        "histgb": {
+            "classification": HistGradientBoostingClassifier,
+            "regression": HistGradientBoostingRegressor,
+        },
     }
+
 
 _MODEL_CLASSES: dict[str, dict[str, type]] = _build_model_classes()
 
 # Default wall-clock cap on a single optuna_search study. The
 # 2026-05-26-14-37-01 F1 run burned 7,266s (2 hours) on one 60-trial
-# LightGBM search that never improved on the baseline — most of those
+# LightGBM search that never improved on the baseline, most of those
 # trials were marginal-cost noise past the ~10-trial mark. The cap
 # started at 600s, but every optuna_search in the 2026-06-11 s6e5 run
 # (350k rows) timed out mid-search at 600s with only a handful of
@@ -3722,11 +3997,14 @@ async def optuna_search(
 
     # Split first so the 20% holdout is unseen by both search and refit.
     # Scoring on that holdout via record_fit_as_best_if_better produces a
-    # number directly comparable to fit_*'s test RMSE — previously the
+    # number directly comparable to fit_*'s test RMSE, previously the
     # CV-mean fed straight into best_model tracking, which silently mixed
     # scoring methodologies under the same "rmse" label.
     split = await load_or_split_train_test(
-        ledger, params.dataset, params.target_col, caller="optuna_search",
+        ledger,
+        params.dataset,
+        params.target_col,
+        caller="optuna_search",
     )
     x_train, x_test = split.x_train, split.x_test
     y_train, y_test = split.y_train, split.y_test
@@ -3734,9 +4012,7 @@ async def optuna_search(
     feature_cols = list(x_train.columns)
     # Detect categorical columns the same way prepare_tree_features did,
     # so xgboost's enable_categorical flag still fires when needed.
-    has_cat = any(
-        str(dtype) == "category" for dtype in x_train.dtypes
-    )
+    has_cat = any(str(dtype) == "category" for dtype in x_train.dtypes)
 
     cls = _is_classification(y_train)
     kind = "classification" if cls else "regression"
@@ -3756,24 +4032,22 @@ async def optuna_search(
 
     n_trials = min(params.n_trials, 200)
     timeout = (
-        params.timeout_seconds
-        if params.timeout_seconds is not None
-        else _DEFAULT_OPTUNA_TIMEOUT_S
+        params.timeout_seconds if params.timeout_seconds is not None else _DEFAULT_OPTUNA_TIMEOUT_S
     )
     overrides = params.param_overrides or {}
-    # Reject list values — param_overrides must be scalar (fixed) values, not grids
+    # Reject list values, param_overrides must be scalar (fixed) values, not grids
     bad_keys = [k for k, v in overrides.items() if isinstance(v, list)]
     if bad_keys:
         return ToolResult(
             message=(
                 f"Error: param_overrides values must be scalars, not lists. "
                 f"Got lists for: {bad_keys}. "
-                f"optuna_search automatically searches hyperparameter ranges — "
+                f"optuna_search automatically searches hyperparameter ranges, "
                 f"param_overrides is only for fixing a parameter to a single value "
                 f"(e.g. {{'random_state': 42}}). Remove list-valued overrides and retry."
             ),
         )
-    # Reject early_stopping_rounds — Optuna's CV via cross_val_score fits on
+    # Reject early_stopping_rounds, Optuna's CV via cross_val_score fits on
     # each training fold without an eval_set, so the estimator blows up with
     # "Must have at least 1 validation dataset for early stopping." (xgboost)
     # or a silent no-op (lightgbm/catboost). If the caller wants an early-
@@ -3785,7 +4059,7 @@ async def optuna_search(
                 f"Error: param_overrides may not set 'early_stopping_rounds' "
                 f"for optuna_search. Optuna runs 3-fold CV via "
                 f"cross_val_score, which fits each fold without building an "
-                f"eval_set — {params.model_type} then raises 'Must have at "
+                f"eval_set, {params.model_type} then raises 'Must have at "
                 f"least 1 validation dataset for early stopping.' Remove "
                 f"the key and let Optuna search n_estimators/iterations "
                 f"directly; use early_stopping_rounds in a subsequent "
@@ -3794,7 +4068,7 @@ async def optuna_search(
         )
     # Reject native-library optimization-target overrides (eval_metric,
     # objective, loss_function, …). These don't change what Optuna optimizes
-    # — the ``scoring`` argument does — and they frequently clash with the
+    # , the ``scoring`` argument does, and they frequently clash with the
     # library's auto-inferred multiclass objective (CatBoost's
     # ``BalancedAccuracy`` is binary-only; LightGBM's ``balanced_accuracy``
     # isn't a valid native metric name). See _OPTUNA_FORBIDDEN_OVERRIDES.
@@ -3805,7 +4079,7 @@ async def optuna_search(
             message=(
                 f"Error: param_overrides for {params.model_type} may not set "
                 f"{collided}. These are library-native optimization-target "
-                f"parameters — they control the model's internal loss/early-"
+                f"parameters, they control the model's internal loss/early-"
                 f"stopping metric, not which trial Optuna picks. Optuna's "
                 f"trial selection uses scoring={scoring!r} (from the "
                 f"configured target metric). Common mistake: passing the "
@@ -3813,12 +4087,12 @@ async def optuna_search(
                 f"metric override; those expect native-library names "
                 f"(CatBoost: TotalF1, LightGBM: multi_logloss, XGBoost: "
                 f"mlogloss) and often conflict with the multiclass loss. "
-                f"Remove these keys and retry — the default search space is "
+                f"Remove these keys and retry, the default search space is "
                 f"already configured to optimize {scoring!r}."
             ),
         )
     # Reject keys the model class doesn't accept. We only validate when the
-    # class has a closed signature (no **kwargs) — libraries that accept
+    # class has a closed signature (no **kwargs), libraries that accept
     # arbitrary kwargs silently ignore bad keys, so they won't crash, and
     # enumerating their valid keys is library-specific. CatBoost has a
     # closed 119-key signature, which is why passing XGBoost-only flags
@@ -3842,7 +4116,7 @@ async def optuna_search(
 
     from governor_ds_tools.tools._helpers import build_cv_strategy
 
-    # Subsample x_train for faster search — best model is refit on the
+    # Subsample x_train for faster search, best model is refit on the
     # full x_train below, then scored on the untouched x_test holdout.
     # When group-CV is active we subsample by group rather than by row
     # so the search-time folds still respect the group boundary.
@@ -3869,13 +4143,19 @@ async def optuna_search(
             groups_search = groups_search.loc[mask]
         elif cls:
             x_search, _, y_search, _ = train_test_split(
-                x_train, y_train, train_size=max_search_rows,
-                random_state=42, stratify=y_train,
+                x_train,
+                y_train,
+                train_size=max_search_rows,
+                random_state=42,
+                stratify=y_train,
             )
             groups_search = None
         else:
             x_search, _, y_search, _ = train_test_split(
-                x_train, y_train, train_size=max_search_rows, random_state=42,
+                x_train,
+                y_train,
+                train_size=max_search_rows,
+                random_state=42,
             )
             groups_search = None
         search_note = f" (subsampled {len(x_search):,} of {len(x_train):,} train rows)"
@@ -3885,7 +4165,9 @@ async def optuna_search(
         search_note = ""
 
     cv_strategy, cv_groups, _cv_label = build_cv_strategy(
-        n_splits=3, is_classification=cls, groups=groups_search,
+        n_splits=3,
+        is_classification=cls,
+        groups=groups_search,
     )
 
     progress(
@@ -3906,8 +4188,8 @@ async def optuna_search(
             trial_params["enable_categorical"] = True
             trial_params["tree_method"] = "hist"
         # CatBoost: pass cat_features via fit_params, not the
-        # constructor. sklearn.clone() — invoked by cross_val_score
-        # for each fold — refuses an estimator whose constructor got
+        # constructor. sklearn.clone(), invoked by cross_val_score
+        # for each fold, refuses an estimator whose constructor got
         # cat_features. The 2026-05-23-18-33 F1 run wasted two
         # optuna_search calls (60 trials each) this way before the
         # agent gave up on CatBoost tuning.
@@ -3925,14 +4207,19 @@ async def optuna_search(
         # tripping clone()'s constructor-roundtrip check. ``groups`` stays
         # a top-level kwarg per the cross_val_score signature.
         scores = _cv_score(
-            model, x_search, y_search, cv=cv_strategy,
-            scoring=sklearn_scorer, n_jobs=1, groups=cv_groups,
+            model,
+            x_search,
+            y_search,
+            cv=cv_strategy,
+            scoring=sklearn_scorer,
+            n_jobs=1,
+            groups=cv_groups,
             params=cv_fit_params or None,
         )
         return float(scores.mean())
 
     study = optuna.create_study(direction="maximize")
-    # Pass both budgets — Optuna stops at whichever it reaches first.
+    # Pass both budgets, Optuna stops at whichever it reaches first.
     # The wall-clock cap is the load-bearing one for cost predictability;
     # the trial cap protects against the runaway case where each trial
     # is sub-second and would otherwise vastly overshoot the configured
@@ -3947,13 +4234,10 @@ async def optuna_search(
         if sklearn_scorer is not None
         else float(study.best_value)
     )
-    progress(
-        f"Optuna complete — CV {scoring}: {cv_score:.4f}, "
-        f"params: {study.best_params}"
-    )
+    progress(f"Optuna complete, CV {scoring}: {cv_score:.4f}, params: {study.best_params}")
 
     # Refit the chosen config on the full training slice (x_train), not
-    # the search subsample and not the full dataset — keeps the 20%
+    # the search subsample and not the full dataset, keeps the 20%
     # x_test genuinely unseen so the holdout score is comparable to
     # fit_*'s reported test metric.
     best_params = search_fn(study.best_trial, cls)
@@ -3962,7 +4246,9 @@ async def optuna_search(
         best_params["enable_categorical"] = True
         best_params["tree_method"] = "hist"
     _maybe_set_catboost_cat_features(
-        best_params, params.model_type, cat_feature_names,
+        best_params,
+        params.model_type,
+        cat_feature_names,
     )
     if params.model_type == "catboost" and "random_state" in best_params:
         best_params.pop("random_seed", None)
@@ -3983,24 +4269,34 @@ async def optuna_search(
 
     # Score on the held-out 20% via the same helper fit_* uses so the
     # number entered into best_model tracking is methodology-comparable.
-    is_new_best, prior_best, prior_metric, holdout_score, metric_name = (
-        await record_fit_as_best_if_better(
-            ledger, model=best_model,
-            x_test=x_test, y_test=y_test, is_classification=cls,
-            feature_columns=feature_cols,
-            target_col=params.target_col,
-            fit_tool="optuna_search",
-            fit_params={
-                "model_type": params.model_type,
-                "n_trials": n_trials,
-                "best_params": dict(study.best_params),
-                "model_constructor_params": extract_fit_params(best_model),
-            },
-        )
+    (
+        is_new_best,
+        prior_best,
+        prior_metric,
+        holdout_score,
+        metric_name,
+    ) = await record_fit_as_best_if_better(
+        ledger,
+        model=best_model,
+        x_test=x_test,
+        y_test=y_test,
+        is_classification=cls,
+        feature_columns=feature_cols,
+        target_col=params.target_col,
+        fit_tool="optuna_search",
+        fit_params={
+            "model_type": params.model_type,
+            "n_trials": n_trials,
+            "best_params": dict(study.best_params),
+            "model_constructor_params": extract_fit_params(best_model),
+        },
     )
 
     best_note = _format_best_model_note(
-        is_new_best, prior_best, metric_name, prior_metric,
+        is_new_best,
+        prior_best,
+        metric_name,
+        prior_metric,
         current_score=holdout_score,
     )
     split_note = format_split_note(split)
@@ -4012,7 +4308,7 @@ async def optuna_search(
     # raise timeout_seconds or trust the partial search.
     if timed_out:
         timeout_note = (
-            f" — stopped on the {timeout}s timeout after {trials_run} of "
+            f", stopped on the {timeout}s timeout after {trials_run} of "
             f"{n_trials} trials. Raise `timeout_seconds` if you want the "
             f"full search; the partial result below is already the best "
             f"of the {trials_run} trials that ran."
@@ -4051,25 +4347,25 @@ def _base_oof_correlation_guard(
 
     Redundant bases (e.g. LightGBM + XGBoost on the same features sit at
     Spearman 0.96-0.98 on this dataset) make the meta-learner assign
-    near-collinear columns negative coefficients and add no diversity —
+    near-collinear columns negative coefficients and add no diversity:
     stacking three GBDTs gives the meta negative weight on the redundant
     base. The caller runs this after the OOF CV loop (it needs the OOF
     predictions) but before the meta-fit, so it doesn't save the CV cost;
     what it saves is the meta-fit + base refit on a degenerate stack, and
-    it stops the redundant stack from being stored as best_model — telling
+    it stops the redundant stack from being stored as best_model, telling
     the agent which base to drop. See ``docs/post_s6e5_followups.md`` item C.
 
     Returns ``(refuse_message, warn_note)``:
 
     * ``refuse_message`` is non-None when any base pair correlates above
-      ``refuse_threshold`` — the caller should bail with that Error.
+      ``refuse_threshold``, the caller should bail with that Error.
     * ``warn_note`` is a (possibly empty) human-readable string to append
       to the success message when a pair exceeds ``warn_threshold`` but
       none refuse.
 
     The guard only runs for binary classification and regression, where a
     single OOF score vector per base is well-defined. Multiclass (n_classes
-    > 2) is skipped — a single representative vector per base isn't
+    > 2) is skipped, a single representative vector per base isn't
     meaningful, so the guard returns ``(None, "")``.
     """
     from scipy.stats import spearmanr
@@ -4095,15 +4391,22 @@ def _base_oof_correlation_guard(
     y_arr = np.asarray(y)
     for m_idx, name in enumerate(model_names):
         if is_classification:
-            block = oof_meta[:, m_idx * n_classes:(m_idx + 1) * n_classes]
+            block = oof_meta[:, m_idx * n_classes : (m_idx + 1) * n_classes]  # type: ignore[index, operator]  # n_classes is set for a multiclass bundle
             classes = np.unique(y_arr)
             preds = classes[block.argmax(axis=1)]
             computed = compute_report_metrics(
-                [metric_name], y, preds, is_classification=True, y_proba=block,
+                [metric_name],
+                y,
+                preds,
+                is_classification=True,
+                y_proba=block,
             )
         else:
             computed = compute_report_metrics(
-                [metric_name], y, base_vectors[m_idx], is_classification=False,
+                [metric_name],
+                y,
+                base_vectors[m_idx],
+                is_classification=False,
             )
         base_scores[name] = float(computed.get(metric_name, 0.0))
 
@@ -4136,7 +4439,7 @@ def _base_oof_correlation_guard(
 
     if worst_rho > refuse_threshold:
         return (
-            f"Error: stack_models refused — {detail}, above the "
+            f"Error: stack_models refused, {detail}, above the "
             f"{refuse_threshold:.2f} ceiling. They are effectively the same "
             f"predictor; the meta-learner would assign one a negative "
             f"coefficient and gain no diversity. Drop {weakest!r} (keep "
@@ -4146,7 +4449,7 @@ def _base_oof_correlation_guard(
 
     warn_note = (
         f" WARNING: {detail} (above {warn_threshold:.2f}). Stacking these "
-        f"adds little diversity — consider dropping {weakest!r} (keep "
+        f"adds little diversity, consider dropping {weakest!r} (keep "
         f"{strongest!r}) and adding an architecturally different model."
     )
     return None, warn_note
@@ -4178,9 +4481,12 @@ async def stack_models(
     # Split first so OOF base-model training runs on x_train only and
     # the meta-learner can be scored on the untouched x_test holdout.
     # Previously this tool used every row for OOF and reported the
-    # meta's in-sample fit — apples-to-oranges vs fit_*'s holdout rmse.
+    # meta's in-sample fit, apples-to-oranges vs fit_*'s holdout rmse.
     split = await load_or_split_train_test(
-        ledger, params.dataset, params.target_col, caller="stack_models",
+        ledger,
+        params.dataset,
+        params.target_col,
+        caller="stack_models",
     )
     x_train, x_test = split.x_train, split.x_test
     y_train, y_test = split.y_train, split.y_test
@@ -4204,6 +4510,7 @@ async def stack_models(
         _is_seed_ensemble,
         _is_stacking_bundle,
     )
+
     for name, m in zip(model_names, models, strict=True):
         if _is_seed_ensemble(m) or _is_stacking_bundle(m):
             kind = "seed ensemble" if _is_seed_ensemble(m) else "stacking bundle"
@@ -4211,7 +4518,7 @@ async def stack_models(
                 message=(
                     f"Error: stack_models component {name!r} is a {kind} "
                     f"bundle, not a single estimator. stack_models refits "
-                    f"each base inside its CV loop — that's incompatible "
+                    f"each base inside its CV loop, that's incompatible "
                     f"with a pre-built ensemble. Use the underlying "
                     f"single-model families (e.g. 'model_lightgbm', "
                     f"'model_xgboost') as stack components, or use the "
@@ -4230,8 +4537,10 @@ async def stack_models(
     # otherwise FE-mutated runs hit a false-positive refusal on a clean
     # fresh split.
     resample_err = await reject_stack_if_resampled(
-        ledger, "stack_models",
-        dataset_ref=params.dataset, target_col=params.target_col,
+        ledger,
+        "stack_models",
+        dataset_ref=params.dataset,
+        target_col=params.target_col,
     )
     if resample_err:
         return ToolResult(message=resample_err, refusal_code=RESAMPLED_SPLIT)
@@ -4259,7 +4568,7 @@ async def stack_models(
 
     # OOM safety valve for the OOF loop's N_models × N_folds refits.
     # Keep high enough that mid-six-figure-row datasets aren't
-    # subsampled — otherwise the bases the meta is trained on diverge
+    # subsampled, otherwise the bases the meta is trained on diverge
     # from the bases used at inference (the post-CV refit below uses
     # x, which IS the subsample).
     max_stack_rows = 1_000_000
@@ -4267,12 +4576,18 @@ async def stack_models(
     if full_train_rows > max_stack_rows:
         if cls:
             x, _, y, _ = train_test_split(
-                x_train, y_train, train_size=max_stack_rows,
-                random_state=42, stratify=y_train,
+                x_train,
+                y_train,
+                train_size=max_stack_rows,
+                random_state=42,
+                stratify=y_train,
             )
         else:
             x, _, y, _ = train_test_split(
-                x_train, y_train, train_size=max_stack_rows, random_state=42,
+                x_train,
+                y_train,
+                train_size=max_stack_rows,
+                random_state=42,
             )
         stack_note = f" (subsampled {max_stack_rows:,} of {full_train_rows:,} train rows)"
     else:
@@ -4290,7 +4605,9 @@ async def stack_models(
     from governor_ds_tools.tools._helpers import build_cv_strategy
 
     cv_strategy, cv_groups, cv_label = build_cv_strategy(
-        n_splits=params.cv, is_classification=cls, groups=stack_groups,
+        n_splits=params.cv,
+        is_classification=cls,
+        groups=stack_groups,
     )
 
     n_models = len(models)
@@ -4317,25 +4634,31 @@ async def stack_models(
                 clone.fit(x_tr, y_tr)
                 proba = clone.predict_proba(x_val)
                 start_col = m_idx * n_classes
-                oof_meta[val_idx, start_col:start_col + n_classes] = proba
+                oof_meta[val_idx, start_col : start_col + n_classes] = proba
             progress(f"stacking fold {fold_idx + 1}/{params.cv} complete")
 
         # Pre-meta correlation guard (item C). The OOF CV loop above has
-        # already run (that's the expensive part — n_models * n_folds
+        # already run (that's the expensive part, n_models * n_folds
         # refits), so this can't save CV time; what it saves is the
-        # meta-fit + base-refit on a degenerate stack, and — more usefully
-        # — it stops a redundant stack from being stored as best_model and
+        # meta-fit + base-refit on a degenerate stack, and, more usefully
+        # , it stops a redundant stack from being stored as best_model and
         # hands the agent an actionable drop suggestion instead of silent
         # negative meta weights.
         from governor_ds_tools.tools._helpers import (
             _resolve_winning_metric,
         )
+
         metric_name = _resolve_winning_metric(
-            await _get_target_metric(ledger), is_classification=True,
+            await _get_target_metric(ledger),
+            is_classification=True,
         )
         refuse_msg, corr_note = _base_oof_correlation_guard(
-            oof_meta, model_names, is_classification=True,
-            n_classes=n_classes, y=y, metric_name=metric_name,
+            oof_meta,
+            model_names,
+            is_classification=True,
+            n_classes=n_classes,
+            y=y,
+            metric_name=metric_name,
         )
         if refuse_msg:
             return ToolResult(message=refuse_msg)
@@ -4346,20 +4669,23 @@ async def stack_models(
         # CV on log-loss instead of the default LogisticRegression(C=1.0).
         # The 2026-05-20-14:04 F1 pit-stop run's two stack attempts
         # both had OOF >> holdout gaps (0.972 vs 0.941; 0.968 vs 0.945)
-        # — classic meta-learner overfit. A CV-picked C narrows that
+        # , classic meta-learner overfit. A CV-picked C narrows that
         # gap because the meta sees the same out-of-fold signal the
         # base models did. neg_log_loss as the selection metric works
         # for binary and multiclass uniformly and is well-aligned with
         # ranking metrics like roc_auc downstream.
         meta = LogisticRegressionCV(
-            Cs=10, cv=5, max_iter=1000, random_state=42,
+            Cs=10,
+            cv=5,
+            max_iter=1000,
+            random_state=42,
             scoring="neg_log_loss",
         )
         meta.fit(oof_meta, y)
         meta_preds = meta.predict(oof_meta)
         # Probabilities feed roc_auc and any other rank-based metric.
         # Without this, an earlier 2026-05-20 F1 pit-stop run scored
-        # its stack as roc_auc=0.0000 — compute_report_metrics silently
+        # its stack as roc_auc=0.0000, compute_report_metrics silently
         # drops roc_auc when y_proba is absent.
         meta_proba = meta.predict_proba(oof_meta)
 
@@ -4371,9 +4697,13 @@ async def stack_models(
         from governor_ds_tools.tools._helpers import (
             compute_report_metrics,
         )
+
         computed = compute_report_metrics(
-            [metric_name], y, meta_preds,
-            is_classification=True, y_proba=meta_proba,
+            [metric_name],
+            y,
+            meta_preds,
+            is_classification=True,
+            y_proba=meta_proba,
         )
         oof_score = float(computed.get(metric_name, 0.0))
         meta_cls_name = "LogisticRegressionCV"
@@ -4392,18 +4722,24 @@ async def stack_models(
                 oof_meta[val_idx, m_idx] = clone.predict(x_val)
             progress(f"stacking fold {fold_idx + 1}/{params.cv} complete")
 
-        # Pre-meta correlation guard (item C) — regression branch. As in the
+        # Pre-meta correlation guard (item C), regression branch. As in the
         # classification branch, the OOF loop above has already run, so this
         # guards the meta-fit and best_model tracking, not the CV cost.
         from governor_ds_tools.tools._helpers import (
             _resolve_winning_metric,
         )
+
         metric_name = _resolve_winning_metric(
-            await _get_target_metric(ledger), is_classification=False,
+            await _get_target_metric(ledger),
+            is_classification=False,
         )
         refuse_msg, corr_note = _base_oof_correlation_guard(
-            oof_meta, model_names, is_classification=False,
-            n_classes=None, y=y, metric_name=metric_name,
+            oof_meta,
+            model_names,
+            is_classification=False,
+            n_classes=None,
+            y=y,
+            metric_name=metric_name,
         )
         if refuse_msg:
             return ToolResult(message=refuse_msg)
@@ -4414,15 +4750,19 @@ async def stack_models(
         meta.fit(oof_meta, y)
         meta_preds = meta.predict(oof_meta)
         # Score in the workflow's configured target metric so the stack is
-        # directly comparable to fit_* baselines in best_model tracking —
+        # directly comparable to fit_* baselines in best_model tracking:
         # previously hardcoded r2 here silently clobbered a tracked rmse
         # best because the tracker couldn't compare across metrics.
         # metric_name was already resolved by the guard above.
         from governor_ds_tools.tools._helpers import (
             compute_report_metrics,
         )
+
         computed = compute_report_metrics(
-            [metric_name], y, meta_preds, is_classification=False,
+            [metric_name],
+            y,
+            meta_preds,
+            is_classification=False,
         )
         oof_score = float(computed.get(metric_name, 0.0))
         meta_cls_name = "Ridge"
@@ -4438,7 +4778,7 @@ async def stack_models(
         clone.fit(x, y)
         refit_bases.append(clone)
 
-    # Store stacking components — wrap meta + base models for downstream eval
+    # Store stacking components, wrap meta + base models for downstream eval
     stacking_bundle = {
         "meta": meta,
         "base_models": refit_bases,
@@ -4470,16 +4810,23 @@ async def stack_models(
         _predict_stacking_bundle,
         _predict_stacking_bundle_proba,
     )
+
     holdout_preds = _predict_stacking_bundle(stacking_bundle, x_test)
     holdout_proba = _predict_stacking_bundle_proba(stacking_bundle, x_test) if cls else None
     holdout_metrics = compute_report_metrics(
-        [metric_name], y_test, holdout_preds,
-        is_classification=cls, y_proba=holdout_proba,
+        [metric_name],
+        y_test,
+        holdout_preds,
+        is_classification=cls,
+        y_proba=holdout_proba,
     )
     holdout_score = float(holdout_metrics.get(metric_name, 0.0))
 
     is_new_best, prior_best, prior_metric = await maybe_update_best_model(
-        ledger, stacking_bundle, float(holdout_score), metric_name,
+        ledger,
+        stacking_bundle,
+        float(holdout_score),
+        metric_name,
         all_metrics={metric_name: float(holdout_score), f"{metric_name}_oof": float(oof_score)},
         feature_columns=feature_cols,
         target_col=params.target_col,
@@ -4492,7 +4839,10 @@ async def stack_models(
     )
 
     best_note = _format_best_model_note(
-        is_new_best, prior_best, metric_name, prior_metric,
+        is_new_best,
+        prior_best,
+        metric_name,
+        prior_metric,
         current_score=float(holdout_score),
     )
     split_note = format_split_note(split)
@@ -4501,6 +4851,7 @@ async def stack_models(
     # the gap as "bad base model" and dropped good bases. See
     # ``detect_leakage_signature`` docstring.
     from governor_ds_tools.tools._helpers import detect_leakage_signature
+
     leak_warning = detect_leakage_signature(
         oof_score=float(oof_score),
         holdout_score=float(holdout_score),
@@ -4530,7 +4881,7 @@ async def stack_models(
 #
 # Blend the best model from each FE->Modeling iteration of a single run.
 # Each iteration's best model was fit on a different feature set, so the
-# blend captures decorrelation from feature variance — a diversity axis
+# blend captures decorrelation from feature variance, a diversity axis
 # the within-iteration stack_models can't reach. The bases come from the
 # _iteration_best_model_* archive the engine writes at each Modeling exit.
 # See designs/cross-iteration-blending.md.
@@ -4550,7 +4901,11 @@ class _RankAverageMeta:
     """
 
     def __init__(
-        self, *, is_classification: bool, n_bases: int, n_classes: int | None,
+        self,
+        *,
+        is_classification: bool,
+        n_bases: int,
+        n_classes: int | None,
     ) -> None:
         self.is_classification = is_classification
         self.n_bases = n_bases
@@ -4564,7 +4919,7 @@ class _RankAverageMeta:
 
     def predict_proba(self, x: Any) -> Any:
         arr = np.asarray(x, dtype=float)
-        reshaped = arr.reshape(arr.shape[0], self.n_bases, self.n_classes)
+        reshaped = arr.reshape(arr.shape[0], self.n_bases, self.n_classes)  # type: ignore[arg-type]  # n_classes is set for a multiclass bundle
         avg = reshaped.mean(axis=1)
         row_sums = avg.sum(axis=1, keepdims=True)
         row_sums[row_sums == 0] = 1.0
@@ -4588,7 +4943,11 @@ class _IsotonicMeta:
     """
 
     def __init__(
-        self, *, is_classification: bool, n_bases: int, n_classes: int | None,
+        self,
+        *,
+        is_classification: bool,
+        n_bases: int,
+        n_classes: int | None,
     ) -> None:
         self.is_classification = is_classification
         self.n_bases = n_bases
@@ -4598,7 +4957,7 @@ class _IsotonicMeta:
 
     def _mean_proba(self, x: Any) -> Any:
         arr = np.asarray(x, dtype=float)
-        reshaped = arr.reshape(arr.shape[0], self.n_bases, self.n_classes)
+        reshaped = arr.reshape(arr.shape[0], self.n_bases, self.n_classes)  # type: ignore[arg-type]  # n_classes is set for a multiclass bundle
         avg = reshaped.mean(axis=1)
         row_sums = avg.sum(axis=1, keepdims=True)
         row_sums[row_sums == 0] = 1.0
@@ -4614,12 +4973,15 @@ class _IsotonicMeta:
                 pos = self._mean_proba(x)[:, 1]
                 y_bin = (y_arr == self.classes_[1]).astype(float)
                 self._iso = IsotonicRegression(
-                    out_of_bounds="clip", y_min=0.0, y_max=1.0,
+                    out_of_bounds="clip",
+                    y_min=0.0,
+                    y_max=1.0,
                 ).fit(pos, y_bin)
         else:
             mean_pred = np.asarray(x, dtype=float).mean(axis=1)
             self._iso = IsotonicRegression(out_of_bounds="clip").fit(
-                mean_pred, y_arr.astype(float),
+                mean_pred,
+                y_arr.astype(float),
             )
         return self
 
@@ -4639,25 +5001,37 @@ class _IsotonicMeta:
 
 
 def _make_iteration_blend_meta(
-    meta_learner: str, *, is_classification: bool, n_bases: int, n_classes: int | None,
+    meta_learner: str,
+    *,
+    is_classification: bool,
+    n_bases: int,
+    n_classes: int | None,
 ) -> Any:
     """Construct a fresh meta-learner. Called once for the stored bundle
     and once per fold in the honest-score CV loop, so each call must be
     independent (no shared fitted state)."""
     if meta_learner == "rank_average":
         return _RankAverageMeta(
-            is_classification=is_classification, n_bases=n_bases, n_classes=n_classes,
+            is_classification=is_classification,
+            n_bases=n_bases,
+            n_classes=n_classes,
         )
     if meta_learner == "isotonic":
         return _IsotonicMeta(
-            is_classification=is_classification, n_bases=n_bases, n_classes=n_classes,
+            is_classification=is_classification,
+            n_bases=n_bases,
+            n_classes=n_classes,
         )
     # logistic (default)
     if is_classification:
         from sklearn.linear_model import LogisticRegressionCV
 
         return LogisticRegressionCV(
-            Cs=10, cv=5, max_iter=1000, random_state=42, scoring="neg_log_loss",
+            Cs=10,
+            cv=5,
+            max_iter=1000,
+            random_state=42,
+            scoring="neg_log_loss",
         )
     from sklearn.linear_model import RidgeCV
 
@@ -4712,13 +5086,15 @@ async def blend_iteration_models(
 
     y = df[params.target_col]
     feature_cols, _dropped, _has_cat = prepare_tree_features(
-        df, {params.target_col}, caller="blend_iteration_models",
+        df,
+        {params.target_col},
+        caller="blend_iteration_models",
     )
     x = df[feature_cols]
     cls = _is_classification(y)
 
     # Compute the holdout's row_id_hash for cross-checking against each
-    # archived iteration's OOF entry — bases trained on a different
+    # archived iteration's OOF entry, bases trained on a different
     # 80/20 split have leaked holdout rows and must be rejected.
     holdout_hash = ordered_row_id_hash(df.index)
 
@@ -4730,8 +5106,8 @@ async def blend_iteration_models(
 
     # Filter the archive down to single-estimator bases that can still
     # predict on the current holdout. Each iteration was fit on a
-    # DIFFERENT feature set — that feature variance is the whole point of
-    # cross-iteration blending — so this is a SUBSET check, not the
+    # DIFFERENT feature set, that feature variance is the whole point of
+    # cross-iteration blending, so this is a SUBSET check, not the
     # equality drift-check used elsewhere: a base is usable as long as the
     # holdout contains every column it was trained on (``_align_columns_to_base``
     # then extracts exactly those). A base whose feature was dropped by
@@ -4749,7 +5125,7 @@ async def blend_iteration_models(
         # row_id_hash validation: reject bases whose OOF was computed on
         # a different holdout split (training rows leaked into eval).
         # With multi-model_key iterations, require ALL OOF entries for
-        # the iteration to mismatch before skipping — any matching
+        # the iteration to mismatch before skipping, any matching
         # entry proves the split was aligned.
         _iter_hashes = [
             oof_entry.get("row_id_hash")
@@ -4767,14 +5143,9 @@ async def blend_iteration_models(
 
         expected = _model_expected_features(model)
         if expected is not None:
-            missing = [
-                c for c in expected
-                if _normalize_tree_feature_name(c) not in holdout_norm
-            ]
+            missing = [c for c in expected if _normalize_tree_feature_name(c) not in holdout_norm]
             if missing:
-                skipped.append(
-                    f"iter {iter_n} (trained on {missing} absent from holdout)"
-                )
+                skipped.append(f"iter {iter_n} (trained on {missing} absent from holdout)")
                 continue
         if cls and not hasattr(model, "predict_proba"):
             skipped.append(f"iter {iter_n} (no predict_proba for a classification blend)")
@@ -4786,7 +5157,7 @@ async def blend_iteration_models(
     n_classes = int(y.nunique()) if cls else None
     base_vectors: list[np.ndarray] = []  # 1-D per-base score for correlation
     proba_blocks: list[np.ndarray] = []  # (n, n_classes) per base (cls only)
-    pred_cols: list[np.ndarray] = []     # (n,) per base (regression)
+    pred_cols: list[np.ndarray] = []  # (n,) per base (regression)
     kept_models: list[Any] = []
     kept_iters: list[int] = []
     for model, iter_n in zip(base_models, base_iters, strict=True):
@@ -4823,7 +5194,7 @@ async def blend_iteration_models(
         f"{len(x):,} rows ({eval_source}), meta={params.meta_learner}"
     )
 
-    # Pairwise correlation of base score vectors — low correlation is the
+    # Pairwise correlation of base score vectors, low correlation is the
     # success signal for cross-iteration blending. Reported so the agent
     # can judge whether the blend is worth keeping.
     corr_matrix = np.corrcoef(np.vstack(base_vectors)) if n_bases > 1 else np.array([[1.0]])
@@ -4834,7 +5205,7 @@ async def blend_iteration_models(
     metric_name = _resolve_winning_metric(configured, is_classification=cls)
 
     # Per-base holdout scores. NOTE: biased upward by partial training
-    # leakage — earlier iterations were fit on splits that overlap this
+    # leakage, earlier iterations were fit on splits that overlap this
     # holdout. Use the blend score vs. the latest iteration's score for
     # the honest lift comparison, not these per-base numbers.
     per_base: list[tuple[int, float]] = []
@@ -4844,12 +5215,19 @@ async def blend_iteration_models(
             proba = np.asarray(model.predict_proba(x_for_base), dtype=float)
             preds = np.unique(y)[np.argmax(proba, axis=1)]
             scored = compute_report_metrics(
-                [metric_name], y, preds, is_classification=True, y_proba=proba,
+                [metric_name],
+                y,
+                preds,
+                is_classification=True,
+                y_proba=proba,
             )
         else:
             preds = model.predict(x_for_base)
             scored = compute_report_metrics(
-                [metric_name], y, preds, is_classification=False,
+                [metric_name],
+                y,
+                preds,
+                is_classification=False,
             )
         per_base.append((iter_n, float(scored.get(metric_name, 0.0))))
 
@@ -4868,57 +5246,81 @@ async def blend_iteration_models(
     score_note = ""
     try:
         if cls:
-            cv_proba = np.zeros((len(y_arr), n_classes), dtype=float)
+            cv_proba = np.zeros((len(y_arr), n_classes), dtype=float)  # type: ignore[type-var]  # n_classes is set for a multiclass target
             for tr_idx, val_idx in splitter.split(meta_features, y_arr):
                 fold_meta = _make_iteration_blend_meta(
-                    params.meta_learner, is_classification=True,
-                    n_bases=n_bases, n_classes=n_classes,
+                    params.meta_learner,
+                    is_classification=True,
+                    n_bases=n_bases,
+                    n_classes=n_classes,
                 )
                 fold_meta.fit(meta_features[tr_idx], y_arr[tr_idx])
                 cv_proba[val_idx] = fold_meta.predict_proba(meta_features[val_idx])
             cv_pred = classes[np.argmax(cv_proba, axis=1)]
             scored = compute_report_metrics(
-                [metric_name], y, cv_pred, is_classification=True, y_proba=cv_proba,
+                [metric_name],
+                y,
+                cv_pred,
+                is_classification=True,
+                y_proba=cv_proba,
             )
         else:
             cv_pred = np.zeros(len(y_arr), dtype=float)
             for tr_idx, val_idx in splitter.split(meta_features, y_arr):
                 fold_meta = _make_iteration_blend_meta(
-                    params.meta_learner, is_classification=False,
-                    n_bases=n_bases, n_classes=None,
+                    params.meta_learner,
+                    is_classification=False,
+                    n_bases=n_bases,
+                    n_classes=None,
                 )
                 fold_meta.fit(meta_features[tr_idx], y_arr[tr_idx])
                 cv_pred[val_idx] = fold_meta.predict(meta_features[val_idx])
             scored = compute_report_metrics(
-                [metric_name], y, cv_pred, is_classification=False,
+                [metric_name],
+                y,
+                cv_pred,
+                is_classification=False,
             )
         blend_score = float(scored.get(metric_name, 0.0))
     except Exception:
-        logger.warning("blend_iteration_models CV scoring failed; "
-                       "falling back to in-sample meta fit.", exc_info=True)
-        score_note = " (in-sample fallback — CV scoring unavailable)"
+        logger.warning(
+            "blend_iteration_models CV scoring failed; falling back to in-sample meta fit.",
+            exc_info=True,
+        )
+        score_note = " (in-sample fallback, CV scoring unavailable)"
         in_meta = _make_iteration_blend_meta(
-            params.meta_learner, is_classification=cls,
-            n_bases=n_bases, n_classes=n_classes,
+            params.meta_learner,
+            is_classification=cls,
+            n_bases=n_bases,
+            n_classes=n_classes,
         )
         in_meta.fit(meta_features, y_arr)
         if cls:
             proba = in_meta.predict_proba(meta_features)
             preds = classes[np.argmax(proba, axis=1)]
             scored = compute_report_metrics(
-                [metric_name], y, preds, is_classification=True, y_proba=proba,
+                [metric_name],
+                y,
+                preds,
+                is_classification=True,
+                y_proba=proba,
             )
         else:
             preds = in_meta.predict(meta_features)
             scored = compute_report_metrics(
-                [metric_name], y, preds, is_classification=False,
+                [metric_name],
+                y,
+                preds,
+                is_classification=False,
             )
         blend_score = float(scored.get(metric_name, 0.0))
 
     # Fit the final meta on all base predictions for the stored bundle.
     meta = _make_iteration_blend_meta(
-        params.meta_learner, is_classification=cls,
-        n_bases=n_bases, n_classes=n_classes,
+        params.meta_learner,
+        is_classification=cls,
+        n_bases=n_bases,
+        n_classes=n_classes,
     )
     meta.fit(meta_features, y_arr)
 
@@ -4935,7 +5337,10 @@ async def blend_iteration_models(
     await ledger.put("model", blend_bundle)
 
     is_new_best, prior_best, prior_metric = await maybe_update_best_model(
-        ledger, blend_bundle, float(blend_score), metric_name,
+        ledger,
+        blend_bundle,
+        float(blend_score),
+        metric_name,
         all_metrics={metric_name: float(blend_score)},
         feature_columns=list(x.columns),
         target_col=params.target_col,
@@ -4947,16 +5352,16 @@ async def blend_iteration_models(
     )
 
     best_note = _format_best_model_note(
-        is_new_best, prior_best, metric_name, prior_metric,
+        is_new_best,
+        prior_best,
+        metric_name,
+        prior_metric,
         current_score=float(blend_score),
     )
-    base_summary = ", ".join(
-        f"iter{it}={sc:.4f}" for it, sc in per_base
-    )
+    base_summary = ", ".join(f"iter{it}={sc:.4f}" for it, sc in per_base)
     skip_note = f" Skipped: {'; '.join(skipped)}." if skipped else ""
     corr_note = (
-        f" Mean pairwise base correlation: {mean_corr:.3f}"
-        if not np.isnan(mean_corr) else ""
+        f" Mean pairwise base correlation: {mean_corr:.3f}" if not np.isnan(mean_corr) else ""
     )
     return ToolResult(
         message=(
@@ -4977,7 +5382,7 @@ async def blend_iteration_models(
 
 
 # Per-library, the parameter name a tree estimator expects for its
-# random seed. CatBoost is the odd one — sklearn-wrapper uses
+# random seed. CatBoost is the odd one, sklearn-wrapper uses
 # random_seed instead of random_state.
 _SEED_PARAM_BY_MODEL_TYPE: dict[str, str] = {
     "xgboost": "random_state",
@@ -4989,7 +5394,10 @@ _SEED_PARAM_BY_MODEL_TYPE: dict[str, str] = {
 
 
 def _build_seed_clone(
-    model_type: str, base_params: dict[str, Any], seed: int, *,
+    model_type: str,
+    base_params: dict[str, Any],
+    seed: int,
+    *,
     is_classification: bool,
     cat_feature_names: list[str] | None = None,
 ) -> Any:
@@ -5013,7 +5421,9 @@ def _build_seed_clone(
     elif model_type == "catboost":
         p.setdefault("verbose", 0)
         _maybe_set_catboost_cat_features(
-            p, "catboost", cat_feature_names or [],
+            p,
+            "catboost",
+            cat_feature_names or [],
         )
     if model_type == "xgboost":
         cls = XGBClassifier if is_classification else XGBRegressor
@@ -5026,6 +5436,7 @@ def _build_seed_clone(
             HistGradientBoostingClassifier,
             HistGradientBoostingRegressor,
         )
+
         cls = HistGradientBoostingClassifier if is_classification else HistGradientBoostingRegressor
     else:  # random_forest
         cls = RandomForestClassifier if is_classification else RandomForestRegressor
@@ -5046,7 +5457,7 @@ async def fit_seed_ensemble(
     fits keeps the bias of the chosen architecture but cuts the
     variance term, typically gaining 0.002-0.004 on rank-based metrics
     like roc_auc. Use AFTER hyperparameter search has settled the
-    shared ``params`` — seed-blending a bad hyperparameter region just
+    shared ``params``, seed-blending a bad hyperparameter region just
     averages a bad ceiling.
 
     Bundle shape:
@@ -5068,7 +5479,7 @@ async def fit_seed_ensemble(
             message=(
                 f"Error: n_seeds={params.n_seeds} is out of range [2, 20]. "
                 f"Below 2 isn't an ensemble; above 20 saturates and wastes "
-                f"budget — seed variance plateaus around 10."
+                f"budget, seed variance plateaus around 10."
             ),
         )
 
@@ -5077,7 +5488,10 @@ async def fit_seed_ensemble(
         return ToolResult(message=reserved_err, refusal_code=RESERVED_SPLIT)
 
     split = await load_or_split_train_test(
-        ledger, params.dataset, params.target_col, caller="fit_seed_ensemble",
+        ledger,
+        params.dataset,
+        params.target_col,
+        caller="fit_seed_ensemble",
     )
     x_train, x_test = split.x_train, split.x_test
     y_train, y_test = split.y_train, split.y_test
@@ -5088,12 +5502,9 @@ async def fit_seed_ensemble(
     base_params: dict[str, Any] = dict(params.params or {})
     # For CatBoost, identify category-dtype columns so every seed-clone
     # gets the same cat_features list. Other libraries auto-detect.
-    cat_feature_names = (
-        categorical_column_names(x_train)
-        if params.model_type == "catboost" else []
-    )
+    cat_feature_names = categorical_column_names(x_train) if params.model_type == "catboost" else []
 
-    # Per-seed fits are independent — sequence seeds deterministically
+    # Per-seed fits are independent, sequence seeds deterministically
     # from a fixed base so the ensemble is reproducible across reruns.
     seeds = list(range(42, 42 + params.n_seeds))
     base_models: list[Any] = []
@@ -5104,7 +5515,10 @@ async def fit_seed_ensemble(
     )
     for i, seed in enumerate(seeds, start=1):
         model = _build_seed_clone(
-            params.model_type, base_params, seed, is_classification=cls,
+            params.model_type,
+            base_params,
+            seed,
+            is_classification=cls,
             cat_feature_names=cat_feature_names,
         )
         fit_kwargs: dict[str, Any] = {}
@@ -5113,17 +5527,21 @@ async def fit_seed_ensemble(
             # This is consistent with how fit_xgboost / fit_lightgbm /
             # fit_catboost wire early stopping individually.
             if params.model_type == "xgboost":
-                # Set on the constructor for xgboost — passing in fit()
+                # Set on the constructor for xgboost, passing in fit()
                 # is deprecated in newer xgboost releases.
                 model.set_params(early_stopping_rounds=params.early_stopping_rounds)
                 fit_kwargs["eval_set"] = [(x_test, y_test)]
                 fit_kwargs["verbose"] = False
             elif params.model_type == "lightgbm":
                 from lightgbm import early_stopping
+
                 fit_kwargs["eval_set"] = [(x_test, y_test)]
-                fit_kwargs["callbacks"] = [early_stopping(
-                    params.early_stopping_rounds, verbose=False,
-                )]
+                fit_kwargs["callbacks"] = [
+                    early_stopping(
+                        params.early_stopping_rounds,
+                        verbose=False,
+                    )
+                ]
             elif params.model_type == "catboost":
                 model.set_params(early_stopping_rounds=params.early_stopping_rounds)
                 fit_kwargs["eval_set"] = (x_test, y_test)
@@ -5134,7 +5552,7 @@ async def fit_seed_ensemble(
         base_models.append(model)
         progress(f"  seed {seed} ({i}/{params.n_seeds}) fit")
 
-    # Build the bundle. feature_names_in_ comes from the first base —
+    # Build the bundle. feature_names_in_ comes from the first base:
     # all clones are identical architectures, so any base would do.
     first = base_models[0]
     if hasattr(first, "feature_names_in_"):
@@ -5180,8 +5598,11 @@ async def fit_seed_ensemble(
     report_names = await get_report_metric_names(ledger, fallback=metric_name)
     names_to_compute = list(dict.fromkeys([*report_names, metric_name]))
     all_metrics = compute_report_metrics(
-        names_to_compute, y_test, holdout_preds,
-        is_classification=cls, y_proba=holdout_proba,
+        names_to_compute,
+        y_test,
+        holdout_preds,
+        is_classification=cls,
+        y_proba=holdout_proba,
     )
     if metric_name in all_metrics:
         score = all_metrics[metric_name]
@@ -5189,9 +5610,9 @@ async def fit_seed_ensemble(
         # compute_report_metrics couldn't evaluate the resolved metric.
         # Fall back to a hand-computed accuracy on the averaged preds.
         from sklearn.metrics import accuracy_score, r2_score
+
         score = float(
-            accuracy_score(y_test, holdout_preds) if cls
-            else r2_score(y_test, holdout_preds)
+            accuracy_score(y_test, holdout_preds) if cls else r2_score(y_test, holdout_preds)
         )
         all_metrics[metric_name] = score
 
@@ -5207,11 +5628,12 @@ async def fit_seed_ensemble(
     # Persist OOF + unlabeled-test predictions so logit_stack,
     # diversity_report, and hill_climb_ensemble can consume them.
     # persist_oof_predictions expects a sklearn-like model for unlabeled
-    # prediction, but the bundle is a dict — compute pred arrays manually.
+    # prediction, but the bundle is a dict, compute pred arrays manually.
     from governor_ds_tools.tools._helpers import (
         _qualified_oof_name,
         persist_oof_predictions,
     )
+
     try:
         await persist_oof_predictions(
             ledger,
@@ -5233,6 +5655,7 @@ async def fit_seed_ensemble(
             pred_df = None
         if pred_df is not None:
             import pandas as pd
+
             if isinstance(pred_df, pd.DataFrame):
                 avail_cols = [c for c in feature_cols if c in pred_df.columns]
                 if avail_cols == feature_cols:
@@ -5275,11 +5698,15 @@ async def fit_seed_ensemble(
                         await ledger.put("_oof_manifest", oof_manifest)
     except Exception:
         logger.warning(
-            "fit_seed_ensemble: persist_oof_predictions failed", exc_info=True,
+            "fit_seed_ensemble: persist_oof_predictions failed",
+            exc_info=True,
         )
 
     is_new_best, prior_best, prior_metric = await maybe_update_best_model(
-        ledger, bundle, float(score), metric_name,
+        ledger,
+        bundle,
+        float(score),
+        metric_name,
         all_metrics=all_metrics,
         feature_columns=feature_cols,
         target_col=params.target_col,
@@ -5294,7 +5721,10 @@ async def fit_seed_ensemble(
     )
 
     best_note = _format_best_model_note(
-        is_new_best, prior_best, metric_name, prior_metric,
+        is_new_best,
+        prior_best,
+        metric_name,
+        prior_metric,
         current_score=score,
     )
     split_note = format_split_note(split)
@@ -5338,7 +5768,7 @@ class ThresholdAdjustedModel:
     def predict_proba(self, x: Any) -> Any:
         proba = self.base_model.predict_proba(x)
         weighted = proba * self.class_weights
-        # Renormalize so rows sum to 1 — important for downstream consumers
+        # Renormalize so rows sum to 1, important for downstream consumers
         # that treat the output as probabilities (e.g. stacking meta-features).
         row_sums = weighted.sum(axis=1, keepdims=True)
         row_sums[row_sums == 0] = 1.0
@@ -5378,7 +5808,9 @@ async def optimize_threshold(
     )
 
     stale_err = await reject_if_best_model_stale(
-        ledger, params.model, "optimize_threshold",
+        ledger,
+        params.model,
+        "optimize_threshold",
     )
     if stale_err:
         return ToolResult(message=stale_err, refusal_code=BEST_MODEL_STALE)
@@ -5398,7 +5830,7 @@ async def optimize_threshold(
         return ToolResult(
             message=(
                 f"Error: {type(model).__name__} does not expose predict_proba. "
-                f"Threshold optimization requires probabilistic predictions — "
+                f"Threshold optimization requires probabilistic predictions, "
                 f"use a tree classifier or calibrate first."
             ),
         )
@@ -5413,7 +5845,9 @@ async def optimize_threshold(
         )
     y_test = test_df[params.target_col]
     feature_cols, _dropped, _has_cat = prepare_tree_features(
-        test_df, {params.target_col}, caller="optimize_threshold",
+        test_df,
+        {params.target_col},
+        caller="optimize_threshold",
     )
     x_test = test_df[feature_cols]
 
@@ -5421,16 +5855,19 @@ async def optimize_threshold(
     from sklearn.metrics import balanced_accuracy_score, f1_score
 
     if scoring == "balanced_accuracy":
+
         def metric_fn(y_true: Any, y_pred: Any) -> float:
             return float(balanced_accuracy_score(y_true, y_pred))
     elif scoring == "f1_macro":
+
         def metric_fn(y_true: Any, y_pred: Any) -> float:
             return float(f1_score(y_true, y_pred, average="macro", zero_division=0))
     elif scoring == "f1_weighted":
+
         def metric_fn(y_true: Any, y_pred: Any) -> float:
             return float(f1_score(y_true, y_pred, average="weighted", zero_division=0))
     else:
-        # Unknown sklearn scorer name (e.g. "accuracy") — fall back to balanced_accuracy
+        # Unknown sklearn scorer name (e.g. "accuracy"), fall back to balanced_accuracy
         # since this tool's purpose is minority-class sensitive calibration.
         scoring = "balanced_accuracy"
 
@@ -5456,7 +5893,8 @@ async def optimize_threshold(
     # implicitly via log-space (|log w| < ~3 -> w in [~0.05, ~20]).
     x0 = np.zeros(n_classes, dtype=np.float64)
     result = minimize(
-        neg_score, x0,
+        neg_score,
+        x0,
         method="Nelder-Mead",
         options={"maxiter": 500, "xatol": 1e-3, "fatol": 1e-5, "adaptive": True},
     )
@@ -5472,9 +5910,18 @@ async def optimize_threshold(
     wrapped = ThresholdAdjustedModel(model, best_weights)
     await ledger.put("model_threshold_adjusted", wrapped)
     await ledger.put("model", wrapped)
-    is_new_best, prior_best, prior_metric, optimized_all_score, _ = await record_fit_as_best_if_better(
-        ledger, model=wrapped,
-        x_test=x_test, y_test=y_test, is_classification=True,
+    (
+        is_new_best,
+        prior_best,
+        prior_metric,
+        optimized_all_score,
+        _,
+    ) = await record_fit_as_best_if_better(
+        ledger,
+        model=wrapped,
+        x_test=x_test,
+        y_test=y_test,
+        is_classification=True,
         feature_columns=list(x_test.columns),
         target_col=params.target_col,
         fit_tool="optimize_threshold",
@@ -5487,12 +5934,12 @@ async def optimize_threshold(
     # the config snapshot already stores this metric inside _best_config.
     del optimized_all_score
 
-    weights_dict = {
-        str(c): round(float(w), 4)
-        for c, w in zip(classes, best_weights, strict=True)
-    }
+    weights_dict = {str(c): round(float(w), 4) for c, w in zip(classes, best_weights, strict=True)}
     best_note = _format_best_model_note(
-        is_new_best, prior_best, scoring, prior_metric,
+        is_new_best,
+        prior_best,
+        scoring,
+        prior_metric,
         current_score=optimized_score,
     )
     return ToolResult(

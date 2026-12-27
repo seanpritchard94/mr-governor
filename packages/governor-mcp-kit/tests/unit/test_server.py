@@ -508,3 +508,37 @@ def test_an_unfenced_domain_tool_is_read_only() -> None:
     result = run(body())
     assert result.is_error and "read-only" in result.text
     assert run(kit.ledger.list_keys()) == []
+
+
+def test_a_reads_all_child_tool_gets_a_copy_of_the_whole_ledger() -> None:
+    # ds-tools' fits read keys their parameters do not name (_config_*, the
+    # split), so their child jobs take every key (1.2).
+    kit = KitServer(TARGET, jobs=JobManager(rss=None))
+    kit.child_tool(
+        child_probe.echo,
+        name="echo_all",
+        params=child_probe.ProbeParams,
+        reads_all=True,
+        description="Echo, with every ledger key as input.",
+    )
+
+    async def body() -> dict[str, Any]:
+        await kit.ledger.put_many({"dataset": 1, "_config_target_col": "y"})
+        await kit.call("open_visit", {"visit": 0, "sub": f"{RUN}/phase-0"})
+        submitted = await kit.call("echo_all", {"text": "hi"})
+        assert submitted.structured_content is not None
+        job_id = submitted.structured_content["job_id"]
+        for _ in range(3000):
+            polled = await kit.call("get_job_status", {"job_id": job_id})
+            content = polled.structured_content or {}
+            if content.get("status") == "complete":
+                result = content["result"]
+                assert isinstance(result, dict)
+                structured = result["structured_content"]
+                assert isinstance(structured, dict)
+                return structured
+            await asyncio.sleep(0.01)
+        raise AssertionError("the child job did not finish")
+
+    structured = run(body())
+    assert set(structured["inputs"]) == {"dataset", "_config_target_col"}

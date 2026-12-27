@@ -142,7 +142,7 @@ async def fit_prophet(
 
     mae = float(np.mean(np.abs(y_true - y_pred)))
     mape_val = _mape(y_true, y_pred)
-    progress(f"Prophet evaluation complete — MAE: {mae:.4f}, MAPE: {mape_val:.2f}%")
+    progress(f"Prophet evaluation complete, MAE: {mae:.4f}, MAPE: {mape_val:.2f}%")
 
     await ledger.put("model", model)
     await ledger.put("model_prophet", model)
@@ -180,9 +180,7 @@ async def fit_arima(
     y_test = test_df[params.target_col].values
 
     if params.order is not None:
-        progress(
-            f"fitting ARIMA(order={params.order}) on {len(y_train):,} training samples"
-        )
+        progress(f"fitting ARIMA(order={params.order}) on {len(y_train):,} training samples")
         model = pm.ARIMA(order=params.order, seasonal_order=params.seasonal_order)
         model.fit(y_train)
         order_str = f"order={params.order}"
@@ -208,7 +206,7 @@ async def fit_arima(
     y_pred = model.predict(n_periods=len(y_test))
     mae = float(np.mean(np.abs(y_test - y_pred)))
     mape_val = _mape(y_test, y_pred)
-    progress(f"ARIMA evaluation complete — MAE: {mae:.4f}, MAPE: {mape_val:.2f}%")
+    progress(f"ARIMA evaluation complete, MAE: {mae:.4f}, MAPE: {mape_val:.2f}%")
 
     await ledger.put("model", model)
     await ledger.put("model_arima", model)
@@ -231,7 +229,7 @@ async def fit_xgboost_ts(
     progress_cb: Callable[[str], None] | None = None,
 ) -> ToolResult:
     """Train an XGBoost regressor with lag/rolling features for time series."""
-    from xgboost import XGBRegressor
+    from xgboost import XGBRegressor  # type: ignore[attr-defined]  # xgboost does not re-export its estimators
 
     progress = progress_cb or _noop_progress
 
@@ -246,10 +244,12 @@ async def fit_xgboost_ts(
     existing_lags = [c for c in df.columns if c.startswith(f"{params.target_col}_lag_")]
     if existing_lags:
         progress(
-            f"found {len(existing_lags)} existing lag features — skipping internal lag creation"
+            f"found {len(existing_lags)} existing lag features, skipping internal lag creation"
         )
     else:
-        progress(f"adding {len(lags)} lags + {len(rolling_windows)} rolling windows on {len(df):,} rows")
+        progress(
+            f"adding {len(lags)} lags + {len(rolling_windows)} rolling windows on {len(df):,} rows"
+        )
         df = _add_lag_features(df, params.target_col, lags, rolling_windows)
 
     # Temporal split (after lag feature creation)
@@ -259,7 +259,9 @@ async def fit_xgboost_ts(
 
     exclude = {params.target_col, params.time_col}
     feature_cols, dropped, has_cat = prepare_tree_features(
-        train_df, exclude, caller="fit_xgboost_ts",
+        train_df,
+        exclude,
+        caller="fit_xgboost_ts",
     )
     if dropped:
         progress(f"dropped {len(dropped)} non-numeric columns: {dropped}")
@@ -288,7 +290,7 @@ async def fit_xgboost_ts(
     y_pred = model.predict(x_test)
     mae = float(np.mean(np.abs(y_test - y_pred)))
     mape_val = _mape(y_test, y_pred)
-    progress(f"XGBoost-TS evaluation complete — MAE: {mae:.4f}, MAPE: {mape_val:.2f}%")
+    progress(f"XGBoost-TS evaluation complete, MAE: {mae:.4f}, MAPE: {mape_val:.2f}%")
 
     await ledger.put("model", model)
     await ledger.put("model_xgboost_ts", model)
@@ -332,11 +334,10 @@ async def cross_val_ts(
     # verify via magnitude: log1p values are always < 25 in practice.
     try:
         log_cols: list[str] = await ledger.get("_config_log_transformed_cols")
-    except (KeyError, TypeError):
+    except KeyError, TypeError:
         log_cols = []
     target_is_logged = (
-        params.target_col in log_cols
-        and float(np.max(np.abs(df[params.target_col].values))) < 25
+        params.target_col in log_cols and float(np.max(np.abs(df[params.target_col].values))) < 25
     )
 
     progress(
@@ -354,15 +355,16 @@ async def cross_val_ts(
         test_fold = df.iloc[train_end:test_end]
 
         feature_cols = [
-            c for c in df.columns
-            if c not in (params.target_col, params.time_col, _ROW_UID_COLUMN)
+            c for c in df.columns if c not in (params.target_col, params.time_col, _ROW_UID_COLUMN)
         ]
         x_train = train_fold[feature_cols]
         y_train = train_fold[params.target_col]
         x_test = test_fold[feature_cols]
         y_test = test_fold[params.target_col].values
 
-        progress(f"CV fold {i + 1}/{params.n_splits}: training on {len(train_fold):,}, testing on {len(test_fold):,}")
+        progress(
+            f"CV fold {i + 1}/{params.n_splits}: training on {len(train_fold):,}, testing on {len(test_fold):,}"
+        )
         # Clone and fit
         fold_model = type(model_template)(**model_template.get_params())
         fold_model.fit(x_train, y_train)
@@ -376,7 +378,7 @@ async def cross_val_ts(
             y_pred_eval = y_pred
         fold_mae = mean_absolute_error(y_test_eval, y_pred_eval)
         scores.append(fold_mae)
-        progress(f"CV fold {i + 1}/{params.n_splits} complete — MAE: {fold_mae:.4f}")
+        progress(f"CV fold {i + 1}/{params.n_splits} complete, MAE: {fold_mae:.4f}")
 
     mean_mae = float(np.mean(scores))
     std_mae = float(np.std(scores))
@@ -392,9 +394,7 @@ async def cross_val_ts(
     )
 
 
-async def calc_forecast_metrics(
-    ledger: Ledger, params: CalcForecastMetricsParams
-) -> ToolResult:
+async def calc_forecast_metrics(ledger: Ledger, params: CalcForecastMetricsParams) -> ToolResult:
     """Compute forecasting metrics: MAE, RMSE, RMSLE, MAPE, SMAPE."""
     from sklearn.metrics import mean_absolute_error, mean_squared_error
 
@@ -413,15 +413,17 @@ async def calc_forecast_metrics(
         exclude_cols.add(params.time_col)
 
     if hasattr(model, "make_future_dataframe"):
-        # Prophet — expects a dataframe with 'ds' column
+        # Prophet, expects a dataframe with 'ds' column
         time_col = params.time_col or next(
             (c for c in test_df.columns if "date" in c.lower() or "time" in c.lower()), None
         )
-        prophet_df = pd.DataFrame({"ds": pd.to_datetime(test_df[time_col])}) if time_col else test_df
+        prophet_df = (
+            pd.DataFrame({"ds": pd.to_datetime(test_df[time_col])}) if time_col else test_df
+        )
         forecast = model.predict(prophet_df)
         y_pred = forecast["yhat"].values
     elif hasattr(model, "predict") and not hasattr(model, "arima_res_"):
-        # Sklearn / XGBoost-style — use the model's own feature names if available
+        # Sklearn / XGBoost-style, use the model's own feature names if available
         # to avoid mismatch when test_data has been mutated by backtrack iterations.
         model_features = None
         if hasattr(model, "get_booster"):
@@ -446,12 +448,13 @@ async def calc_forecast_metrics(
         else:
             # Fallback: select numeric columns excluding target/time
             feature_cols = [
-                c for c in test_df.columns
+                c
+                for c in test_df.columns
                 if c not in exclude_cols and test_df[c].dtype.kind in ("i", "f", "u")
             ]
         y_pred = model.predict(test_df[feature_cols])
     else:
-        # ARIMA-style (pmdarima) — predict next N periods
+        # ARIMA-style (pmdarima), predict next N periods
         y_pred = model.predict(n_periods=len(test_df))
 
     y_true = test_df[params.target_col].values
@@ -464,16 +467,13 @@ async def calc_forecast_metrics(
     # pass didn't), so verify: log1p values are always < 25 in practice.
     try:
         log_cols: list[str] = await ledger.get("_config_log_transformed_cols")
-    except (KeyError, TypeError):
+    except KeyError, TypeError:
         log_cols = []
-    target_is_logged = (
-        params.target_col in log_cols
-        and float(np.max(np.abs(y_true))) < 25
-    )
+    target_is_logged = params.target_col in log_cols and float(np.max(np.abs(y_true))) < 25
 
     if target_is_logged:
         # RMSLE of the raw target equals RMSE of the log1p-space values
-        # (the log1p transform already supplies the log inside RMSLE —
+        # (the log1p transform already supplies the log inside RMSLE:
         # applying it again would double-log).
         rmsle_val = float(np.sqrt(mean_squared_error(y_true, y_pred)))
         # Every other metric is reported in raw target units.
@@ -501,8 +501,13 @@ async def calc_forecast_metrics(
     # Mirror calc_metrics: flip the "computed at least once" flag when
     # the configured target metric actually evaluated. summary.json
     # reads this back out to surface configured-vs-effective mismatches.
-    if configured_metric and configured_metric in metrics and isinstance(
-        metrics[configured_metric], (int, float),
+    if (
+        configured_metric
+        and configured_metric in metrics
+        and isinstance(
+            metrics[configured_metric],
+            (int, float),
+        )
     ):
         await ledger.put("_target_metric_ever_computed", True)
 

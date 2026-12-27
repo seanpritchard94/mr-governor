@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -90,5 +89,7 @@ def content_fingerprint(settings: LaunchSettings) -> str:
 
 def schema_hash(frame: pd.DataFrame) -> str:
     """The training frame's columns and dtype kinds, hashed (``compute_dataset_id``)."""
-    schema = [[str(name), dtype.kind] for name, dtype in zip(frame.columns, frame.dtypes, strict=True)]
+    schema = [
+        [str(name), dtype.kind] for name, dtype in zip(frame.columns, frame.dtypes, strict=True)
+    ]
     return hashlib.sha256(json.dumps(schema).encode()).hexdigest()
