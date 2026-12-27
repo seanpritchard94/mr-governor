@@ -16,10 +16,12 @@ services:
       # Phoenix turns authentication on for any non-loopback host. It is off
       # here because the agent worker exports spans too, and a Phoenix API
       # key would be a third-party credential in the worker (CLAUDE.md,
-      # Security and Audit). Spans are telemetry, not the audit record, and
-      # the port is reachable only from the stack's network and the host's
-      # loopback. Turning it on needs a collector that holds the key
-      # (review queue, 1.6).
+      # Security and Audit). Spans are telemetry, not the audit record. The
+      # port is reachable only from the telemetry network below and the
+      # host's loopback, so a container that is not on that network (an MCP
+      # tool server) cannot read, forge or change traces and evaluators.
+      # Turning auth on needs a collector that holds the key (review queue,
+      # 1.6).
       PHOENIX_ENABLE_AUTH: "false"
       PHOENIX_TLS_ENABLED: "true"
       PHOENIX_TLS_CERT_FILE: /certs/phoenix.crt
@@ -31,7 +33,14 @@ services:
     # host's loopback can reach it; services use https://phoenix:6006.
     ports:
       - "127.0.0.1:${PHOENIX_HOST_PORT:-6006}:6006"
+    # Only the services that export spans (the engine, the worker, the
+    # tools gateway) join this network; tool servers must not (1.7).
+    networks:
+      - telemetry
     restart: unless-stopped
+
+networks:
+  telemetry:
 
 volumes:
   phoenix-data:

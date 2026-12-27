@@ -30,7 +30,9 @@ class Monitoring:
         self._kind = kind
 
     async def __call__(self, call: PortCall, proceed: CallNext) -> object:
-        first = call.args[0] if call.args else None
+        # The port methods take one subject (a ToolCall or a ModelRequest),
+        # positionally or by its parameter name.
+        first = call.args[0] if call.args else call.kwargs.get("call", call.kwargs.get("request"))
         attributes: dict[str, JsonValue] = {
             "governor.port": call.port,
             "governor.method": call.method,
@@ -46,9 +48,8 @@ class Monitoring:
             except BaseException as exc:
                 span.record_error(exc)
                 raise
-            request = first if first is not None else call.kwargs.get("request")
-            if isinstance(result, ModelResponse) and isinstance(request, ModelRequest):
-                span.record_model_call(request, result)
+            if isinstance(result, ModelResponse) and isinstance(first, ModelRequest):
+                span.record_model_call(first, result)
             elif isinstance(first, ToolCall) and isinstance(result, ToolResult):
                 record_tool_call(span, first, result)
             return result

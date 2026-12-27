@@ -44,6 +44,19 @@ class OutcomeTelemetryContract:
                 assert key.startswith("governor."), key
                 assert value is None or _storable(value), (key, value)
 
+    def test_malformed_outcomes_do_not_raise(
+        self, outcome_telemetry: OutcomeTelemetry, outcomes: list[JsonObject]
+    ) -> None:
+        """Observability fails open: every field the samples use, with each
+        value of the wrong shape, still maps without raising."""
+        wrong: list[JsonValue] = [None, "x", 1.5, True, [], {}, {"k": None}]
+        for outcome in outcomes:
+            for key in outcome:
+                for value in wrong:
+                    attributes = outcome_telemetry.run_span_attributes({**outcome, key: value})
+                    for name, mapped in attributes.items():
+                        assert mapped is None or _storable(mapped), (key, value, name, mapped)
+
     def test_the_mapping_is_deterministic(
         self, outcome_telemetry: OutcomeTelemetry, outcomes: list[JsonObject]
     ) -> None:

@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, NonNegativeInt
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, NonNegativeInt, field_validator
 
 from governor_core.fail_mode import FailMode
 from governor_core.types.cost import Cost
@@ -98,10 +98,17 @@ class ToolCalled(_VisitEvent):
     tool: str = Field(pattern=TOOL_NAME_PATTERN)
     is_error: bool = False
     structured_content: JsonObject | None = None
-    arguments_preview: str = Field(default="", max_length=PREVIEW_CHARS + 3)
-    """The call's arguments as JSON, clipped with :func:`preview` (model-written)."""
-    result_preview: str = Field(default="", max_length=PREVIEW_CHARS + 3)
-    """The start of the result's text, clipped with :func:`preview` (tool output)."""
+    arguments_preview: str = ""
+    """The call's arguments as JSON, clipped to :data:`PREVIEW_CHARS` (model-written)."""
+    result_preview: str = ""
+    """The start of the result's text, clipped to :data:`PREVIEW_CHARS` (tool output)."""
+
+    @field_validator("arguments_preview", "result_preview", mode="after")
+    @classmethod
+    def _clip_preview(cls, value: str) -> str:
+        # Clipped here rather than rejected, so a producer cannot lose the
+        # event by passing a long value.
+        return preview(value)
 
 
 class PhaseFinished(_VisitEvent):

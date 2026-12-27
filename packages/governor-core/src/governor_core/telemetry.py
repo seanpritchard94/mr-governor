@@ -360,8 +360,9 @@ def phase_end_telemetry(
     """
     outcome = context.outcome
     events = context.tool_events
+    transition = _transition(lifecycle, context.phase, end.trigger)
     attributes: dict[str, JsonValue] = {
-        **_transition(lifecycle, context.phase, end.trigger),
+        **transition,
         PhaseAttr.TRANSITION_TRIGGER: end.trigger,
         PhaseAttr.TRANSITION_OVERRIDDEN: end.overridden,
         PhaseAttr.HAS_OUTBOUND_DIRECTIVE: end.directive is not None,
@@ -403,7 +404,6 @@ def phase_end_telemetry(
         PhaseAttr.CACHE_CREATION_TOKENS: usage.cache_write_tokens,
     }
 
-    transition = _transition(lifecycle, context.phase, end.trigger)
     payload: JsonObject = {
         # Always present, so a judge template that reads it binds even when the
         # visit ended without the finish tool (a gate or a budget).

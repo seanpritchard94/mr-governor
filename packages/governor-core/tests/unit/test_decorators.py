@@ -425,6 +425,20 @@ def test_monitoring_names_tool_spans_by_the_span_contract() -> None:
     assert span.errors == ["Error: bad column"]
 
 
+def test_monitoring_names_a_tool_span_passed_by_keyword() -> None:
+    monitor = _RecordingMonitor()
+    session = decorate(
+        StubToolSession({"ds-tools/fit": ToolResult(text="ok")}),
+        Monitoring(monitor, SpanKind.TOOL),
+        port="tool_session",
+    )
+    run(session.call_tool(call=ToolCall(id="1", name="ds-tools/fit")))
+    [(span, _)] = monitor.spans
+    assert span.name == "fit"
+    assert span.attributes["governor.tool.target"] == "ds-tools"
+    assert span.attributes["governor.tool.is_error"] is False
+
+
 def test_a_decorated_runtime_keeps_its_capabilities_property() -> None:
     runtime = StubAgentRuntime(
         PhaseOutcome(trigger="success"), capabilities=frozenset({RuntimeCapability.INJECT})

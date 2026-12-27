@@ -385,6 +385,16 @@ def test_tool_log_flags_errors_clips_results_and_keeps_the_newest() -> None:
     assert telemetry.payload["reasoning"] == ""
 
 
+def test_tool_called_clips_long_previews() -> None:
+    event = ToolCalled.model_validate(
+        {**_event("t/fit").model_dump(), "result_preview": "x" * 1000}
+    )
+    assert event.result_preview == preview("x" * 1000)
+    assert len(event.result_preview) == PREVIEW_CHARS + 3
+    again = ToolCalled.model_validate(event.model_dump())
+    assert again.result_preview == event.result_preview
+
+
 def test_tool_log_entries_carry_the_events_previews() -> None:
     event = ToolCalled.model_validate(
         {

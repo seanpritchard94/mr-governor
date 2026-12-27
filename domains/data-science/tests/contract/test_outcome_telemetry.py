@@ -39,3 +39,10 @@ def test_numeric_metrics_only_and_no_empty_values() -> None:
         RunAttr.CONFIGURED_TARGET_METRIC: "balanced_accuracy",
         "governor.metric.balanced_accuracy": 0.93,
     }
+
+
+def test_wrong_typed_fields_are_left_out() -> None:
+    attrs = DsOutcomeTelemetry().run_span_attributes(
+        {"metrics": None, "target_score": "n/a", "configured_target_metric": "auc"}
+    )
+    assert attrs == {RunAttr.CONFIGURED_TARGET_METRIC: "auc"}
