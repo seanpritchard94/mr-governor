@@ -180,13 +180,13 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 **1.1 MCP kit** (M)
 - Scaffolding for streamable-HTTP MCP servers: TLS, a health endpoint for the container's health check, and in-process serving for tests through the MCP SDK's in-memory transport.
 - The state ledger (from `governor_server/state/`), the job manager for slow tools (from `jobs.py`), the input sanitizer (from `security/sanitizer.py`), schema helpers and a `RunStore` client for tool servers.
-- The job manager marks its job-status tools for every server built on the kit. Jobs belong to the server's run. An engine-only tool cancels the run's unfinished jobs and returns once they have stopped. GOVERNOR's job timeout only marks a job failed, so the kit makes cancellation real: each job writes to the ledger through a handle that closes on cancel or timeout, and slow tools run in a child process that the kit kills (spike S5 measures the cost).
+- The job manager marks its job-status tools for every server built on the kit. Jobs belong to the server's run. An engine-only tool cancels the run's unfinished jobs and returns once they have stopped. GOVERNOR's job timeout only marks a job failed, so the kit makes cancellation real: each job writes to the ledger through a handle that closes on cancel or timeout, and long fits and searches run in a spawned child process that the kit kills. Short tools stay in threads behind the closing handle. The child-process path generalizes GOVERNOR's `_run_realmlp_worker`, and the server never forks ([decision record 0005](../decisions/0005-spike-s5-realmlp-linux.md)).
 
 **1.2 ds-tools server** (L)
 - Every MCP tool in GOVERNOR's `server.py` becomes a native MCP tool: the 73 tools in `_TOOL_TABLE`, plus the job, ledger, config, dataset and checkpoint endpoints. The `call_tool` dispatcher and `list_phase_tools` are not ported.
 - Port the tool modules, `schemas.py` and their unit tests. Tools in `_SLOW_TOOLS` become job tools.
 - Tools whose results DS gates react to (shape changes, refusals such as resample) return MCP structured content, such as a shape or a refusal code, so gates read fields rather than message text.
-- RealMLP and TabM fits run inside or outside a subprocess, as spike S5 decided.
+- RealMLP and TabM fits run like other fits, in the kit's child process, with no RealMLP-specific worker or thread pinning (spike S5 found no crash on Linux).
 - The container loads the dataset at start from its launch options (1.9), as `main()` does today, including the README and auxiliary datasets that `_preload_dir` finds.
 - Engine-only tools, marked `engine_only` in the manifest:
   - inspection over the loaded dataset: header, target profile, content fingerprint (the ported `CSVFingerprinter`), schema hash (`compute_dataset_id`), the metrics ds-tools can compute (`is_supported_target_metric`), and optional capabilities such as the forecasting extra;
@@ -504,9 +504,9 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
   - a model provider pointed at the LLM gateway;
   - `signal_transition` as the structured output;
   - usage limits for budgets;
-  - tool-call interception for gates;
-  - a history processor for injecting messages mid-loop;
+  - capability hooks for gates (model-request and tool-execute hooks), with `RunContext.enqueue` for injecting messages mid-loop and `RunContext.cancel` for forced exits;
   - trace propagation through its HTTP clients (3.4).
+  - Decision record 0003 lists what the adapter must also handle: structured content shown to the model instead of text, Pydantic AI's own retry budgets and model-facing text, and its daily version check.
 
 **7.2 Capability declaration** (S)
 - The adapter declares which hooks it honours. At startup, the engine refuses a domain whose gates the runtime cannot honour.
@@ -581,7 +581,7 @@ This plan adopts the recommendations in section 11 of the architecture:
 - The guard chain is local by default, with Bedrock Guardrails optional.
 - Python 3.14 with `uv`.
 
-A stdio-only third-party server is allowed only inside its own container that exposes HTTP. Phase 8 is the first phase that might need one. Spike S5 settles the RealMLP subprocess question.
+A stdio-only third-party server is allowed only inside its own container that exposes HTTP. Phase 8 is the first phase that might need one. RealMLP needs no subprocess of its own (spike S5).
 
 The plan adds two things the architecture doesn't specify:
 - agentgateway joins in Phase 1 as a pass-through proxy.

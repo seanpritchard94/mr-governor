@@ -231,7 +231,7 @@ sequenceDiagram
 - **Resume.** Restoring a checkpoint comes after seeding and skips only the run-configuration keys: the `_config_*` keys that the start-up load and the seeding tool set. The new run's configuration therefore wins. Everything else comes back, including the cleaned dataset and auxiliary tables, and state that tools keep under the same prefix (such as whether the training data was resampled).
 - **Files.** The `RunStore` keeps three trees, each split by run: run records (audit log, phase records, attempt history, summaries), which only the engine writes and ds-tools never mounts; artifacts (out-of-fold predictions, holdout ids, deliverables); and checkpoints, which ds-tools writes. ds-tools mounts its own run's artifact and checkpoint directories read-write, and earlier runs' read-only, for cross-run stacking and for resume, so concurrent runs never write each other's files. Tools write files through the MCP kit's `RunStore` client by name, never by path, so an agent-chosen output path cannot leave the run's directory. The engine commits each checkpoint once `save_checkpoint` returns, by recording its phase boundary, fingerprint, goal and hash in an engine-only index. Resume and restart consider only committed checkpoints and pick one with GOVERNOR's rules (matching fingerprint and goal; for a restart, the boundary before the named phase), and ds-tools checks the hash before it loads one. Once a newer run commits a phase for the same fingerprint and goal, the engine prunes a finished older run's checkpoint for that phase, so disk use stays near GOVERNOR's.
 
-**Long-running jobs** stay as job-status tools, granted to every DS role. The MCP kit owns the job-status tools, so every server built on it marks them the same way. `ToolSession` polls them itself, as GOVERNOR's client does, so polling costs no model turns. The tool-call budget counts the calls the model makes, so neither the gateway's limits nor the engine's check count job-status calls. The visit's deadline bounds polling instead. Jobs belong to the run: the container serves one run, and the gateway lets only that run's tokens reach it. Only one phase visit runs at a time. Whenever a visit ends, the engine calls an engine-only tool of the MCP kit that cancels the run's unfinished jobs, and it runs `on_phase_end`, takes the checkpoint and starts the next visit only after that tool returns. The kit makes cancellation real, because GOVERNOR's job timeout only marks a job failed: a job writes to the ledger through a handle that closes when the job is cancelled or times out, so a late write is dropped, and slow tools run in a child process that the kit kills, as GOVERNOR's RealMLP fit already does. The audit counts job-status calls but does not reconcile them with worker events. Jobs can move to MCP's task primitive once it is stable.
+**Long-running jobs** stay as job-status tools, granted to every DS role. The MCP kit owns the job-status tools, so every server built on it marks them the same way. `ToolSession` polls them itself, as GOVERNOR's client does, so polling costs no model turns. The tool-call budget counts the calls the model makes, so neither the gateway's limits nor the engine's check count job-status calls. The visit's deadline bounds polling instead. Jobs belong to the run: the container serves one run, and the gateway lets only that run's tokens reach it. Only one phase visit runs at a time. Whenever a visit ends, the engine calls an engine-only tool of the MCP kit that cancels the run's unfinished jobs, and it runs `on_phase_end`, takes the checkpoint and starts the next visit only after that tool returns. The kit makes cancellation real, because GOVERNOR's job timeout only marks a job failed: a job writes to the ledger through a handle that closes when the job is cancelled or times out, so a late write is dropped, and long fits and searches run in a spawned child process that the kit kills, as GOVERNOR's RealMLP fit already does (spike S5 measured the cost; short tools stay in threads). The audit counts job-status calls but does not reconcile them with worker events. Jobs can move to MCP's task primitive once it is stable.
 
 ### 7.2 Several MCP servers per domain
 
@@ -412,17 +412,18 @@ Adapters declare their capabilities, and a domain declares the hooks it needs. T
 **Plan.**
 
 1. **Reference runtime (first party):** the Specialist loop with the domain logic removed. It is a few hundred lines with no SDK dependency, supports every hook and is the clearest teaching artifact.
-2. **Pydantic AI adapter:** the first third-party harness. It is model-agnostic, typed, and its concepts map onto the port as follows. The exact API names should be confirmed in the spike.
+2. **Pydantic AI adapter:** the first third-party harness. It is model-agnostic, typed, and its concepts map onto the port as follows. Spike S3 confirmed these names against Pydantic AI 2.84 ([decision record 0003](../decisions/0003-spike-s3-pydantic-ai.md)).
 
 | `PhaseSpec` / hook | Pydantic AI concept |
 |--------------------|---------------------|
-| MCP gateway URL and phase token | Streamable-HTTP MCP toolset with an `Authorization` header |
+| MCP gateway URL and phase token | `MCPToolset` over streamable HTTP with an `Authorization` header; `process_tool_call` wraps each call to poll job handles |
 | Model tier | Model whose provider points at the LLM gateway's base URL |
-| Prompt sections | Agent instructions / system prompt |
-| `signal_transition` | Structured output type |
-| Turn and token budgets | Usage limits |
-| `before_tool` / `after_tool` gates | Tool-call interception on the MCP toolset |
-| Mid-loop reflection | History processor |
+| Prompt sections | Agent `instructions` |
+| `signal_transition` | Structured output type (`ToolOutput`) |
+| Turn, tool-call and cost budgets; deadline | `UsageLimits`; the run's `timeout` |
+| `before_model` / `after_model` / `before_tool` / `after_tool` gates | One capability's model-request and tool-execute hooks |
+| Mid-loop reflection (`Inject`) | `RunContext.enqueue` |
+| Forced exit (`Exit`) | `RunContext.cancel`, with the decision kept in the run's deps |
 
 **What a multi-harness strategy costs:** lowest-common-denominator pressure on the hook interface, harder prompt-cache tuning, and debugging across frameworks. Contract tests limit the risk: one scripted lifecycle run per adapter, against the testkit's fake gateway, which enforces the policy model. A separate policy suite checks the compiled gateway configuration itself.
 
@@ -544,7 +545,7 @@ M1 comes first because it is the largest refactor, and every later milestone dep
 | How fine-grained should roles be: one per phase, or per phase and goal? | One per phase. A role that names a goal's tool list expands into one role per goal (section 7.1). |
 | Which memory backend comes first: Mem0 or Zep/Graphiti? | Mem0 first for simplicity, then Zep to test that the port fits a graph model. |
 | One `ds-tools` container per run, or a multi-tenant server with run-scoped ledgers? | One per run for now. Revisit at the Kubernetes stage. |
-| GOVERNOR runs RealMLP and TabM fits in a subprocess to avoid a macOS-only crash. Does that survive containerisation? | Re-test on Linux. If the crash does not reproduce, drop the subprocess. Either way it stays inside the `ds-tools` container. |
+| GOVERNOR runs RealMLP and TabM fits in a subprocess to avoid a macOS-only crash. Does that survive containerisation? | Settled by spike S5: the crash does not reproduce on Linux, so the RealMLP subprocess goes. RealMLP and TabM fits use the kit's child process like other long fits ([decision record 0005](../decisions/0005-spike-s5-realmlp-linux.md)). |
 | Is a local OSS guard chain enough for the reference, or should a managed service be required? | Local by default, with Bedrock Guardrails as an optional adapter. |
 | Which Python version and tooling? | Python 3.14, `uv` workspaces, ruff, mypy strict, pytest. |
 
