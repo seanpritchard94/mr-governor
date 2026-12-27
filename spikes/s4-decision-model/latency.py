@@ -249,7 +249,9 @@ class Client:
             raise ValueError(f"S4_ENDPOINT must be an http(s) URL, got {endpoint!r}")
         self._https = parts.scheme == "https"
         self._host = parts.hostname
-        self._port = port
+        # An explicit port: given None, http.client reads an IPv6 literal's
+        # last group as the port.
+        self._port = port or (443 if self._https else 80)
         self._path = parts.path or "/"
         if parts.query:
             self._path += f"?{parts.query}"
@@ -258,6 +260,10 @@ class Client:
         if key:
             self._headers["Authorization"] = f"Bearer {key}"
         self._conn: http.client.HTTPConnection | None = None
+        try:
+            self._connection()  # builds the connection object; nothing is sent
+        except http.client.HTTPException as exc:
+            raise ValueError(f"S4_ENDPOINT is not a valid URL: {endpoint!r}") from exc
 
     def _connection(self) -> http.client.HTTPConnection:
         if self._conn is None:
@@ -330,20 +336,20 @@ def run_call(
             index,
             variant,
             timed,
-            None,
-            failed.elapsed_ms,
-            failed.connect_ms,
-            failed.retried,
+            status=None,
+            elapsed_ms=failed.elapsed_ms,
+            connect_ms=failed.connect_ms,
+            retried=failed.retried,
             error=str(failed),
         )
     result = CallResult(
         index,
         variant,
         timed,
-        response.status,
-        response.elapsed_ms,
-        response.connect_ms,
-        response.retried,
+        status=response.status,
+        elapsed_ms=response.elapsed_ms,
+        connect_ms=response.connect_ms,
+        retried=response.retried,
     )
     text = response.body.decode(errors="replace")
     payload: Any = None
@@ -384,7 +390,8 @@ def _error_kind(r: CallResult) -> str:
     dict gives its message, type and code), else the raw body.
     """
     if r.status is None:
-        return f"transport: {(r.error or '').split(':')[0]}"
+        phase = " while connecting" if r.elapsed_ms is None else ""
+        return f"transport{phase}: {(r.error or '').split(':')[0]}"
     text = r.error or ""
     try:
         body = json.loads(text)
@@ -396,11 +403,11 @@ def _error_kind(r: CallResult) -> str:
             value = body.get(key)
             if isinstance(value, dict):
                 parts = [str(value[k]) for k in ("message", "type", "code") if value.get(k)]
-                value = ": ".join(parts) or json.dumps(value)
+                value = ": ".join(parts)  # none of them: try the next field
             if value:
                 message = value if isinstance(value, str) else json.dumps(value)
                 break
-    return f"{r.status} {_one_line(message or text)[:PRINT_LIMIT]}".strip()
+    return f"{r.status} {_one_line(message or text)}".strip()
 
 
 def _latency_stats(values: list[float]) -> dict[str, float]:
@@ -439,7 +446,7 @@ def summarize(results: list[CallResult], price_per_mtok: float) -> dict[str, Any
             [r.elapsed_ms for r in ok if r.elapsed_ms is not None]
         )
     sent = [r.elapsed_ms for r in timed if r.elapsed_ms is not None]
-    if sent and len(ok) != len(timed):
+    if len(sent) > len(ok):
         # Every timed call that reached the endpoint, failures included (a
         # timed-out call counts as its timeout, a lower bound): the figure to
         # set a timeout from, since refusals, upstream errors and timeouts all

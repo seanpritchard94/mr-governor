@@ -25,7 +25,7 @@ The timer starts once the connection is open. When a call needs a new connection
 It prints one line per call and then a JSON summary:
 
 - `latency_ms`: percentiles over successful calls (p50, p90, p95 and max; p99 only with at least 100 calls, because below that it is just the maximum);
-- `latency_ms_all_calls`, when some calls failed: the same over every timed call that reached the endpoint, failures included (a call that timed out counts as its timeout, a lower bound). Set timeouts from this one, because refusals, upstream errors and timeouts take time too. A call that failed while connecting (refused, DNS, TLS) never reached the endpoint, has no latency, and shows only in `error_kinds`;
+- `latency_ms_all_calls`, when some calls failed: the same over every timed call that reached the endpoint, failures included (a call that timed out counts as its timeout, a lower bound). Set timeouts from this one, because refusals, upstream errors and timeouts take time too. A call that failed while connecting (refused, DNS, TLS) never reached the endpoint, has no latency, and shows only in `error_kinds`, as `transport while connecting: ...`;
 - mean input tokens, as the provider counted them;
 - cost per call: reported by the provider where it does so (OpenRouter, AIMLAPI), and estimated from `S4_PRICE_PER_MTOK`;
 - `refused_calls` (a refusal answer inside a 200) and `unparsed_calls` (a JSON 200 whose answers could not be read);
@@ -57,12 +57,12 @@ Values for each option in decision 0004:
 | Option | `S4_ENDPOINT` | `S4_MODEL` | `S4_SHAPE` | `S4_PRICE_PER_MTOK` |
 |--------|---------------|------------|------------|---------------------|
 | TypeSafe direct (recommended) | `https://api.typesafe.ai/v1/systemone` | default | default | `0.042` |
-| TypeSafe, US-only processing | `https://api.us.typesafe.ai/v1/systemone` | default | default | `0.0462` (1.1x; `0.0231` before 2027-01-01) |
+| TypeSafe, US-only processing | `https://api.us.typesafe.ai/v1/systemone` | default | default | `0.0462` (1.1x) |
 | agentgateway with the `typesafe` preset | `http://localhost:4000/v1/decisions` (with `--no-auth`) | default | `decisions` | as for TypeSafe direct |
 | OpenRouter | `https://openrouter.ai/api/v1/systemone` | `typesafe/jev-1.16` | default | not needed: the response reports cost |
 | AIMLAPI | `https://api.aimlapi.com/v1/decisions` | `typesafe/jev` | default | not needed if the response reports cost |
 
-AIMLAPI's `/v1/decisions` takes the SystemOne-style body for Jev, despite its path, so its shape is `systemone`. TypeSafe reports no cost in its responses, so for TypeSafe the estimate is the only cost figure: set the price to the rate in force when you run.
+AIMLAPI's `/v1/decisions` takes the SystemOne-style body for Jev, despite its path, so its shape is `systemone`. TypeSafe reports no cost in its responses, so for TypeSafe the estimate is the only cost figure. The prices above are the standard rates, which the record's cost figures use; leave them as they are even while Jev 1.16's introductory rate lasts.
 
 ## Check the script first, without a key
 
