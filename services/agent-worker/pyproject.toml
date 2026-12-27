@@ -1,0 +1,30 @@
+[project]
+name = "governor-agent-worker"
+version = "0.1.0"
+description = "mr-governor agent-worker: the phase-run API over HTTPS, hosting an AgentRuntime."
+readme = "README.md"
+requires-python = ">=3.14"
+# Workspace dependencies also need an entry under [tool.uv.sources].
+dependencies = [
+    "governor-core",
+    "governor-llm-anthropic",
+    "governor-runtime",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16",
+    "sse-starlette>=5.0",
+    "starlette>=1.11",
+    "uvicorn>=0.58",
+]
+
+[dependency-groups]
+dev = ["governor-testkit"]
+
+[tool.uv.sources]
+governor-core = { workspace = true }
+governor-llm-anthropic = { workspace = true }
+governor-runtime = { workspace = true }
+governor-testkit = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"

@@ -1,0 +1,513 @@
+"""The reference ``AgentRuntime``: GOVERNOR's Specialist loop without its domain logic (architecture 7.7).
+
+One visit is a tool-use loop: ask the model, run the tools it called
+through the gateway's ``ToolSession``, give it the results, until it calls
+the finish tool, a gate exits, or a budget runs out. Everything a domain
+decides (prompts, scorecards, past-peak redirects, the resample rule) lives
+in the domain pack's gates and engine policy; everything that enforces
+(tool access, the binding budget) lives in the gateway and the engine. The
+loop itself:
+
+- **Prompt.** Every ``PhaseSpec.system`` section goes to the model as the
+  system prompt, in order and unchanged (review queue, open finding 3):
+  the runtime moves none of them into a user turn. ``spec.messages`` open
+  the conversation; with none, the runtime adds :data:`KICKOFF`.
+- **Tools.** The session's listing, plus the finish tool from
+  ``spec.finish_tool``. The runtime serves the finish tool itself. It
+  rejects a finish call whose trigger the phase does not declare, whose
+  arguments do not parse, or (for the success trigger) that comes before
+  every tool ``spec.directive`` requires has been called; the model sees
+  the rejection as an error result and may try again.
+- **Directive.** A call to a tool the directive forbids is refused with an
+  error result, without reaching the gateway. This steers only: from
+  Phase 2 the phase token's ``deny`` claim is what enforces it.
+- **Gates.** ``hooks`` are asked at each point, in order (first ``Exit``
+  wins, injected sections are joined). The finish tool gets ``before_tool``
+  and never ``after_tool``. A silent turn (text, no tool call) is answered
+  with :data:`REPROMPT`, so the conversation stays valid; the silence gate
+  decides when to stop.
+- **Budgets.** A :class:`~governor_core.budget.BudgetLedger` over
+  ``spec.budgets`` and ``spec.deadline`` (the budget breaker). Turns are
+  model calls; tool calls are model-issued calls to the gateway, job-status
+  calls excluded. When a budget is spent the visit ends with
+  ``PhaseOutcome.exhausted`` and no trigger: the engine picks the trigger.
+  The deadline also bounds every model and tool call with a timeout.
+- **Events.** Each finished gateway call publishes a
+  :class:`~governor_core.events.ToolCalled` on the bus, with the result's
+  structured content and refusal code, for ``EnginePolicy.on_phase_end``.
+- **Failures.** A tool's error, a gateway denial and a session failure on
+  one call all become error results the model can recover from. A model
+  call that fails raises :class:`~governor_core.ports.model.ModelError` out
+  of ``run_phase``: the visit cannot continue without its model.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable, Iterable, Sequence
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass, field
+from datetime import datetime
+
+from pydantic import ValidationError
+
+from governor_core.budget import BudgetDimension, BudgetLedger, Spend, utc_now
+from governor_core.events import EventBus, Origin, ToolCalled
+from governor_core.hooks import (
+    CONTINUE,
+    AfterModel,
+    AfterTool,
+    BeforeModel,
+    BeforeTool,
+    Exit,
+    GateContext,
+    GateDecision,
+    Inject,
+    PhaseGate,
+    PhaseHooks,
+    RuntimeCapability,
+)
+from governor_core.policy.names import QualifiedTool
+from governor_core.ports.model import ModelClient, ModelRequest
+from governor_core.ports.runtime import PhaseOutcome, PhaseSpec, PhaseStats
+from governor_core.ports.tools import (
+    ToolAuthorizationError,
+    ToolNameError,
+    ToolSession,
+    ToolSessionError,
+    qualified_name,
+)
+from governor_core.types.cost import Cost
+from governor_core.types.directives import BacktrackDirective
+from governor_core.types.messages import (
+    Block,
+    Message,
+    Role,
+    Section,
+    Source,
+    ToolResultBlock,
+)
+from governor_core.types.tools import ToolCall, ToolResult, ToolSpec
+from governor_runtime.finish import SignalTransition
+from governor_runtime.jobs import JOB_STATUS_TOOL
+
+__all__ = [
+    "KICKOFF",
+    "MAX_TOOL_RESULT_CHARS",
+    "REFERENCE_CAPABILITIES",
+    "REPROMPT",
+    "ReferenceRuntime",
+    "SessionOpener",
+]
+
+_log = logging.getLogger(__name__)
+
+type SessionOpener = Callable[[PhaseSpec], AbstractAsyncContextManager[ToolSession]]
+"""Opens the visit's session on ``spec.mcp_url`` with ``spec.token``."""
+
+MAX_TOOL_RESULT_CHARS = 30_000
+"""GOVERNOR's ``_MAX_TOOL_RESULT_CHARS``: longer results are cut for the model
+(the full text still reaches the gates and the event)."""
+
+KICKOFF = "Begin the phase. Call tools to do its work, then call the finish tool."
+"""The opening user turn when the spec carries no messages."""
+
+REPROMPT = "Please call a tool or signal_transition to proceed."
+"""GOVERNOR's re-prompt after a turn with no tool call."""
+
+REFERENCE_CAPABILITIES: frozenset[RuntimeCapability] = frozenset(RuntimeCapability)
+"""The reference runtime honours every hook point and decision."""
+
+
+@dataclass(slots=True)
+class _Visit:
+    """The mutable state of one visit."""
+
+    spec: PhaseSpec
+    ledger: BudgetLedger
+    tools: tuple[ToolSpec, ...]
+    messages: list[Message]
+    cost: Cost = Cost()
+    turns: int = 0
+    tool_calls: int = 0
+    tool_errors: int = 0
+    called: set[QualifiedTool] = field(default_factory=set)
+    pending: list[Section] = field(default_factory=list)
+
+    def context(self) -> GateContext:
+        spec = self.spec
+        return GateContext(
+            run_id=spec.run_id,
+            phase=spec.phase,
+            visit=spec.visit,
+            turn=self.turns,
+            tool_calls=self.tool_calls,
+            triggers=spec.triggers,
+        )
+
+    def stats(self) -> PhaseStats:
+        return PhaseStats(
+            turns=self.turns, tool_calls=self.tool_calls, tool_errors=self.tool_errors
+        )
+
+
+class _Ended(Exception):
+    """Unwinds the loop with the visit's outcome."""
+
+    def __init__(self, outcome: PhaseOutcome) -> None:
+        self.outcome = outcome
+
+
+class ReferenceRuntime:
+    """Runs one phase visit to an outcome. Satisfies ``AgentRuntime``.
+
+    ``open_session`` opens the visit's gateway session; ``bus`` receives the
+    visit's ``ToolCalled`` events. ``success_trigger`` is the lifecycle's,
+    for the directive's required-tools rule. ``clock`` drives the budget
+    ledger's deadline; the call timeouts use the event loop's clock.
+    """
+
+    def __init__(
+        self,
+        model: ModelClient,
+        open_session: SessionOpener,
+        bus: EventBus,
+        *,
+        success_trigger: str = "success",
+        max_tokens: int = 4096,
+        job_status_tool: str = JOB_STATUS_TOOL,
+        max_tool_result_chars: int = MAX_TOOL_RESULT_CHARS,
+        clock: Callable[[], datetime] = utc_now,
+    ) -> None:
+        self._model = model
+        self._open_session = open_session
+        self._bus = bus
+        self._success_trigger = success_trigger
+        self._max_tokens = max_tokens
+        self._job_status_tool = job_status_tool
+        self._max_chars = max_tool_result_chars
+        self._clock = clock
+
+    @property
+    def capabilities(self) -> frozenset[RuntimeCapability]:
+        return REFERENCE_CAPABILITIES
+
+    async def run_phase(self, spec: PhaseSpec, hooks: PhaseHooks) -> PhaseOutcome:
+        ledger = BudgetLedger(spec.budgets, deadline=spec.deadline, clock=self._clock)
+        try:
+            async with self._open_session(spec) as session:
+                listed = await self._bounded(ledger, session.list_tools())
+                visit = _Visit(
+                    spec=spec,
+                    ledger=ledger,
+                    tools=(*listed, spec.finish_tool),
+                    messages=list(spec.messages)
+                    or [_user(Section(text=KICKOFF, source=Source.INSTRUCTION, key="kickoff"))],
+                )
+                try:
+                    while True:
+                        await self._turn(visit, session, hooks.gates)
+                except _Ended as ended:
+                    return ended.outcome
+        except _Ended as ended:
+            # The deadline passed while the session was opening or listing.
+            return ended.outcome
+
+    # ----- one turn ---------------------------------------------------------
+
+    async def _turn(self, visit: _Visit, session: ToolSession, gates: Sequence[PhaseGate]) -> None:
+        self._check_budget(visit)
+        decision, gate = _ask(
+            gates,
+            lambda g: g.before_model(
+                BeforeModel(context=visit.context(), messages=tuple(visit.messages))
+            ),
+        )
+        self._apply(visit, decision, gate)
+        self._flush_pending(visit)
+
+        request = ModelRequest(
+            model=visit.spec.model,
+            system=visit.spec.system,
+            messages=tuple(visit.messages),
+            tools=visit.tools,
+            max_tokens=self._max_tokens,
+        )
+        response = await self._bounded(visit.ledger, self._model.complete(request), visit)
+        visit.turns += 1
+        visit.cost = visit.cost + response.cost
+        visit.ledger.charge(Spend(turns=1, cost_usd=response.cost.usd))
+        visit.messages.append(response.message)
+
+        decision, gate = _ask(
+            gates, lambda g: g.after_model(AfterModel(context=visit.context(), response=response))
+        )
+        self._apply(visit, decision, gate)
+
+        calls = response.message.tool_calls
+        if not calls:
+            visit.pending.insert(0, Section(text=REPROMPT, source=Source.GATE, key="reprompt"))
+            self._flush_pending(visit)
+            return
+
+        results: list[Block] = []
+        try:
+            for call in calls:
+                result = await self._run_call(visit, session, gates, call)
+                results.append(ToolResultBlock(call_id=call.id, result=self._for_model(result)))
+        finally:
+            # Keep the conversation well formed even when a call ended the visit.
+            answered = {b.call_id for b in results if isinstance(b, ToolResultBlock)}
+            for call in calls:
+                if call.id not in answered:
+                    results.append(
+                        ToolResultBlock(
+                            call_id=call.id,
+                            result=ToolResult(text="Not run: the phase ended.", is_error=True),
+                        )
+                    )
+            visit.messages.append(Message(role=Role.USER, content=(*results, *visit.pending)))
+            visit.pending.clear()
+
+    async def _run_call(
+        self, visit: _Visit, session: ToolSession, gates: Sequence[PhaseGate], call: ToolCall
+    ) -> ToolResult:
+        decision, gate = _ask(
+            gates, lambda g: g.before_tool(BeforeTool(context=visit.context(), call=call))
+        )
+        self._apply(visit, decision, gate)
+        if call.name == visit.spec.finish_tool.name:
+            return self._finish(visit, call)
+
+        result, tool = await self._call_or_refuse(visit, session, call)
+        if result.is_error:
+            visit.tool_errors += 1
+        if tool is not None:
+            visit.called.add(tool)
+        self._publish(visit, call, result)
+
+        decision, gate = _ask(
+            gates,
+            lambda g: g.after_tool(AfterTool(context=visit.context(), call=call, result=result)),
+        )
+        self._apply(visit, decision, gate)
+        return result
+
+    async def _call_or_refuse(
+        self, visit: _Visit, session: ToolSession, call: ToolCall
+    ) -> tuple[ToolResult, QualifiedTool | None]:
+        """Call the tool through the gateway, or refuse it here (unknown or forbidden).
+
+        A refusal is an error result like any other, so the gates count it, but
+        it reaches no gateway and spends no tool-call budget. ``tool`` is
+        ``None`` only for a name that does not parse.
+        """
+        try:
+            tool = qualified_name(call.name)
+        except ToolNameError:
+            refused = ToolResult(
+                text=f"Unknown tool {call.name!r}: call one of the tools you were given.",
+                is_error=True,
+            )
+            return refused, None
+        directive = visit.spec.directive
+        if directive is not None and tool in directive.forbidden_tools:
+            forbidden = ", ".join(sorted(str(t) for t in directive.forbidden_tools))
+            refused = ToolResult(
+                text=(
+                    f"Tool '{tool}' is forbidden by the inbound directive from the prior "
+                    f"backtrack. Forbidden tools in this phase: {forbidden}. Choose a different "
+                    "tool, or signal a backtrack with a new directive if the guidance no "
+                    "longer holds."
+                ),
+                is_error=True,
+            )
+            return refused, None
+
+        counted = tool.tool != self._job_status_tool
+        if counted:
+            self._check_budget(visit, tool_call=True)
+        try:
+            result = await self._bounded(visit.ledger, session.call_tool(call), visit)
+        except ToolAuthorizationError as exc:
+            result = ToolResult(
+                text=f"The gateway denied {exc.tool}: this phase may not call it.", is_error=True
+            )
+        except ToolSessionError as exc:
+            result = ToolResult(text=f"The call to {tool} failed: {exc}", is_error=True)
+        if counted:
+            visit.tool_calls += 1
+            visit.ledger.charge(Spend(tool_calls=1))
+        return result, tool
+
+    def _finish(self, visit: _Visit, call: ToolCall) -> ToolResult:
+        spec = visit.spec
+        try:
+            signal = SignalTransition.model_validate(call.arguments)
+        except ValidationError as exc:
+            return ToolResult(
+                text=(
+                    f"{call.name} rejected: its arguments do not parse ({exc.error_count()} "
+                    f"error(s): {_first_error(exc)}). Send a trigger, your reasoning, and "
+                    "optionally a directive whose tools are 'target/tool' names."
+                ),
+                is_error=True,
+            )
+        if signal.trigger not in spec.triggers:
+            return ToolResult(
+                text=(
+                    f"{call.name} rejected: trigger '{signal.trigger}' is not a valid "
+                    f"transition for phase {spec.phase}. Valid triggers for this phase: "
+                    f"{list(spec.triggers)}. Re-emit {call.name} with one of them."
+                ),
+                is_error=True,
+            )
+        missing = self._missing_required(visit, signal.trigger)
+        if missing:
+            others = [t for t in spec.triggers if t != self._success_trigger]
+            return ToolResult(
+                text=(
+                    f"{call.name}(trigger='{signal.trigger}') rejected. The inbound directive "
+                    f"from the prior backtrack requires these tools to be called in this phase "
+                    f"first: {missing}. Call them now, or signal one of this phase's other "
+                    f"triggers {others} with a new directive if the plan is no longer viable."
+                ),
+                is_error=True,
+            )
+        raise _Ended(
+            PhaseOutcome(
+                trigger=signal.trigger,
+                directive=signal.directive,
+                summary=signal.reasoning,
+                cost=visit.cost,
+                stats=visit.stats(),
+            )
+        )
+
+    def _missing_required(self, visit: _Visit, trigger: str) -> list[str]:
+        directive: BacktrackDirective | None = visit.spec.directive
+        if directive is None or trigger != self._success_trigger:
+            return []
+        return sorted(str(t) for t in directive.required_tools - visit.called)
+
+    # ----- decisions, budgets and events -------------------------------------
+
+    def _apply(self, visit: _Visit, decision: GateDecision, gate: str | None) -> None:
+        if isinstance(decision, Exit):
+            _log.info(
+                "Phase %s visit %d: gate %s exits with %s (%s)",
+                visit.spec.phase,
+                visit.spec.visit,
+                gate,
+                decision.trigger,
+                decision.reason,
+            )
+            raise _Ended(
+                PhaseOutcome(
+                    trigger=decision.trigger,
+                    directive=decision.directive,
+                    summary=decision.reason,
+                    exited_by=gate,
+                    cost=visit.cost,
+                    stats=visit.stats(),
+                )
+            )
+        if isinstance(decision, Inject):
+            visit.pending.extend(decision.sections)
+
+    def _flush_pending(self, visit: _Visit) -> None:
+        """Add pending sections to the conversation before the next model call."""
+        if not visit.pending:
+            return
+        last = visit.messages[-1] if visit.messages else None
+        if last is not None and last.role is Role.USER:
+            visit.messages[-1] = Message(role=Role.USER, content=(*last.content, *visit.pending))
+        else:
+            visit.messages.append(Message(role=Role.USER, content=tuple(visit.pending)))
+        visit.pending.clear()
+
+    def _check_budget(self, visit: _Visit, *, tool_call: bool = False) -> None:
+        dimension = visit.ledger.exhausted()
+        if dimension is None:
+            return
+        if not tool_call and dimension is BudgetDimension.TOOL_CALLS:
+            # A spent tool-call budget still lets the model finish: it ends the
+            # visit only when the model next asks for a counted call.
+            return
+        raise _Ended(self._exhausted(visit, dimension))
+
+    def _exhausted(self, visit: _Visit, dimension: BudgetDimension) -> PhaseOutcome:
+        _log.info(
+            "Phase %s visit %d: the %s budget is spent.",
+            visit.spec.phase,
+            visit.spec.visit,
+            dimension.value,
+        )
+        return PhaseOutcome(exhausted=dimension, cost=visit.cost, stats=visit.stats())
+
+    async def _bounded[T](
+        self, ledger: BudgetLedger, work: Awaitable[T], visit: _Visit | None = None
+    ) -> T:
+        """Await ``work``, ending the visit if the deadline passes first."""
+        deadline = ledger.deadline
+        if deadline is None:
+            return await work
+        remaining = (deadline - self._clock()).total_seconds()
+        try:
+            async with asyncio.timeout(max(remaining, 0.0)):
+                return await work
+        except TimeoutError:
+            if visit is None:
+                raise _Ended(PhaseOutcome(exhausted=BudgetDimension.DEADLINE)) from None
+            raise _Ended(self._exhausted(visit, BudgetDimension.DEADLINE)) from None
+
+    def _publish(self, visit: _Visit, call: ToolCall, result: ToolResult) -> None:
+        spec = visit.spec
+        self._bus.publish(
+            ToolCalled(
+                run_id=spec.run_id,
+                origin=Origin.WORKER,
+                occurred_at=self._clock(),
+                phase=spec.phase,
+                visit=spec.visit,
+                call_id=call.id,
+                tool=call.name,
+                is_error=result.is_error,
+                structured_content=result.structured_content,
+                refusal_code=result.refusal_code,
+            )
+        )
+
+    def _for_model(self, result: ToolResult) -> ToolResult:
+        text = result.text
+        if len(text) <= self._max_chars:
+            return result
+        cut = f"{text[: self._max_chars]}\n\n[... truncated, {len(text):,} chars total]"
+        return result.model_copy(update={"text": cut})
+
+
+def _ask(
+    gates: Iterable[PhaseGate], ask: Callable[[PhaseGate], GateDecision]
+) -> tuple[GateDecision, str | None]:
+    """Run the chain as ``PhaseHooks`` does, and also say which gate exited."""
+    sections: list[Section] = []
+    for gate in gates:
+        decision = ask(gate)
+        if isinstance(decision, Exit):
+            return decision, gate.name
+        if isinstance(decision, Inject):
+            sections.extend(decision.sections)
+    if sections:
+        return Inject(sections=tuple(sections)), None
+    return CONTINUE, None
+
+
+def _user(section: Section) -> Message:
+    return Message(role=Role.USER, content=(section,))
+
+
+def _first_error(exc: ValidationError) -> str:
+    first = exc.errors()[0]
+    where = ".".join(str(p) for p in first.get("loc", ())) or "arguments"
+    return f"{where}: {first.get('msg', '')}"
