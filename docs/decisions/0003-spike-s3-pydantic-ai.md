@@ -10,7 +10,7 @@ The spike pinned `pydantic-ai-slim` 2.84.0 (released 2026-12-23), with MCP SDK 2
 
 ## Decision
 
-**Every hook point and every `PhaseSpec` field maps onto Pydantic AI 2.84. Nothing needs a workaround outside the adapter.** The `PhaseHooks` interface can be frozen in 0.4 as architecture 7.7 describes, with the three clarifications below. The Pydantic AI adapter can declare every hook as supported (7.2).
+**Every hook point and every `PhaseSpec` field maps onto Pydantic AI 2.84. Nothing needs a workaround outside the adapter.** The interface that 0.4 froze before this record merged (`governor_core.hooks`, `governor_core.ports.runtime.PhaseSpec`) was rechecked against the spike and needs no change. The Pydantic AI adapter can declare every `RuntimeCapability` as supported.
 
 | Port | Pydantic AI 2.84 |
 |------|------------------|
@@ -28,11 +28,12 @@ The spike pinned `pydantic-ai-slim` 2.84.0 (released 2026-12-23), with MCP SDK 2
 | Per-call usage | `ModelResponse.usage` on every response, also seen in `after_model_request` |
 | Trace propagation | An `httpx2` request hook calling the OpenTelemetry propagator (or `HTTPX2ClientInstrumentor`) on the client shared by the model and the toolset |
 
-**Clarifications for the frozen interface (0.4):**
+**Notes for the 7.1 adapter, from the recheck against the frozen interface:**
 
-1. **`Inject` from `before_tool`** means "do not run this call; return this message as its result". The other reading ("run it, and add a message") belongs to `after_tool`. Pydantic AI supports both, so this is a port decision, not a runtime limit.
+1. **`Inject` from `before_tool` does not skip the call** (as `governor_core.hooks` defines it). The adapter holds the sections and enqueues them after the tool's result, the same placement as `after_tool`. The spike's `test_02` tried the other reading (refuse the call, with the message as its result, via `SkipToolExecution`); Pydantic AI supports both, so the frozen choice costs nothing.
 2. **The finish tool has its own hook semantics.** Pydantic AI treats `signal_transition` as an output tool, so tool hooks do not fire for it. Adapters call `before_tool` for it (GOVERNOR's invalid-trigger gate needs that), and never `after_tool`, because the visit ends.
 3. **`Exit` is cooperative:** it takes effect at the next await, and a tool already running finishes or is torn down. The engine's deadline and job cancellation (1.1, 1.4) stay the binding stops.
+4. **The 0.4 review queue expected different APIs** (a history processor, driving `Agent.iter()` node by node). Capability hooks are simpler and cover every point; `iter()` is not needed. `PhaseSpec.deadline` is a time, so the adapter passes `timeout=` as the time left. `PhaseSpec.model` is the catalog model id, which is what Pydantic AI needs (see below).
 
 ## Consequences
 

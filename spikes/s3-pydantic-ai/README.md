@@ -12,7 +12,7 @@ Pinned in `pyproject.toml` and `uv.lock`: `pydantic-ai-slim` 2.84.0 (released 20
 
 | File | What it is |
 |------|------------|
-| `port.py` | A sketch of the port: `PhaseSpec`, `PhaseGate` with its four hook points, `Continue`, `Inject`, `Exit`, `PhaseOutcome`. Not the frozen 0.4 types. |
+| `port.py` | A sketch of the port: `PhaseSpec`, `PhaseGate` with its four hook points, `Continue`, `Inject`, `Exit`, `PhaseOutcome`. Written before 0.4 froze `governor_core.hooks`; record 0003 lists where the frozen types differ. |
 | `adapter.py` | A small Pydantic AI runtime adapter: the gate chain as one capability, job polling around MCP calls, budgets, catalog cost, trace propagation, denial detection. |
 | `fake_gateway.py` | One ASGI app standing in for agentgateway: an MCP server over streamable HTTP behind a bearer-token check that answers 401 and 403, plus a fake Anthropic Messages endpoint (JSON and SSE) that records every request. |
 | `test_01_mcp_toolset.py` | MCP over streamable HTTP with an auth header; denials; structured content; job polling. |
@@ -48,7 +48,7 @@ The project is standalone: it is not a member of the repository's uv workspace, 
 | Finish tool schema | `output_type=ToolOutput(StructuredDict(schema, name="signal_transition"), ...)`; the schema reaches the model unchanged | `test_06` |
 | `before_model` | `AbstractCapability.before_model_request`. Inject: `ctx.enqueue(text)` (lands in the request being prepared). Exit: `ctx.cancel()`, or `raise SkipModelRequest(<a synthesized signal_transition call>)` | `test_02` |
 | `after_model` | `after_model_request(response)`. Inject: `ctx.enqueue`. Exit: `ctx.cancel()` | `test_02` |
-| `before_tool` | `before_tool_execute`. Inject: `raise SkipToolExecution(message)` (the call does not run; the message is its result). Exit: `ctx.cancel()` and skip. For `signal_transition`, which is an output tool, `before_output_validate`, where Inject is `ModelRetry(message)` | `test_02` |
+| `before_tool` | `before_tool_execute`. Inject: `raise SkipToolExecution(message)` (the call does not run; the message is its result). The frozen core instead runs the call and adds the message after its result, which is the `after_tool` row. Exit: `ctx.cancel()` and skip. For `signal_transition`, which is an output tool, `before_output_validate`, where Inject is `ModelRetry(message)` | `test_02` |
 | `after_tool` | `after_tool_execute(result)`. Inject: `ctx.enqueue(text)`, which goes right after that call's tool result in the same user turn, as GOVERNOR does. Exit: `ctx.cancel()` | `test_02` |
 | Wrapping a tool call (job polling) | `MCPToolset(process_tool_call=...)` | `test_01` |
 | Per-call usage | `ModelResponse.usage` (`RequestUsage`), also seen by `after_model_request` | `test_03`, `test_04` |
