@@ -208,6 +208,11 @@ class FinalizeContext:
     termination_reason: str = ""
     """Why the run ended (``terminal_success``, ``loop_guard``, ...), so a
     policy can act on a halt, such as a last blend before a backtrack-cap halt."""
+    tool_events: tuple[ToolCalled, ...] = ()
+    """Every tool event of every visit this run made, in order, pruned visits
+    included, so a domain can aggregate across visits (GOVERNOR's best-seen
+    metrics walked committed and pruned phases alike). Visits a resumed run
+    inherited carry no events: their events were not kept."""
 
 
 # ----- The interface --------------------------------------------------------------
