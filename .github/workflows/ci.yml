@@ -1,0 +1,104 @@
+name: CI
+
+# Every push and pull request (CLAUDE.md, Tooling).
+on:
+  pull_request:
+  push:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Keep in step with [tool.uv] required-version and the Dockerfile template.
+  UV_VERSION: "0.11.21"
+  # Fail instead of rewriting uv.lock when it is out of date.
+  UV_LOCKED: "1"
+  # Inline annotations on the pull request for ruff check and ruff format.
+  RUFF_OUTPUT_FORMAT: github
+
+jobs:
+  checks:
+    name: Lint, types and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: Install the workspace
+        run: uv sync --all-packages
+      # The same entry point developers run: lint, format check, import
+      # contracts, mypy strict, and the unit and contract suites.
+      - name: make build
+        run: make build
+
+  images:
+    name: Templates and container images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # Created from the templates; workspace.py names the import packages
+      # governor_<directory> and `make images` tags mr-governor/<directory>:dev.
+      ADAPTER: adapters/ci-template-adapter
+      ADAPTER_MODULE: governor_ci_template_adapter
+      SERVICE: services/ci-template-service
+      SERVICE_MODULE: governor_ci_template_service
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      # The templates are checked by using them: create an adapter and a
+      # service from them in this throwaway checkout, check both, build every
+      # image (the template service's included) and check its health, then
+      # check that each import contract breaks when its rule is broken.
+      - name: Create projects from the templates
+        env:
+          # New members change uv.lock; the later steps check it is then current.
+          UV_LOCKED: "0"
+        run: |
+          uv run python scripts/workspace.py new package "$ADAPTER"
+          uv run python scripts/workspace.py new service "$SERVICE"
+          uv sync --all-packages
+      - name: Check the created projects
+        run: |
+          make imports
+          uv run ruff check "$ADAPTER" "$SERVICE"
+          uv run ruff format --check "$ADAPTER" "$SERVICE"
+          make typecheck PROJECTS="$ADAPTER $SERVICE"
+          uv run pytest "$ADAPTER" "$SERVICE"
+      - name: Build project images
+        run: make images
+      - name: Check the service template image
+        run: scripts/check-image.sh "mr-governor/$(basename "$SERVICE"):dev"
+      # Last, because it leaves forbidden imports in the checkout.
+      - name: Check that the import contracts catch violations
+        run: |
+          # Append a forbidden import to <file> and require lint-imports to
+          # report <contract> broken: a configuration error also exits 1, so
+          # the exit code alone proves nothing. Each import breaks a
+          # different contract.
+          violate() { # <file> <import> <contract>
+            echo "import $2  # noqa: F401" >> "$1"
+            if ! uv run lint-imports --no-logo | grep --quiet --fixed-strings "$3 BROKEN"; then
+              echo "::error::lint-imports did not report '$3' broken for $1 importing $2"
+              exit 1
+            fi
+          }
+          violate packages/governor-core/src/governor_core/__init__.py "$ADAPTER_MODULE" \
+            "governor_core imports nothing else in the workspace"
+          violate "$ADAPTER/src/$ADAPTER_MODULE/__init__.py" "$SERVICE_MODULE" \
+            "Adapters and domains import only governor_core and governor_mcp_kit"
+          violate "$SERVICE/src/$SERVICE_MODULE/__init__.py" governor_testkit \
+            "Only tests import governor_testkit"
