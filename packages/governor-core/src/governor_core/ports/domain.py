@@ -43,7 +43,12 @@ class DomainPack(Protocol):
     def engine_policy(self) -> EnginePolicy: ...
 
     def phase_gates(self) -> tuple[PhaseGate, ...]:
-        """The domain's gates, which run after the core's generic gates."""
+        """The domain's gates, which run after the core's generic gates.
+
+        Fresh gates on every call: the worker asks once per visit, and a gate
+        may count within its visit (review queue, 1.5 item 2; the testkit's
+        ``DomainPackContract`` checks it).
+        """
         ...
 
     def engine_profile(self) -> EngineProfile:

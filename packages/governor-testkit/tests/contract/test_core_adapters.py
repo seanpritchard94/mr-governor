@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
+from governor_core.engine.profile import EngineProfile
 from governor_core.engine_policy import NullEnginePolicy
 from governor_core.lifecycle import parse_lifecycle
 from governor_core.policy.catalog import ToolCatalog
@@ -185,6 +186,10 @@ class TestStubGuard(GuardContract):
         return StubGuard(Allow())
 
 
+def _stub_pack_catalog() -> ToolCatalog:
+    return ToolCatalog.of(["contract/echo", "contract/fail"], engine_only=["contract/seed_config"])
+
+
 class TestStubDomainPack(DomainPackContract):
     @pytest.fixture
     def domain_pack(self) -> DomainPack:
@@ -192,10 +197,11 @@ class TestStubDomainPack(DomainPackContract):
             parse_lifecycle(CONTRACT_LIFECYCLE),
             policy=NullEnginePolicy(),
             goal_tools={"summary": {"work_tools": ("contract/fail",)}},
+            profile=EngineProfile(
+                tool_catalog=_stub_pack_catalog(), prompts={"prompts/work.txt": "Work."}
+            ),
         )
 
     @pytest.fixture
     def tool_catalog(self) -> ToolCatalog:
-        return ToolCatalog.of(
-            ["contract/echo", "contract/fail"], engine_only=["contract/seed_config"]
-        )
+        return _stub_pack_catalog()

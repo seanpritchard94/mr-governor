@@ -1,0 +1,105 @@
+"""The ``example`` domain pack, and its entry point ``governor.domain`` = ``example``.
+
+The reference :class:`~governor_core.ports.domain.DomainPack` for the
+contract suite (plan 1.10): a two-phase lifecycle, one MCP server of its own
+(``notes``), prompts, one gate, a progress signal and an engine policy. It is
+also the core's fitness function (architecture 7.8): if the core must change
+to support it, the core has a domain leak.
+"""
+
+from __future__ import annotations
+
+from functools import cache
+from importlib.resources import files
+
+from pydantic import BaseModel, ConfigDict
+
+from governor_core.engine.profile import EngineProfile
+from governor_core.hooks import PhaseGate
+from governor_core.lifecycle.loader import GoalToolLists, parse_lifecycle
+from governor_core.lifecycle.schema import LifecycleSchema
+from governor_core.policy.catalog import ToolCatalog
+from governor_core.registry import AdapterOptions, parse_options
+from governor_example.config import ExampleConfig, LaunchOptions
+from governor_example.gates import NoNotesGate
+from governor_example.policy import ExampleEnginePolicy
+from governor_example.progress import DraftScoreSignal
+from governor_example.tools import TARGET, TARGET_SCORE_KEY, build_server
+
+__all__ = ["DOMAIN", "ExamplePack", "load", "tool_catalog"]
+
+DOMAIN = "example"
+_PROMPTS = ("collect", "write")
+
+
+def _resource(name: str) -> str:
+    return files("governor_example").joinpath(name).read_text(encoding="utf-8")
+
+
+@cache
+def _lifecycle() -> LifecycleSchema:
+    return parse_lifecycle(_resource("lifecycle.yaml"))
+
+
+@cache
+def tool_catalog() -> ToolCatalog:
+    """Every tool the ``notes`` server serves, with its engine-only marks.
+
+    Read from a server's own listing, so the catalog cannot drift from the
+    tools the server really registers.
+    """
+    return build_server(LaunchOptions(topic="catalog")).catalog(TARGET)
+
+
+class ExamplePack:
+    """The example domain. Satisfies ``DomainPack``."""
+
+    def __init__(self) -> None:
+        self._schema = _lifecycle()
+        self._config = self._schema.domain_config_as(ExampleConfig)
+        self._policy = ExampleEnginePolicy(self._config)
+        self._profile = EngineProfile(
+            tool_catalog=tool_catalog(),
+            tool_servers=(TARGET,),
+            checkpoint_target=TARGET,
+            # The seeding tool sets it for the new run. The subject (topic
+            # and facts) is not in the ledger: the server holds it from its
+            # launch options, which the fingerprint pins on resume.
+            restore_skip_keys=frozenset({TARGET_SCORE_KEY}),
+            prompts={name: _resource(f"prompts/{name}.txt") for name in _PROMPTS},
+            progress_signal=DraftScoreSignal(),
+        )
+
+    @property
+    def name(self) -> str:
+        return DOMAIN
+
+    @property
+    def config(self) -> ExampleConfig:
+        return self._config
+
+    def lifecycle(self) -> LifecycleSchema:
+        return self._schema
+
+    def goal_tool_lists(self, schema: LifecycleSchema) -> GoalToolLists:
+        # The example domain has no goals, so no role names a goal's list.
+        return {}
+
+    def engine_policy(self) -> ExampleEnginePolicy:
+        return self._policy
+
+    def phase_gates(self) -> tuple[PhaseGate, ...]:
+        # Fresh gates on every call: the worker asks once per visit.
+        return (NoNotesGate(),)
+
+    def engine_profile(self) -> EngineProfile:
+        return self._profile
+
+
+class _NoOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+def load(options: AdapterOptions) -> ExamplePack:
+    parse_options(_NoOptions, options)
+    return ExamplePack()

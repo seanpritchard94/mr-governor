@@ -17,6 +17,7 @@ and the next visit (architecture 7.1).
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from typing import ClassVar, Protocol, runtime_checkable
 
@@ -79,6 +80,10 @@ class _EventTap(BaseGate):
                 tool=event.call.name,
                 is_error=event.result.is_error,
                 structured_content=event.result.structured_content,
+                # As the worker reports it, so on_phase_end can match on it.
+                refusal_code=event.result.refusal_code,
+                arguments_preview=json.dumps(event.call.arguments, sort_keys=True, default=str),
+                result_preview=event.result.text,
             )
         )
         return CONTINUE
@@ -87,8 +92,8 @@ class _EventTap(BaseGate):
 class InProcessDispatcher:
     """Runs visits on an in-process ``AgentRuntime``, with the given gates.
 
-    An event tap after the gates reports each tool call, as the worker's
-    event stream does. Cancelling the dispatch cancels the runtime's task.
+    An event tap ahead of the gates reports each tool call, as the worker's
+    event stream does, including the call whose result makes a gate exit. Cancelling the dispatch cancels the runtime's task.
     """
 
     def __init__(
@@ -100,5 +105,7 @@ class InProcessDispatcher:
         self._gates = gates
 
     async def dispatch(self, spec: PhaseSpec, on_event: EventCallback) -> PhaseOutcome:
-        hooks = PhaseHooks((*self._gates(spec), _EventTap(spec, on_event)))
+        # The tap goes first: the chain stops at the first Exit, and the call
+        # that tripped a gate must still be reported, as the worker reports it.
+        hooks = PhaseHooks((_EventTap(spec, on_event), *self._gates(spec)))
         return await self._runtime.run_phase(spec, hooks)
