@@ -214,3 +214,22 @@ def test_a_reply_with_only_thinking_is_an_empty_text_turn() -> None:
     endpoint = _Endpoint(_reply({"type": "thinking", "thinking": "hmm", "signature": "s"}))
     response = _complete(endpoint, _request())
     assert response.message.content == (Section(text="", source=Source.MODEL),)
+
+
+def test_empty_text_is_never_sent() -> None:
+    endpoint = _Endpoint(_reply())
+    history = (
+        Message(role=Role.USER, content=(Section(text="Go.", source=Source.INSTRUCTION),)),
+        Message(role=Role.ASSISTANT, content=(Section(text="", source=Source.MODEL),)),
+        Message(
+            role=Role.USER,
+            content=(
+                Section(text="", source=Source.GATE),
+                Section(text="Please call a tool.", source=Source.GATE),
+            ),
+        ),
+    )
+    _complete(endpoint, _request(messages=history))
+    sent = endpoint.body()["messages"]
+    assert sent[1]["content"] == [{"type": "text", "text": "(no content)"}]
+    assert sent[2]["content"] == [{"type": "text", "text": "Please call a tool."}]

@@ -184,3 +184,17 @@ def test_an_unreachable_gateway_is_a_session_error() -> None:
 
     with pytest.raises(ToolSessionError):
         asyncio.run(go())
+
+
+def test_errors_the_caller_raises_inside_the_session_pass_through(
+    served: tuple[str, FakeCredentialIssuer],
+) -> None:
+    base, issuer = served
+    token = _token(issuer)
+
+    async def go() -> None:
+        async with open_mcp_session(f"{base}/runs/{RUN}/mcp", token, jobs=NO_WAIT):
+            raise TimeoutError("the caller's own timeout")
+
+    with pytest.raises(TimeoutError, match="the caller's own timeout"):
+        asyncio.run(go())

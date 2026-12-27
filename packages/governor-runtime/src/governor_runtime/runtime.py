@@ -280,17 +280,41 @@ class ReferenceRuntime:
         if call.name == visit.spec.finish_tool.name:
             return self._finish(visit, call)
 
+        result, tool = await self._call_or_refuse(visit, session, call)
+        if result.is_error:
+            visit.tool_errors += 1
+        if tool is not None:
+            visit.called.add(tool)
+        self._publish(visit, call, result)
+
+        decision, gate = _ask(
+            gates,
+            lambda g: g.after_tool(AfterTool(context=visit.context(), call=call, result=result)),
+        )
+        self._apply(visit, decision, gate)
+        return result
+
+    async def _call_or_refuse(
+        self, visit: _Visit, session: ToolSession, call: ToolCall
+    ) -> tuple[ToolResult, QualifiedTool | None]:
+        """Call the tool through the gateway, or refuse it here (unknown or forbidden).
+
+        A refusal is an error result like any other, so the gates count it, but
+        it reaches no gateway and spends no tool-call budget. ``tool`` is
+        ``None`` only for a name that does not parse.
+        """
         try:
             tool = qualified_name(call.name)
         except ToolNameError:
-            return ToolResult(
+            refused = ToolResult(
                 text=f"Unknown tool {call.name!r}: call one of the tools you were given.",
                 is_error=True,
             )
+            return refused, None
         directive = visit.spec.directive
         if directive is not None and tool in directive.forbidden_tools:
             forbidden = ", ".join(sorted(str(t) for t in directive.forbidden_tools))
-            return ToolResult(
+            refused = ToolResult(
                 text=(
                     f"Tool '{tool}' is forbidden by the inbound directive from the prior "
                     f"backtrack. Forbidden tools in this phase: {forbidden}. Choose a different "
@@ -299,6 +323,7 @@ class ReferenceRuntime:
                 ),
                 is_error=True,
             )
+            return refused, None
 
         counted = tool.tool != self._job_status_tool
         if counted:
@@ -314,17 +339,7 @@ class ReferenceRuntime:
         if counted:
             visit.tool_calls += 1
             visit.ledger.charge(Spend(tool_calls=1))
-        if result.is_error:
-            visit.tool_errors += 1
-        visit.called.add(tool)
-        self._publish(visit, call, result)
-
-        decision, gate = _ask(
-            gates,
-            lambda g: g.after_tool(AfterTool(context=visit.context(), call=call, result=result)),
-        )
-        self._apply(visit, decision, gate)
-        return result
+        return result, tool
 
     def _finish(self, visit: _Visit, call: ToolCall) -> ToolResult:
         spec = visit.spec

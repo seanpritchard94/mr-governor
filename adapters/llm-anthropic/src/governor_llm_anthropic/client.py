@@ -247,8 +247,18 @@ def _error_text(response: httpx2.Response) -> str:
         return response.text[:500]
 
 
+_EMPTY_TURN = "(no content)"
+"""Stands in for a message with nothing to send: the API refuses empty text blocks."""
+
+
 def _message(message: Message, names: ToolNames) -> JsonObject:
-    content: list[JsonValue] = [_block(block, names) for block in message.content]
+    content: list[JsonValue] = [
+        _block(block, names)
+        for block in message.content
+        if not (isinstance(block, Section) and not block.text)
+    ]
+    if not content:
+        content.append({"type": "text", "text": _EMPTY_TURN})
     return {"role": message.role.value, "content": content}
 
 

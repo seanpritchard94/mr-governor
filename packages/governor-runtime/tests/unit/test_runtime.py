@@ -202,6 +202,19 @@ class TestConsecutiveErrors:
         assert outcome.stats.tool_errors == 5
         model.assert_exhausted()
 
+    def test_refused_calls_count_as_errors_without_spending_tool_calls(
+        self, make_runtime: MakeRuntime, make_spec: MakeSpec, make_hooks: MakeHooks
+    ) -> None:
+        directive = BacktrackDirective.model_validate(
+            {"hypothesis": "h", "forbidden_tools": [FAIL]}
+        )
+        script = [call(FAIL, {"reason": "no"})] * 3 + [call("no-such-name")] * 2
+        runtime, model = make_runtime(script, strict=False)
+        outcome = _run(runtime, make_spec(directive=directive), make_hooks())
+        assert outcome.exited_by == "ConsecutiveErrorsGate"
+        assert outcome.stats.tool_errors == 5 and outcome.stats.tool_calls == 0
+        model.assert_exhausted()
+
     def test_a_success_resets_the_count(
         self, make_runtime: MakeRuntime, make_spec: MakeSpec, make_hooks: MakeHooks
     ) -> None:

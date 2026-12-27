@@ -264,6 +264,9 @@ async def open_mcp_session(
     :class:`~governor_core.ports.tools.ToolSessionError`.
     """
     watch = _StatusWatch()
+    # What the caller raised inside ``async with`` passes through unchanged:
+    # only the session's own failures become ToolSessionError.
+    from_caller: list[BaseException] = []
     try:
         async with AsyncExitStack() as stack:
             http = await stack.enter_async_context(
@@ -281,17 +284,25 @@ async def open_mcp_session(
                 cache=None,
             )
             await stack.enter_async_context(client)
-            yield McpToolSession(client, watch, jobs)
+            try:
+                yield McpToolSession(client, watch, jobs)
+            except BaseException as exc:
+                from_caller.append(exc)
+                raise
     except BaseExceptionGroup as group:
         # The SDK's task groups wrap errors; give the caller the error itself.
         leaf = _only_leaf(group)
         if leaf is None:
             raise
-        error = _session_error(url, leaf, watch) if isinstance(leaf, Exception) else leaf
+        if leaf in from_caller or not isinstance(leaf, Exception):
+            raise leaf from None
+        error = _session_error(url, leaf, watch)
         if error is leaf:
             raise leaf from None
         raise error from leaf
     except (MCPError, httpx2.HTTPError, OSError) as exc:
+        if exc in from_caller:
+            raise
         raise _session_error(url, exc, watch) from exc
 
 
