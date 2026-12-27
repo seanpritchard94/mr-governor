@@ -509,6 +509,7 @@ mr-governor/
     agentgateway/  phoenix/  mem0/  zep/  certs/  compose/
   apps/
     mrg-cli/                # submits runs to the engine API
+  spikes/                   # throwaway Phase 0 spikes, outside the workspace
   docs/design/
 ```
 

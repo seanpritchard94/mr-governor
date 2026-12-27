@@ -55,7 +55,7 @@ The design principles in the reference architecture are binding. In particular: 
 - **pre-commit** hooks run the fast checks locally. CI runs the full set.
 - **One entry point for the build.** `make build` (or an equivalent script) runs lint, format check, type check, import-linter and tests, and CI runs the same target on every push and pull request. Run it before pushing.
 - **Plain scripts** that must run without the project environment should be avoided. If one is unavoidable, it must not import the package, and its tests belong in the main pytest suite.
-- **Spikes are the exception.** Each spike under `spikes/` is a standalone, throwaway project with its own `pyproject.toml`. It sits outside the workspace and the main checks, and the rules above do not bind it. It ends in a decision record (see Design Documents), and production code never imports it.
+- **Spikes are the exception.** Each spike under `spikes/` is a standalone, throwaway project with its own `pyproject.toml`, excluded from the workspace and the main checks (lint, type checks, tests and import-linter). The Tooling and Type Safety sections do not bind spike code. Every other section still applies, including reading the vendor's docs before calling an endpoint. A spike ends in a decision record (see Design Documents), and production code never imports it.
 
 ## Type Safety
 
@@ -72,10 +72,10 @@ The design principles in the reference architecture are binding. In particular: 
 ## Security and Audit
 
 - **The client is not a security boundary.** Enforcement (tool access, token checks, guardrails) lives in the gateways and services. The agent worker holds no provider API keys, no signing keys and no third-party credentials. Its model calls go through the gateway's LLM listener, which holds the provider key. Don't add a security control to the worker, even temporarily.
-- **Every process runs in its own container, and every hop is HTTP(S)** (or gRPC over TLS). Nothing talks over stdio, MCP servers included. Tests may serve an MCP server in-process through the MCP SDK's in-memory transport, but nothing starts one as a stdio subprocess.
-- **Audit comes from the gateway**, not from worker-reported events, from Phase 2 on. The gateway's access logs then become the source of record for tool calls, and for model calls once the LLM listener enforces (subphase 3.3). Worker events are untrusted and are checked against the gateway's access log. In Phase 1 the gateway is only a pass-through, so the audit log is built from events, and nothing may treat it as proof of what the worker did.
+- **Every service runs in its own container, and every hop between containers is HTTP(S)** (or gRPC over TLS). Stdio never crosses a container boundary, MCP servers included. Inside one container a child process is fine, such as the MCP kit's killable job process or a stdio-to-HTTP bridge for a stdio-only third-party server (architecture section 11). Tests may serve an MCP server in-process through the MCP SDK's in-memory transport.
+- **Audit comes from the gateway**, not from worker-reported events. For each kind of call the gateway records, its access log is the record, and worker events are checked against it. Until the gateway records a kind of call (the plan schedules this), its audit entries are built from worker events, and nothing may treat them as proof of what the worker did.
 - **Persist what you rely on.** Every tool and model call used to reach a conclusion must be recorded with enough detail to trace it back to its source. A code path that discards evidence it later relies on is a bug.
-- **Meter model cost inline** in the same code path that makes the call. Don't reconstruct cost from a transcript afterward. The model catalog is the only price list, and preflight rejects a model it cannot price. The budget of record is what the gateway meters.
+- **Meter model cost inline** in the same code path that makes the call. Don't reconstruct cost from a transcript afterward. The model catalog is the only price list, and preflight rejects a model it cannot price. The budget of record is what the gateway meters, once it meters model calls; until then the visit deadline and the worker's budget breaker bound spend.
 - **Redaction before memory**: personal data is removed by memory-service before a memory write is stored.
 
 ## Testing
@@ -83,13 +83,15 @@ The design principles in the reference architecture are binding. In particular: 
 - **Contract suite per port.** Every adapter runs the port's shared contract tests. Passing them is the definition of a correct adapter (Liskov).
 - **Unit tests run with no network.** Inject clocks, HTTP clients and sleeps, and use fakes for neighboring services.
 - **Assert on the real path.** Test a feature through the same entry point production uses. For registration-style wiring (a tool added to a phase, an adapter added to a registry), test that it is reachable from the real runtime path, not only that the class exists.
-- **Prove runtime behavior end to end.** A change whose effect depends on the full pipeline (the gateway, real routing, live models) is not proven by unit tests or by replaying stored outputs. Run it against the most real stack that exists for it, and show the before and after on the specific cases the change touches. In order: the in-process parity suite (scripted model turns against the real engine and tools), then the compose stack (from subphase 1.7), then live model runs (from Phase 2, once the gateway enforces roles). Until a level exists, say in the pull request which level you reached and what is still unproven. A passing unit suite is necessary, not sufficient.
-- **Policy tests**: when policy inputs change (lifecycle files, the policy compiler, the pinned gateway version), run the policy suite against the compiled gateway configuration.
+- **Prove runtime behavior end to end.** A change whose effect depends on the full pipeline (the gateway, real routing, live models) is not proven by unit tests or by replaying stored outputs. Run it on the cheapest layer that exercises what the change touches (the layers are in section 6 of the implementation plan), and show the before and after on the specific cases the change touches. Know what each layer cannot see: the in-process parity suite replays canned tool calls behind the testkit's fake gateway, so it never runs the agent runtime, a model client, the real gateway or a model; the mock LLM provider exercises the runtime and the LLM gateway without spending tokens; only live runs show model behavior. Don't rerun by hand what CI already runs. Always say in the pull request which layer you used and what is still unproven, and when the layer that would prove it does not exist yet, add the claim to `docs/decisions/review-queue.md` with the subphase that will prove it. A passing unit suite is necessary, not sufficient.
+- **Policy tests**: once the policy suite exists (subphase 2.2), CI runs it against the compiled gateway configuration on every change to a policy input: lifecycle files, the compiled configuration, the policy compiler or the pinned gateway version. Before then, the testkit's fake gateway tests cover the policy model.
 
 ## Migrating from GOVERNOR
 
 - **GOVERNOR is read-only.** It is the system being migrated, and it stays the working system until mr-governor runs live. Never change it, and no changes flow back to it.
 - **Port code with its tests, file by file**, as the table in section 4 of the implementation plan maps it, keeping its behavior unless the plan or a decision record says otherwise. If domain logic turns up in a generic module, move it to the domain pack in the same change.
+- **The parity scenarios are the regression oracle.** A change may alter how a ported scenario runs, but not what it asserts, unless a decision record says why, even when the plan describes the change.
+- **GOVERNOR's own CLAUDE.md does not apply here.** It describes GOVERNOR's wiring (`_TOOL_TABLE`, `list_phase_tools` and so on), which mr-governor replaces with native MCP tools and roles compiled into gateway policy. It may load when GOVERNOR is an added working directory; ignore it for work in this repository.
 - **Ported tests use the testkit's fakes**, not new private stubs of GOVERNOR's interfaces.
 
 ## Design Documents
@@ -98,14 +100,16 @@ The design principles in the reference architecture are binding. In particular: 
 - Write each diagram as a fenced `mermaid` block inline, next to the prose it illustrates. Don't author separate `.mmd` files or commit rendered `.svg` images.
 - **Keep docs in sync with the code.** The design docs are the source of truth for architecture and decisions. When a change alters behavior that a doc describes, update that doc in the same change. A doc that drifts from the code is a defect. Fix it when you find it.
 - Docs that record state (what is built, what is live, what is approved) carry an as-of date. Intent and research docs say plainly that they are not current state.
-- **Decision records**: spike results and every departure from the reference architecture get a short numbered record in [`docs/decisions/`](docs/decisions/) (context, decision, consequences).
+- **Build status lives in the README's Status section**, with an as-of date. A pull request that ships a subphase or a spike updates it.
+- **Decision records**: spike results, every departure from the reference architecture, and every change to what a parity scenario asserts get a short numbered record in [`docs/decisions/`](docs/decisions/) (context, decision, consequences). Numbers 0001 to 0005 are reserved for spikes S1 to S5; other records take the next free number from 0006.
 - **Decisions made without a human in the loop** go in [`docs/decisions/review-queue.md`](docs/decisions/review-queue.md), with the reason, so a person can confirm or reverse them.
 
 ## Git
 
 - **No co-authors on commits.** Company policy forbids `Co-Authored-By` lines in commit messages, in any repository.
 - **CI must be green before merging.** If a pipeline fails, fix the root cause and push. Never merge a change with a failing build.
-- **Review before merge.** Run a code review on the change and fix the real findings at their root cause. Stop after five rounds of review and fixes: if real findings remain after the fifth review, merge anyway and list them in [`docs/decisions/review-queue.md`](docs/decisions/review-queue.md), each with the subphase or follow-up that should settle it. A CI failure is not a review round, and it still blocks the merge.
+- **Review before merge.** Run a code review on the change and fix the real findings at their root cause, then review again.
+- **A round cap applies only when the person who started the run gave one** (for example, for unattended work). Within such a cap, the last review's findings are not fixed in the merging change: list each one in [`docs/decisions/review-queue.md`](docs/decisions/review-queue.md) with the subphase or follow-up that should settle it, then merge. A finding that breaks a binding principle (the security boundary, run isolation, or audit) still blocks the merge and goes to the person. Without a cap, stop and ask when reviews stop converging. A CI failure is not a review round, and it always blocks the merge.
 
 ## Writing
 
