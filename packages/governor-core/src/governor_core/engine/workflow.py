@@ -32,7 +32,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from pydantic import HttpUrl, SecretStr, ValidationError
 
@@ -80,11 +80,7 @@ from governor_core.engine.run import (
     RunRequest,
     RunResult,
 )
-from governor_core.engine.transitions import (
-    InvalidTransitionError,
-    resolve_transition,
-    transition_direction,
-)
+from governor_core.engine.transitions import InvalidTransitionError, resolve_transition
 from governor_core.engine_policy import (
     FinalizeContext,
     Halt,
@@ -117,12 +113,29 @@ from governor_core.lifecycle.loader import EngineGrants, ResolvedLifecycle, reso
 from governor_core.policy.model import RoleKind
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.credentials import CredentialIssuer, TokenRequest
-from governor_core.ports.domain import DomainPack
 from governor_core.ports.launcher import ImageRef, LaunchedTarget, LaunchRequest, ToolServerLauncher
 from governor_core.ports.monitor import Monitor, Span, SpanKind
 from governor_core.ports.run_store import EntryNotFoundError, RunStore, StoredRef, StoreTree
 from governor_core.ports.runtime import PhaseOutcome, PhaseSpec
 from governor_core.ports.tools import ToolSession
+from governor_core.telemetry import (
+    RUN_SPAN_NAME,
+    OutcomeTelemetry,
+    RunAttr,
+    phase_end_telemetry,
+    phase_span_name,
+    phase_start_telemetry,
+    record_phase_end,
+    record_phase_start,
+    run_end_attributes,
+    run_start_attributes,
+)
+from governor_core.telemetry import OpenFinding as FindingView
+
+if TYPE_CHECKING:
+    # Annotations only: ``ports.domain`` imports ``engine.profile``, which
+    # loads this package, so a runtime import here is circular.
+    from governor_core.ports.domain import DomainPack
 from governor_core.types.cost import Cost
 from governor_core.types.directives import BacktrackDirective
 from governor_core.types.json import JsonObject, JsonValue
@@ -216,6 +229,8 @@ class _RunState:
     history: list[VisitRecord] = field(default_factory=list)
     findings: list[OpenFinding] = field(default_factory=list)
     phases_visited: list[str] = field(default_factory=list)
+    tool_events: list[ToolCalled] = field(default_factory=list)
+    """Every visit's tool events in this process, pruned visits included."""
     backtracks: int = 0
     tool_calls: int = 0
     cost: Cost = field(default_factory=Cost)
@@ -252,6 +267,7 @@ class WorkflowEngine:
     ) -> None:
         self._domain = domain
         self._policy = domain.engine_policy()
+        self._outcome_telemetry: OutcomeTelemetry = domain.outcome_telemetry()
         self._profile: EngineProfile = domain.engine_profile()
         self._schema = domain.lifecycle()
         self._control_plane = control_plane_tools(self._profile)
@@ -271,6 +287,13 @@ class WorkflowEngine:
             raise ConfigurationError("the domain launches no tool server; set a gateway MCP URL")
         for phase in self._schema.phases:
             self._profile.prompt_text(phase.prompt)
+        phase_ids = {p.id for p in self._schema.phases}
+        for goal, overrides in self._profile.goal_prompts.items():
+            unknown = sorted(set(overrides) - phase_ids)
+            if unknown:
+                raise ConfigurationError(
+                    f"goal {goal!r} overrides prompts of unknown phases {unknown}"
+                )
         self._dispatcher = dispatcher
         self._launcher = launcher
         self._sessions = sessions
@@ -305,9 +328,7 @@ class WorkflowEngine:
         cancel = cancel or asyncio.Event()
         state = _RunState(request=request, started_at=self._clock())
         with self._monitor.span(
-            "governor.workflow",
-            SpanKind.RUN,
-            attributes={"governor.run_id": request.run_id},
+            RUN_SPAN_NAME, SpanKind.RUN, attributes=run_start_attributes(request.run_id)
         ) as span:
             try:
                 await self._run(state, cancel)
@@ -321,15 +342,7 @@ class WorkflowEngine:
             finally:
                 await self._remove_targets(state)
             result = self._result(state)
-            span.set_attributes(
-                {
-                    "governor.termination_reason": result.termination_reason,
-                    "governor.backtracks": result.backtracks,
-                    "governor.resumed": result.start is not StartKind.FRESH,
-                    "governor.tool_calls": result.tool_calls,
-                    "governor.cost_usd": str(result.cost.usd),
-                }
-            )
+            self._record_run_end(span, result)
         try:
             await self._write_records(result)
         except Exception:
@@ -402,7 +415,11 @@ class WorkflowEngine:
                         "finalize",
                         lambda: self._policy.finalize(
                             FinalizeContext(
-                                request.run_id, tuple(state.history), tools, termination
+                                request.run_id,
+                                tuple(state.history),
+                                tools,
+                                termination,
+                                tuple(state.tool_events),
                             )
                         ),
                     )
@@ -491,13 +508,15 @@ class WorkflowEngine:
         tracker = StagnationTracker(self._stagnation)
         phase = state.start.phase
         inbound: BacktrackDirective | None = None
+        origin: str | None = None
         for visit in range(self._max_iterations):
             self._check_cancel(cancel)
             state.phases_visited.append(phase)
             directive, inbound = inbound, None
             done = await self._visit(
-                state, tools, endpoint, models, phase, visit, directive, cancel
+                state, tools, endpoint, models, phase, visit, directive, origin, cancel
             )
+            origin = phase
             record = done.record
             state.history.append(record)
             state.tool_calls += record.outcome.stats.tool_calls
@@ -582,6 +601,7 @@ class WorkflowEngine:
         phase: str,
         visit: int,
         inbound: BacktrackDirective | None,
+        inbound_origin: str | None,
         cancel: asyncio.Event,
     ) -> _Visit:
         run_id = state.request.run_id
@@ -602,7 +622,9 @@ class WorkflowEngine:
         )
         system: tuple[Section, ...] = (
             Section(
-                text=self._profile.prompt_text(phase_def.prompt),
+                text=self._profile.prompt_text(
+                    self._profile.phase_prompt_name(phase, phase_def.prompt, state.goal)
+                ),
                 source=Source.INSTRUCTION,
                 key="prompt",
             ),
@@ -612,27 +634,37 @@ class WorkflowEngine:
             *start.sections,
         )
         sub = f"{run_id}/phase-{visit}"
+        role = self._resolved.phase_role(phase, state.goal)
         token = await self._issuer.mint(
             TokenRequest(
                 run_id=run_id,
                 sub=sub,
-                role=self._resolved.phase_role(phase, state.goal),
+                role=role,
                 deny=inbound.forbidden_tools if inbound is not None else frozenset(),
                 audience=AUDIENCE,
                 ttl=self._phase_token_ttl(budgets.deadline_seconds),
             )
         )
+        opening = phase_start_telemetry(
+            self._schema,
+            phase=phase,
+            visit=visit,
+            directive=inbound,
+            directive_origin=inbound_origin if inbound is not None else None,
+            open_findings=[
+                FindingView(
+                    origin_phase=f.origin_phase,
+                    hypothesis=f.directive.hypothesis,
+                    required_tools=f.directive.required_tools,
+                )
+                for f in state.findings
+            ],
+            prior_attempts=len(state.attempts),
+        )
         with self._monitor.span(
-            f"phase.{phase}",
-            SpanKind.PHASE,
-            attributes={
-                "governor.phase": phase,
-                "governor.phase.visit": visit,
-                "governor.phase.has_inbound_directive": inbound is not None,
-                "governor.phase.open_findings": len(state.findings),
-                "governor.phase.prior_attempts": len(state.attempts),
-            },
+            phase_span_name(phase), SpanKind.PHASE, attributes=opening.attributes
         ) as span:
+            record_phase_start(span, opening)
             carrier: dict[str, str] = {}
             self._monitor.inject(carrier)
             spec = PhaseSpec(
@@ -667,6 +699,7 @@ class WorkflowEngine:
                     _log.warning("Dropping a tool event for another visit: %s", event)
                     return
                 events.append(event)
+                state.tool_events.append(event)
                 self._bus.publish(event)
 
             await self._open_visit(state, tools, visit, sub)
@@ -692,9 +725,7 @@ class WorkflowEngine:
             end = _phase_end(end_context, override)
             signal = self._profile.progress_signal
             score = signal.score(events) if signal is not None else None
-            self._record_transition(span, phase, own_trigger, end.trigger, outcome, end.overridden)
-            if end.reason:
-                span.set_attributes({"governor.phase.override_reason": end.reason})
+            self._record_phase_end(span, end_context, end, inbound, role)
         record = VisitRecord(
             phase=phase,
             visit=visit,
@@ -784,38 +815,48 @@ class WorkflowEngine:
                 raise RuntimeError(f"{target} could not close visit {visit}: {result.text[:300]}")
         ensure_no_denials(state.ledger, after=CANCEL_JOBS)
 
-    def _record_transition(
+    def _record_phase_end(
         self,
         span: Span,
-        phase: str,
-        own_trigger: str,
-        trigger: str,
-        outcome: PhaseOutcome,
-        overridden: bool,
+        context: PhaseEndContext,
+        end: PhaseEnd,
+        inbound: BacktrackDirective | None,
+        role: str,
     ) -> None:
-        attributes: dict[str, JsonValue] = {
-            "governor.phase.transition_trigger": trigger,
-            "governor.phase.transition_overridden": overridden,
-            "governor.phase.budget_exhausted": outcome.exhausted is not None,
-            "governor.phase.tool_calls": outcome.stats.tool_calls,
-            "governor.phase.turns": outcome.stats.turns,
-            "governor.phase.cost_usd": str(outcome.cost.usd),
-        }
-        if outcome.exhausted is not None:
-            attributes["governor.phase.exhausted"] = outcome.exhausted.value
-        if outcome.exited_by is not None:
-            attributes["governor.phase.exited_by"] = outcome.exited_by
-        if trigger != own_trigger:
-            attributes["governor.phase.specialist_trigger"] = own_trigger
+        """Close the phase span by the span contract. Telemetry never fails a run."""
         try:
-            target = resolve_transition(self._schema.get_phase(phase), trigger)
-        except InvalidTransitionError:
-            pass
-        else:
-            attributes["governor.phase.transition_target"] = target or "end"
-            attributes["governor.phase.transition_direction"] = transition_direction(
-                self._schema, phase, target
-            ).value
+            telemetry = phase_end_telemetry(
+                self._schema,
+                context,
+                end,
+                inbound=inbound,
+                role_tools=self._resolved.role(role).tools,
+            )
+        except Exception:
+            _log.exception("Could not build the phase span's closing telemetry")
+            return
+        record_phase_end(span, telemetry)
+
+    def _record_run_end(self, span: Span, result: RunResult) -> None:
+        """The run span's outcome: the domain's attributes and the generic ones,
+        which win on a clash, so a domain cannot relabel the run's termination."""
+        attributes: dict[str, JsonValue] = {}
+        try:
+            attributes |= self._outcome_telemetry.run_span_attributes(result.domain_outcome)
+        except Exception:
+            _log.exception(
+                "Could not map run %s's domain outcome to span attributes", result.run_id
+            )
+        attributes |= {
+            **run_end_attributes(
+                termination_reason=result.termination_reason,
+                cost=result.cost,
+                tool_calls=result.tool_calls,
+                phases_visited=result.phases_visited,
+                backtracks=result.backtracks,
+            ),
+            RunAttr.RESUMED: result.start is not StartKind.FRESH,
+        }
         span.set_attributes(attributes)
 
     # ----- checkpoints and records ------------------------------------------------

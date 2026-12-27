@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -50,6 +50,7 @@ from governor_core.engine_policy import (
     PreflightResult,
     Proceed,
 )
+from governor_core.errors import ConfigurationError
 from governor_core.events import EventBus, PhaseFinished, PhaseStarted, RunFinished, ToolCalled
 from governor_core.lifecycle import parse_lifecycle
 from governor_core.policy import QualifiedTool, ToolCatalog
@@ -59,8 +60,9 @@ from governor_core.ports.monitor import SpanKind
 from governor_core.ports.run_store import StoredRef, StoreTree
 from governor_core.ports.runtime import PhaseOutcome, PhaseSpec
 from governor_core.ports.tools import ToolAuthorizationError
+from governor_core.telemetry import RUN_SPAN_NAME, OutcomeTelemetry, PhaseAttr, RunAttr
 from governor_core.types.directives import BacktrackDirective
-from governor_core.types.json import JsonObject
+from governor_core.types.json import JsonObject, JsonValue
 from governor_testkit.credentials import FakeCredentialIssuer
 from governor_testkit.engine import (
     GatewayDispatcher,
@@ -160,10 +162,13 @@ class LabPolicy:
     """Inspects the subject, seeds the run, and records each hook it saw."""
 
     goal: str | None = "default"
+    run_goal: str | None = None
+    """The goal ``preflight`` returns for the run."""
     halt_after: int | None = None
     on_end: Callable[[PhaseEndContext], Awaitable[PhaseEndResult]] | None = None
     seen: list[str] = field(default_factory=list)
     termination: str | None = None
+    finalized: FinalizeContext | None = None
 
     @property
     def declared_tools(self) -> frozenset[QualifiedTool]:
@@ -175,7 +180,7 @@ class LabPolicy:
         fingerprint = (inspected.structured_content or {}).get("fingerprint")
         await context.tools.call(SEED, {"goal": self.goal or ""})
         assert isinstance(fingerprint, str)
-        return Proceed(goal=None, fingerprint=fingerprint)
+        return Proceed(goal=self.run_goal, fingerprint=fingerprint)
 
     async def on_phase_start(self, context: PhaseStartContext) -> PhaseStartResult:
         self.seen.append(f"start:{context.phase}")
@@ -195,6 +200,7 @@ class LabPolicy:
     async def finalize(self, context: FinalizeContext) -> JsonObject:
         self.seen.append("finalize")
         self.termination = context.termination_reason
+        self.finalized = context
         return {"visits": len(context.history)}
 
 
@@ -212,16 +218,30 @@ def lab_catalog() -> ToolCatalog:
     )
 
 
-def lab_domain(policy: LabPolicy, *, signal: ScoreSignal | None = None) -> StubDomainPack:
+def lab_domain(
+    policy: LabPolicy,
+    *,
+    signal: ScoreSignal | None = None,
+    goal_prompts: Mapping[str, Mapping[str, str]] | None = None,
+    telemetry: OutcomeTelemetry | None = None,
+) -> StubDomainPack:
     profile = EngineProfile(
         tool_catalog=lab_catalog(),
         tool_servers=("lab",),
         checkpoint_target="lab",
         restore_skip_keys=SKIP,
-        prompts={"explore": "Explore.", "build": "Build.", "check": "Check."},
+        prompts={
+            "explore": "Explore.",
+            "build": "Build.",
+            "check": "Check.",
+            "build-fast": "Build fast.",
+        },
+        goal_prompts=goal_prompts or {},
         progress_signal=signal,
     )
-    return StubDomainPack(parse_lifecycle(LIFECYCLE), policy=policy, profile=profile)
+    return StubDomainPack(
+        parse_lifecycle(LIFECYCLE), policy=policy, profile=profile, telemetry=telemetry
+    )
 
 
 def outcome(trigger: str, **kwargs: Any) -> PhaseOutcome:
@@ -287,9 +307,11 @@ class Lab:
         *,
         signal: ScoreSignal | None = None,
         sleep: Callable[[float], Awaitable[None]] | None = None,
+        goal_prompts: Mapping[str, Mapping[str, str]] | None = None,
+        telemetry: OutcomeTelemetry | None = None,
         **kwargs: Any,
     ) -> tuple[WorkflowEngine, GatewayDispatcher, GatewayLauncher]:
-        domain = lab_domain(policy, signal=signal)
+        domain = lab_domain(policy, signal=signal, goal_prompts=goal_prompts, telemetry=telemetry)
         gateway = FakeGateway(resolve_domain(domain).policy, issuer=self.issuer)
         dispatcher = GatewayDispatcher(gateway, script)
         launcher = GatewayLauncher(gateway, self.server)
@@ -753,3 +775,163 @@ def test_tool_events_reach_the_bus_and_on_phase_end(lab: Lab) -> None:
 def test_the_iteration_cap_ends_the_run(lab: Lab, max_iterations: int) -> None:
     result = run(lab, LabPolicy(), sequence("success", "success"), max_iterations=max_iterations)
     assert result.termination_reason == "max_iterations"
+
+
+# ----- span contract, goal prompts and finalize events ------------------------
+
+
+class LabTelemetry:
+    def __init__(self, attributes: Mapping[str, JsonValue] | None = None) -> None:
+        self._attributes = dict(attributes or {})
+
+    def run_span_attributes(self, domain_outcome: JsonObject) -> Mapping[str, JsonValue]:
+        return {"governor.lab.visits": domain_outcome.get("visits"), **self._attributes}
+
+
+class BrokenTelemetry:
+    def run_span_attributes(self, domain_outcome: JsonObject) -> Mapping[str, JsonValue]:
+        raise RuntimeError("bad mapping")
+
+
+def test_the_run_span_follows_the_span_contract(lab: Lab) -> None:
+    script = sequence("success", _scoring(0.4, "success"), "success")
+    # A domain key that clashes with a generic one does not relabel the run.
+    telemetry = LabTelemetry({RunAttr.TERMINATION_REASON: "domain_says"})
+    result = run(lab, LabPolicy(), script, telemetry=telemetry)
+
+    [span] = lab.monitor.by_kind(SpanKind.RUN)
+    assert span.name == RUN_SPAN_NAME
+    assert span.ended and span.error is None
+    attributes = span.attributes
+    assert attributes["governor.workflow_id"] == "run-1"
+    assert attributes[RunAttr.TERMINATION_REASON] == TERMINAL_SUCCESS
+    assert attributes[RunAttr.RESUMED] is False
+    assert attributes[RunAttr.PHASES_VISITED] == ["Explore", "Build", "Check"]
+    assert attributes[RunAttr.BACKTRACKS] == 0
+    assert attributes[RunAttr.TOTAL_TOOL_CALLS] == result.tool_calls
+    assert attributes[RunAttr.TOTAL_COST_USD] == float(result.cost.usd)
+    # The domain's own attributes, from finalize's outcome.
+    assert attributes["governor.lab.visits"] == 3
+    # Every phase span is the run span's child.
+    assert all(s.parent is span for s in lab.monitor.by_kind(SpanKind.PHASE))
+
+
+def test_a_broken_outcome_mapping_never_fails_the_run(lab: Lab) -> None:
+    result = run(
+        lab, LabPolicy(), sequence("success", "success", "success"), telemetry=BrokenTelemetry()
+    )
+    assert result.termination_reason == TERMINAL_SUCCESS
+    [span] = lab.monitor.by_kind(SpanKind.RUN)
+    assert span.attributes[RunAttr.TERMINATION_REASON] == TERMINAL_SUCCESS
+
+
+def test_phase_spans_follow_the_span_contract(lab: Lab) -> None:
+    directive = BacktrackDirective(
+        hypothesis="score it first",
+        required_tools=frozenset(
+            {QualifiedTool.parse("lab/score"), QualifiedTool.parse("lab/put")}
+        ),
+    )
+
+    async def reentered(spec: PhaseSpec, session: Any) -> PhaseOutcome:
+        await session.call("lab/put", {"key": "k", "value": 1})
+        return outcome("success")
+
+    script = sequence(
+        "success",
+        _scoring(0.2, "success"),
+        lambda spec, session: _ret(outcome("below_threshold", directive=directive)),
+        reentered,
+        "success",
+    )
+    run(lab, LabPolicy(), script)
+
+    spans = lab.monitor.by_kind(SpanKind.PHASE)
+    assert [s.name for s in spans] == [
+        "phase.Explore",
+        "phase.Build",
+        "phase.Check",
+        "phase.Build",
+        "phase.Check",
+    ]
+    assert all(s.ended for s in spans)
+    build = spans[1]
+    assert build.attributes["governor.phase"] == "Build"
+    assert build.attributes[PhaseAttr.VISIT] == 1
+    assert build.attributes[PhaseAttr.TRANSITION_TARGET] == "Check"
+    assert build.attributes[PhaseAttr.TRANSITION_DIRECTION] == "forward"
+    assert isinstance(build.input, dict)
+    assert build.input["available_transitions"] == {
+        "success": "Check",
+        "below_threshold": "Explore",
+    }
+    assert isinstance(build.output, dict)
+    log = build.output["tool_log"]
+    assert isinstance(log, list)
+    assert [entry["tool"] for entry in log if isinstance(entry, dict)] == ["lab/score"]
+
+    check = spans[2]
+    assert check.attributes[PhaseAttr.TRANSITION_DIRECTION] == "backward"
+    assert check.attributes[PhaseAttr.HAS_OUTBOUND_DIRECTIVE] is True
+    assert check.attributes[PhaseAttr.DIRECTIVE_REQUIRED_TOOLS] == ["lab/put", "lab/score"]
+
+    # The re-entered Build carries the directive from Check. Its role holds
+    # both required tools, so both are enforced; only lab/put was called.
+    rebuilt = spans[3]
+    assert rebuilt.attributes[PhaseAttr.HAS_INBOUND_DIRECTIVE] is True
+    assert rebuilt.attributes[PhaseAttr.PRIOR_ATTEMPTS] == 2  # the pruned Build and Check
+    assert isinstance(rebuilt.input, dict)
+    inbound = rebuilt.input["inbound_directive"]
+    assert isinstance(inbound, dict)
+    assert inbound["origin_phase"] == "Check"
+    assert inbound["hypothesis"] == "score it first"
+    assert rebuilt.attributes[PhaseAttr.ENFORCED_REQUIRED_TOOLS] == ["lab/put", "lab/score"]
+    assert rebuilt.attributes[PhaseAttr.UNMET_REQUIRED_TOOLS] == ["lab/score"]
+
+
+def test_a_goal_override_replaces_the_phase_prompt(lab: Lab) -> None:
+    overrides = {"fast": {"Build": "build-fast"}}
+    engine, dispatcher, _ = lab.engine(
+        LabPolicy(run_goal="fast"),
+        sequence("success", "success", "success"),
+        goal_prompts=overrides,
+    )
+    asyncio.run(engine.run(RunRequest(run_id="run-1")))
+    assert [s.system[0].text for s in dispatcher.specs] == ["Explore.", "Build fast.", "Check."]
+
+    # Another goal keeps the phase's own prompt.
+    engine, dispatcher, _ = lab.engine(
+        LabPolicy(run_goal="slow"),
+        sequence("success", "success", "success"),
+        goal_prompts=overrides,
+    )
+    asyncio.run(engine.run(RunRequest(run_id="run-2")))
+    assert [s.system[0].text for s in dispatcher.specs] == ["Explore.", "Build.", "Check."]
+
+
+def test_a_goal_override_must_name_a_phase_and_a_prompt(lab: Lab) -> None:
+    with pytest.raises(ConfigurationError, match="unknown phases"):
+        lab.engine(LabPolicy(), sequence(), goal_prompts={"fast": {"Deploy": "build-fast"}})
+    with pytest.raises(ValueError, match="unknown names"):
+        lab.engine(LabPolicy(), sequence(), goal_prompts={"fast": {"Build": "missing"}})
+
+
+def test_finalize_sees_every_visits_events_including_pruned_ones(lab: Lab) -> None:
+    script = sequence(
+        "success",
+        _scoring(0.3, "below_threshold"),
+        "success",
+        _scoring(0.6, "success"),
+        "success",
+    )
+    policy = LabPolicy()
+    result = run(lab, policy, script)
+    assert result.phases_visited == ("Explore", "Build", "Explore", "Build", "Check")
+    # The first Build was pruned by the backtrack, and its event is still there.
+    assert [a.phase for a in result.attempts] == ["Explore", "Build"]
+    assert policy.finalized is not None
+    events = policy.finalized.tool_events
+    assert [(e.phase, e.visit, e.structured_content) for e in events] == [
+        ("Build", 1, {"score": 0.3}),
+        ("Build", 3, {"score": 0.6}),
+    ]

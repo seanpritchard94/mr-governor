@@ -169,7 +169,9 @@ class PhaseRunService:
             await waiter.wait()
 
 
-def create_app(service: PhaseRunService) -> Starlette:
+def create_app(
+    service: PhaseRunService, *, on_shutdown: Callable[[], None] | None = None
+) -> Starlette:
     async def healthz(request: Request) -> Response:
         return PlainTextResponse("ok\n")
 
@@ -221,7 +223,11 @@ def create_app(service: PhaseRunService) -> Starlette:
         try:
             yield
         finally:
-            await service.shutdown()
+            try:
+                await service.shutdown()
+            finally:
+                if on_shutdown is not None:
+                    on_shutdown()
 
     return Starlette(
         routes=[

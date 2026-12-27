@@ -62,7 +62,7 @@ from governor_data_science.pack.context import (
 from governor_data_science.pack.directives import apply_resample_rule
 from governor_data_science.pack.gates import SCORED_PHASES
 from governor_data_science.pack.metrics import better
-from governor_data_science.pack.outcome import DsOutcome
+from governor_data_science.pack.outcome import DsOutcome, best_seen_metrics
 from governor_data_science.pack.progress import DsProgressSignal
 from governor_data_science.pack.results import DatasetListing, parse
 from governor_data_science.pack.runconfig import RunConfig
@@ -547,6 +547,7 @@ class DataScienceEnginePolicy:
             target_metric_ever_computed=await self._ledger(tools, "_target_metric_ever_computed")
             is True,
             config=config,
+            best_seen=best_seen_metrics(context.tool_events),
         )
         return outcome.model_dump(mode="json")
 
