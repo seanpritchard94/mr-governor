@@ -30,23 +30,10 @@ from anthropic import AsyncAnthropic
 from mcp.shared.exceptions import MCPError
 from opentelemetry import context as otel_context
 from opentelemetry import propagate
-from port import (
-    CallUsage,
-    Continue,
-    Exit,
-    GateDecision,
-    Inject,
-    ModelTurn,
-    PhaseGate,
-    PhaseOutcome,
-    PhaseSpec,
-    ToolCall,
-    ToolEvent,
-    ToolOutcome,
-)
 from pydantic_ai import Agent, RunContext, StructuredDict, ToolOutput
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.exceptions import (
+    ModelAPIError,
     ModelRetry,
     RunCancelled,
     RunTimedOut,
@@ -61,6 +48,21 @@ from pydantic_ai.models.anthropic import AnthropicModel
 from pydantic_ai.providers.anthropic import AnthropicProvider
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.usage import UsageLimits
+
+from port import (
+    CallUsage,
+    Continue,
+    Exit,
+    GateDecision,
+    Inject,
+    ModelTurn,
+    PhaseGate,
+    PhaseOutcome,
+    PhaseSpec,
+    ToolCall,
+    ToolEvent,
+    ToolOutcome,
+)
 
 # A stand-in for the model catalog (architecture 7.4), the only price list: USD per million tokens.
 CATALOG_PRICES: dict[str, dict[str, Decimal]] = {
@@ -254,7 +256,7 @@ class DenialRecorder:
             return
         try:
             rpc = json.loads(response.request.content or b"{}")
-        except (ValueError, httpx2.RequestNotRead):
+        except ValueError, httpx2.RequestNotRead:
             return
         if isinstance(rpc, dict) and rpc.get("method") == "tools/call":
             self.denied.append(str(rpc.get("params", {}).get("name")))
@@ -322,7 +324,10 @@ def build_http_client(spec: PhaseSpec, denials: DenialRecorder | None = None) ->
 
 def build_model(spec: PhaseSpec, http_client: httpx2.AsyncClient) -> Model:
     # The phase token goes out as `Authorization: Bearer`, which the gateway's JWT check reads.
-    client = AsyncAnthropic(base_url=spec.llm_base_url, auth_token=spec.phase_token, http_client=http_client)
+    # The SDK retries 408, 409, 429 and 5xx twice by default; LLM retries belong to the gateway.
+    client = AsyncAnthropic(
+        base_url=spec.llm_base_url, auth_token=spec.phase_token, http_client=http_client, max_retries=0
+    )
     return AnthropicModel(TIER_TO_MODEL[spec.model_tier], provider=AnthropicProvider(anthropic_client=client))
 
 
@@ -396,6 +401,9 @@ async def run_phase(
         except UnexpectedModelBehavior as exc:
             # Pydantic AI's own retry budget ran out (OutputRetriesExceeded, ToolRetriesExceeded).
             return PhaseOutcome("budget", None, None, str(exc), state.calls, state.tool_events, type(exc).__name__)
+        except ModelAPIError as exc:
+            # The LLM listener failed the call (after the gateway's own retries): end the visit, no retry here.
+            return PhaseOutcome("model_error", None, None, str(exc), state.calls, state.tool_events)
     finally:
         otel_context.detach(token)
         if http_client is None:

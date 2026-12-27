@@ -126,7 +126,7 @@ class PhaseSpec:
     """A W3C carrier (`traceparent`, `tracestate`) for the engine's phase span (`Monitor.inject`)."""
 
 
-ExitReason = Literal["signal", "gate", "budget", "deadline", "cancelled"]
+ExitReason = Literal["signal", "gate", "budget", "deadline", "cancelled", "model_error"]
 
 
 @dataclass

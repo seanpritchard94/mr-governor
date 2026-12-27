@@ -1,0 +1,343 @@
+{
+ "meta": {
+  "platform": "Linux-7.0.14-linuxkit-aarch64-with-glibc2.41",
+  "python": "3.14.11",
+  "cpus": 10
+ },
+ "results": [
+  {
+   "warm": [],
+   "use": [
+    "sklearn"
+   ],
+   "threads": false,
+   "rep": 0,
+   "status": "ok",
+   "rc": 0,
+   "seconds": 0.7799596249969909
+  },
+  {
+   "warm": [],
+   "use": [
+    "sklearn"
+   ],
+   "threads": false,
+   "rep": 1,
+   "status": "ok",
+   "rc": 0,
+   "seconds": 0.514617291992181
+  },
+  {
+   "warm": [],
+   "use": [
+    "lightgbm"
+   ],
+   "threads": false,
+   "rep": 0,
+   "status": "ok",
+   "rc": 0,
+   "seconds": 0.6051920000027167
+  },
+  {
+   "warm": [],
+   "use": [
+    "lightgbm"
+   ],
+   "threads": false,
+   "rep": 1,
+   "status": "ok",
+   "rc": 0,
+   "seconds": 0.5955480419943342
+  },
+  {
+   "warm": [],
+   "use": [
+    "torch"
+   ],
+   "threads": false,
+   "rep": 0,
+   "status": "ok",
+   "rc": 0,
+   "seconds": 0.062317750009242445
+  },
+  {
+   "warm": [],
+   "use": [
+    "torch"
+   ],
+   "threads": false,
+   "rep": 1,
+   "status": "ok",
+   "rc": 0,
+   "seconds": 0.06516054100939073
+  },
+  {
+   "warm": [
+    "sklearn"
+   ],
+   "use": [
+    "sklearn"
+   ],
+   "threads": false,
+   "rep": 0,
+   "status": "died",
+   "rc": -11,
+   "seconds": 0.05895770799543243
+  },
+  {
+   "warm": [
+    "sklearn"
+   ],
+   "use": [
+    "sklearn"
+   ],
+   "threads": false,
+   "rep": 1,
+   "status": "died",
+   "rc": -11,
+   "seconds": 0.05517845798749477
+  },
+  {
+   "warm": [
+    "lightgbm"
+   ],
+   "use": [
+    "lightgbm"
+   ],
+   "threads": false,
+   "rep": 0,
+   "status": "hang",
+   "rc": -9,
+   "seconds": 30.08236613900226
+  },
+  {
+   "warm": [
+    "lightgbm"
+   ],
+   "use": [
+    "lightgbm"
+   ],
+   "threads": false,
+   "rep": 1,
+   "status": "hang",
+   "rc": -9,
+   "seconds": 30.058561263998854
+  },
+  {
+   "warm": [
+    "torch"
+   ],
+   "use": [
+    "torch"
+   ],
+   "threads": false,
+   "rep": 0,
+   "status": "hang",
+   "rc": -9,
+   "seconds": 30.06354276300408
+  },
+  {
+   "warm": [
+    "torch"
+   ],
+   "use": [
+    "torch"
+   ],
+   "threads": false,
+   "rep": 1,
+   "status": "hang",
+   "rc": -9,
+   "seconds": 30.048318722008844
+  },
+  {
+   "warm": [
+    "sklearn"
+   ],
+   "use": [
+    "lightgbm"
+   ],
+   "threads": false,
+   "rep": 0,
+   "status": "ok",
+   "rc": 0,
+   "seconds": 0.09489191700413357
+  },
+  {
+   "warm": [
+    "sklearn"
+   ],
+   "use": [
+    "lightgbm"
+   ],
+   "threads": false,
+   "rep": 1,
+   "status": "ok",
+   "rc": 0,
+   "seconds": 0.11634337500436231
+  },
+  {
+   "warm": [
+    "sklearn"
+   ],
+   "use": [
+    "torch"
+   ],
+   "threads": false,
+   "rep": 0,
+   "status": "ok",
+   "rc": 0,
+   "seconds": 0.08499920900794677
+  },
+  {
+   "warm": [
+    "sklearn"
+   ],
+   "use": [
+    "torch"
+   ],
+   "threads": false,
+   "rep": 1,
+   "status": "ok",
+   "rc": 0,
+   "seconds": 0.0696421669999836
+  },
+  {
+   "warm": [
+    "lightgbm"
+   ],
+   "use": [
+    "sklearn"
+   ],
+   "threads": false,
+   "rep": 0,
+   "status": "ok",
+   "rc": 0,
+   "seconds": 0.40452850100700743
+  },
+  {
+   "warm": [
+    "lightgbm"
+   ],
+   "use": [
+    "sklearn"
+   ],
+   "threads": false,
+   "rep": 1,
+   "status": "ok",
+   "rc": 0,
+   "seconds": 0.3376532499969471
+  },
+  {
+   "warm": [
+    "lightgbm"
+   ],
+   "use": [
+    "torch"
+   ],
+   "threads": false,
+   "rep": 0,
+   "status": "hang",
+   "rc": -9,
+   "seconds": 30.070106472994667
+  },
+  {
+   "warm": [
+    "lightgbm"
+   ],
+   "use": [
+    "torch"
+   ],
+   "threads": false,
+   "rep": 1,
+   "status": "hang",
+   "rc": -9,
+   "seconds": 30.064891971996985
+  },
+  {
+   "warm": [
+    "torch"
+   ],
+   "use": [
+    "sklearn"
+   ],
+   "threads": false,
+   "rep": 0,
+   "status": "ok",
+   "rc": 0,
+   "seconds": 0.5603094999969471
+  },
+  {
+   "warm": [
+    "torch"
+   ],
+   "use": [
+    "sklearn"
+   ],
+   "threads": false,
+   "rep": 1,
+   "status": "ok",
+   "rc": 0,
+   "seconds": 0.5049960420001298
+  },
+  {
+   "warm": [
+    "torch"
+   ],
+   "use": [
+    "lightgbm"
+   ],
+   "threads": false,
+   "rep": 0,
+   "status": "hang",
+   "rc": -9,
+   "seconds": 30.054374971994548
+  },
+  {
+   "warm": [
+    "torch"
+   ],
+   "use": [
+    "lightgbm"
+   ],
+   "threads": false,
+   "rep": 1,
+   "status": "hang",
+   "rc": -9,
+   "seconds": 30.054737097001635
+  },
+  {
+   "warm": [
+    "sklearn",
+    "lightgbm",
+    "torch"
+   ],
+   "use": [
+    "sklearn",
+    "lightgbm",
+    "torch"
+   ],
+   "threads": false,
+   "rep": 0,
+   "status": "died",
+   "rc": -11,
+   "seconds": 0.06859195799916051
+  },
+  {
+   "warm": [
+    "sklearn",
+    "lightgbm",
+    "torch"
+   ],
+   "use": [
+    "sklearn",
+    "lightgbm",
+    "torch"
+   ],
+   "threads": false,
+   "rep": 1,
+   "status": "died",
+   "rc": -11,
+   "seconds": 0.06471441700705327
+  }
+ ]
+}

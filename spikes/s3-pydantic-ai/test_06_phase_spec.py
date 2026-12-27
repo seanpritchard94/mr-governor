@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+
 from adapter import run_phase
 from conftest import FINISH_SCHEMA, SECTIONS, make_spec
 from fake_gateway import STATE, VALID_TOKEN, anthropic_reply, tool_use

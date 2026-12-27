@@ -4,7 +4,7 @@
 set -e
 cd /spike
 # Is fork safe after the parent has used OpenMP? (Each pair runs in a fresh parent.)
-python ipc_bench.py fork-matrix --repeats 2 --out /out/fork_matrix.json
+python ipc_bench.py fork-matrix --repeats 2 --timeout 30 --out /out/fork_matrix.json
 # How fast does SIGKILL stop a busy child, per start method?
 python ipc_bench.py kill > /out/kill.jsonl
 # Round-trip cost. The parent is kept clean (no OpenMP used before the fork), or fork would hang,

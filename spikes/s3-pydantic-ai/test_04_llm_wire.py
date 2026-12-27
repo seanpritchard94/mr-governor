@@ -1,6 +1,6 @@
 """S3 rows, checked on the wire to the LLM listener (the Anthropic Messages API):
 system prompt passthrough (G1), the phase token header, per-call usage from real
-provider responses, and prompt-cache markers."""
+provider responses, prompt-cache markers, and client retries."""
 
 from __future__ import annotations
 
@@ -8,14 +8,15 @@ import json
 from typing import Any
 
 import pytest
-from adapter import build_http_client, run_phase
 from anthropic import AsyncAnthropic
-from conftest import SECTIONS, make_spec
-from fake_gateway import STATE, VALID_TOKEN, anthropic_reply, tool_use
-from port import BaseGate, GateDecision, Inject, ToolCall, ToolOutcome
 from pydantic_ai import Agent
 from pydantic_ai.models.anthropic import AnthropicModel, AnthropicModelSettings
 from pydantic_ai.providers.anthropic import AnthropicProvider
+
+from adapter import build_http_client, run_phase
+from conftest import SECTIONS, make_spec
+from fake_gateway import STATE, VALID_TOKEN, anthropic_error, anthropic_reply, tool_use
+from port import BaseGate, GateDecision, Inject, ToolCall, ToolOutcome
 
 pytestmark = pytest.mark.anyio
 
@@ -43,12 +44,7 @@ def system_text(request: dict[str, Any]) -> str:
 
 
 def system_role_turns(request: dict[str, Any]) -> list[str]:
-    return [
-        block["text"]
-        for m in request["body"]["messages"]
-        if m["role"] == "system"
-        for block in m["content"]
-    ]
+    return [block["text"] for m in request["body"]["messages"] if m["role"] == "system" for block in m["content"]]
 
 
 async def test_registered_sections_pass_through_byte_for_byte(gateway: Any) -> None:
@@ -143,3 +139,21 @@ async def test_cache_markers_change_blocks_not_text(gateway: Any) -> None:
     assert system[-1]["cache_control"]["type"] == "ephemeral"
     assert system_text(STATE.llm_requests[0]) == "\n\n".join(s.text for s in SECTIONS)
     assert "cache_control" in STATE.llm_requests[0]["body"]["tools"][-1]
+
+
+async def test_sdk_retries_failed_calls_unless_told_not_to(gateway: Any) -> None:
+    """Control: a plain AsyncAnthropic client retries a 529 by itself, so a call is sent twice."""
+    STATE.llm_script[:] = [anthropic_error(529), anthropic_reply([{"type": "text", "text": "hi"}])]
+    client = AsyncAnthropic(base_url=gateway.base_url, auth_token=VALID_TOKEN)
+    agent = Agent(AnthropicModel("claude-sonnet-5-6", provider=AnthropicProvider(anthropic_client=client)))
+    await agent.run("hello")
+    assert len(STATE.llm_requests) == 2
+
+
+async def test_adapter_sends_each_model_call_once(gateway: Any) -> None:
+    """LLM retries belong to the gateway: the adapter sets max_retries=0, and a 529 ends the visit."""
+    STATE.llm_script[:] = [anthropic_error(529), anthropic_reply([{"type": "text", "text": "hi"}])]
+    outcome = await run_phase(make_spec(gateway), [])
+    assert len(STATE.llm_requests) == 1
+    assert outcome.exit_reason == "model_error"
+    assert "529" in outcome.reasoning

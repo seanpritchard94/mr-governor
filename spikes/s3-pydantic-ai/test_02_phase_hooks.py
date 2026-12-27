@@ -6,10 +6,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from adapter import RunState, run_phase
-from conftest import call, finish, make_spec, scripted
-from fake_gateway import STATE
-from port import BaseGate, Continue, Exit, GateDecision, Inject, ModelTurn, ToolCall, ToolOutcome
 from pydantic_ai import Agent, RunContext
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.exceptions import SkipModelRequest
@@ -22,6 +18,11 @@ from pydantic_ai.messages import (
     UserPromptPart,
 )
 from pydantic_ai.models import ModelRequestContext
+
+from adapter import RunState, run_phase
+from conftest import call, finish, make_spec, scripted
+from fake_gateway import STATE
+from port import BaseGate, Continue, Exit, GateDecision, Inject, ModelTurn, ToolCall, ToolOutcome
 
 pytestmark = pytest.mark.anyio
 
@@ -218,9 +219,10 @@ class SynthesizedExit(AbstractCapability[RunState]):
 
 
 async def test_exit_by_synthesized_finish_call(gateway: Any) -> None:
+    from pydantic_ai import StructuredDict, ToolOutput
+
     from adapter import build_http_client, build_toolset
     from conftest import FINISH_SCHEMA
-    from pydantic_ai import StructuredDict, ToolOutput
 
     spec = make_spec(gateway)
     client = build_http_client(spec)

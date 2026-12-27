@@ -111,8 +111,9 @@ def child_files(in_path: str, out_path: str, conn: Any, t_request: float) -> Non
     model, out, work_s = work(payload["train_data"])
     mem = rss_mb()
     dump_out_s = dump({"model": model, "train_data": out}, Path(out_path))
-    conn.send({"start_s": t_start - t_request, "load_in_s": load_in_s, "work_s": work_s, "dump_out_s": dump_out_s,
-               **mem})
+    conn.send(
+        {"start_s": t_start - t_request, "load_in_s": load_in_s, "work_s": work_s, "dump_out_s": dump_out_s, **mem}
+    )
     conn.close()
 
 
@@ -129,8 +130,18 @@ def spawn_main(in_path: str, out_path: str, t_request: float, import_torch: bool
     model, out, work_s = work(payload["train_data"])
     mem = rss_mb()
     dump_out_s = dump({"model": model, "train_data": out}, Path(out_path))
-    print(json.dumps({"boot_s": t_boot - t_request, "import_s": t_imported - t_boot, "load_in_s": load_in_s,
-                      "work_s": work_s, "dump_out_s": dump_out_s, **mem}))
+    print(
+        json.dumps(
+            {
+                "boot_s": t_boot - t_request,
+                "import_s": t_imported - t_boot,
+                "load_in_s": load_in_s,
+                "work_s": work_s,
+                "dump_out_s": dump_out_s,
+                **mem,
+            }
+        )
+    )
     return 0
 
 
@@ -162,8 +173,7 @@ def run_fork(frame: Any, tmp: Path, timeout: float) -> dict[str, Any]:
     proc.join()
     result, load_out_s = load(out_path)
     LEDGER["model"], LEDGER["train_data_out"] = result["model"], result["train_data"]
-    return {**stats, "status": "ok", "load_out_s": load_out_s, "total_s": time.monotonic() - t0,
-            "rc": proc.exitcode}
+    return {**stats, "status": "ok", "load_out_s": load_out_s, "total_s": time.monotonic() - t0, "rc": proc.exitcode}
 
 
 def run_files(frame: Any, tmp: Path, ctx: Any) -> dict[str, Any]:
@@ -178,8 +188,13 @@ def run_files(frame: Any, tmp: Path, ctx: Any) -> dict[str, Any]:
     proc.join()
     result, load_out_s = load(out_path)
     LEDGER["model"], LEDGER["train_data_out"] = result["model"], result["train_data"]
-    return {**stats, "dump_in_s": dump_in_s, "load_out_s": load_out_s, "total_s": time.monotonic() - t0,
-            "rc": proc.exitcode}
+    return {
+        **stats,
+        "dump_in_s": dump_in_s,
+        "load_out_s": load_out_s,
+        "total_s": time.monotonic() - t0,
+        "rc": proc.exitcode,
+    }
 
 
 def run_spawn(frame: Any, tmp: Path, import_torch: bool) -> dict[str, Any]:
@@ -247,12 +262,25 @@ def bench(args: argparse.Namespace) -> int:
                         raise ValueError(method)
                 if rep == 0:
                     continue
-                r.update({"method": method, "rows": rows, "cols": cols, "frame_mb": frame_mb, "rep": rep,
-                          "overhead_s": r["total_s"] - r["work_s"]})
+                r.update(
+                    {
+                        "method": method,
+                        "rows": rows,
+                        "cols": cols,
+                        "frame_mb": frame_mb,
+                        "rep": rep,
+                        "overhead_s": r["total_s"] - r["work_s"],
+                    }
+                )
                 print(json.dumps(r), flush=True)
                 results.append(r)
-    meta = {"platform": platform.platform(), "python": platform.python_version(), "cpus": os.cpu_count(),
-            "tmp": args.tmp or tempfile.gettempdir(), "clean_parent": args.clean_parent}
+    meta = {
+        "platform": platform.platform(),
+        "python": platform.python_version(),
+        "cpus": os.cpu_count(),
+        "tmp": args.tmp or tempfile.gettempdir(),
+        "clean_parent": args.clean_parent,
+    }
     if args.out:
         Path(args.out).write_text(json.dumps({"meta": meta, "results": results}, indent=1))
     return 0
@@ -314,8 +342,17 @@ def fork_safety(args: argparse.Namespace) -> int:
             except EOFError:  # the child died before it could answer
                 status = "died"
         proc.join()
-        outcomes.append({"warm": args.warm, "use": args.use, "threads": args.threads, "rep": rep, "status": status,
-                         "rc": proc.exitcode, "seconds": time.monotonic() - t0})
+        outcomes.append(
+            {
+                "warm": args.warm,
+                "use": args.use,
+                "threads": args.threads,
+                "rep": rep,
+                "status": status,
+                "rc": proc.exitcode,
+                "seconds": time.monotonic() - t0,
+            }
+        )
         print(json.dumps(outcomes[-1]), flush=True)
     return 0
 
@@ -327,8 +364,19 @@ def fork_matrix(args: argparse.Namespace) -> int:
     pairs += [(list(LIBRARIES), list(LIBRARIES))]
     rows = []
     for warm, use in pairs:
-        cmd = [sys.executable, str(Path(__file__).resolve()), "fork-safety", "--repeats", str(args.repeats),
-               "--timeout", str(args.timeout), "--warm", *warm, "--use", *use]
+        cmd = [
+            sys.executable,
+            str(Path(__file__).resolve()),
+            "fork-safety",
+            "--repeats",
+            str(args.repeats),
+            "--timeout",
+            str(args.timeout),
+            "--warm",
+            *warm,
+            "--use",
+            *use,
+        ]
         proc = subprocess.run(cmd, capture_output=True, text=True, check=False)  # noqa: S603 - fixed argv
         for line in proc.stdout.splitlines():
             if line.startswith("{"):
@@ -356,8 +404,7 @@ def kill(args: argparse.Namespace) -> int:
         t0 = time.monotonic()
         os.kill(proc.pid, signal.SIGKILL)
         proc.join()
-        print(json.dumps({"method": method, "rc": proc.exitcode, "kill_to_exit_s": time.monotonic() - t0}),
-              flush=True)
+        print(json.dumps({"method": method, "rc": proc.exitcode, "kill_to_exit_s": time.monotonic() - t0}), flush=True)
     return 0
 
 
@@ -370,8 +417,11 @@ def main() -> int:
     b.add_argument("--repeats", type=int, default=3)
     b.add_argument("--tmp", default=None)
     b.add_argument("--timeout", type=float, default=120, help="give up on a deadlocked fork child")
-    b.add_argument("--clean-parent", action="store_true",
-                   help="skip the server-like threads and OpenMP warm-up in the parent (fork then works)")
+    b.add_argument(
+        "--clean-parent",
+        action="store_true",
+        help="skip the server-like threads and OpenMP warm-up in the parent (fork then works)",
+    )
     b.add_argument("--out")
     f = sub.add_parser("fork-safety")
     f.add_argument("--repeats", type=int, default=3)

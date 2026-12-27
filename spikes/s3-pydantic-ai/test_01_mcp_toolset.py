@@ -6,13 +6,14 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from adapter import RunState, build_agent, build_http_client, build_toolset, poll_jobs, run_phase
-from conftest import call, finish, make_spec, scripted
-from fake_gateway import DENIAL_CODE, STATE, VALID_TOKEN
 from mcp.shared.exceptions import MCPError
 from pydantic_ai.exceptions import ModelRetry
 from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.messages import ToolReturnPart
+
+from adapter import RunState, build_agent, build_http_client, build_toolset, poll_jobs, run_phase
+from conftest import call, finish, make_spec, scripted
+from fake_gateway import DENIAL_CODE, STATE, VALID_TOKEN
 
 pytestmark = pytest.mark.anyio
 
@@ -53,9 +54,7 @@ async def test_per_run_headers_function(gateway: Any) -> None:
         headers=lambda ctx: {"Authorization": f"Bearer {ctx.deps.spec.phase_token}"},
     )
     spec = make_spec(gateway)
-    agent = build_agent(
-        spec, [], model=scripted([call("get_stats", dataset="train")], [finish()]), toolset=toolset
-    )
+    agent = build_agent(spec, [], model=scripted([call("get_stats", dataset="train")], [finish()]), toolset=toolset)
     result = await agent.run(spec.user_prompt, deps=RunState(spec=spec))
     assert result.output["trigger"] == "success"
     assert all(r["headers"]["authorization"] == f"Bearer {VALID_TOKEN}" for r in STATE.mcp_requests)

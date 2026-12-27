@@ -14,11 +14,12 @@ sys.path.insert(0, str(Path(__file__).parent))
 os.environ["PYDANTIC_AI_NO_VERSION_CHECK"] = "1"
 os.environ["PYDANTIC_AI_NO_BANNER"] = "1"
 
-from fake_gateway import STATE, VALID_TOKEN, RunningGateway  # noqa: E402
-from port import Budgets, PhaseSpec, PromptSection  # noqa: E402
 from pydantic_ai.messages import ModelMessage, ModelResponse, ModelResponsePart, ToolCallPart  # noqa: E402
 from pydantic_ai.models.function import AgentInfo, FunctionModel  # noqa: E402
 from pydantic_ai.usage import RequestUsage  # noqa: E402
+
+from fake_gateway import STATE, VALID_TOKEN, RunningGateway  # noqa: E402
+from port import Budgets, PhaseSpec, PromptSection  # noqa: E402
 
 FINISH_SCHEMA: dict[str, Any] = {
     "type": "object",

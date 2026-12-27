@@ -11,15 +11,16 @@ from typing import Any
 
 import httpx2
 import pytest
-from adapter import RunState, build_agent, build_model, build_toolset, run_phase
-from conftest import make_spec
-from fake_gateway import STATE, anthropic_reply, tool_use
 from opentelemetry import propagate, trace
 from opentelemetry.instrumentation.httpx import HTTPX2ClientInstrumentor
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from pydantic_ai.models.instrumented import InstrumentationSettings
+
+from adapter import RunState, build_agent, build_model, build_toolset, run_phase
+from conftest import make_spec
+from fake_gateway import STATE, anthropic_reply, tool_use
 
 pytestmark = pytest.mark.anyio
 
@@ -44,8 +45,9 @@ def engine_phase_span() -> tuple[str, dict[str, str]]:
 
 
 def trace_ids(requests: list[dict[str, Any]]) -> set[str | None]:
-    return {r["headers"].get("traceparent", "-").split("-")[1] if "traceparent" in r["headers"] else None
-            for r in requests}
+    return {
+        r["headers"].get("traceparent", "-").split("-")[1] if "traceparent" in r["headers"] else None for r in requests
+    }
 
 
 async def test_request_hook_sends_traceparent_to_both_listeners(gateway: Any) -> None:
@@ -67,8 +69,9 @@ async def test_agent_spans_nest_under_the_phase_span(gateway: Any) -> None:
     trace_id, carrier = engine_phase_span()
     spec = make_spec(gateway, span_context=carrier)
 
-    from adapter import build_http_client
     from opentelemetry import context as otel_context
+
+    from adapter import build_http_client
 
     client = build_http_client(spec)
     state = RunState(spec=spec)

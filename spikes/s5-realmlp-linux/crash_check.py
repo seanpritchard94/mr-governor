@@ -40,9 +40,7 @@ def make_data(rows: int, cols: int, seed: int) -> tuple[Any, Any]:
     import pandas as pd
     from sklearn.datasets import make_classification
 
-    x, y = make_classification(
-        n_samples=rows, n_features=cols, n_informative=max(2, cols // 3), random_state=seed
-    )
+    x, y = make_classification(n_samples=rows, n_features=cols, n_informative=max(2, cols // 3), random_state=seed)
     return pd.DataFrame(x, columns=[f"f{i}" for i in range(cols)]), pd.Series(y, name="target")
 
 
@@ -140,9 +138,20 @@ def trial_subprocess(rows: int, cols: int, epochs: int, seed: int, estimator: st
             with src.open("wb") as f:
                 pickle.dump(payload, f, protocol=pickle.HIGHEST_PROTOCOL)
             proc = subprocess.run(  # noqa: S603 - fixed argv
-                [sys.executable, str(HERE / "realmlp_worker.py"), "--input", str(src), "--output", str(dst),
-                 "--mode", mode],
-                capture_output=True, text=True, timeout=1800, check=False,
+                [
+                    sys.executable,
+                    str(HERE / "realmlp_worker.py"),
+                    "--input",
+                    str(src),
+                    "--output",
+                    str(dst),
+                    "--mode",
+                    mode,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=1800,
+                check=False,
             )
             if proc.returncode != 0:
                 raise RuntimeError(f"worker rc={proc.returncode}: {proc.stdout[-500:]} {proc.stderr[-2000:]}")
@@ -181,9 +190,25 @@ def run_matrix(args: argparse.Namespace) -> int:
     for mode in args.modes:
         for rows in args.rows:
             for seed in range(args.repeats):
-                cmd = [sys.executable, str(Path(__file__).resolve()), "trial", "--mode", mode, "--rows", str(rows),
-                       "--cols", str(args.cols), "--epochs", str(args.epochs), "--seed", str(seed),
-                       "--estimator", args.estimator, "--cycles", str(args.cycles)]
+                cmd = [
+                    sys.executable,
+                    str(Path(__file__).resolve()),
+                    "trial",
+                    "--mode",
+                    mode,
+                    "--rows",
+                    str(rows),
+                    "--cols",
+                    str(args.cols),
+                    "--epochs",
+                    str(args.epochs),
+                    "--seed",
+                    str(seed),
+                    "--estimator",
+                    args.estimator,
+                    "--cycles",
+                    str(args.cycles),
+                ]
                 t0 = time.monotonic()
                 try:
                     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=args.timeout, check=False)  # noqa: S603
@@ -195,9 +220,18 @@ def run_matrix(args: argparse.Namespace) -> int:
                         entry["stderr_tail"] = proc.stderr[-1500:]
                 except subprocess.TimeoutExpired:
                     entry = {"rc": None, "status": "hang"}
-                entry.update({"mode": mode, "rows": rows, "cols": args.cols, "seed": seed, "epochs": args.epochs,
-                              "estimator": args.estimator, "cycles": args.cycles,
-                              "driver_wall_s": time.monotonic() - t0})
+                entry.update(
+                    {
+                        "mode": mode,
+                        "rows": rows,
+                        "cols": args.cols,
+                        "seed": seed,
+                        "epochs": args.epochs,
+                        "estimator": args.estimator,
+                        "cycles": args.cycles,
+                        "driver_wall_s": time.monotonic() - t0,
+                    }
+                )
                 print(json.dumps(entry), flush=True)
                 results.append(entry)
     if args.out:
