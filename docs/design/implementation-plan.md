@@ -153,6 +153,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 - A scripted LLM that returns canned completions in mr-governor's canonical format, a stub decision client, an in-memory event sink, and an in-memory monitor (GOVERNOR's `InMemoryMonitor`).
 - A fake gateway: an in-process `ToolSession` that enforces the policy model. It serves MCP servers in-process through the MCP SDK's in-memory transport, so serialization, structured content and job handles are still exercised. Unit tests, contract tests and the per-PR parity run use it.
 - Fakes for `RunStore` and `CallLog`.
+- `make test-contract` checks that every project under `adapters/` and `domains/` runs a contract suite, and fails if no contract test runs. The testkit's choices (the job-handle convention, the fake gateway's simplifications) are in the review queue under "Phase 0.6".
 
 **Exit:**
 - Contract suites pass against the null and stub adapters. Each reference adapter joins its port's suite when it lands.

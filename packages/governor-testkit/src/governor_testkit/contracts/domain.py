@@ -1,0 +1,65 @@
+"""The ``DomainPack`` contract: its parts fit together and resolve against its tool catalog.
+
+The ``domain_pack`` fixture is the pack; ``tool_catalog`` the catalog its
+targets serve (its manifest, from Phase 1); ``control_plane`` the core's
+control-plane tools its engine role must hold.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from governor_core.engine_policy import EnginePolicy
+from governor_core.hooks import PhaseGate
+from governor_core.lifecycle import EngineGrants, resolve_lifecycle
+from governor_core.policy.catalog import ToolCatalog
+from governor_core.policy.names import QualifiedTool
+from governor_core.ports.domain import DomainPack
+
+__all__ = ["DomainPackContract"]
+
+
+class DomainPackContract:
+    @pytest.fixture
+    def domain_pack(self) -> DomainPack:
+        raise NotImplementedError("override domain_pack")
+
+    @pytest.fixture
+    def tool_catalog(self) -> ToolCatalog:
+        raise NotImplementedError("override tool_catalog")
+
+    @pytest.fixture
+    def control_plane(self) -> frozenset[QualifiedTool]:
+        return frozenset()
+
+    def test_satisfies_the_protocol(self, domain_pack: DomainPack) -> None:
+        assert isinstance(domain_pack, DomainPack)
+
+    def test_name_matches_the_lifecycle(self, domain_pack: DomainPack) -> None:
+        assert domain_pack.name == domain_pack.lifecycle().domain
+
+    def test_the_lifecycle_resolves_against_the_catalog(
+        self,
+        domain_pack: DomainPack,
+        tool_catalog: ToolCatalog,
+        control_plane: frozenset[QualifiedTool],
+    ) -> None:
+        schema = domain_pack.lifecycle()
+        policy = domain_pack.engine_policy()
+        resolved = resolve_lifecycle(
+            schema,
+            catalog=tool_catalog,
+            goal_tools=domain_pack.goal_tool_lists(schema),
+            engine=EngineGrants(control_plane=control_plane, declared=policy.declared_tools),
+        )
+        goals: list[str | None] = [*sorted(resolved.goals)] or [None]
+        for goal in goals:
+            for role in resolved.phase_roles(goal).values():
+                assert role in resolved.policy.roles
+
+    def test_parts_satisfy_their_protocols(self, domain_pack: DomainPack) -> None:
+        assert isinstance(domain_pack.engine_policy(), EnginePolicy)
+        gates = domain_pack.phase_gates()
+        assert all(isinstance(gate, PhaseGate) for gate in gates)
+        names = [gate.name for gate in gates]
+        assert len(names) == len(set(names)), "gate names must be unique"

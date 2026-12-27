@@ -6,6 +6,7 @@ Usage (from the repository root):
     uv run python scripts/workspace.py new service services/engine
     uv run python scripts/workspace.py contracts          # rewrite .importlinter
     uv run python scripts/workspace.py contracts --check  # fail if it is stale
+    uv run python scripts/workspace.py contract-suites    # every adapter runs a port contract suite
 
 The members come from `[tool.uv.workspace]` in the root pyproject.toml, and the
 import contracts (architecture section 9) are generated from them, so a new
@@ -270,6 +271,37 @@ def cmd_contracts(check: bool) -> int:
     return 0
 
 
+CONTRACT_SUITES = "governor_testkit.contracts"
+
+
+def contract_suite_problems(found: list[Member]) -> list[str]:
+    """Adapters and domain packs that run no port contract suite (CLAUDE.md, Testing).
+
+    Each must have a test module under its tests/contract/ that imports a
+    suite from the testkit. The suites themselves check that the adapter
+    passes; this only checks that one is wired up.
+    """
+    problems = []
+    for member in found:
+        if member.group not in LAYERED_GROUPS:
+            continue
+        contract_dir = ROOT / member.path / "tests" / "contract"
+        modules = sorted(contract_dir.glob("test_*.py")) if contract_dir.is_dir() else []
+        if not any(CONTRACT_SUITES in m.read_text(encoding="utf-8") for m in modules):
+            problems.append(
+                f"{member.path}: no tests/contract/test_*.py runs a suite from {CONTRACT_SUITES}"
+            )
+    return problems
+
+
+def cmd_contract_suites() -> int:
+    problems = contract_suite_problems(members())
+    if problems:
+        print("\n".join(problems))
+        return 1
+    return 0
+
+
 def template_kinds() -> list[str]:
     return sorted(p.parent.name for p in TEMPLATES.glob("*/pyproject.toml"))
 
@@ -316,6 +348,8 @@ def cmd_new(kind: str, dest: str, name: str | None) -> int:
 
     print(f"Created {group}/{dir_name} ({dist}, import name {module}).")
     cmd_contracts(check=False)
+    if group in LAYERED_GROUPS:
+        print(f"Add tests/contract/ running its port's suite from {CONTRACT_SUITES}.")
     print("Next: run `uv sync --all-packages` (it updates uv.lock), then `make build`.")
     return 0
 
@@ -329,9 +363,12 @@ def main(argv: list[str] | None = None) -> int:
     new.add_argument("--name", help="distribution name (default: governor-<name>)")
     contracts = sub.add_parser("contracts", help="regenerate .importlinter")
     contracts.add_argument("--check", action="store_true", help="fail instead of writing")
+    sub.add_parser("contract-suites", help="check every adapter and domain runs a contract suite")
     args = parser.parse_args(argv)
     if args.command == "new":
         return cmd_new(args.kind, args.dest, args.name)
+    if args.command == "contract-suites":
+        return cmd_contract_suites()
     return cmd_contracts(args.check)
 
 
