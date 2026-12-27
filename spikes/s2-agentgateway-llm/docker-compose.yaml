@@ -1,0 +1,71 @@
+# Spike S2 stack (throwaway). run_spike.py brings it up, runs the checks and
+# tears it down. The gateway image is pinned by digest.
+name: spike-s2
+
+x-mock: &mock
+  build: ./mocks
+  image: spike-s2-mocks:local
+
+services:
+  agentgateway:
+    # v1.8.1, the latest release on 2026-12-27.
+    image: cr.agentgateway.dev/agentgateway:v1.8.1@sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695
+    command: ["-f", "/gateway/agentgateway.yaml"]
+    environment:
+      # Trust the spike's dev CA for the HTTPS JWKS fetch.
+      SSL_CERT_FILE: /certs/ca.pem
+    volumes:
+      # Writable copies of config/, so the spike can edit the cost catalog live.
+      - ./.gen/gateway:/gateway
+      - ./.gen/certs:/certs:ro
+    ports:
+      - "127.0.0.1:4000:4000"
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:15000:15000"
+    depends_on:
+      jwks: {condition: service_started}
+      otel-collector: {condition: service_started}
+      mock-llm: {condition: service_healthy}
+      guard-webhook: {condition: service_healthy}
+      guard-grpc: {condition: service_healthy}
+      ds-tools: {condition: service_healthy}
+
+  jwks:
+    image: python:3.12-slim
+    command: ["python", "-u", "/srv/jwks_server.py"]
+    volumes:
+      - ./jwks_server.py:/srv/jwks_server.py:ro
+      - ./.gen/jwks:/jwks:ro
+      - ./.gen/certs:/certs:ro
+
+  # OpenAI-compatible provider and TypeSafe /v1/systemone.
+  mock-llm:
+    <<: *mock
+    command: ["uvicorn", "mock_llm:app", "--host", "0.0.0.0", "--port", "8000", "--log-level", "warning"]
+    ports: ["127.0.0.1:18001:8000"]
+
+  # guard-service's LLM guardrail webhook.
+  guard-webhook:
+    <<: *mock
+    command: ["uvicorn", "guard_webhook:app", "--host", "0.0.0.0", "--port", "8000", "--log-level", "warning"]
+    ports: ["127.0.0.1:18002:8000"]
+
+  # guard-service's MCP guardrail hook (gRPC ExtMcp) and a rate limit service, on 9000.
+  guard-grpc:
+    <<: *mock
+    command: ["python", "-u", "guard_grpc.py"]
+    environment:
+      USD_BUDGET_MICROS: "10000"
+    ports: ["127.0.0.1:18003:8000"]
+
+  ds-tools:
+    <<: *mock
+    command: ["python", "-u", "stub_mcp.py"]
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.142.0
+    command: ["--config=/etc/otel/config.yaml"]
+    user: "0:0"
+    volumes:
+      - ./config/otel-collector.yaml:/etc/otel/config.yaml:ro
+      - ./.gen/otel:/out
