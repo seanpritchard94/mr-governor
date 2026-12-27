@@ -13,6 +13,7 @@ members = [
     "governor-core",
     "governor-data-science",
     "governor-engine",
+    "governor-example",
     "governor-launcher-docker",
     "governor-llm-anthropic",
     "governor-mcp-kit",
@@ -537,6 +538,37 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [{ name = "governor-testkit", editable = "packages/governor-testkit" }]
+
+[[package]]
+name = "governor-example"
+version = "0.1.0"
+source = { editable = "domains/example" }
+dependencies = [
+    { name = "governor-core" },
+    { name = "governor-mcp-kit" },
+    { name = "pydantic" },
+    { name = "pydantic-settings" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "governor-runtime" },
+    { name = "governor-testkit" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "governor-core", editable = "packages/governor-core" },
+    { name = "governor-mcp-kit", editable = "packages/governor-mcp-kit" },
+    { name = "pydantic", specifier = ">=2.14.4,<3" },
+    { name = "pydantic-settings", specifier = ">=2.16" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "governor-runtime", editable = "packages/governor-runtime" },
+    { name = "governor-testkit", editable = "packages/governor-testkit" },
+]
 
 [[package]]
 name = "governor-launcher-docker"

@@ -564,9 +564,10 @@ class WorkflowEngine:
             state.history.append(record)
             state.tool_calls += record.outcome.stats.tool_calls
             state.cost = state.cost + record.outcome.cost
-            state.committed.append(
-                Boundary(phase_index=len(state.committed), record=record, checkpoint=None)
-            )
+            # The visit's lifecycle position, kept before a backtrack prunes
+            # the boundaries, so its checkpoint is named for where it ran.
+            position = len(state.committed)
+            state.committed.append(Boundary(phase_index=position, record=record, checkpoint=None))
             state.committed_tools.append(done.tools_called)
             self._update_findings(state, record)
 
@@ -596,7 +597,7 @@ class WorkflowEngine:
                         state.backtracks += 1
                         self._prune(state, target)
             next_phase = None if state.termination == INVALID_TRANSITION else target
-            await self._commit(state, tools, record, next_phase)
+            await self._commit(state, tools, record, position, next_phase)
             if state.termination is not None:
                 return
             stop = self._policy.should_halt(
@@ -904,7 +905,12 @@ class WorkflowEngine:
     # ----- checkpoints and records ------------------------------------------------
 
     async def _commit(
-        self, state: _RunState, tools: EngineTools, record: VisitRecord, next_phase: str | None
+        self,
+        state: _RunState,
+        tools: EngineTools,
+        record: VisitRecord,
+        position: int,
+        next_phase: str | None,
     ) -> None:
         """Save the ledger checkpoint, then commit it in the run's index."""
         target = self._profile.checkpoint_target
@@ -915,7 +921,7 @@ class WorkflowEngine:
             QualifiedTool(target=target, tool=SAVE_CHECKPOINT),
             {
                 "phase": record.phase,
-                "phase_index": len(state.committed) - 1,
+                "phase_index": position,
                 "visit": record.visit,
             },
         )

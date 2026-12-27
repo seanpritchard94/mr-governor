@@ -42,7 +42,7 @@ from governor_core.ports.runtime import PhaseOutcome, PhaseSpec
 from governor_core.ports.tools import ToolSession
 from governor_core.types.json import JsonObject
 from governor_core.types.tools import ToolCall, ToolResult, ToolSpec
-from governor_testkit.gateway.fake import FakeGateway
+from governor_testkit.gateway.fake import FakeGateway, McpServer
 
 __all__ = [
     "GatewayDispatcher",
@@ -123,8 +123,9 @@ def ledger_server(
         return Closed(visit=visit)
 
     @server.tool(description="Write the ledger to the run's checkpoint tree.")
-    async def save_checkpoint(phase: str, phase_index: NonNegativeInt, visit: int) -> Saved:
-        # NonNegativeInt, as the MCP kit's tool takes it.
+    async def save_checkpoint(
+        phase: str, phase_index: NonNegativeInt, visit: NonNegativeInt
+    ) -> Saved:
         data = json.dumps(kept.ledger, sort_keys=True).encode()
         entry = checkpoint_name(phase_index, phase, visit)
         await store.write(StoredRef(run_id=run_id, tree=StoreTree.CHECKPOINTS, name=entry), data)
@@ -165,11 +166,16 @@ def ledger_server(
     return server, kept
 
 
-type ServerFactory = Callable[[LaunchRequest], MCPServer]
+type ServerFactory = Callable[[LaunchRequest], McpServer]
+"""Builds the run's server: a stand-in ``MCPServer`` or a kit server's low-level ``Server``."""
 
 
 class GatewayLauncher:
-    """Mounts ``servers(request)`` on the gateway for the run; unmounts it on removal."""
+    """Mounts ``servers(request)`` on the gateway for the run; unmounts it on removal.
+
+    ``servers`` may return a :func:`ledger_server` stand-in or a real MCP-kit
+    server (``KitServer.server``), as the example domain's tests do.
+    """
 
     def __init__(self, gateway: FakeGateway, servers: ServerFactory) -> None:
         self._gateway = gateway
@@ -240,6 +246,7 @@ class _ReportingSession:
                 tool=call.name,
                 is_error=result.is_error,
                 structured_content=result.structured_content,
+                refusal_code=result.refusal_code,
             )
         )
         return result
