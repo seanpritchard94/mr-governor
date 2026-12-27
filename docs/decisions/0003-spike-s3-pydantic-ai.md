@@ -6,7 +6,7 @@
 
 Architecture section 7.7 names Pydantic AI as the first third-party runtime behind `AgentRuntime.run_phase(spec, hooks)`, and says its API names should be confirmed in a spike. Plan 0.4 must check the `PhaseHooks` interface against this spike before freezing it. The question: does every `PhaseHooks` point (`before_model`, `after_model`, `before_tool`, `after_tool`, each returning `Continue`, `Inject` or `Exit`) and every `PhaseSpec` field have a real Pydantic AI equivalent? The plan's S3 row adds MCP over streamable HTTP with an auth header, wrapping a tool call for job polling, usage limits, per-call usage, trace propagation through its HTTP clients, and whether the system prompt text reaches the model unchanged, since G1 matches registered sections inside it (architecture 7.6).
 
-The spike pinned `pydantic-ai-slim` 2.84.0 (released 2026-12-23), with MCP SDK 2.4.1, `fastmcp-slim` 4.2.11 and `anthropic` 2.25.0 on Python 3.14, and tested 42 small examples against Pydantic AI's `FunctionModel` and a fake gateway (an MCP server over streamable HTTP behind a bearer-token check, plus a fake Anthropic Messages endpoint). No provider key was used.
+The spike pinned `pydantic-ai-slim` 2.84.0 (released 2026-12-23), with MCP SDK 2.4.1, `fastmcp-slim` 4.2.11 and `anthropic` 2.25.0 on Python 3.14, and tested 43 small examples against Pydantic AI's `FunctionModel` and a fake gateway (an MCP server over streamable HTTP behind a bearer-token check, plus a fake Anthropic Messages endpoint). No provider key was used.
 
 ## Decision
 
@@ -35,6 +35,7 @@ The spike pinned `pydantic-ai-slim` 2.84.0 (released 2026-12-23), with MCP SDK 2
 3. **`Exit` is cooperative:** it takes effect at the next await, and a tool already running finishes or is torn down. The engine's deadline and job cancellation (1.1, 1.4) stay the binding stops.
 4. **The 0.4 review queue expected different APIs** (a history processor, driving `Agent.iter()` node by node). Capability hooks are simpler and cover every point, so `iter()` is not needed.
 5. **Frozen gates are synchronous, and `Inject` carries typed sections.** The adapter calls the gates from its async hooks, and renders each injected `Section` to text before `enqueue`. The sketch used async gates and plain strings, which changes nothing in the mapping.
+6. **Tool errors skip Pydantic AI's tool hooks.** `MCPToolset` turns an `isError` result into a retry for the model, and a retry skips both `after_tool_execute` and `on_tool_execute_error`; a failed job, raised as a retry by the polling wrapper, does the same. So the adapter runs `after_tool` (with an error outcome) and records the event from its call wrapper, `process_tool_call`. Without that, a consecutive-errors gate never fires and the visit's error count stays at zero. `test_02` covers it.
 
 **Recheck of the frozen `PhaseSpec`, field by field.** "Tested" means a spike test covers the mapping (with the sketch's equivalent field); "read" means it was checked against Pydantic AI's API only.
 

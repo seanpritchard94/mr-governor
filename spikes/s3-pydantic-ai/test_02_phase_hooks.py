@@ -114,6 +114,26 @@ async def test_before_tool_inject_runs_the_call_then_adds_the_message(gateway: A
     assert [p.content for p in parts[1:] if isinstance(p, UserPromptPart)] == ["Next, call fit_realmlp."]
 
 
+class ConsecutiveErrorsGate(BaseGate):
+    """Like GOVERNOR's consecutive-errors gate: exit after two failing calls in a row."""
+
+    def __init__(self) -> None:
+        self.errors = 0
+
+    async def after_tool(self, call: ToolCall, outcome: ToolOutcome) -> GateDecision:
+        self.errors = self.errors + 1 if outcome.is_error else 0
+        return Exit("data_issue", reasoning="two tool errors") if self.errors >= 2 else Continue()
+
+
+async def test_after_tool_sees_tool_errors(gateway: Any) -> None:
+    """An isError result reaches Pydantic AI as a retry, which skips after_tool_execute; the
+    adapter runs after_tool for it from the call wrapper."""
+    model = scripted([call("impute_nulls", column="x")], [call("impute_nulls", column="y")], [finish()])
+    outcome = await run_phase(make_spec(gateway), [ConsecutiveErrorsGate()], model=model)
+    assert outcome.exit_reason == "gate" and outcome.trigger == "data_issue"
+    assert [(e.name, e.is_error) for e in outcome.tool_events] == [("impute_nulls", True), ("impute_nulls", True)]
+
+
 class InjectBeforeGate(BaseGate):
     async def before_tool(self, call: ToolCall) -> GateDecision:
         return Inject("Held note.") if call.name == "train_final_model" else Continue()

@@ -27,7 +27,7 @@ Pinned in `pyproject.toml` and `uv.lock`: `pydantic-ai-slim` 2.84.0 (released 20
 ```bash
 cd spikes/s3-pydantic-ai
 uv sync
-uv run pytest -q        # 42 tests, about 6 seconds
+uv run pytest -q        # 43 tests, about 6 seconds
 ```
 
 The project is standalone: it is not a member of the repository's uv workspace, and the repository's mypy, pytest and import-linter runs exclude `spikes/`. CLAUDE.md exempts spikes from the workspace's rules.

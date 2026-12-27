@@ -93,6 +93,7 @@ class RunState:
     polls: int = 0
     # Sections a before_tool gate injected, held until that call's result is in (keyed by call id).
     pending: dict[str, str] = field(default_factory=dict)
+    gates: list[PhaseGate] = field(default_factory=list)
 
 
 def catalog_cost(model: str | None, response: ModelResponse) -> Decimal | None:
@@ -123,6 +124,30 @@ def outcome_from_result(result: Any) -> ToolOutcome:
     return ToolOutcome(structured=None, text=str(value))
 
 
+def apply_decisions(ctx: RunContext[RunState], decisions: list[GateDecision]) -> str | None:
+    """Act on a chain's decisions. Returns an injected message, if any, for the caller to place."""
+    injected: list[str] = []
+    for decision in decisions:
+        if isinstance(decision, Exit):
+            ctx.deps.exit = decision
+            ctx.cancel()
+            return None
+        if isinstance(decision, Inject):
+            injected.append(decision.message)
+    return "\n\n".join(injected) or None
+
+
+async def tool_failed(ctx: RunContext[RunState], name: str, args: dict[str, Any], error: str, denied: bool) -> None:
+    """Run after_tool for a call that ends in a retry. MCPToolset turns an isError result into
+    ModelRetry, and Pydantic AI then skips after_tool_execute and on_tool_execute_error."""
+    ctx.deps.tool_events.append(ToolEvent(name=name, args=args, refusal=None, is_error=True, denied=denied))
+    outcome = ToolOutcome(structured=None, text=error, is_error=True)
+    view = ToolCall(name=name, args=dict(args))
+    message = apply_decisions(ctx, [await g.after_tool(view, outcome) for g in ctx.deps.gates])
+    if message:
+        ctx.enqueue(message)
+
+
 class GateCapability(AbstractCapability[RunState]):
     """Runs the `PhaseGate` chain at Pydantic AI's hook points."""
 
@@ -131,16 +156,7 @@ class GateCapability(AbstractCapability[RunState]):
         self.finish_tool_name = finish_tool_name
 
     async def _apply(self, ctx: RunContext[RunState], decisions: list[GateDecision]) -> str | None:
-        """Act on a chain's decisions. Returns an injected message, if any, for the caller to place."""
-        injected: list[str] = []
-        for decision in decisions:
-            if isinstance(decision, Exit):
-                ctx.deps.exit = decision
-                ctx.cancel()
-                return None
-            if isinstance(decision, Inject):
-                injected.append(decision.message)
-        return "\n\n".join(injected) or None
+        return apply_decisions(ctx, decisions)
 
     # before_model / after_model ---------------------------------------------------------
 
@@ -262,6 +278,8 @@ class GateCapability(AbstractCapability[RunState]):
         # trigger outside the phase's set (GOVERNOR's invalid-trigger gate keeps only its count).
         allowed = ctx.deps.spec.finish_tool_schema["properties"]["trigger"].get("enum")
         if allowed and args.get("trigger") not in allowed:
+            if message:
+                ctx.enqueue(message)  # the gate's sections still precede the next model call
             raise ModelRetry(f"signal_transition rejected: '{args.get('trigger')}' is not valid here ({allowed}).")
         if message:
             ctx.enqueue(message)  # an Inject here has no next model call; kept only for symmetry
@@ -312,8 +330,10 @@ async def poll_jobs(ctx: RunContext[RunState], call_tool: CallToolFunc, name: st
         by_code = mcp_error is not None and mcp_error.code == DENIAL_CODE
         by_status = name in ctx.deps.denials.denied
         if by_code or by_status:
-            ctx.deps.tool_events.append(ToolEvent(name=name, args=args, refusal=None, is_error=True, denied=True))
-            raise ModelRetry(f"The gateway denied {name}: it is outside this phase's role.") from exc
+            reason = f"The gateway denied {name}: it is outside this phase's role."
+            await tool_failed(ctx, name, args, reason, denied=True)
+            raise ModelRetry(reason) from exc
+        await tool_failed(ctx, name, args, str(exc), denied=False)
         raise
     value = result.return_value if isinstance(result, ToolReturn) else result
     if name == JOB_STATUS_TOOL or not (isinstance(value, dict) and "job_id" in value):
@@ -329,7 +349,9 @@ async def poll_jobs(ctx: RunContext[RunState], call_tool: CallToolFunc, name: st
         if status_value.get("status") == "completed":
             return status_value["result"]
         if status_value.get("status") == "failed":
-            raise ModelRetry(f"{name} failed: {status_value.get('error')}")
+            reason = f"{name} failed: {status_value.get('error')}"
+            await tool_failed(ctx, name, args, reason, denied=False)
+            raise ModelRetry(reason)
 
 
 class TracePropagation:
@@ -400,7 +422,7 @@ async def run_phase(
     http_client: httpx2.AsyncClient | None = None,
 ) -> PhaseOutcome:
     """`AgentRuntime.run_phase` for Pydantic AI."""
-    state = RunState(spec=spec)
+    state = RunState(spec=spec, gates=list(gates))
     client = http_client or build_http_client(spec, state.denials)
     if http_client is not None:
         # A shared client still needs this visit's denial recorder on its responses.

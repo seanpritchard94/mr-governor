@@ -78,6 +78,12 @@ def build_mcp_server() -> MCPServer:
         return f"{dataset}: 100 rows x 10 columns, 0 nulls"
 
     @server.tool()
+    def impute_nulls(column: str) -> str:
+        """Always fails, so the MCP server answers with an isError result."""
+        STATE.tool_calls.append(("impute_nulls", {"column": column}))
+        raise ValueError(f"column {column!r} not found")
+
+    @server.tool()
     def drop_columns(columns: list[str]) -> CallToolResult:
         """Drop columns. Returns text for the model and structured content for gates."""
         STATE.tool_calls.append(("drop_columns", {"columns": columns}))
