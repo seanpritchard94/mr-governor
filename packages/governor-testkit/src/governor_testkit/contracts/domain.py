@@ -5,6 +5,9 @@ targets serve (by default its engine profile's catalog; a pack whose servers
 publish a manifest overrides it with that); ``control_plane`` the core's
 control-plane tools its engine role must hold (by default those its engine
 profile implies).
+
+The ``example`` domain (``domains/example``, plan 1.10) is the reference
+pack that passes this suite with every part filled in.
 """
 
 from __future__ import annotations
@@ -13,10 +16,12 @@ import pytest
 
 from governor_core.engine.profile import control_plane_tools
 from governor_core.engine.progress import ProgressSignal
+from governor_core.engine.workflow import resolve_domain
 from governor_core.engine_policy import EnginePolicy
 from governor_core.hooks import PhaseGate
 from governor_core.lifecycle import EngineGrants, resolve_lifecycle
 from governor_core.policy.catalog import ToolCatalog
+from governor_core.policy.model import RoleKind
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.domain import DomainPack
 from governor_core.telemetry import OutcomeTelemetry
@@ -87,3 +92,19 @@ class DomainPackContract:
         assert signal is None or isinstance(signal, ProgressSignal)
         if signal is not None:
             assert signal.score(()) is None, "a visit with no tool results has no score"
+
+    def test_the_engine_resolves_the_pack(self, domain_pack: DomainPack) -> None:
+        """As the engine does, from the profile alone: its engine role holds every tool it needs."""
+        resolved = resolve_domain(domain_pack)
+        profile = domain_pack.engine_profile()
+        needed = control_plane_tools(profile) | domain_pack.engine_policy().declared_tools
+        engine_roles = [r for r in resolved.policy.roles.values() if r.kind is RoleKind.ENGINE]
+        assert engine_roles, "the lifecycle declares no engine role"
+        assert all(needed <= role.tools for role in engine_roles)
+
+    def test_stagnation_triggers_are_declared(self, domain_pack: DomainPack) -> None:
+        signal = domain_pack.engine_profile().progress_signal
+        if signal is None:
+            return
+        declared = {t for phase in domain_pack.lifecycle().phases for t in phase.triggers}
+        assert signal.stagnation.triggers <= declared

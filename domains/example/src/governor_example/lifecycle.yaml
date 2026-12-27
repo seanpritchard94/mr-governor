@@ -1,0 +1,44 @@
+# The example domain's lifecycle (plan 1.10): collect notes on a topic's
+# facts, then write a draft that covers them. It is the core's fitness
+# function (architecture 7.8), so it uses every part a domain pack has:
+# roles, prompts, a gate, a progress signal and an engine policy.
+domain: example
+initial_phase: Collect
+
+model_tiers: [standard]
+default_model_tier: standard
+
+budgets:
+  phase: { tool_calls: 20, turns: 30, deadline_seconds: 300 }
+  run: { deadline_seconds: 1800 }
+max_backtracks: 2
+
+# A Write visit that runs out of budget goes back to collect more notes.
+budget_exhausted_triggers: [below_threshold]
+
+roles:
+  example.collect:
+    tools: [notes/list_facts, notes/add_note, notes/list_notes]
+  example.write:
+    tools: [notes/list_notes, notes/write_draft, notes/score_draft]
+  # The engine role holds the core's control-plane tools plus the tools the
+  # engine policy declares (inspect, seed, report).
+  example.engine:
+    kind: engine
+
+phases:
+  - id: Collect
+    role: example.collect
+    prompt: collect
+    transitions:
+      - { "on": success, target: Write }
+  - id: Write
+    role: example.write
+    prompt: write
+    transitions:
+      - { "on": success, target: null }
+      - { "on": below_threshold, target: Collect }
+
+# Opaque to the core; validated by governor_example.config.ExampleConfig.
+domain_config:
+  target_score: 0.75
