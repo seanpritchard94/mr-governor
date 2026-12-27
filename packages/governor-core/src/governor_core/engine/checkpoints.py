@@ -189,6 +189,12 @@ def _split_at_phase(found: CheckpointIndex, order: list[str], restart_from: str)
         else:
             demoted.append(boundary.record)
     restore = kept[-1].checkpoint if kept else None
+    if kept and restore is None:
+        # The kept phases' work is in the ledger only; without it they never ran.
+        raise RestartError(
+            f"The boundary before {restart_from!r} ({kept[-1].phase}) has no checkpoint. "
+            f"Cannot restart from {restart_from!r}."
+        )
     return StartPoint(
         StartKind.RESTART,
         restart_from,

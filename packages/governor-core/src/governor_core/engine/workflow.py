@@ -243,6 +243,7 @@ class WorkflowEngine:
         gateway_mcp_url: HttpUrl | None = None,
         max_iterations: int = DEFAULT_MAX_ITERATIONS,
         token_ttl: timedelta = timedelta(minutes=10),
+        # token_ttl is the margin past a visit's deadline that its token stays valid.
         engine_token_ttl: timedelta = timedelta(hours=12),
         clock: Callable[[], datetime] = utc_now,
         sleep: Sleep = asyncio.sleep,
@@ -610,7 +611,7 @@ class WorkflowEngine:
                 role=self._resolved.phase_role(phase, state.goal),
                 deny=inbound.forbidden_tools if inbound is not None else frozenset(),
                 audience=AUDIENCE,
-                ttl=self._token_ttl,
+                ttl=self._phase_token_ttl(budgets.deadline_seconds),
             )
         )
         with self._monitor.span(
@@ -709,6 +710,12 @@ class WorkflowEngine:
             )
         )
         return _Visit(record, frozenset(e.tool for e in events), score)
+
+    def _phase_token_ttl(self, deadline_seconds: float | None) -> timedelta:
+        """Long enough for the whole visit: its deadline plus the margin, or the run's lifetime."""
+        if deadline_seconds is None:
+            return self._engine_token_ttl
+        return timedelta(seconds=deadline_seconds) + self._token_ttl
 
     async def _dispatch(
         self,

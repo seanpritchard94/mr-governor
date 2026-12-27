@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 
 import httpx2
-from pydantic import HttpUrl, SecretStr
+from pydantic import BaseModel, ConfigDict, HttpUrl, SecretStr
 from starlette.applications import Starlette
 
 from governor_core.composition import Resolver, StartupReport, compose
@@ -29,36 +29,43 @@ from governor_core.ports.launcher import (
 )
 from governor_core.ports.monitor import MONITOR_PORT, Monitor
 from governor_core.ports.run_store import RUN_STORE_PORT, InMemoryRunStore, RunStore
-from governor_core.ports.tools import ToolSession, ToolSessionError
-from governor_core.registry import Port, Registry
+from governor_core.ports.tools import ToolSession
+from governor_core.registry import AdapterOptions, Port, Registry, parse_options
 from governor_engine.api import build_app
 from governor_engine.dispatcher import HttpPhaseDispatcher
 from governor_engine.records import AuditRecorder
 from governor_engine.runs import RunManager
 from governor_engine.settings import EngineSettings
+from governor_runtime.mcp_session import open_mcp_session
 
-__all__ = ["TOOL_SESSIONS_PORT", "EngineService", "Registries", "UnavailableSessions", "build"]
+__all__ = ["TOOL_SESSIONS_PORT", "EngineService", "Registries", "McpSessions", "build"]
 
 TOOL_SESSIONS_PORT = Port[ToolSessionFactory](name="tool_sessions", fail_mode=FailMode.CLOSED)
 """How the engine opens its tool session to the gateway. Fails closed."""
 
 
-class UnavailableSessions:
-    """The default until the streamable-HTTP ``ToolSession`` adapter (plan 1.5) is installed."""
+class McpSessions:
+    """The engine's tool sessions over MCP streamable HTTP (``governor-runtime``'s adapter).
+
+    Option ``ca_file``: a CA bundle to trust for the gateway (the compose
+    stack's development CA); the system store otherwise.
+    """
+
+    def __init__(self, ca_file: str | None = None) -> None:
+        self._verify: str | bool = ca_file if ca_file is not None else True
 
     def open(self, endpoint: HttpUrl, token: SecretStr) -> AbstractAsyncContextManager[ToolSession]:
-        return _NoSession()
+        return open_mcp_session(str(endpoint), token, verify=self._verify)
 
 
-class _NoSession:
-    async def __aenter__(self) -> ToolSession:
-        raise ToolSessionError(
-            "no ToolSession adapter is configured: set GOVERNOR_TOOL_SESSIONS to an "
-            "installed one (the streamable-HTTP adapter arrives in plan 1.5)"
-        )
+class _McpOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
-    async def __aexit__(self, *exc_info: object) -> None:
-        return None
+    ca_file: str | None = None
+
+
+def _mcp_sessions(options: AdapterOptions) -> McpSessions:
+    return McpSessions(parse_options(_McpOptions, options).ca_file)
 
 
 @dataclass(slots=True)
@@ -82,7 +89,7 @@ class Registries:
         self.run_store.register("memory", lambda options: InMemoryRunStore())
         self.launcher.register("stub", lambda options: StubToolServerLauncher())
         self.credential_issuer.register("stub", lambda options: StubCredentialIssuer())
-        self.tool_sessions.register("unavailable", lambda options: UnavailableSessions())
+        self.tool_sessions.register("mcp", _mcp_sessions)
 
 
 @dataclass(slots=True)

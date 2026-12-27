@@ -2,7 +2,8 @@
 
 Ported from GOVERNOR's ``orchestration/governor.py``, which ran the
 specialist in process: the engine now sends the visit's ``PhaseSpec`` to
-the worker and reads its events (:mod:`governor_core.engine.phase_run`).
+the worker and reads its events (:mod:`governor_core.phase_runs`, the
+wire format the agent-worker serves).
 Tool-call events go to the engine as they arrive, for the bus and for
 ``on_phase_end``; they are the worker's word, so they steer quality but
 prove nothing (architecture principle 6).
@@ -18,26 +19,30 @@ run as a no-op.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
+import re
 from collections.abc import AsyncIterator
 
 import httpx2
 from pydantic import ValidationError
 
 from governor_core.engine.dispatch import DispatchError, EventCallback
-from governor_core.engine.phase_run import (
-    PHASE_RUNS_PATH,
-    PhaseRunCreated,
-    PhaseRunEvent,
+from governor_core.events import Origin, ToolCalled
+from governor_core.phase_runs import (
+    PHASE_RUN_EVENT,
+    PhaseRunAccepted,
+    PhaseRunCancelled,
+    PhaseRunEnded,
     PhaseRunFailed,
 )
-from governor_core.events import Origin, ToolCalled
 from governor_core.ports.runtime import PhaseOutcome, PhaseSpec
 
 __all__ = ["HttpPhaseDispatcher", "ServerSentEvent", "read_events"]
 
 _log = logging.getLogger(__name__)
+
+PHASE_RUNS_PATH = "/phase-runs"
+_RUN_ID = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
 
 class ServerSentEvent:
@@ -108,9 +113,13 @@ class HttpPhaseDispatcher:
                 f"{response.text[:300]}"
             )
         try:
-            return PhaseRunCreated.model_validate_json(response.content).id
+            run_id = PhaseRunAccepted.model_validate_json(response.content).id
         except ValidationError as exc:
             raise DispatchError("the worker's phase-run reply has no valid id") from exc
+        # The id goes into URL paths, so it must not carry path syntax.
+        if not _RUN_ID.match(run_id):
+            raise DispatchError("the worker's phase-run id is not a plain name")
+        return run_id
 
     async def _follow(self, spec: PhaseSpec, run_id: str, on_event: EventCallback) -> PhaseOutcome:
         url = f"{PHASE_RUNS_PATH}/{run_id}/events"
@@ -134,21 +143,21 @@ class HttpPhaseDispatcher:
         self, spec: PhaseSpec, event: ServerSentEvent, on_event: EventCallback
     ) -> PhaseOutcome | None:
         try:
-            if event.event == PhaseRunEvent.TOOL_CALLED:
-                called = ToolCalled.model_validate_json(event.data)
-                if called.origin is not Origin.WORKER:
-                    raise DispatchError("a worker event must have origin 'worker'")
-                on_event(called)
-                return None
-            if event.event == PhaseRunEvent.OUTCOME:
-                return PhaseOutcome.model_validate_json(event.data)
-            if event.event == PhaseRunEvent.FAILED:
-                failed = PhaseRunFailed.model_validate_json(event.data)
-                raise DispatchError(f"the worker failed the visit: {failed.message}")
-        except (ValidationError, json.JSONDecodeError) as exc:
+            parsed = PHASE_RUN_EVENT.validate_json(event.data)
+        except ValidationError as exc:
             raise DispatchError(f"the worker sent a malformed {event.event!r} event") from exc
-        _log.debug("Ignoring phase-run event %r for %s", event.event, spec.phase)
-        return None
+        match parsed:
+            case ToolCalled():
+                if parsed.origin is not Origin.WORKER:
+                    raise DispatchError("a worker event must have origin 'worker'")
+                on_event(parsed)
+                return None
+            case PhaseRunEnded():
+                return parsed.outcome
+            case PhaseRunFailed():
+                raise DispatchError(f"the worker failed the visit: {parsed.error}")
+            case PhaseRunCancelled():
+                raise DispatchError("the worker cancelled the visit")
 
     async def _cancel(self, run_id: str) -> None:
         try:

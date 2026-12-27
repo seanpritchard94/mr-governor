@@ -26,8 +26,8 @@ Phase 1 runs one run at a time. The API is served over HTTPS when
 `GOVERNOR_RUN_STORE`, `GOVERNOR_LAUNCHER`, `GOVERNOR_CREDENTIAL_ISSUER`,
 `GOVERNOR_TOOL_SESSIONS` and `GOVERNOR_MONITOR`. Until their adapters land
 the defaults are the in-tree stand-ins: an in-memory run store, the stub
-launcher and issuer, and no tool session (1.5 provides the streamable-HTTP
-one). `GOVERNOR_WORKER_URL` is the agent-worker's phase-run API and
+launcher and issuer. Tool sessions use MCP streamable HTTP
+(`governor-runtime`'s adapter; option `ca_file` for a private CA). `GOVERNOR_WORKER_URL` is the agent-worker's phase-run API and
 `GOVERNOR_GATEWAY_MCP_URL` the gateway's MCP endpoint. `GOVERNOR_IMAGES`
 maps each tool server to its image, `GOVERNOR_MODELS` binds tiers to model
 ids and `GOVERNOR_PRICES` prices them until the model catalog (3.2).

@@ -12,6 +12,7 @@ from pydantic import HttpUrl, SecretStr
 
 from governor_core.engine import DispatchError, finish_tool_spec
 from governor_core.events import DomainEvent, Origin, ToolCalled
+from governor_core.phase_runs import PhaseRunEnded
 from governor_core.ports.runtime import PhaseOutcome, PhaseSpec
 from governor_core.types.messages import Section, Source
 from governor_engine.dispatcher import HttpPhaseDispatcher, ServerSentEvent, read_events
@@ -64,7 +65,9 @@ class Worker:
     def handler(self, request: httpx2.Request) -> httpx2.Response:
         if request.method == "POST" and request.url.path == "/phase-runs":
             self.created.append(json.loads(request.content))
-            return httpx2.Response(self.create_status, json={"id": "pr-1"})
+            return httpx2.Response(
+                self.create_status, json={"id": "pr-1", "events": "/phase-runs/pr-1/events"}
+            )
         if request.method == "GET" and request.url.path == "/phase-runs/pr-1/events":
             if self.hang:
                 return httpx2.Response(200, content=self._forever())
@@ -89,7 +92,8 @@ def _dispatcher(worker: Worker) -> HttpPhaseDispatcher:
 
 def test_events_reach_the_callback_and_the_outcome_returns() -> None:
     outcome = PhaseOutcome(trigger="success", summary="done")
-    worker = Worker(_sse(("tool_called", _called()), ("outcome", outcome.model_dump_json())))
+    ended = PhaseRunEnded(outcome=outcome).model_dump_json()
+    worker = Worker(_sse(("tool_called", _called()), ("phase_run_ended", ended)))
     seen: list[DomainEvent] = []
     result = asyncio.run(_dispatcher(worker).dispatch(_spec(), seen.append))
     assert result == outcome
@@ -102,9 +106,13 @@ def test_events_reach_the_callback_and_the_outcome_returns() -> None:
 @pytest.mark.parametrize(
     ("stream", "message"),
     [
-        (_sse(("failed", json.dumps({"message": "model down"}))), "model down"),
+        (
+            _sse(("phase_run_failed", json.dumps({"kind": "phase_run_failed", "error": "down"}))),
+            "down",
+        ),
+        (_sse(("phase_run_cancelled", json.dumps({"kind": "phase_run_cancelled"}))), "cancelled"),
         (_sse(("tool_called", _called())), "without an outcome"),
-        (_sse(("outcome", "{not json")), "malformed"),
+        (_sse(("phase_run_ended", "{not json")), "malformed"),
         (_sse(("tool_called", _called(origin="engine"))), "origin"),
     ],
 )

@@ -483,8 +483,14 @@ def test_a_passed_deadline_cancels_the_visit_and_exits_on_the_budget_trigger(
 ) -> None:
     started = asyncio.Event()
 
+    lifetimes: list[float] = []
+
     async def hang(spec: PhaseSpec, session: Any) -> PhaseOutcome:
         assert spec.deadline is not None
+        claims = lab.issuer.claims(spec.token)
+        assert claims is not None
+        # The phase token outlives the visit's deadline.
+        lifetimes.append((claims.expires_at - spec.deadline).total_seconds())
         started.set()
         await asyncio.Event().wait()
         raise AssertionError("unreachable")
@@ -515,6 +521,7 @@ def test_a_passed_deadline_cancels_the_visit_and_exits_on_the_budget_trigger(
     assert lab.states["run-1"].closed_visits[:2] == [0, 1]
     assert result.termination_reason == TERMINAL_SUCCESS
     assert timers[0] == pytest.approx(600, abs=5)
+    assert lifetimes and lifetimes[0] > 0
 
 
 def test_a_resumed_run_continues_and_keeps_its_own_configuration(lab: Lab) -> None:

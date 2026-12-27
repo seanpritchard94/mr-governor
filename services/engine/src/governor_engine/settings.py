@@ -27,8 +27,8 @@ class EngineSettings(GovernorSettings):
     ``domain`` selects the domain pack (from the ``governor.domain`` entry
     points); without one the engine serves its health check only. The
     other selections default to the in-tree stubs until their adapters land
-    (``runstore-fs`` and ``launcher-docker`` in 1.9, the streamable-HTTP
-    tool session in 1.5, ``identity-local`` in 2.1).
+    (``runstore-fs`` and ``launcher-docker`` in 1.9, ``identity-local`` in 2.1).
+    Tool sessions default to MCP streamable HTTP (``governor-runtime``).
     """
 
     host: str = "0.0.0.0"
@@ -49,5 +49,5 @@ class EngineSettings(GovernorSettings):
     run_store: AdapterSelection = AdapterSelection(adapter="memory")
     launcher: AdapterSelection = AdapterSelection(adapter="stub")
     credential_issuer: AdapterSelection = AdapterSelection(adapter="stub")
-    tool_sessions: AdapterSelection = AdapterSelection(adapter="unavailable")
+    tool_sessions: AdapterSelection = AdapterSelection(adapter="mcp")
     monitor: AdapterSelection = AdapterSelection(adapter="none")

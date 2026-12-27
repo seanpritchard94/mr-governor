@@ -252,6 +252,15 @@ def test_restart_from_the_first_phase_restores_nothing(schema: LifecycleSchema) 
     assert [r.phase for r in start.attempts] == ["A", "B"]
 
 
+def test_restart_refuses_a_kept_boundary_without_a_checkpoint(schema: LifecycleSchema) -> None:
+    index = _index("run-1", ["A", "B"], next_phase="C")
+    broken = index.model_copy(
+        update={"committed": (index.committed[0].model_copy(update={"checkpoint": None}),)}
+    )
+    with pytest.raises(RestartError, match="has no checkpoint"):
+        plan_start(schema, [broken], fingerprint="fp", goal=None, restart_from="B")
+
+
 def test_restart_errors(schema: LifecycleSchema) -> None:
     with pytest.raises(RestartError, match="not in lifecycle"):
         plan_start(schema, [], fingerprint="fp", goal=None, restart_from="Z")
