@@ -82,6 +82,8 @@ jobs:
         run: make images
       - name: Check the service template image
         run: scripts/check-image.sh "mr-governor/$(basename "$SERVICE"):dev"
+      - name: Check the ds-tools image
+        run: scripts/check-ds-tools-image.sh mr-governor/ds-tools:dev
       # Last, because it leaves forbidden imports in the checkout.
       - name: Check that the import contracts catch violations
         run: |

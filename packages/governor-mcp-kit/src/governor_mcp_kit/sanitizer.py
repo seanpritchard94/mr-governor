@@ -5,7 +5,10 @@ argument names ``dataset``, ``model`` and ``test_data``, which are
 data-science names. Here a parameter model marks its reference fields with
 the :data:`LedgerRef` type instead (or ``LedgerRef | None``), so each domain
 says which of its arguments are references. The error keeps GOVERNOR's
-message: the closest keys by edit distance, then every key.
+message: the closest keys by edit distance, then every key. As in GOVERNOR,
+which checked the arguments the caller sent, only a field the caller set is
+checked: a default (such as ``test_data="test_data"``) may name a key that
+does not exist yet, and the tool decides what its absence means.
 """
 
 from __future__ import annotations
@@ -84,8 +87,8 @@ def ledger_ref_fields(model: type[BaseModel]) -> tuple[str, ...]:
 
 
 async def validate_object_refs(params: BaseModel, ledger: _KeySource) -> None:
-    """Raise :class:`InvalidObjectRefError` if a reference field names no ledger key."""
-    fields = ledger_ref_fields(type(params))
+    """Raise :class:`InvalidObjectRefError` if a reference field the caller set names no ledger key."""
+    fields = [name for name in ledger_ref_fields(type(params)) if name in params.model_fields_set]
     if not fields:
         return
     key_set = set(await ledger.list_keys())

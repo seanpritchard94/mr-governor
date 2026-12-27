@@ -29,6 +29,7 @@ from typing import Final
 
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
+from governor_core.engine.profile import CANCEL_JOBS, OPEN_VISIT
 from governor_core.engine.progress import PLATEAU_CEILING
 from governor_core.engine.run import LOOP_GUARD
 from governor_core.engine_policy import (
@@ -67,7 +68,7 @@ from governor_data_science.pack.progress import DsProgressSignal
 from governor_data_science.pack.results import DatasetListing, parse
 from governor_data_science.pack.runconfig import RunConfig
 from governor_data_science.pack.scorecard import is_past_peak
-from governor_data_science.pack.tools import Tool
+from governor_data_science.pack.tools import TARGET, Tool
 
 __all__ = [
     "DECLARED_TOOLS",
@@ -108,6 +109,8 @@ DECLARED_TOOLS: Final = frozenset(
 )
 """Every tool a hook calls; the engine role ``ds.engine`` is built from these."""
 
+_OPEN_VISIT: Final = QualifiedTool(target=TARGET, tool=OPEN_VISIT)
+_CANCEL_JOBS: Final = QualifiedTool(target=TARGET, tool=CANCEL_JOBS)
 _EVAL_TOOLS: Final = frozenset({str(Tool.CALC_METRICS), str(Tool.CALC_FORECAST_METRICS)})
 MODELING: Final = "Modeling"
 TUNING: Final = "Tuning"
@@ -194,7 +197,12 @@ class DataScienceEnginePolicy:
 
     async def _run_config(self, tools: EngineTools) -> RunConfig | None:
         result = await self._call(tools, Tool.GET_CONFIG)
-        return parse(RunConfig, result.structured_content) if result else None
+        if result is None or result.structured_content is None:
+            return None
+        # The MCP kit puts every tool's message in its structured content too
+        # (record 0006), and RunConfig forbids unknown keys, so drop it first.
+        content = {k: v for k, v in result.structured_content.items() if k != "message"}
+        return parse(RunConfig, content)
 
     # ----- preflight -------------------------------------------------------------
 
@@ -515,6 +523,39 @@ class DataScienceEnginePolicy:
     async def finalize(self, context: FinalizeContext) -> JsonObject:
         tools = context.tools
         config = await self._run_config(tools)
+        # blend_iteration_models and calc_metrics are agent tools that write, so
+        # the kit's visit fence refuses them between visits (record 0006).
+        # Finalize runs after the last visit closed: it opens one of its own,
+        # numbered after every phase visit, and closes it before returning.
+        visit = len(context.history)
+        opened = await self._call(
+            tools, _OPEN_VISIT, {"visit": visit, "sub": f"{context.run_id}/finalize"}
+        )
+        try:
+            await self._finalize_writes(tools, context, config)
+        finally:
+            if opened is not None:
+                await self._call(tools, _CANCEL_JOBS, {"visit": visit})
+        stale = await self._ledger(tools, "_best_model_stale_reason")
+        stale_reason = stale if isinstance(stale, str) and stale else None
+        metrics = await self._ledger(tools, "metrics")
+        outcome = DsOutcome.from_ledger(
+            metrics=_as_object(metrics),
+            best_model_score=await self._ledger(tools, "_best_model_score"),
+            best_model_metric=await self._ledger(tools, "_best_model_metric"),
+            best_model_stale_reason=stale_reason,
+            best_config=_as_object(await self._ledger(tools, "_best_config")),
+            historic_best_config=_as_object(await self._ledger(tools, "_historic_best_config")),
+            target_metric_ever_computed=await self._ledger(tools, "_target_metric_ever_computed")
+            is True,
+            config=config,
+            best_seen=best_seen_metrics(context.tool_events),
+        )
+        return outcome.model_dump(mode="json")
+
+    async def _finalize_writes(
+        self, tools: EngineTools, context: FinalizeContext, config: RunConfig | None
+    ) -> None:
         if context.termination_reason in _BACKTRACK_CAP_HALTS and config is not None:
             # The last-chance blend: the iteration archive would otherwise be
             # discarded unblended when the run never reached Tuning.
@@ -535,21 +576,6 @@ class DataScienceEnginePolicy:
             await self._call(
                 tools, Tool.CALC_METRICS, {"model": "best_model", "target_col": target_col}
             )
-
-        metrics = await self._ledger(tools, "metrics")
-        outcome = DsOutcome.from_ledger(
-            metrics=_as_object(metrics),
-            best_model_score=await self._ledger(tools, "_best_model_score"),
-            best_model_metric=await self._ledger(tools, "_best_model_metric"),
-            best_model_stale_reason=stale_reason,
-            best_config=_as_object(await self._ledger(tools, "_best_config")),
-            historic_best_config=_as_object(await self._ledger(tools, "_historic_best_config")),
-            target_metric_ever_computed=await self._ledger(tools, "_target_metric_ever_computed")
-            is True,
-            config=config,
-            best_seen=best_seen_metrics(context.tool_events),
-        )
-        return outcome.model_dump(mode="json")
 
 
 def _as_object(value: JsonValue) -> JsonObject | None:

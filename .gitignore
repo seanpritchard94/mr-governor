@@ -231,3 +231,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# CatBoost writes its training logs to the working directory (ds-tools tests).
+catboost_info/

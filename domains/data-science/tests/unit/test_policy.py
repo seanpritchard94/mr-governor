@@ -530,6 +530,20 @@ def test_last_chance_blend_when_the_backtrack_cap_stops_the_run(
     assert ds.called("blend_iteration_models") == [{"target_col": "target"}]
 
 
+def test_finalize_writes_inside_a_visit_of_its_own(harness: EngineHarness, ds: FakeDsTools) -> None:
+    # ds-tools' fence refuses blend_iteration_models and calc_metrics between
+    # visits, so finalize opens one around them and closes it again.
+    ds.seed()
+    ds.ledger["best_model"] = {"kind": "lightgbm"}
+    finalize(harness, reason=LOOP_GUARD)
+    names = [name for name, _ in ds.calls]
+    opened, closed = names.index("open_visit"), names.index("cancel_jobs")
+    assert opened < names.index("blend_iteration_models") < closed
+    assert opened < names.index("calc_metrics") < closed
+    assert ds.called("open_visit") == [{"visit": 0, "sub": "run-1/finalize"}]
+    assert ds.called("cancel_jobs") == [{"visit": 0}]
+
+
 def test_no_blend_otherwise(harness: EngineHarness, ds: FakeDsTools) -> None:
     ds.seed()
     finalize(harness)

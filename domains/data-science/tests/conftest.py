@@ -162,6 +162,16 @@ class FakeDsTools:
             return {}
 
         @server.tool()
+        def open_visit(visit: int, sub: str) -> Json:
+            record("open_visit", {"visit": visit, "sub": sub})
+            return {"visit": visit}
+
+        @server.tool()
+        def cancel_jobs(visit: int) -> Json:
+            record("cancel_jobs", {"visit": visit})
+            return {"visit": visit}
+
+        @server.tool()
         def get_job_status(job_id: str) -> Json:
             return {"status": "failed", "error": "no jobs here"}
 

@@ -84,6 +84,54 @@ explicit_package_bases = true
 # stored there; their contract tests run them against real spans.
 exclude = ["^spikes/", "^templates/", "^domains/[^/]+/evals/phoenix/code/"]
 
+# ds-tools' ML stack ships without type information (GOVERNOR's list).
+# xgboost is typed but does not re-export its estimators, so its imports are
+# checked as attr-defined there instead.
+[[tool.mypy.overrides]]
+module = [
+    "catboost.*", "imblearn.*", "lightgbm.*", "optuna.*", "pmdarima.*", "prophet.*",
+    "pytabkit.*", "scipy.*", "sklearn.*", "statsmodels.*",
+]
+ignore_missing_imports = true
+
+# ds-tools' tests ported from GOVERNOR (plan 1.2) read untyped ledger values
+# and fitted estimators as their concrete types without narrowing. Only these
+# modules, and only these codes; typing them is a follow-up (review queue, 1.2).
+[[tool.mypy.overrides]]
+module = [
+    "tests.unit.test_add_group_stats",
+    "tests.unit.test_add_lag_features",
+    "tests.unit.test_add_percentile_indicator",
+    "tests.unit.test_add_polynomial_features",
+    "tests.unit.test_add_trend_features",
+    "tests.unit.test_blend_seed_ensemble",
+    "tests.unit.test_clone_catboost_and_seed_final",
+    "tests.unit.test_create_formula_column",
+    "tests.unit.test_diagnose_train_test_split",
+    "tests.unit.test_ensemble_roc_auc",
+    "tests.unit.test_eval_report",
+    "tests.unit.test_feature_schema_sanitization",
+    "tests.unit.test_fit_mlp",
+    "tests.unit.test_fit_seed_ensemble",
+    "tests.unit.test_focal_loss",
+    "tests.unit.test_followup_guards",
+    "tests.unit.test_log_transform_modes",
+    "tests.unit.test_native_categorical",
+    "tests.unit.test_optuna_guardrails",
+    "tests.unit.test_params_string_coercion",
+    "tests.unit.test_post_2026_04_22_fixes",
+    "tests.unit.test_resample_and_threshold",
+    "tests.unit.test_small_data_tools",
+    "tests.unit.test_stack_correlation_guard",
+    "tests.unit.test_stack_meta_learner_cv",
+    "tests.unit.test_stack_meta_refit_distribution",
+    "tests.unit.test_stack_resample_interaction",
+    "tests.unit.test_stack_stale_and_ordering",
+    "tests.unit.test_tool_ergonomics",
+    "tests.unit.test_winsorize_columns",
+]
+disable_error_code = ["arg-type", "attr-defined", "index", "no-any-return", "operator"]
+
 [tool.pydantic-mypy]
 init_forbid_extra = true
 init_typed = true
