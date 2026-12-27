@@ -60,13 +60,13 @@ Python 3.14:
 
 Python 3.13 (in process, RealMLP-TD): 600 rows three times, 20,000 rows three times (15.4 to 15.7 s), 100,000 rows once (77.4 s) and 560,000 rows once (214.1 s, 4 epochs). Python 3.12 (in process): the same matrix as 3.14, all passing.
 
-In process, torch used all 10 threads. The subprocess times include starting Python, importing torch and pytabkit for each of the fit and the predict, the pickle files, and the worker's pin to one thread. The pin made no consistent difference to fit time: 77.6 to 78.1 s pinned against 82.2 to 86.6 s on all threads at 100,000 rows on Python 3.14, but 97 to 99 s against 78 to 86 s on Python 3.12. 560,000 rows is the size of GOVERNOR's run that hung on macOS. On Python 3.14, torch warns that `torch.jit.script` is not supported on 3.14 and may break; RealMLP and TabM worked regardless.
+In process, torch used all 10 threads. The subprocess times include starting Python, importing torch and pytabkit for each of the fit and the predict, the pickle files, and the worker's pin to one thread. These spans are not comparable with the in-process fit times, so the pin's own effect is not isolated: net of about 3 s of overhead, the pinned fit was about 20 to 25% slower at 20,000 rows and about equal at 100,000 on Python 3.14. 560,000 rows is the size of GOVERNOR's run that hung on macOS. On Python 3.14, torch warns that `torch.jit.script` is not supported on 3.14 and may break; RealMLP and TabM worked regardless.
 
 ## Results, part 2: the child process
 
 ### Fork after OpenMP use
 
-`fork-matrix` warms some libraries' OpenMP pools in the parent, forks, and uses some libraries in the child (two tries each, 30-second timeout). Python 3.14:
+`fork-matrix` warms some libraries' OpenMP pools in the parent, forks, and uses some libraries in the child (two tries each, 30-second timeout). By default the main thread warms up and forks. Python 3.14:
 
 | Parent used | Child uses | Result |
 |-------------|------------|--------|
@@ -80,11 +80,21 @@ In process, torch used all 10 threads. The subprocess times include starting Pyt
 | LightGBM or torch | scikit-learn | ok |
 | all three | all three | SIGSEGV (both) |
 
-Python 3.12 gave the same table, except that scikit-learn after scikit-learn hung instead of crashing. GNU `libgomp` is not fork-safe: once the parent has used a `libgomp` thread pool, a forked child that uses the same copy deadlocks or crashes. Torch and LightGBM share one copy here, so either one breaks the other. The MCP server runs fits, so it cannot fork a child for the next one.
+Python 3.12 gave the same table (without the rows below), except that scikit-learn after scikit-learn hung instead of crashing.
+
+A server runs fits in long-lived worker threads, so the matrix also warms each library in a live worker thread, then forks either from the main thread or from that worker:
+
+| Warm-up and use | Fork from the main thread | Fork from the warmed worker |
+|-----------------|---------------------------|-----------------------------|
+| scikit-learn | ok | SIGSEGV (both) |
+| LightGBM | ok | hang (both) |
+| torch | ok | hang (both) |
+
+GNU `libgomp` is not fork-safe, and the hazard follows the thread: a `libgomp` pool belongs to the thread that started it, and a child forked from that thread, using the same copy, deadlocks or crashes. Torch and LightGBM share one copy here, so either one breaks the other. A fork from a thread that never ran OpenMP worked. The server's executor reuses its threads, and a job forked from one of them would hit this.
 
 ### Round trip
 
-The work is a 10-iteration HistGradientBoosting fit and a prediction column, so `overhead = total - work` is what the child process adds. Medians of three runs (two for 1,000,000 rows) after a warm-up run, on Python 3.14. The parent is kept clean so that `fork` can be measured at all: its numbers are the best case copy-on-write could give. Files are pickles in `/tmp` (an overlay file system), except the 1,000,000-row run, which used `/dev/shm`; at 440,000 rows the two made no consistent difference.
+The work is a 10-iteration HistGradientBoosting fit and a prediction column, so `overhead = total - work` is what the child process adds. Medians of three runs (two for 1,000,000 rows) after a warm-up run, on Python 3.14. The main thread forks and never runs OpenMP itself; the parent's OpenMP work (the `thread` runs) happens in short-lived worker threads, so `fork` works here. Its numbers are the best case copy-on-write could give. Files are pickles in `/tmp` (an overlay file system), except the 1,000,000-row run, which used `/dev/shm`; at 440,000 rows the two made no consistent difference.
 
 | Rows x columns | Frame | thread | fork | forkserver | spawn | spawn, importing torch |
 |----------------|-------|--------|------|------------|-------|------------------------|

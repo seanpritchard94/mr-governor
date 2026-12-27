@@ -37,11 +37,12 @@ from pydantic_ai.exceptions import (
     ModelRetry,
     RunCancelled,
     RunTimedOut,
+    SkipModelRequest,
     SkipToolExecution,
     UnexpectedModelBehavior,
     UsageLimitExceeded,
 )
-from pydantic_ai.mcp import CallToolFunc, MCPToolset, get_mcp_tool_result_metadata
+from pydantic_ai.mcp import CallToolFunc, MCPToolset
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturn
 from pydantic_ai.models import Model, ModelRequestContext
 from pydantic_ai.models.anthropic import AnthropicModel
@@ -90,6 +91,8 @@ class RunState:
     calls: list[CallUsage] = field(default_factory=list)
     tool_events: list[ToolEvent] = field(default_factory=list)
     polls: int = 0
+    # Sections a before_tool gate injected, held until that call's result is in (keyed by call id).
+    pending: dict[str, str] = field(default_factory=dict)
 
 
 def catalog_cost(model: str | None, response: ModelResponse) -> Decimal | None:
@@ -107,11 +110,14 @@ def catalog_cost(model: str | None, response: ModelResponse) -> Decimal | None:
     ) / per_token
 
 
+def response_model(ctx: RunContext[RunState]) -> str:
+    return ctx.model.model_name
+
+
 def outcome_from_result(result: Any) -> ToolOutcome:
     """Turn what Pydantic AI hands `after_tool_execute` into what gates read."""
-    meta = get_mcp_tool_result_metadata(result) if isinstance(result, ToolReturn) else None
+    # `get_mcp_tool_result_metadata(result)` would also give the result's `_meta`, if the kit used it.
     value = result.return_value if isinstance(result, ToolReturn) else result
-    del meta  # `_meta` would also be available here, if the kit used it.
     if isinstance(value, dict):
         return ToolOutcome(structured=value, text=None)
     return ToolOutcome(structured=None, text=str(value))
@@ -143,6 +149,10 @@ class GateCapability(AbstractCapability[RunState]):
     ) -> ModelRequestContext:
         turn = ModelTurn(turn=ctx.run_step)
         message = await self._apply(ctx, [await g.before_model(turn) for g in self.gates])
+        if ctx.deps.exit is not None:
+            # From before_model the call is not made (governor_core.hooks): answer it with an empty
+            # response instead; the cancellation then ends the run before anything acts on it.
+            raise SkipModelRequest(ModelResponse(parts=[TextPart("")], model_name=response_model(ctx)))
         if message:
             ctx.enqueue(message)  # lands in the request being prepared
         return request_context
@@ -194,8 +204,9 @@ class GateCapability(AbstractCapability[RunState]):
             # The run is cancelled at the next await; don't run the tool.
             raise SkipToolExecution("phase ended by a gate")
         if message:
-            # Inject before a tool call: refuse the call and tell the model why.
-            raise SkipToolExecution(message)
+            # Inject from before_tool does not skip the call (governor_core.hooks): hold the
+            # sections and add them after this call's result.
+            ctx.deps.pending[call.tool_call_id] = message
         return args
 
     async def after_tool_execute(
@@ -211,7 +222,8 @@ class GateCapability(AbstractCapability[RunState]):
         refusal = (outcome.structured or {}).get("refusal")
         ctx.deps.tool_events.append(ToolEvent(name=call.tool_name, args=dict(args), refusal=refusal, is_error=False))
         view = ToolCall(name=call.tool_name, args=dict(args))
-        message = await self._apply(ctx, [await g.after_tool(view, outcome) for g in self.gates])
+        after = await self._apply(ctx, [await g.after_tool(view, outcome) for g in self.gates])
+        message = "\n\n".join(m for m in (ctx.deps.pending.pop(call.tool_call_id, None), after) if m)
         if message:
             ctx.enqueue(message)  # goes right after this call's tool return, as GOVERNOR does
         return result
@@ -226,6 +238,9 @@ class GateCapability(AbstractCapability[RunState]):
         error: Exception,
     ) -> Any:
         ctx.deps.tool_events.append(ToolEvent(name=call.tool_name, args=dict(args), refusal=None, is_error=True))
+        held = ctx.deps.pending.pop(call.tool_call_id, None)
+        if held:
+            ctx.enqueue(held)
         raise error
 
     # The finish tool is an output tool in Pydantic AI, so before_tool for it runs here.
@@ -375,6 +390,10 @@ async def run_phase(
     """`AgentRuntime.run_phase` for Pydantic AI."""
     state = RunState(spec=spec)
     client = http_client or build_http_client(spec, state.denials)
+    if http_client is not None:
+        # A shared client still needs this visit's denial recorder on its responses.
+        hooks = client.event_hooks
+        client.event_hooks = {**hooks, "response": [*hooks.get("response", []), state.denials]}
     model = model or build_model(spec, client)
     toolset = build_toolset(spec, client)
     agent = build_agent(spec, gates, model=model, toolset=toolset)
@@ -408,6 +427,8 @@ async def run_phase(
         otel_context.detach(token)
         if http_client is None:
             await client.aclose()
+        else:
+            client.event_hooks = hooks
     out = result.output
     return PhaseOutcome(
         "signal", out.get("trigger"), out.get("directive"), out.get("reasoning", ""), state.calls, state.tool_events

@@ -90,12 +90,17 @@ async def test_raw_403_loses_its_status_in_the_mcp_client(gateway: Any) -> None:
     assert str(generic) == "Server returned an error response"
 
 
+@pytest.mark.parametrize("shared_client", [False, True])
 @pytest.mark.parametrize("tool", ["train_final_model", "optuna_search"])
-async def test_gateway_denial_is_detected_and_explained(gateway: Any, tool: str) -> None:
-    """The wrapper detects a denial by JSON-RPC code, or by the 403 an httpx2 response hook saw."""
+async def test_gateway_denial_is_detected_and_explained(gateway: Any, tool: str, shared_client: bool) -> None:
+    """The wrapper detects a denial by JSON-RPC code, or by the 403 an httpx2 response hook saw,
+    also when the caller supplies the HTTP client."""
     spec = make_spec(gateway)
     model = scripted([call(tool)], [finish()])
-    outcome = await run_phase(spec, [], model=model)
+    client = build_http_client(spec) if shared_client else None
+    outcome = await run_phase(spec, [], model=model, http_client=client)
+    if client is not None:
+        await client.aclose()
     assert outcome.trigger == "success"
     assert [e.denied for e in outcome.tool_events if e.name == tool] == [True]
     assert tool not in [name for name, _ in STATE.tool_calls], "the gateway must stop it"

@@ -10,66 +10,72 @@
    "use": [
     "sklearn"
    ],
+   "warm_in": "main",
    "threads": false,
    "rep": 0,
    "status": "ok",
    "rc": 0,
-   "seconds": 0.7799596249969909
+   "seconds": 1.220881125991582
   },
   {
    "warm": [],
    "use": [
     "sklearn"
    ],
+   "warm_in": "main",
    "threads": false,
    "rep": 1,
    "status": "ok",
    "rc": 0,
-   "seconds": 0.514617291992181
+   "seconds": 1.1296252509928308
   },
   {
    "warm": [],
    "use": [
     "lightgbm"
    ],
+   "warm_in": "main",
    "threads": false,
    "rep": 0,
    "status": "ok",
    "rc": 0,
-   "seconds": 0.6051920000027167
+   "seconds": 0.2685234579985263
   },
   {
    "warm": [],
    "use": [
     "lightgbm"
    ],
+   "warm_in": "main",
    "threads": false,
    "rep": 1,
    "status": "ok",
    "rc": 0,
-   "seconds": 0.5955480419943342
+   "seconds": 0.1789639589987928
   },
   {
    "warm": [],
    "use": [
     "torch"
    ],
+   "warm_in": "main",
    "threads": false,
    "rep": 0,
    "status": "ok",
    "rc": 0,
-   "seconds": 0.062317750009242445
+   "seconds": 0.0643080839945469
   },
   {
    "warm": [],
    "use": [
     "torch"
    ],
+   "warm_in": "main",
    "threads": false,
    "rep": 1,
    "status": "ok",
    "rc": 0,
-   "seconds": 0.06516054100939073
+   "seconds": 0.05731124999874737
   },
   {
    "warm": [
@@ -78,11 +84,12 @@
    "use": [
     "sklearn"
    ],
+   "warm_in": "main",
    "threads": false,
    "rep": 0,
    "status": "died",
    "rc": -11,
-   "seconds": 0.05895770799543243
+   "seconds": 0.08834979200037196
   },
   {
    "warm": [
@@ -91,11 +98,12 @@
    "use": [
     "sklearn"
    ],
+   "warm_in": "main",
    "threads": false,
    "rep": 1,
    "status": "died",
    "rc": -11,
-   "seconds": 0.05517845798749477
+   "seconds": 0.05537408399686683
   },
   {
    "warm": [
@@ -104,11 +112,12 @@
    "use": [
     "lightgbm"
    ],
+   "warm_in": "main",
    "threads": false,
    "rep": 0,
    "status": "hang",
    "rc": -9,
-   "seconds": 30.08236613900226
+   "seconds": 30.051762304996373
   },
   {
    "warm": [
@@ -117,11 +126,12 @@
    "use": [
     "lightgbm"
    ],
+   "warm_in": "main",
    "threads": false,
    "rep": 1,
    "status": "hang",
    "rc": -9,
-   "seconds": 30.058561263998854
+   "seconds": 30.083995473003597
   },
   {
    "warm": [
@@ -130,11 +140,12 @@
    "use": [
     "torch"
    ],
+   "warm_in": "main",
    "threads": false,
    "rep": 0,
    "status": "hang",
    "rc": -9,
-   "seconds": 30.06354276300408
+   "seconds": 30.05351038899971
   },
   {
    "warm": [
@@ -143,11 +154,12 @@
    "use": [
     "torch"
    ],
+   "warm_in": "main",
    "threads": false,
    "rep": 1,
    "status": "hang",
    "rc": -9,
-   "seconds": 30.048318722008844
+   "seconds": 30.051822763009113
   },
   {
    "warm": [
@@ -156,11 +168,12 @@
    "use": [
     "lightgbm"
    ],
+   "warm_in": "main",
    "threads": false,
    "rep": 0,
    "status": "ok",
    "rc": 0,
-   "seconds": 0.09489191700413357
+   "seconds": 0.17287516700162087
   },
   {
    "warm": [
@@ -169,11 +182,12 @@
    "use": [
     "lightgbm"
    ],
+   "warm_in": "main",
    "threads": false,
    "rep": 1,
    "status": "ok",
    "rc": 0,
-   "seconds": 0.11634337500436231
+   "seconds": 0.09922487501171418
   },
   {
    "warm": [
@@ -182,11 +196,12 @@
    "use": [
     "torch"
    ],
+   "warm_in": "main",
    "threads": false,
    "rep": 0,
    "status": "ok",
    "rc": 0,
-   "seconds": 0.08499920900794677
+   "seconds": 0.06230991600023117
   },
   {
    "warm": [
@@ -195,11 +210,12 @@
    "use": [
     "torch"
    ],
+   "warm_in": "main",
    "threads": false,
    "rep": 1,
    "status": "ok",
    "rc": 0,
-   "seconds": 0.0696421669999836
+   "seconds": 0.054175666999071836
   },
   {
    "warm": [
@@ -208,11 +224,12 @@
    "use": [
     "sklearn"
    ],
+   "warm_in": "main",
    "threads": false,
    "rep": 0,
    "status": "ok",
    "rc": 0,
-   "seconds": 0.40452850100700743
+   "seconds": 0.19605891600076575
   },
   {
    "warm": [
@@ -221,11 +238,12 @@
    "use": [
     "sklearn"
    ],
+   "warm_in": "main",
    "threads": false,
    "rep": 1,
    "status": "ok",
    "rc": 0,
-   "seconds": 0.3376532499969471
+   "seconds": 0.20658308299607597
   },
   {
    "warm": [
@@ -234,63 +252,54 @@
    "use": [
     "torch"
    ],
-   "threads": false,
-   "rep": 0,
-   "status": "hang",
-   "rc": -9,
-   "seconds": 30.070106472994667
-  },
-  {
-   "warm": [
-    "lightgbm"
-   ],
-   "use": [
-    "torch"
-   ],
-   "threads": false,
-   "rep": 1,
-   "status": "hang",
-   "rc": -9,
-   "seconds": 30.064891971996985
-  },
-  {
-   "warm": [
-    "torch"
-   ],
-   "use": [
-    "sklearn"
-   ],
-   "threads": false,
-   "rep": 0,
-   "status": "ok",
-   "rc": 0,
-   "seconds": 0.5603094999969471
-  },
-  {
-   "warm": [
-    "torch"
-   ],
-   "use": [
-    "sklearn"
-   ],
-   "threads": false,
-   "rep": 1,
-   "status": "ok",
-   "rc": 0,
-   "seconds": 0.5049960420001298
-  },
-  {
-   "warm": [
-    "torch"
-   ],
-   "use": [
-    "lightgbm"
-   ],
+   "warm_in": "main",
    "threads": false,
    "rep": 0,
    "status": "hang",
    "rc": -9,
-   "seconds": 30.054374971994548
+   "seconds": 30.05281647198717
+  },
+  {
+   "warm": [
+    "lightgbm"
+   ],
+   "use": [
+    "torch"
+   ],
+   "warm_in": "main",
+   "threads": false,
+   "rep": 1,
+   "status": "hang",
+   "rc": -9,
+   "seconds": 30.046041221998166
+  },
+  {
+   "warm": [
+    "torch"
+   ],
+   "use": [
+    "sklearn"
+   ],
+   "warm_in": "main",
+   "threads": false,
+   "rep": 0,
+   "status": "ok",
+   "rc": 0,
+   "seconds": 0.2523596249957336
+  },
+  {
+   "warm": [
+    "torch"
+   ],
+   "use": [
+    "sklearn"
+   ],
+   "warm_in": "main",
+   "threads": false,
+   "rep": 1,
+   "status": "ok",
+   "rc": 0,
+   "seconds": 0.2126699170039501
   },
   {
    "warm": [
@@ -299,11 +308,26 @@
    "use": [
     "lightgbm"
    ],
+   "warm_in": "main",
+   "threads": false,
+   "rep": 0,
+   "status": "hang",
+   "rc": -9,
+   "seconds": 30.053107514002477
+  },
+  {
+   "warm": [
+    "torch"
+   ],
+   "use": [
+    "lightgbm"
+   ],
+   "warm_in": "main",
    "threads": false,
    "rep": 1,
    "status": "hang",
    "rc": -9,
-   "seconds": 30.054737097001635
+   "seconds": 30.03781522200734
   },
   {
    "warm": [
@@ -316,11 +340,12 @@
     "lightgbm",
     "torch"
    ],
+   "warm_in": "main",
    "threads": false,
    "rep": 0,
    "status": "died",
    "rc": -11,
-   "seconds": 0.06859195799916051
+   "seconds": 0.05439654100337066
   },
   {
    "warm": [
@@ -333,11 +358,180 @@
     "lightgbm",
     "torch"
    ],
+   "warm_in": "main",
    "threads": false,
    "rep": 1,
    "status": "died",
    "rc": -11,
-   "seconds": 0.06471441700705327
+   "seconds": 0.047957041999325156
+  },
+  {
+   "warm": [
+    "sklearn"
+   ],
+   "use": [
+    "sklearn"
+   ],
+   "warm_in": "worker",
+   "threads": false,
+   "rep": 0,
+   "status": "ok",
+   "rc": 0,
+   "seconds": 0.5930619169957936
+  },
+  {
+   "warm": [
+    "sklearn"
+   ],
+   "use": [
+    "sklearn"
+   ],
+   "warm_in": "worker",
+   "threads": false,
+   "rep": 1,
+   "status": "ok",
+   "rc": 0,
+   "seconds": 0.5870721249957569
+  },
+  {
+   "warm": [
+    "sklearn"
+   ],
+   "use": [
+    "sklearn"
+   ],
+   "warm_in": "same-worker",
+   "threads": false,
+   "rep": 0,
+   "status": "died",
+   "rc": -11,
+   "seconds": 0.049996333007584326
+  },
+  {
+   "warm": [
+    "sklearn"
+   ],
+   "use": [
+    "sklearn"
+   ],
+   "warm_in": "same-worker",
+   "threads": false,
+   "rep": 1,
+   "status": "died",
+   "rc": -11,
+   "seconds": 0.04619358299532905
+  },
+  {
+   "warm": [
+    "lightgbm"
+   ],
+   "use": [
+    "lightgbm"
+   ],
+   "warm_in": "worker",
+   "threads": false,
+   "rep": 0,
+   "status": "ok",
+   "rc": 0,
+   "seconds": 0.4256254999927478
+  },
+  {
+   "warm": [
+    "lightgbm"
+   ],
+   "use": [
+    "lightgbm"
+   ],
+   "warm_in": "worker",
+   "threads": false,
+   "rep": 1,
+   "status": "ok",
+   "rc": 0,
+   "seconds": 0.39853329199831933
+  },
+  {
+   "warm": [
+    "lightgbm"
+   ],
+   "use": [
+    "lightgbm"
+   ],
+   "warm_in": "same-worker",
+   "threads": false,
+   "rep": 0,
+   "status": "hang",
+   "rc": -9,
+   "seconds": 30.06314643000951
+  },
+  {
+   "warm": [
+    "lightgbm"
+   ],
+   "use": [
+    "lightgbm"
+   ],
+   "warm_in": "same-worker",
+   "threads": false,
+   "rep": 1,
+   "status": "hang",
+   "rc": -9,
+   "seconds": 30.067677762999665
+  },
+  {
+   "warm": [
+    "torch"
+   ],
+   "use": [
+    "torch"
+   ],
+   "warm_in": "worker",
+   "threads": false,
+   "rep": 0,
+   "status": "ok",
+   "rc": 0,
+   "seconds": 0.05449275000137277
+  },
+  {
+   "warm": [
+    "torch"
+   ],
+   "use": [
+    "torch"
+   ],
+   "warm_in": "worker",
+   "threads": false,
+   "rep": 1,
+   "status": "ok",
+   "rc": 0,
+   "seconds": 0.05403020800440572
+  },
+  {
+   "warm": [
+    "torch"
+   ],
+   "use": [
+    "torch"
+   ],
+   "warm_in": "same-worker",
+   "threads": false,
+   "rep": 0,
+   "status": "hang",
+   "rc": -9,
+   "seconds": 30.061686221990385
+  },
+  {
+   "warm": [
+    "torch"
+   ],
+   "use": [
+    "torch"
+   ],
+   "warm_in": "same-worker",
+   "threads": false,
+   "rep": 1,
+   "status": "hang",
+   "rc": -9,
+   "seconds": 30.063474722002866
   }
  ]
 }

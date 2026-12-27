@@ -104,13 +104,27 @@ class BlockGate(BaseGate):
         return self.decision if call.name == "get_stats" else Continue()
 
 
-async def test_before_tool_inject_refuses_the_call_with_a_message(gateway: Any) -> None:
+async def test_before_tool_inject_runs_the_call_then_adds_the_message(gateway: Any) -> None:
+    """governor_core.hooks: an Inject from before_tool does not skip the call."""
     model = scripted([call("get_stats", dataset="train")], [finish()])
-    await run_phase(make_spec(gateway), [BlockGate(Inject("Not now: call fit_realmlp first."))], model=model)
-    assert "get_stats" not in [n for n, _ in STATE.tool_calls], "the tool never ran"
-    tool_return = parts_of_last_request(model, 1)[0]
-    assert isinstance(tool_return, ToolReturnPart)
-    assert tool_return.content == "Not now: call fit_realmlp first."
+    await run_phase(make_spec(gateway), [BlockGate(Inject("Next, call fit_realmlp."))], model=model)
+    assert "get_stats" in [n for n, _ in STATE.tool_calls], "the tool ran"
+    parts = parts_of_last_request(model, 1)
+    assert isinstance(parts[0], ToolReturnPart) and parts[0].tool_name == "get_stats"
+    assert [p.content for p in parts[1:] if isinstance(p, UserPromptPart)] == ["Next, call fit_realmlp."]
+
+
+class StopBeforeModelGate(BaseGate):
+    async def before_model(self, turn: ModelTurn) -> GateDecision:
+        return Exit("below_threshold", reasoning="stop before the second call") if turn.turn >= 2 else Continue()
+
+
+async def test_before_model_exit_makes_no_model_call(gateway: Any) -> None:
+    """governor_core.hooks: from before_model, the call is not made."""
+    model = scripted([call("get_stats", dataset="train")], [finish()])
+    outcome = await run_phase(make_spec(gateway), [StopBeforeModelGate()], model=model)
+    assert outcome.exit_reason == "gate" and outcome.trigger == "below_threshold"
+    assert len(model.seen) == 1, "the second model call was never made"  # type: ignore[attr-defined]
 
 
 async def test_before_tool_exit_skips_the_call(gateway: Any) -> None:

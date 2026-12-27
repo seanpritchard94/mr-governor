@@ -7,8 +7,9 @@ round trip at a few dataset sizes, for four ways of running the tool:
 
 * `thread`: today's GOVERNOR path (`asyncio.to_thread`), the baseline. Not killable.
 * `fork`: fork the server process; the child reads the ledger through copy-on-write memory and
-  writes its result to a pickle file the parent loads. `fork-matrix` shows this is unsafe once
-  the parent has used OpenMP, so `bench --clean-parent` measures it as a best case only.
+  writes its result to a pickle file the parent loads. `fork-matrix` shows this is unsafe when
+  the forking thread has used OpenMP. Here the main thread forks, and the only OpenMP work in
+  the parent (the `thread` runs) happened in short-lived worker threads, so fork works.
 * `forkserver`: fork from a clean, single-threaded server process with numpy, pandas and
   scikit-learn preloaded; data goes in and out through pickle files.
 * `spawn`: a fresh interpreter (GOVERNOR's `_run_realmlp_worker` approach); data goes in and out
@@ -324,7 +325,27 @@ def fork_safety(args: argparse.Namespace) -> int:
         stop = threading.Event()
         for _ in range(2):
             threading.Thread(target=lambda: stop.wait(3600), daemon=True).start()
-    _use(args.warm)
+    # Where the warm-up runs, and which thread forks. A server runs fits in long-lived worker
+    # threads (asyncio's default executor), and a kit job forked from one of them would fork
+    # from a thread that may already own a pool.
+    if args.warm_in == "main":
+        _use(args.warm)
+        outcomes = _fork_loop(args)
+    else:
+        from concurrent.futures import ThreadPoolExecutor
+
+        worker = ThreadPoolExecutor(max_workers=1)  # kept alive, as the server's executor is
+        worker.submit(_use, args.warm).result()
+        if args.warm_in == "worker":
+            outcomes = _fork_loop(args)  # fork from the main thread
+        else:
+            outcomes = worker.submit(_fork_loop, args).result()  # fork from the warmed thread
+    for row in outcomes:
+        print(json.dumps(row), flush=True)
+    return 0
+
+
+def _fork_loop(args: argparse.Namespace) -> list[dict[str, Any]]:
     ctx = mp.get_context("fork")
     outcomes = []
     for rep in range(args.repeats):
@@ -346,6 +367,7 @@ def fork_safety(args: argparse.Namespace) -> int:
             {
                 "warm": args.warm,
                 "use": args.use,
+                "warm_in": args.warm_in,
                 "threads": args.threads,
                 "rep": rep,
                 "status": status,
@@ -353,8 +375,7 @@ def fork_safety(args: argparse.Namespace) -> int:
                 "seconds": time.monotonic() - t0,
             }
         )
-        print(json.dumps(outcomes[-1]), flush=True)
-    return 0
+    return outcomes
 
 
 def fork_matrix(args: argparse.Namespace) -> int:
@@ -362,8 +383,12 @@ def fork_matrix(args: argparse.Namespace) -> int:
     pairs = [([], [lib]) for lib in LIBRARIES] + [([lib], [lib]) for lib in LIBRARIES]
     pairs += [([w], [u]) for w in LIBRARIES for u in LIBRARIES if w != u]
     pairs += [(list(LIBRARIES), list(LIBRARIES))]
+    runs = [(w, u, "main") for w, u in pairs]
+    # The server's pattern: the warm-up in a live worker thread, then fork from another thread
+    # or from that same thread.
+    runs += [([lib], [lib], where) for lib in LIBRARIES for where in ("worker", "same-worker")]
     rows = []
-    for warm, use in pairs:
+    for warm, use, where in runs:
         cmd = [
             sys.executable,
             str(Path(__file__).resolve()),
@@ -376,6 +401,8 @@ def fork_matrix(args: argparse.Namespace) -> int:
             *warm,
             "--use",
             *use,
+            "--warm-in",
+            where,
         ]
         proc = subprocess.run(cmd, capture_output=True, text=True, check=False)  # noqa: S603 - fixed argv
         for line in proc.stdout.splitlines():
@@ -420,7 +447,7 @@ def main() -> int:
     b.add_argument(
         "--clean-parent",
         action="store_true",
-        help="skip the server-like threads and OpenMP warm-up in the parent (fork then works)",
+        help="skip the server-like threads and the main-thread OpenMP warm-up (fork then works)",
     )
     b.add_argument("--out")
     f = sub.add_parser("fork-safety")
@@ -429,6 +456,12 @@ def main() -> int:
     f.add_argument("--warm", nargs="*", choices=LIBRARIES, default=list(LIBRARIES))
     f.add_argument("--use", nargs="*", choices=LIBRARIES, default=list(LIBRARIES))
     f.add_argument("--threads", action="store_true", help="also start idle threads in the parent first")
+    f.add_argument(
+        "--warm-in",
+        choices=("main", "worker", "same-worker"),
+        default="main",
+        help="warm up in the main thread, or in a live worker thread (then fork from main, or from it)",
+    )
     fm = sub.add_parser("fork-matrix")
     fm.add_argument("--repeats", type=int, default=3)
     fm.add_argument("--timeout", type=float, default=60)

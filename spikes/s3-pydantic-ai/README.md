@@ -27,7 +27,7 @@ Pinned in `pyproject.toml` and `uv.lock`: `pydantic-ai-slim` 2.84.0 (released 20
 ```bash
 cd spikes/s3-pydantic-ai
 uv sync
-uv run pytest -q        # 38 tests, about 6 seconds
+uv run pytest -q        # 41 tests, about 6 seconds
 ```
 
 The project is standalone: it is not a member of the repository's uv workspace, and the repository's mypy, pytest and import-linter runs exclude `spikes/`. Like spike S4, it departs on purpose from CLAUDE.md's rules for workspace code (dicts at boundaries, tests outside the main suite); see review queue, Spike S4, item 10.
@@ -46,9 +46,9 @@ The project is standalone: it is not a member of the repository's uv workspace, 
 | Cancel (`DELETE /phase-runs/{id}`) | `agent.run(cancellation_token=...)`, raising `RunCancelled` with usage and history kept | `test_03` |
 | Span context | `context.attach(propagate.extract(carrier))` around the run | `test_05` |
 | Finish tool schema | `output_type=ToolOutput(StructuredDict(schema, name="signal_transition"), ...)`; the schema reaches the model unchanged | `test_06` |
-| `before_model` | `AbstractCapability.before_model_request`. Inject: `ctx.enqueue(text)` (lands in the request being prepared). Exit: `ctx.cancel()`, or `raise SkipModelRequest(<a synthesized signal_transition call>)` | `test_02` |
+| `before_model` | `AbstractCapability.before_model_request`. Inject: `ctx.enqueue(text)` (lands in the request being prepared). Exit: `ctx.cancel()` and `raise SkipModelRequest(<empty response>)`, so no call is made; or skip with a synthesized `signal_transition` call | `test_02` |
 | `after_model` | `after_model_request(response)`. Inject: `ctx.enqueue`. Exit: `ctx.cancel()` | `test_02` |
-| `before_tool` | `before_tool_execute`. Inject: `raise SkipToolExecution(message)` (the call does not run; the message is its result). The frozen core instead runs the call and adds the message after its result, which is the `after_tool` row. Exit: `ctx.cancel()` and skip. For `signal_transition`, which is an output tool, `before_output_validate`, where Inject is `ModelRetry(message)` | `test_02` |
+| `before_tool` | `before_tool_execute`. Inject: the call still runs (`governor_core.hooks`), and the adapter adds the message after its result, as for `after_tool`. (Refusing the call, with `raise SkipToolExecution(message)`, also works.) Exit: `ctx.cancel()` and skip. For `signal_transition`, which is an output tool, `before_output_validate`, where Inject is `ModelRetry(message)` | `test_02` |
 | `after_tool` | `after_tool_execute(result)`. Inject: `ctx.enqueue(text)`, which goes right after that call's tool result in the same user turn, as GOVERNOR does. Exit: `ctx.cancel()` | `test_02` |
 | Wrapping a tool call (job polling) | `MCPToolset(process_tool_call=...)` | `test_01` |
 | Per-call usage | `ModelResponse.usage` (`RequestUsage`), also seen by `after_model_request` | `test_03`, `test_04` |
