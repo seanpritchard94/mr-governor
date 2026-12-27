@@ -6,6 +6,7 @@ root_packages =
     governor_agent_worker
     governor_core
     governor_data_science
+    governor_engine
     governor_llm_anthropic
     governor_monitor_phoenix
     governor_runtime
@@ -33,6 +34,7 @@ source_modules =
 forbidden_modules =
     governor_agent_worker
     governor_data_science
+    governor_engine
     governor_llm_anthropic
     governor_monitor_phoenix
     governor_runtime

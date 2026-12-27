@@ -92,7 +92,18 @@ class VisitRecord(FrozenModel):
 
 
 class Proceed(FrozenModel):
+    """Go on with the run.
+
+    ``goal`` is the run's goal (it picks goal-dependent roles) and
+    ``fingerprint`` the content fingerprint of its subject, which selects a
+    checkpoint on resume (plan 1.4). Both come from the domain's inspection
+    tools; a domain with neither leaves them ``None``, and then the run
+    neither resumes nor restarts.
+    """
+
     kind: Literal["proceed"] = "proceed"
+    goal: str | None = None
+    fingerprint: str | None = Field(default=None, min_length=1)
 
 
 class Halt(FrozenModel):
@@ -192,6 +203,9 @@ class FinalizeContext:
     run_id: str
     history: tuple[VisitRecord, ...]
     tools: EngineTools
+    termination_reason: str = ""
+    """Why the run ended (``terminal_success``, ``loop_guard``, ...), so a
+    policy can act on a halt, such as a last blend before a backtrack-cap halt."""
 
 
 # ----- The interface --------------------------------------------------------------
