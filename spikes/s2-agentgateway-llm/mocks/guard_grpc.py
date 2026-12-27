@@ -32,8 +32,8 @@ from google.protobuf import json_format
 from recorder import add_seen_routes
 
 SEEN: list[dict[str, Any]] = []
-# Micro-dollars per sub. 2000 is $0.002, about two chat calls at the spike's rates.
-USD_BUDGET_MICROS = int(os.environ.get("USD_BUDGET_MICROS", "2000"))
+# Micro-dollars per sub: 10000 is $0.010, one reasoning call is $0.006 (docker-compose.yaml sets it).
+USD_BUDGET_MICROS = int(os.environ.get("USD_BUDGET_MICROS", "10000"))
 _spent: dict[str, int] = defaultdict(int)
 _lock = threading.Lock()
 
@@ -62,10 +62,12 @@ class ExtMcp(ext_mcp_pb2_grpc.ExtMcpServicer):
             }
         )
         risky = request.metadata_context.fields.get("risky")
-        if request.method == "tools/call" and risky is not None and risky.bool_value:
+        # The gateway drops a metadata key whose CEL expression fails, so a missing flag is
+        # treated as risky (fail closed).
+        if request.method == "tools/call" and (risky is None or risky.bool_value):
+            reason = "risky tool: blocked (G4)" if risky else "risky flag missing: blocked"
             err = ext_mcp_pb2.AuthorizationError(
-                code=ext_mcp_pb2.AuthorizationError.PERMISSION_DENIED,
-                reason="drop_table is risky: blocked (G4)",
+                code=ext_mcp_pb2.AuthorizationError.PERMISSION_DENIED, reason=reason
             )
             return ext_mcp_pb2.McpRequestResult(error=err)
         return ext_mcp_pb2.McpRequestResult(**{"pass": ext_mcp_pb2.Pass()})
@@ -114,14 +116,15 @@ class RateLimit(rls_pb2_grpc.RateLimitServiceServicer):
                     code=code, limit_remaining=max(0, USD_BUDGET_MICROS - spent)
                 )
             )
+        overall = rls_pb2.RateLimitResponse.OVER_LIMIT if over else rls_pb2.RateLimitResponse.OK
         SEEN.append(
             {
                 "rpc": "RateLimitService.ShouldRateLimit",
                 "domain": request.domain,
                 "descriptors": descriptors,
+                "overall_code": "OVER_LIMIT" if over else "OK",
             }
         )
-        overall = rls_pb2.RateLimitResponse.OVER_LIMIT if over else rls_pb2.RateLimitResponse.OK
         return rls_pb2.RateLimitResponse(overall_code=overall, statuses=statuses)
 
 

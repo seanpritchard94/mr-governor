@@ -131,7 +131,7 @@ mcp:
         metadata:
           sub: jwt.sub
           role: jwt.role
-          risky: mcp.tool.name in ["drop_table"]
+          risky: mcp.tool.target + "/" + mcp.tool.name in ["ds-tools/drop_table"]
         failureMode: failClosed
   targets:
   - name: ds-tools

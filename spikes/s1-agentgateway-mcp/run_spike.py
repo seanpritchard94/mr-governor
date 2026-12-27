@@ -208,11 +208,16 @@ def check_prefix() -> Check:
     listed = mcp_http.tool_names(s.list_tools())
     unprefixed = s.call("get_stats", {"column": "age"}).wire()
     slash = s.call("ds-tools/get_stats", {"column": "age"}).wire()
-    bad_name = _write_and_wait_for_reject(
-        compile_policy.dump(_with_target_name("memory_store")), "invalid MCP target name"
+    bad_name = _write_and_wait_for_reject(compile_policy.dump(_with_target_name("memory_store")))
+    ok = (
+        listed == sorted(wire_name(t) for t in LIFECYCLE["roles"]["ds.cleaning"]["tools"])
+        and unprefixed["http_status"] != 200
+        and slash["http_status"] != 200
+        and "invalid MCP target name" in bad_name["gateway_log"]
+        and bad_name["old_config_still_serves_http_status"] == 200
     )
     return {
-        "verdict": "yes",
+        "verdict": "yes" if ok else "no",
         "summary": "Multiplexed tools are named <target>_<tool>. CEL sees the parts separately as "
         "mcp.tool.target and mcp.tool.name, so roles can keep the target/tool form.",
         "tools_list": listed,
@@ -231,14 +236,7 @@ def check_run_routing() -> Check:
         session(token("ds.cleaning", "run-b"), "run-a").initialize().wire()
     )
     # 2. Register run-b at runtime through the admin API: binding policy first, then targets.
-    t0 = time.monotonic()
-    out["admin_put_policy"] = _admin_put_policy("run-b")
-    out["admin_put_targets"] = _admin_put_targets("run-b")
-    latency = wait_for(
-        lambda: session(token("ds.cleaning", "run-b"), "run-b").initialize().status == 200
-    )
-    out["registration_to_routable_seconds"] = round(time.monotonic() - t0, 3)
-    out["routable_after_last_put_seconds"] = round(latency, 3)
+    out.update(_register_run("run-b"))
     b_on_b = _init(session(token("ds.cleaning", "run-b"), "run-b"))
     out["run_b_token_on_run_b"] = mcp_http.tool_payload(b_on_b.call("ds-tools_list_datasets"))
     out["run_a_token_on_run_b"] = (
@@ -249,8 +247,7 @@ def check_run_routing() -> Check:
     out["shared_endpoint_tools"] = mcp_http.tool_names(shared.list_tools())
     out["shared_endpoint_ds_tools_call"] = shared.call("ds-tools_list_datasets").wire()
     # 4. Deregister run-b.
-    _admin_delete_run("run-b")
-    wait_for(lambda: session(token("ds.cleaning", "run-b"), "run-b").initialize().status == 404)
+    _deregister_run("run-b")
     out["after_deregistration"] = (
         session(token("ds.cleaning", "run-b"), "run-b").initialize().wire()
     )
@@ -262,6 +259,9 @@ def check_run_routing() -> Check:
         and (out["run_b_token_on_run_b"] or {}).get("server") == "ds-tools-run-b"
         and out["run_b_token_on_run_a"]["http_status"] == 403
         and out["run_a_token_on_run_b"]["http_status"] == 403
+        and out["after_deregistration"]["http_status"] == 404
+        and out["rejected_dynamic_backend"]["result"] == "accepted at load, fails per request"
+        and out["rejected_conditional_targets"]["result"] == "config rejected at load"
     )
     return {
         "verdict": "yes, by per-run endpoint" if ok else "no",
@@ -273,14 +273,17 @@ def check_run_routing() -> Check:
 
 
 def check_budgets() -> Check:
-    out: dict[str, Any] = {}
+    budget = LIFECYCLE["roles"]["ds.cleaning"]["tool_call_budget"]
+    out: dict[str, Any] = {"ds_cleaning_budget": budget}
     sub_phase = next(_phase)
     tok = token("ds.cleaning", phase=sub_phase)
     s = _init(session(tok))
     out["job_status_calls"] = [
         _rl(s.call("ds-tools_get_job_status", {"job_id": "j"})) for _ in range(4)
     ]
-    out["counted_calls"] = [_rl(s.call("ds-tools_get_stats", {"column": "c"})) for _ in range(3)]
+    out["counted_calls"] = [
+        _rl(s.call("ds-tools_get_stats", {"column": "c"})) for _ in range(budget)
+    ]
     over = s.call("ds-tools_get_stats", {"column": "c"})
     out["call_over_budget"] = over.wire()
     refreshed = _init(
@@ -299,19 +302,28 @@ def check_budgets() -> Check:
     # Does a configuration reload (registering another run) reset the buckets?
     r = _init(session(token("ds.cleaning")))
     before = [_rl(r.call("ds-tools_get_stats", {"column": "c"})) for _ in range(2)]
-    _admin_put_policy("run-b")
-    _admin_put_targets("run-b")
-    wait_for(lambda: session(token("ds.cleaning", "run-b"), "run-b").initialize().status == 200)
+    _register_run("run-b")
     after = _rl(r.call("ds-tools_get_stats", {"column": "c"}))
-    _admin_delete_run("run-b")
+    _deregister_run("run-b")  # waits, so the reload cannot reset a later check's bucket
     out["reload_reset"] = {"before_registration": before, "after_registration": after}
-    reset = after.get("remaining") == "2"
+    # A fresh bucket after the reload has budget - 1 left once this call is charged.
+    reset = after.get("remaining") == str(budget - 1)
+    over_rl = _rl(over)
+    counted = [c["remaining"] for c in out["counted_calls"]]
+    ok = (
+        counted == [str(budget - 1 - i) for i in range(budget)]
+        and all(c["remaining"] is None and c["http"] == 200 for c in out["job_status_calls"])
+        and over_rl["is_error"] is True
+        and "rate limit" in (over_rl["text"] or "")
+        and _rl_from_wire(out["refreshed_token_same_sub"])["is_error"] is True
+        and out["other_sub_same_role"]["is_error"] is False
+        and out["denied_call_then_allowed_call"][1]["remaining"] == str(budget - 2)
+    )
     return {
-        "verdict": "yes, with caveats"
-        if _rl(over)["is_error"] and "rate limit" in (_rl(over)["text"] or "")
-        else "no",
+        "verdict": "yes, with caveats" if ok else "no",
         "summary": "localRateLimit keyed by jwt.sub enforces a per-visit tool-call budget, skips job-status "
-        "tools, and survives token refresh. Caveats: denied calls are charged, buckets are per gateway "
+        "tools, survives token refresh and leaves other subs alone. Caveats: denied calls are charged, "
+        "buckets are per gateway "
         "instance, and "
         + (
             "every configuration reload resets them."
@@ -348,11 +360,12 @@ def check_access_log() -> Check:
 def check_denial_wire() -> Check:
     s = _init(session(token("ds.cleaning")))
     over = _init(session(token("ds.cleaning")))
-    for _ in range(3):
+    for _ in range(LIFECYCLE["roles"]["ds.cleaning"]["tool_call_budget"]):
         over.call("ds-tools_get_stats", {"column": "c"})
     cases = {
         "out_of_role_tools_call": s.call("ds-tools_resample", {"strategy": "smote"}).wire(),
-        "tool_that_does_not_exist": s.call("ds-tools_no_such_tool").wire(),
+        # Not in the role's list either, so CEL refuses it before any lookup.
+        "unlisted_tool_that_does_not_exist": s.call("ds-tools_no_such_tool").wire(),
         "unknown_target_prefix": s.call("nosuchtarget_tool").wire(),
         "deny_listed_tool": _init(session(token("ds.cleaning", deny=["ds-tools/get_stats"])))
         .call("ds-tools_get_stats", {"column": "c"})
@@ -364,16 +377,30 @@ def check_denial_wire() -> Check:
         "no_token": session(None).call("ds-tools_get_stats").wire(),
         "expired_token": session(token("ds.cleaning", ttl=-120)).call("ds-tools_get_stats").wire(),
     }
-    same = cases["out_of_role_tools_call"]["body"] == {
-        **cases["tool_that_does_not_exist"]["body"],
-        "id": cases["out_of_role_tools_call"]["body"]["id"],
+    denial = cases["out_of_role_tools_call"]
+    same = denial["body"] == {
+        **cases["unlisted_tool_that_does_not_exist"]["body"],
+        "id": denial["body"]["id"],
     }
+    error = denial["body"].get("error", {}) if isinstance(denial["body"], dict) else {}
+    budget = _rl_from_wire(cases["over_tool_call_budget"])
+    expected = (
+        denial["http_status"] == 400
+        and error == {"code": -32602, "message": "unknown resource"}
+        and cases["deny_listed_tool"]["body"]["error"] == error
+        and cases["wrong_run_endpoint"]["http_status"] == 403
+        and cases["no_token"]["http_status"] == 401
+        and cases["expired_token"]["http_status"] == 401
+        and cases["over_tool_call_budget"]["http_status"] == 200
+        and budget["is_error"] is True
+    )
     return {
-        "verdict": "no HTTP 403 for role denials",
+        "verdict": "no HTTP 403 for role denials" if expected else "wire format differs, see cases",
         "summary": "A role denial is HTTP 400 with JSON-RPC error -32602 'unknown resource', the same reply "
-        "as for a tool that does not exist. HTTP 403 only comes from the HTTP-level run binding; 401 from JWT "
-        "checks; an exhausted budget is HTTP 200 with an isError tool result.",
-        "denial_indistinguishable_from_missing_tool": same,
+        "as for any tool outside the role's list, whether it exists or not. HTTP 403 only comes from the "
+        "HTTP-level run binding; 401 from JWT checks; an exhausted budget is HTTP 200 with an isError "
+        "tool result.",
+        "denial_same_as_unlisted_missing_tool": same,
         "cases": cases,
     }
 
@@ -403,9 +430,12 @@ def check_rename_watch() -> Check:
     """Run last: it can leave the gateway's file watch broken."""
     good = LIVE_CONFIG.read_text()
     bad = good.replace("name: memory\n", "name: memory_bad\n", 1)
+    outcomes = []
     for text in (bad, good):
-        write_live_config(text, by_rename=True)
-        time.sleep(1.5)
+        try:
+            outcomes.append(apply_config(text, by_rename=True))
+        except TimeoutError:
+            outcomes.append("no reload seen")
     put = (_admin_put_policy("run-b"), _admin_put_targets("run-b"))
     try:
         seconds: float | None = wait_for(
@@ -425,6 +455,7 @@ def check_rename_watch() -> Check:
             if seconds is None
             else "did not break the file watch."
         ),
+        "rename_outcomes": outcomes,
         "admin_put_status": put,
         "run_b_routable_after_seconds": seconds,
         "last_config_log_lines": reloads,
@@ -469,6 +500,101 @@ def _rl(reply: mcp_http.Reply) -> dict[str, Any]:
     }
 
 
+def _rl_from_wire(wire: dict[str, Any]) -> dict[str, Any]:
+    body = wire["body"] if isinstance(wire["body"], dict) else {}
+    result = body.get("result") or {}
+    return {
+        "is_error": result.get("isError"),
+        "remaining": wire["headers"].get("x-ratelimit-remaining"),
+    }
+
+
+def _config_events() -> tuple[int, int, str]:
+    """How many config loads and rejections the gateway has logged, and the last rejection."""
+    loaded = failed = 0
+    last = ""
+    for ln in gateway_log_lines():
+        msg = ln.get("message", "")
+        if msg.startswith("loaded config from"):
+            loaded += 1
+        elif msg.startswith("Failed to reload config"):
+            failed += 1
+            last = msg
+    return loaded, failed, last
+
+
+def apply_config(text: str, *, by_rename: bool = False, timeout: float = 10) -> str:
+    """Write the live config and wait until the gateway loads or rejects it.
+
+    Returns "loaded", or the gateway's rejection message.
+    """
+    loaded0, failed0, _ = _config_events()
+    write_live_config(text, by_rename=by_rename)
+    outcome = ""
+
+    def done() -> bool:
+        nonlocal outcome
+        loaded, failed, last = _config_events()
+        if failed > failed0:
+            outcome = last
+        elif loaded > loaded0:
+            outcome = "loaded"
+        return bool(outcome)
+
+    wait_for(done, timeout=timeout, step=0.2)
+    if outcome == "loaded":
+        # "loaded config" is logged before listeners are synced, which can still fail.
+        time.sleep(0.3)
+        _, failed, last = _config_events()
+        if failed > failed0:
+            outcome = last
+    return outcome
+
+
+def _register_run(run_id: str) -> dict[str, Any]:
+    """Register a run's endpoint (binding policy first) and wait until it serves the run's token.
+
+    A 200 from the admin API only means the file was written; the file watcher reloads it later.
+    """
+    t0 = time.monotonic()
+    policy, targets = _admin_put_policy(run_id), _admin_put_targets(run_id)
+    after_put = wait_for(
+        lambda: session(token("ds.cleaning", run_id), run_id).initialize().status == 200
+    )
+    total = time.monotonic() - t0
+    _wait_for_config_quiet()
+    return {
+        "admin_put_policy": policy,
+        "admin_put_targets": targets,
+        "registration_to_routable_seconds": round(total, 3),
+        "routable_after_last_put_seconds": round(after_put, 3),
+    }
+
+
+def _deregister_run(run_id: str) -> None:
+    _admin_delete_run(run_id)
+    wait_for(lambda: session(token("ds.cleaning", run_id), run_id).initialize().status == 404)
+    _wait_for_config_quiet()
+
+
+def _wait_for_config_quiet(quiet: float = 0.8, timeout: float = 10) -> None:
+    """Wait until no config reload has been logged for `quiet` seconds.
+
+    Each admin API write is its own reload, and every reload resets rate-limit buckets, so a
+    check that counts calls must not start while reloads are still landing.
+    """
+    deadline = time.monotonic() + timeout
+    last = _config_events()[0]
+    since = time.monotonic()
+    while time.monotonic() < deadline:
+        time.sleep(0.2)
+        now = _config_events()[0]
+        if now != last:
+            last, since = now, time.monotonic()
+        elif time.monotonic() - since >= quiet:
+            return
+
+
 def _admin_put_policy(run_id: str) -> int:
     pid = quote(f"/runs/{run_id}/mcp:authorization", safe="")
     resp = httpx.put(
@@ -505,53 +631,39 @@ def _with_target_name(name: str) -> dict[str, Any]:
     return cfg
 
 
-def _write_and_wait_for_reject(text: str, needle: str) -> dict[str, Any]:
+def _write_and_wait_for_reject(text: str) -> dict[str, Any]:
     """Write a config the gateway should refuse; report its error and that the old config still serves."""
     good = LIVE_CONFIG.read_text()
-    write_live_config(text)
     try:
-        message = ""
-
-        def rejected() -> bool:
-            nonlocal message
-            for ln in reversed(gateway_log_lines()):
-                if "Failed to reload config" in ln.get("message", "") and needle in ln["message"]:
-                    message = ln["message"]
-                    return True
-            return False
-
-        wait_for(rejected, timeout=10, step=0.3)
+        outcome = apply_config(text)
         still = _init(session(token("ds.cleaning"))).call("ds-tools_list_datasets").status
-        return {"gateway_log": message, "old_config_still_serves_http_status": still}
+        return {"gateway_log": outcome, "old_config_still_serves_http_status": still}
     finally:
-        write_live_config(good)
-        time.sleep(1.5)
+        apply_config(good)
 
 
 def _try_variant(name: str) -> dict[str, Any]:
     good = LIVE_CONFIG.read_text()
-    text = (HERE / "config" / "variants" / name).read_text()
-    write_live_config(text)
     try:
-        time.sleep(2.0)
+        outcome = apply_config((HERE / "config" / "variants" / name).read_text())
+        if outcome != "loaded":
+            return {"result": "config rejected at load", "gateway_log": outcome}
+        reply = session(token("ds.cleaning", "run-a"), path="/mcp").initialize()
+        time.sleep(0.3)  # let the request's access log line flush
         errors = [
-            ln["message"]
-            for ln in gateway_log_lines()[-20:]
-            if "Failed to reload config" in ln.get("message", "")
+            ln.get("error")
+            for ln in gateway_log_lines()
+            if ln.get("scope") == "request" and ln.get("http.path") == "/mcp" and ln.get("error")
         ]
-        if errors and "duplicate" in errors[-1]:
-            return {"result": "config rejected at load", "gateway_log": errors[-1]}
-        s = session(token("ds.cleaning", "run-a"), path="/mcp")
-        reply = s.initialize()
-        last = [ln for ln in gateway_log_lines() if ln.get("scope") == "request"][-1]
         return {
-            "result": "accepted at load, fails per request",
+            "result": "accepted at load, fails per request"
+            if reply.status >= 500
+            else "accepted at load, serves",
             "initialize": reply.wire(),
-            "gateway_log_error": last.get("error"),
+            "gateway_log_error": errors[-1] if errors else None,
         }
     finally:
-        write_live_config(good)
-        time.sleep(2.0)
+        apply_config(good)
 
 
 def _otlp_sample() -> dict[str, Any] | None:

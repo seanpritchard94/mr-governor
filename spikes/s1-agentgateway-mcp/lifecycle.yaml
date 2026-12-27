@@ -6,6 +6,7 @@ targets:
     per_run: true
     tools: [list_datasets, get_stats, cast_dtype, resample, fit_model, get_job_status, save_checkpoint, seed_run_config]
   memory:
+    forward_token: true
     tools: [recall_memory, remember]
 
 # Job-status tools are never counted against a tool-call budget (arch 7.1).
@@ -18,8 +19,7 @@ roles:
   ds.modeling.classification:
     tools: [ds-tools/list_datasets, ds-tools/resample, ds-tools/fit_model, ds-tools/get_job_status, memory/recall_memory]
     tool_call_budget: 5
-  ds.engine:
-    kind: engine
+  ds.engine:  # no tool_call_budget: engine calls are not counted
     tools: [ds-tools/list_datasets, ds-tools/save_checkpoint, ds-tools/seed_run_config, memory/recall_memory, memory/remember]
   catalog:
     kind: catalog

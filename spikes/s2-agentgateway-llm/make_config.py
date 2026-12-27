@@ -21,9 +21,10 @@ from typing import Any
 
 import yaml
 
+import tokens
+
 HERE = Path(__file__).parent
 JWKS_URL = "https://jwks:8443/jwks.json"
-ISSUER = "https://engine.mrg.local"
 MOCK = "http://mock-llm:8000/v1"
 NOT_A_KEY = "spike-not-a-real-key"
 
@@ -41,8 +42,10 @@ TIERS: dict[str, tuple[str, str, str, list[str]]] = {
 TOKENS_PER_VISIT = 4000
 # The USD budget per visit lives in the mock rate limit service (USD_BUDGET_MICROS).
 JEV_RATES = ("0.042", "0")
-# Tools marked risky in the lifecycle: the MCP guardrail hook checks their calls (architecture 7.6, G4).
-RISKY_TOOLS = ["drop_table"]
+# Tools marked risky in the lifecycle, as target/tool like the roles: the MCP guardrail hook checks
+# their calls (architecture 7.6, G4).
+RISKY_TOOLS = ["ds-tools/drop_table"]
+QUALIFIED = 'mcp.tool.target + "/" + mcp.tool.name'
 
 
 def catalog() -> dict[str, Any]:
@@ -71,7 +74,12 @@ def _webhook() -> dict[str, Any]:
 
 
 def _jwt(audience: str) -> dict[str, Any]:
-    return {"mode": "strict", "issuer": ISSUER, "audiences": [audience], "jwks": {"url": JWKS_URL}}
+    return {
+        "mode": "strict",
+        "issuer": tokens.ISSUER,
+        "audiences": [audience],
+        "jwks": {"url": JWKS_URL},
+    }
 
 
 def config() -> dict[str, Any]:
@@ -126,7 +134,7 @@ def config() -> dict[str, Any]:
         "llm": {
             "gateways": "llm",
             "policies": {
-                "jwtAuth": _jwt("llm-gateway"),
+                "jwtAuth": _jwt(tokens.AUDIENCE_LLM),
                 "localRateLimit": [
                     {
                         "type": "tokens",
@@ -155,7 +163,7 @@ def config() -> dict[str, Any]:
         "mcp": {
             "gateways": "mcp",
             "policies": {
-                "jwtAuth": _jwt("mcp-gateway"),
+                "jwtAuth": _jwt(tokens.AUDIENCE_MCP),
                 "mcpGuardrails": {
                     "processors": [
                         {
@@ -167,7 +175,7 @@ def config() -> dict[str, Any]:
                             "metadata": {
                                 "sub": "jwt.sub",
                                 "role": "jwt.role",
-                                "risky": f"mcp.tool.name in {json.dumps(RISKY_TOOLS)}",
+                                "risky": f"{QUALIFIED} in {json.dumps(RISKY_TOOLS)}",
                             },
                             "failureMode": "failClosed",
                         }

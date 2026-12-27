@@ -26,7 +26,6 @@ ISSUER = "https://engine.mrg.local"
 AUDIENCE_MCP = "mcp-gateway"
 AUDIENCE_LLM = "llm-gateway"
 KID = "spike-key-1"
-ROGUE_KID = KID  # the rogue key reuses the kid, so only the signature differs
 
 
 def _new_key() -> rsa.RSAPrivateKey:

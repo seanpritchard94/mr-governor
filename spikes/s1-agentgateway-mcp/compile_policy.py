@@ -24,11 +24,14 @@ from typing import Any
 
 import yaml
 
+import tokens
+
 HERE = Path(__file__).parent
 QUALIFIED = 'mcp.tool.target + "/" + mcp.tool.name'
 FOREVER = "8760h"  # a budget is per phase visit, so its bucket never refills in practice
 JWKS_URL = "https://jwks:8443/jwks.json"
-# Only the memory target receives the caller's token (it validates it itself, arch 7.5).
+# Targets marked forward_token in the lifecycle receive the caller's token (memory validates
+# it itself, arch 7.5); every other target gets no credentials.
 FORWARD_TOKEN = {
     "transformations": {
         "request": {"set": {"authorization": '"Bearer " + jwt.rawToken.unredacted()'}}
@@ -85,7 +88,7 @@ def shared_targets(lifecycle: dict[str, Any]) -> list[dict[str, Any]]:
         if target.get("per_run"):
             continue
         entry: dict[str, Any] = {"name": name, "mcp": {"host": f"http://{name}:8000/mcp"}}
-        if name == "memory":
+        if target.get("forward_token"):
             entry["policies"] = copy.deepcopy(FORWARD_TOKEN)
         out.append(entry)
     return out
@@ -139,8 +142,8 @@ def compile_config(lifecycle: dict[str, Any], runs: list[str]) -> dict[str, Any]
             "policies": {
                 "jwtAuth": {
                     "mode": "strict",
-                    "issuer": "https://engine.mrg.local",
-                    "audiences": ["mcp-gateway"],
+                    "issuer": tokens.ISSUER,
+                    "audiences": [tokens.AUDIENCE_MCP],
                     "jwks": {"url": JWKS_URL},
                 },
                 "mcpAuthorization": {"rules": compile_rules(lifecycle)},

@@ -10,7 +10,7 @@
           "http_status": 200,
           "headers": {
             "content-type": "text/event-stream",
-            "mcp-session-id": "AaMguH3w/EcJgymWenZPHVwTU66AJhHm41pFxnP+yIRqOnmgTtjyI+vC5B4queQnubLH3bt/lRoi7az9Rchusj2ZczxUacJTvH7X36vxaw0QYwQFIuGsudRKRigQuSNPEzWdndgD7woXvWiADRd+HW8fB09lR+5W8vKqKulNAKE21wBYsxR1lnjzWXK+kCQDAHI3"
+            "mcp-session-id": "tDufnsUSOoXUI7Z6r7AIKRTk7lZEGKqXn4FSHVV2Q3B49YEEiC3fh3rPQDOSwwIjy/6GO1UfVHFx+oXVKBh9SFzhzt8NBvfRLAGCAYu9DvYjoDuvKWMFC5ve4jQc+WDDni9YvT2eklquv4r9tSzraH1zpOCCljkpRzhEQtJy4J8iVLRu7L1mk4WA6d4wRotopKvA"
           },
           "body": {
             "jsonrpc": "2.0",
@@ -80,7 +80,7 @@
         }
       },
       "jwks_fetches_seen_by_jwks_server": [
-        "172.18.0.7 - - [27/Dec/2026 18:12:55] \"GET /jwks.json HTTP/1.1\" 200 -"
+        "172.18.0.7 - - [27/Dec/2026 18:34:58] \"GET /jwks.json HTTP/1.1\" 200 -"
       ]
     },
     "cel_claims_and_tool_names": {
@@ -297,8 +297,8 @@
       },
       "admin_put_policy": 200,
       "admin_put_targets": 200,
-      "registration_to_routable_seconds": 0.286,
-      "routable_after_last_put_seconds": 0.258,
+      "registration_to_routable_seconds": 0.349,
+      "routable_after_last_put_seconds": 0.331,
       "run_b_token_on_run_b": {
         "server": "ds-tools-run-b",
         "run_id": "run-b",
@@ -328,7 +328,7 @@
         },
         "body": {
           "jsonrpc": "2.0",
-          "id": 109,
+          "id": 110,
           "error": {
             "code": -32603,
             "message": "failed to send message"
@@ -361,8 +361,9 @@
     "tool_call_limits_by_sub": {
       "question": "Tool-call limits keyed by jwt.sub",
       "verdict": "yes, with caveats",
-      "summary": "localRateLimit keyed by jwt.sub enforces a per-visit tool-call budget, skips job-status tools, and survives token refresh. Caveats: denied calls are charged, buckets are per gateway instance, and every configuration reload resets them.",
+      "summary": "localRateLimit keyed by jwt.sub enforces a per-visit tool-call budget, skips job-status tools, survives token refresh and leaves other subs alone. Caveats: denied calls are charged, buckets are per gateway instance, and every configuration reload resets them.",
       "reload_resets_buckets": true,
+      "ds_cleaning_budget": 3,
       "job_status_calls": [
         {
           "http": 200,
@@ -425,7 +426,7 @@
         },
         "body": {
           "jsonrpc": "2.0",
-          "id": 123,
+          "id": 125,
           "result": {
             "content": [
               {
@@ -446,7 +447,7 @@
         },
         "body": {
           "jsonrpc": "2.0",
-          "id": 125,
+          "id": 127,
           "result": {
             "content": [
               {
@@ -513,8 +514,8 @@
     "denial_on_the_wire": {
       "question": "What a denial looks like on the wire",
       "verdict": "no HTTP 403 for role denials",
-      "summary": "A role denial is HTTP 400 with JSON-RPC error -32602 'unknown resource', the same reply as for a tool that does not exist. HTTP 403 only comes from the HTTP-level run binding; 401 from JWT checks; an exhausted budget is HTTP 200 with an isError tool result.",
-      "denial_indistinguishable_from_missing_tool": true,
+      "summary": "A role denial is HTTP 400 with JSON-RPC error -32602 'unknown resource', the same reply as for any tool outside the role's list, whether it exists or not. HTTP 403 only comes from the HTTP-level run binding; 401 from JWT checks; an exhausted budget is HTTP 200 with an isError tool result.",
+      "denial_same_as_unlisted_missing_tool": true,
       "cases": {
         "out_of_role_tools_call": {
           "http_status": 400,
@@ -525,14 +526,14 @@
           },
           "body": {
             "jsonrpc": "2.0",
-            "id": 143,
+            "id": 149,
             "error": {
               "code": -32602,
               "message": "unknown resource"
             }
           }
         },
-        "tool_that_does_not_exist": {
+        "unlisted_tool_that_does_not_exist": {
           "http_status": 400,
           "headers": {
             "content-type": "application/json",
@@ -541,7 +542,7 @@
           },
           "body": {
             "jsonrpc": "2.0",
-            "id": 144,
+            "id": 150,
             "error": {
               "code": -32602,
               "message": "unknown resource"
@@ -555,7 +556,7 @@
           },
           "body": {
             "jsonrpc": "2.0",
-            "id": 145,
+            "id": 151,
             "error": {
               "code": -32603,
               "message": "failed to send message"
@@ -571,7 +572,7 @@
           },
           "body": {
             "jsonrpc": "2.0",
-            "id": 147,
+            "id": 153,
             "error": {
               "code": -32602,
               "message": "unknown resource"
@@ -587,7 +588,7 @@
           },
           "body": {
             "jsonrpc": "2.0",
-            "id": 148,
+            "id": 154,
             "result": {
               "content": [
                 {
@@ -628,17 +629,17 @@
       "question": "Access logs with JWT claims, streamable",
       "verdict": "yes",
       "summary": "Each MCP request logs one JSON line with the CEL fields we add (sub, jti, role, run_id, method, target/tool) and its status; the same record is exported over OTLP.",
-      "stdout_request_lines": 206,
+      "stdout_request_lines": 215,
       "stdout_tool_call_lines": 69,
       "stdout_sample": [
         {
           "level": "info",
-          "time": "2026-12-27T18:12:56.127174Z",
+          "time": "2026-12-27T18:34:59.120740Z",
           "scope": "request",
           "gateway": "default/default",
           "listener": "mcp",
           "route": "internal//runs/run-a/mcp",
-          "src.addr": "172.18.0.1:55856",
+          "src.addr": "172.18.0.1:62606",
           "http.method": "POST",
           "http.host": "127.0.0.1",
           "http.path": "/runs/run-a/mcp",
@@ -650,11 +651,11 @@
           "mcp.target": "ds-tools",
           "mcp.resource.type": "tool",
           "gen_ai.tool.name": "cast_dtype",
-          "mcp.session.id": "FxiJqH6Mqu84CEqArc1Bamq2t6ORYAl0qB821iYHJqM1ABkqclsG+I0wGkiV9IddzTpwAOlmrt8CuAUQjnBwNjKv+aS1zU45iJ+AULD0DGIe15CKm3yHMv1eTP40uU54/DZBuaF9/7GYQx/nvBYWNVUmncWY1DL0BHNqYuLnmri9EG+LRACt2Xx1BJyEJJURPuyG",
-          "duration": "3ms",
+          "mcp.session.id": "oLifSsajpOEbiiQLbpVUAY3KMWH0yo+2rZRddkuIK8I5gZIRxlzwhOUDq8CBHksWGB2TTGCkBSiTK2YBJg0KXsjrJ19+d65jVKHI1W00ZvYq1g2/zvk3U8Zv/saybzdA0FJHB/MQBjaRNmbWgyV2BaSNfnAZnAV+nXFYQPJ4SERTJBmRUAymVuZbXH3CJHNQ1EJQ",
+          "duration": "1ms",
           "agentgateway.user": "run-a/phase-107",
           "jwt_sub": "run-a/phase-107",
-          "jwt_jti": "b363d56c-0d00-43d7-87a5-7c31d467c3f8",
+          "jwt_jti": "0003cc5a-90a0-493a-88c8-d3160c820b37",
           "jwt_role": "ds.cleaning",
           "jwt_run_id": "run-a",
           "mcp_method": "tools/call",
@@ -662,12 +663,12 @@
         },
         {
           "level": "error",
-          "time": "2026-12-27T18:12:56.177402Z",
+          "time": "2026-12-27T18:34:59.167340Z",
           "scope": "request",
           "gateway": "default/default",
           "listener": "mcp",
           "route": "internal//runs/run-a/mcp",
-          "src.addr": "172.18.0.1:55864",
+          "src.addr": "172.18.0.1:62610",
           "http.method": "POST",
           "http.host": "127.0.0.1",
           "http.path": "/runs/run-a/mcp",
@@ -679,13 +680,13 @@
           "mcp.target": "ds-tools",
           "mcp.resource.type": "tool",
           "gen_ai.tool.name": "fit_model",
-          "mcp.session.id": "6jL35WLlDL7FdSTggxRZ2SKXN37qJ0c5bGdDJEEoHPpKWTXlP0PeVS+O+gMCP+Kg3abNhhxRECHX6EyzFiPNSHnF8q+KxVov9eKlNYjzTMoyNwJ9cDtgrvrAQ5toXqSybUPufuzdfRoyfclpf6bjig82gG14nJupjynV1GfXS52aV6SyxwpnRr15ydZ3nAHftJ8p",
+          "mcp.session.id": "OiM6JHsJGUyiW2tfsM8isSt+tKuHq0lNa4KtyLn0zcMufRUlNJ4QD/68Jm06buKgDsH5Zt9Mm4b4rVudJAjQII7P6AYeTLB9KutbD3Ds9p/6XG9wg8AkK7oMHQ0FWGlxXBvNvOi7K3rwJyzFJhlV7C9DDGKea6j463db55SFKs7VClCGcnUUbOZy6eZgyqeZ5sV0",
           "error": "mcp: authorization denied for tool: ds-tools_fit_model",
           "reason": "Authorization",
           "duration": "0ms",
           "agentgateway.user": "run-a/phase-108",
           "jwt_sub": "run-a/phase-108",
-          "jwt_jti": "d59909c8-ee65-4aac-b7dd-e661c2144878",
+          "jwt_jti": "afda27eb-2d3e-419b-89b2-3945880907a1",
           "jwt_role": "ds.cleaning",
           "jwt_run_id": "run-a",
           "mcp_method": "tools/call",
@@ -712,13 +713,13 @@
           "mcp.target": "ds-tools",
           "mcp.resource.type": "tool",
           "gen_ai.tool.name": "cast_dtype",
-          "mcp.session.id": "FxiJqH6Mqu84CEqArc1Bamq2t6ORYAl0qB821iYHJqM1ABkqclsG+I0wGkiV9IddzTpwAOlmrt8CuAUQjnBwNjKv+aS1zU45iJ+AULD0DGIe15CKm3yHMv1eTP40uU54/DZBuaF9/7GYQx/nvBYWNVUmncWY1DL0BHNqYuLnmri9EG+LRACt2Xx1BJyEJJURPuyG",
-          "duration": "3ms",
+          "mcp.session.id": "oLifSsajpOEbiiQLbpVUAY3KMWH0yo+2rZRddkuIK8I5gZIRxlzwhOUDq8CBHksWGB2TTGCkBSiTK2YBJg0KXsjrJ19+d65jVKHI1W00ZvYq1g2/zvk3U8Zv/saybzdA0FJHB/MQBjaRNmbWgyV2BaSNfnAZnAV+nXFYQPJ4SERTJBmRUAymVuZbXH3CJHNQ1EJQ",
+          "duration": "1ms",
           "agentgateway.user": "run-a/phase-107",
           "url.scheme": "http",
           "server.port": "3000",
           "jwt_sub": "run-a/phase-107",
-          "jwt_jti": "b363d56c-0d00-43d7-87a5-7c31d467c3f8",
+          "jwt_jti": "0003cc5a-90a0-493a-88c8-d3160c820b37",
           "jwt_role": "ds.cleaning",
           "jwt_run_id": "run-a",
           "mcp_method": "tools/call",
@@ -743,6 +744,10 @@
       "question": "Side finding: replacing the config file by rename",
       "verdict": "watch lost",
       "summary": "Replacing the config file by rename twice (a rejected config, then a good one) left the gateway on stale config: later admin API writes were not loaded either.",
+      "rename_outcomes": [
+        "Failed to reload config: invalid MCP target name \"memory_bad\": must match Gateway API SectionName pattern (lowercase letters, digits, '-' and '.'; '+' and '_' are reserved MCP delimiters)",
+        "loaded"
+      ],
       "admin_put_status": [
         200,
         200
@@ -751,8 +756,8 @@
       "last_config_log_lines": [
         "loaded config from File(\"/gateway/agentgateway.yaml\")",
         "loaded config from File(\"/gateway/agentgateway.yaml\")",
-        "loaded config from File(\"/gateway/agentgateway.yaml\")",
-        "Failed to reload config: invalid MCP target name \"memory_bad\": must match Gateway API Sect"
+        "Failed to reload config: invalid MCP target name \"memory_bad\": must match Gateway API Sect",
+        "loaded config from File(\"/gateway/agentgateway.yaml\")"
       ]
     }
   }

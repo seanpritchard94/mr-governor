@@ -105,7 +105,8 @@ sequenceDiagram
   participant W as Worker
   L->>A: PUT mcp.policy "/runs/run-b/mcp:authorization" (require jwt.run_id == "run-b")
   L->>A: PUT mcp.target ds-tools and memory at /runs/run-b/mcp
-  Note over A,G: validated, written to the config file, reloaded (routable in about 0.35 s)
+  Note over A,G: each PUT is validated and written to the config file, then the file watcher reloads it
+  L->>G: poll POST /runs/run-b/mcp until it answers 401, not 404 (about 0.35 s)
   W->>G: POST /runs/run-b/mcp (run-b phase token)
   G-->>W: served by ds-tools-run-b
   W->>G: POST /runs/run-b/mcp (run-a token)
@@ -127,11 +128,11 @@ agentgateway v1.8.1 (`crates/agentgateway/src/`).
 | `tools/list` filtering | **Yes.** Each role lists exactly its own tools, for example `ds.cleaning` sees `ds-tools_cast_dtype, ds-tools_get_job_status, ds-tools_get_stats, ds-tools_list_datasets, memory_recall_memory`. | `cel_claims_and_tool_names.matrix.*.tools_list`. |
 | Can a rule allow listing a tool without allowing calls (the `catalog` role)? | **Yes.** `mcp.methodName` tells `tools/list` from `tools/call`. The rule `jwt.role == "catalog" && mcp.methodName == "tools/list"` lists all ten tools and refuses all ten calls. | `catalog_list_without_call`. Upstream test `test_mcp_authorization_method_name_distinguishes_list_from_call` (`mcp/rbac.rs`). |
 | Tool-name prefix format when targets are multiplexed | **`<target>_<tool>`, with an underscore**, not `target/tool` as section 7.2 says. With `prefixMode: always` names are prefixed even when an endpoint has one target, so adding a target never renames tools. Unprefixed or slash names are not found (HTTP 500, `-32603 failed to send message`). Target names may hold only lowercase letters, digits, `-` and `.`; `_` and `+` are reserved, and a config with `memory_store` is rejected at load. | `prefix_format` (including the rejected name's error). `types/agent.rs` `validate_mcp_target_name`. |
-| How is a per-run target registered (admin API or naming convention)? | **Admin API, as a per-run endpoint.** `PUT /api/config/resources/mcp.policy/{id}` and `PUT /api/config/resources/mcp.target` add `/runs/<run_id>/mcp`; the run was routable 0.35 s after the last PUT; `DELETE` removes it (then HTTP 404 `route not found`). The policy goes first, so the endpoint never exists without its binding. No naming convention exists: a `dynamic` backend whose host is built from `jwt.run_id` loads but every request fails with HTTP 500 `no backends available` (log: `invalid backend type`), because MCP targets accept only static backends; and two `ds-tools` targets with `condition: jwt.run_id == ...` are rejected at load (`duplicate mcp target name "ds-tools"`). The admin API has no authentication. In file mode it validates the change, writes the config file and reloads it; an invalid change is refused and the old config keeps serving. | `per_run_target` (`admin_put_*`, `registration_to_routable_seconds`, `after_deregistration`, `rejected_dynamic_backend`, `rejected_conditional_targets`). `types/agent.rs` (`TryFrom<Backend> for SimpleBackend`); admin routes in `ui.rs`, file-mode writes in `config_store.rs`. Variant configs: `config/variants/`. |
+| How is a per-run target registered (admin API or naming convention)? | **Admin API, as a per-run endpoint.** `PUT /api/config/resources/mcp.policy/{id}` and `PUT /api/config/resources/mcp.target` add `/runs/<run_id>/mcp`; the run was routable 0.35 s after the first PUT (0.33 s after the last); `DELETE` removes it (then HTTP 404 `route not found`). The policy goes first, so the endpoint never exists without its binding. No naming convention exists: a `dynamic` backend whose host is built from `jwt.run_id` loads but every request fails with HTTP 500 `no backends available` (log: `invalid backend type`), because MCP targets accept only static backends; and two `ds-tools` targets with `condition: jwt.run_id == ...` are rejected at load (`duplicate mcp target name "ds-tools"`). The admin API has no authentication. In file mode (the default) it validates the change and writes the config file, and its HTTP 200 means only that: the reload comes later from the file watcher, so the 200 does not mean the run is routable (when the watch was lost, PUTs still returned 200 and the run never became routable). An invalid change is refused and the old config keeps serving. | `per_run_target` (`admin_put_*`, `registration_to_routable_seconds`, `routable_after_last_put_seconds`, `after_deregistration`, `rejected_dynamic_backend`, `rejected_conditional_targets`), `config_file_rename_watch` (`admin_put_status`, `run_b_routable_after_seconds: null`). `types/agent.rs` (`TryFrom<Backend> for SimpleBackend`); admin routes and `write_validated_config` in `ui.rs`; reloads in `state_manager.rs`. Variant configs: `config/variants/`. |
 | Routed by the token's `run_id`, and required by a rule to match it | **Yes, by path plus a rule.** A run-a token on `/runs/run-a/mcp` is served by `ds-tools-run-a`; a run-b token there gets HTTP 403 `authorization failed` on every request, `initialize` included, and the reverse holds for run-b. The shared `/mcp` endpoint has no ds-tools at all. | `per_run_target` (`run_a_token_on_run_a.server`, `run_b_token_on_run_a`, `run_a_token_on_run_b`, `shared_endpoint_tools`). |
 | Tool-call limits keyed by `jwt.sub` | **Yes, with caveats.** One `localRateLimit` conditional entry per budgeted role, keyed by `jwt.sub`, never refilling within a visit (8760 h), skipping job-status tools. Three counted calls pass, the fourth is refused; job-status calls never count; a refreshed token (same `sub`, new `jti`) stays limited; another `sub` is unaffected. Caveats: **every configuration reload resets the buckets** (registering another run restored the count to full); denied calls are charged; buckets are per gateway instance, at most 65,536 per rule with the least used dropped; at most 64 conditional entries. | `tool_call_limits_by_sub` (`counted_calls`, `call_over_budget`, `refreshed_token_same_sub`, `denied_call_then_allowed_call`, `reload_reset`). `http/localratelimit.rs` (`MAX_BUCKETS`), `types/local.rs` (`validate_local_conditional_policies`). |
 | Access logs that carry JWT claims and can be streamed | **Yes.** One JSON line per MCP request on stdout with `jwt.sub`, `mcp.method.name`, `mcp.target`, `gen_ai.tool.name`, status, and on a denial `error` and `reason: Authorization`. `accessLog.add` adds CEL fields (here `jwt_sub`, `jwt_jti`, `jwt_role`, `jwt_run_id`, `mcp_method`, `mcp_tool`). `accessLog.otlp` exports the same record as an OTLP log, which the spike's collector wrote to a file. | `access_log`, `results/access-log-sample.jsonl` (an allowed and a denied call). |
-| What does a denial look like on the wire? | **Role denial: HTTP 400, JSON-RPC `{"code": -32602, "message": "unknown resource"}`**, the same reply as for a tool that does not exist (by design, so a caller cannot probe for tools). Deny overlay: the same. Wrong run endpoint: HTTP 403 `text/plain` `authorization failed`. No or bad token: HTTP 401. Over budget: HTTP 200 with `result.isError: true` and text `rate limit exceeded (retry after ...; limit 3, remaining 0)`, plus `x-ratelimit-*` headers. Unknown target prefix: HTTP 500, `-32603`. The access log still tells a denial from a missing tool (`reason: Authorization`). | `denial_on_the_wire` (`denial_indistinguishable_from_missing_tool: true`). `mcp/mod.rs` (the comment above `Error::Authorization => "unknown resource"`). |
+| What does a denial look like on the wire? | **Role denial: HTTP 400, JSON-RPC `{"code": -32602, "message": "unknown resource"}`**, the same reply as for any tool outside the role's list, whether it exists or not (`ds-tools_no_such_tool` is refused by CEL before any lookup, so a caller cannot probe for tools). Deny overlay: the same. `-32602` alone is not a denial: the gateway also uses it for invalid parameters, and MCP servers return it for bad arguments, so only the message `unknown resource` marks a denial. Wrong run endpoint: HTTP 403 `text/plain` `authorization failed`. No or bad token: HTTP 401. Over budget: HTTP 200 with `result.isError: true` and text `rate limit exceeded (retry after ...; limit 3, remaining 0)`, plus `x-ratelimit-*` headers. Unknown target prefix: HTTP 500, `-32603`. The access log marks a denial with `reason: Authorization`. | `denial_on_the_wire` (`denial_same_as_unlisted_missing_tool: true`; the verdict checks every case's status and body). `mcp/mod.rs` (the comment above `Error::Authorization => "unknown resource"`; `Error::InvalidParams` also maps to `-32602`). |
 
 Two further findings, not asked for:
 
@@ -157,15 +158,19 @@ Two further findings, not asked for:
   stands.
 - **Workers and the engine handle a JSON-RPC error, not a 403.** The worker
   (1.5, 2.4) turns a `tools/call` JSON-RPC error into an error tool result.
-  The engine's tool facade (0.4, 1.4) treats `-32602` on a declared tool as
-  a denial and fails the run; preflight's list check still catches a missing
+  The engine's tool facade (0.4, 1.4) treats a `-32602` error whose message
+  is `unknown resource` as a denial and fails the run (other `-32602`
+  errors are bad arguments, not denials); preflight's list check still catches a missing
   grant first. 2.6's tests assert these codes.
 - **Prompts and the worker see `ds-tools_get_stats`**, while roles, the
   lifecycle and CEL keep `ds-tools/get_stats`. Lifecycle validation (0.5)
   must reject target names outside `[a-z0-9.-]`.
 - **The launcher talks to the admin API** (1.9), which must listen only on
   a network that only the engine can reach (2.5), since it has no
-  authentication. It never replaces the config file by rename.
+  authentication. A 200 from the admin API is not readiness: the launcher
+  polls the run's endpoint until it answers 401 rather than 404 before it
+  hands the URL to the worker, and fails the launch on a timeout. Nothing
+  replaces the config file by rename.
 - **The gateway budget is advisory.** 2.1's refresh check against `CallLog`
   is the binding control, with the overspend bound the plan already names. A
   rate limit service (`mcp.policies.remoteRateLimit`; spike S2 exercised the
@@ -174,8 +179,15 @@ Two further findings, not asked for:
 - **Key rotation** (2.1) must publish a new key at least one JWKS cache
   lifetime before signing with it; the JWKS should be served with a short
   `max-age`.
-- **Deployment** (1.7, 2.3) sets `SESSION_KEY`, so the config can be mounted
-  read-only and gateway replicas share MCP sessions.
+- **Deployment** (1.7, 2.3) sets `SESSION_KEY`, so the gateway never writes
+  a generated key into its config and every replica encrypts MCP session
+  IDs with the same key. The config file stays writable: in file mode every
+  run registration is a write to it, so it cannot be mounted read-only.
+  Each replica has its own file, so with more than one replica a
+  registration must reach every replica (or the launcher polls each one).
+  `config.storage.mode: hybrid`, which keeps admin API resources in a
+  database over a read-only file baseline (`lib.rs` `ConfigStoreMode`), may
+  fit replicas better; the spike did not test it, so 2.3 decides.
 
 The review-queue entries under "Spikes S1 and S2" list the architecture and
 plan lines these change.

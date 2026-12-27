@@ -10,6 +10,7 @@ recorded check, writes the evidence to ``results/`` and tears the stack down.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import itertools
 import json
 import secrets
@@ -21,6 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx
+import jwt
 
 import make_config
 import mcp_http
@@ -41,7 +43,8 @@ SEEN = {
 }
 CATALOG = GEN / "gateway" / "model-catalog.json"
 
-# Phase numbers make each check's sub unique, even across runs against a kept stack.
+# Phase numbers make each check's sub unique. The random start keeps subs unique when checks are
+# rerun by hand (python -c) against a stack left up with --keep.
 _phase = itertools.count(secrets.randbelow(10**6) * 1000)
 Check = dict[str, Any]
 
@@ -94,11 +97,28 @@ def gateway_log() -> list[dict[str, Any]]:
     return out
 
 
-def last_request_log(path: str) -> dict[str, Any]:
-    time.sleep(0.3)
-    return [
-        ln for ln in gateway_log() if ln.get("scope") == "request" and ln.get("http.path") == path
-    ][-1]
+def sub_of(tok: str) -> str:
+    sub: str = jwt.decode(tok, options={"verify_signature": False})["sub"]
+    return sub
+
+
+def last_request_log(path: str, tok: str) -> dict[str, Any]:
+    """The newest access log line for `path` from this token's sub, once it has been written."""
+    sub = sub_of(tok)
+    found: list[dict[str, Any]] = []
+
+    def written() -> bool:
+        found[:] = [
+            ln
+            for ln in gateway_log()
+            if ln.get("scope") == "request"
+            and ln.get("http.path") == path
+            and ln.get("jwt.sub") == sub
+        ]
+        return bool(found)
+
+    wait_for(written, timeout=10, step=0.2)
+    return found[-1]
 
 
 def traceparent() -> tuple[str, str]:
@@ -165,7 +185,7 @@ def check_decisions() -> Check:
     }
     resp = httpx.post(f"{LLM}/v1/decisions", json=body, headers={"authorization": f"Bearer {tok}"})
     upstream = [s for s in seen("llm") if s["path"] in ("/v1/systemone", "/v1/decisions")]
-    log = last_request_log("/v1/decisions")
+    log = last_request_log("/v1/decisions", tok)
     openai = httpx.post(
         f"{LLM}/v1/decisions",
         json={**body, "model": "decisions-openai"},
@@ -218,7 +238,7 @@ def check_webhook() -> Check:
     )
     hook_calls = seen("webhook")
     upstream = seen("llm")
-    masked_log = last_request_log("/v1/chat/completions")
+    masked_log = last_request_log("/v1/chat/completions", tok)
     rejected = chat(tok, text="BLOCK_ME please")
     rejected_upstream_calls = len(seen("llm")) - len(upstream)
     leak = chat(tok, text="LEAK the key")
@@ -259,8 +279,11 @@ def check_jwt() -> Check:
             chat(token("ds.modeling.classification"), model="reasoning")
         )["http_status"],
     }
-    ok = results["valid"]["http_status"] == 200 and all(
-        r["http_status"] == 401 for n, r in results.items() if n != "valid"
+    ok = (
+        results["valid"]["http_status"] == 200
+        and all(r["http_status"] == 401 for n, r in results.items() if n != "valid")
+        and tiers["cleaning_role_on_reasoning_tier"]["http_status"] == 403
+        and tiers["modeling_role_on_reasoning_tier"] == 200
     )
     return {
         "verdict": "yes" if ok else "no",
@@ -278,7 +301,11 @@ def check_token_limit() -> Check:
     refreshed = chat(token("ds.cleaning", phase=phase))
     other = chat(token("ds.cleaning"))
     statuses = [c.status_code for c in calls]
-    ok = statuses[:3] == [200, 200, 200] and statuses[3] == 429 and refreshed.status_code == 429
+    ok = (
+        statuses == [200, 200, 200, 429]
+        and refreshed.status_code == 429
+        and other.status_code == 200
+    )
     return {
         "verdict": "yes" if ok else "no",
         "summary": f"localRateLimit type tokens keyed by jwt.sub ({make_config.TOKENS_PER_VISIT} tokens; 1500 "
@@ -297,48 +324,80 @@ def check_token_limit() -> Check:
     }
 
 
+def _rls_seen() -> list[dict[str, Any]]:
+    return [s for s in seen("grpc") if s["rpc"] == "RateLimitService.ShouldRateLimit"]
+
+
 def check_cost_limit() -> Check:
     clear_seen()
     tok = token("ds.modeling.classification")
-    calls = [chat(tok, model="reasoning") for _ in range(3)]
-    rls = [s for s in seen("grpc") if s["rpc"] == "RateLimitService.ShouldRateLimit"]
+    calls = []
+    for _ in range(3):
+        charges = sum(1 for r in _rls_seen() if r["descriptors"][0]["hits_addend"])
+        calls.append(chat(tok, model="reasoning"))
+        if calls[-1].status_code == 200:
+            # The gateway sends the charge from a background task after the response, so wait for
+            # it: without this the next call's check can reach the service first.
+            wait_for(
+                lambda n=charges: (
+                    sum(1 for r in _rls_seen() if r["descriptors"][0]["hits_addend"]) > n
+                ),
+                timeout=5,
+            )
+    rls = _rls_seen()
     statuses = [c.status_code for c in calls]
-    ok = statuses == [200, 200, 429]
+    # The local token limit (4000 tokens, 1500 a call) still admits a third call, so a 429 on the
+    # third call must come from the rate limit service; its last answer confirms that.
+    ok = statuses == [200, 200, 429] and bool(rls) and rls[-1].get("overall_code") == "OVER_LIMIT"
     return {
         "verdict": "yes, through a rate limit service" if ok else "no",
         "summary": "No local USD limit exists. remoteRateLimit with type tokens and cost "
         "'int(llm.cost.total * 1000000.0)' sends each call's cost (micro-USD) to a rate limit service under "
-        "a jwt.sub descriptor: a check with hits_addend 0 before the call, the charge after it. A $0.010 "
-        "budget at $0.006 a call refuses the third call (one call of overrun).",
+        "a jwt.sub descriptor: a check with hits_addend 0 before the call, the charge after it, sent "
+        "fire-and-forget. With serial calls a $0.010 budget at $0.006 a call refuses the third call (one "
+        "call of overrun); concurrent calls can each pass the check before any charge lands.",
         "call_statuses": statuses,
         "refused_call": wire(calls[2]),
         "rate_limit_service_saw": rls,
     }
 
 
-def check_catalog_file() -> Check:
-    original = (HERE / "config" / "model-catalog.json").read_text()
-    if CATALOG.read_text() != original:  # a kept stack from an earlier run
-        loads = _catalog_loads()
-        CATALOG.write_text(original)
-        wait_for(lambda: _catalog_loads() > loads, timeout=15)
-    chat(token("ds.cleaning"))
-    before = last_request_log("/v1/chat/completions").get("agw.ai.usage.cost.total")
+def _write_catalog(text: str) -> float:
+    """Write the live catalog and wait for the gateway to load it; returns the seconds it took."""
     loads = _catalog_loads()
-    data = json.loads(CATALOG.read_text())
+    CATALOG.write_text(text)
+    return wait_for(lambda: _catalog_loads() > loads, timeout=15)
+
+
+def _cost_of_one_call() -> str | None:
+    tok = token("ds.cleaning")
+    chat(tok)
+    cost: str | None = last_request_log("/v1/chat/completions", tok).get("agw.ai.usage.cost.total")
+    return cost
+
+
+def check_catalog_file() -> Check:
+    original = CATALOG.read_text()
+    before = _cost_of_one_call()
+    data = json.loads(original)
     data["providers"]["openai"]["models"]["gpt-mock-standard"]["rates"]["input"] = "10.00"
-    CATALOG.write_text(json.dumps(data, indent=2) + "\n")
-    seconds = wait_for(lambda: _catalog_loads() > loads, timeout=15)
-    chat(token("ds.cleaning"))
-    after = last_request_log("/v1/chat/completions").get("agw.ai.usage.cost.total")
+    try:
+        seconds = _write_catalog(json.dumps(data, indent=2) + "\n")
+        after = _cost_of_one_call()
+    finally:
+        _write_catalog(original)  # later checks price calls at the committed rates
+    restored = _cost_of_one_call()
     reload_lines = [ln for ln in gateway_log() if "model catalog" in ln.get("message", "")]
     return {
-        "verdict": "yes" if before != after else "no",
+        "verdict": "yes"
+        if before == "0.0020" and after == "0.0110" and restored == before
+        else "no",
         "summary": "config.modelCatalog[].file loads a cost catalog (USD per million tokens, keyed by provider "
         "and provider model) and reloads it when the file changes, without a config reload.",
         "catalog_file": json.loads((HERE / "config" / "model-catalog.json").read_text()),
         "cost_before_edit": before,
         "cost_after_input_rate_1_to_10": after,
+        "cost_after_restoring_the_file": restored,
         "reload_seen_after_seconds": round(seconds, 2),
         "gateway_log": [ln.get("message") for ln in reload_lines],
     }
@@ -366,8 +425,9 @@ _LOG_KEYS = (
 
 
 def check_access_log() -> Check:
-    chat(token("ds.cleaning"))
-    line = last_request_log("/v1/chat/completions")
+    tok = token("ds.cleaning")
+    chat(tok)
+    line = last_request_log("/v1/chat/completions", tok)
     otlp = _otlp_log_record()
     ok = (
         line.get("gen_ai.usage.input_tokens") == 1000
@@ -392,13 +452,24 @@ def check_tracing() -> Check:
     s = mcp_http.Session(MCP, token("ds.cleaning"), extra_headers={"traceparent": mcp_tp})
     s.initialize()
     stub = mcp_http.tool_payload(s.call("get_stats", {"column": "age"})) or {}
-    time.sleep(6)  # the gateway batches span export
+    # The gateway batches span export, so wait until both traces have arrived.
+    with contextlib.suppress(TimeoutError):
+        wait_for(lambda: {trace_id, mcp_trace} <= {sp["trace_id"] for sp in _spans()}, timeout=20)
     spans = _spans()
     llm_spans = [sp for sp in spans if sp["trace_id"] == trace_id]
     mcp_spans = [sp for sp in spans if sp["trace_id"] == mcp_trace]
-    ok = llm_tp.split("-")[1:2] == [trace_id] and (stub.get("traceparent") or "").split("-")[
-        1:2
-    ] == [mcp_trace]
+
+    def carries(header: str | None, tid: str) -> bool:
+        return (header or "").split("-")[1:2] == [tid]
+
+    ok = (
+        carries(llm_tp, trace_id)
+        and bool(webhook_tps)
+        and all(carries(h, trace_id) for h in webhook_tps)
+        and carries(stub.get("traceparent"), mcp_trace)
+        and bool(llm_spans)
+        and bool(mcp_spans)
+    )
     return {
         "verdict": "yes" if ok else "no",
         "summary": "An incoming W3C traceparent is continued: the provider, the guardrail webhook and the MCP "
@@ -424,9 +495,17 @@ def check_mcp_hook() -> Check:
     calls = seen("grpc")
     responses = [c for c in calls if c["rpc"] == "ExtMcp.CheckResponse"]
     requests = [c for c in calls if c["rpc"] == "ExtMcp.CheckRequest"]
+    risky = {
+        r["mcp_request"]["name"]: r["metadata_context"].get("risky")
+        for r in requests
+        if isinstance(r.get("mcp_request"), dict)
+    }
     ok = (
         "fetch_docs" not in listed
         and any(r["method"] == "tools/list" for r in responses)
+        and risky.get("get_stats") is False
+        and risky.get("drop_table") is True
+        and allowed.status == 200
         and blocked.status == 200
         and isinstance(blocked.body, dict)
         and blocked.body.get("result", {}).get("isError") is True
@@ -441,6 +520,7 @@ def check_mcp_hook() -> Check:
         "tools_list_seen_by_client": listed,
         "check_response_for_tools_list": responses[0] if responses else None,
         "check_request_for_allowed_call": requests[0] if requests else None,
+        "risky_metadata_by_tool": risky,
         "allowed_call": mcp_http.tool_payload(allowed),
         "blocked_call_on_the_wire": blocked.wire(),
     }
