@@ -1,0 +1,59 @@
+[project]
+name = "governor-ds-tools"
+version = "0.1.0"
+description = "mr-governor ds-tools: the data-science MCP tool server, one container per run."
+readme = "README.md"
+requires-python = ">=3.14"
+# Workspace dependencies also need an entry under [tool.uv.sources].
+# The ML stack follows GOVERNOR's pyproject. pandas stays below 3 for the
+# port (decision record 0007): pandas 3's copy-on-write and default string
+# dtype change behaviour the ported tools were written against.
+dependencies = [
+    "catboost>=1.2.8",
+    "governor-core",
+    "governor-mcp-kit",
+    "imbalanced-learn>=0.14",
+    "lightgbm>=4.6",
+    "numpy>=2.3",
+    "optuna>=4.5",
+    "pandas>=2.3.3,<3",
+    "psutil>=7.0",
+    "pydantic>=2.14.4,<3",
+    "pydantic-settings>=2.16",
+    "pytabkit>=1.7",
+    "scikit-learn>=1.7",
+    "scipy>=1.16",
+    "torch>=2.9",
+    "xgboost>=3.0",
+]
+
+[project.optional-dependencies]
+# GOVERNOR's forecasting extra. Not in the image yet (review queue, 1.2);
+# the capabilities tool reports whether it is installed.
+forecasting = [
+    "pmdarima>=2.0",
+    "prophet>=1.1",
+]
+
+[dependency-groups]
+dev = [
+    "governor-testkit",
+    "pandas-stubs>=2.3.3,<3",
+]
+
+[tool.uv.sources]
+governor-core = { workspace = true }
+governor-mcp-kit = { workspace = true }
+governor-testkit = { workspace = true }
+# CPU-only torch wheels on Linux (CI and the image): the default Linux wheel
+# pulls several gigabytes of CUDA libraries that a CPU container never uses.
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"

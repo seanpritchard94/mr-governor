@@ -84,6 +84,16 @@ explicit_package_bases = true
 # stored there; their contract tests run them against real spans.
 exclude = ["^spikes/", "^templates/", "^domains/[^/]+/evals/phoenix/code/"]
 
+# ds-tools' ML stack ships without type information (GOVERNOR's list).
+# xgboost is typed but does not re-export its estimators, so its imports are
+# checked as attr-defined there instead.
+[[tool.mypy.overrides]]
+module = [
+    "catboost.*", "imblearn.*", "lightgbm.*", "optuna.*", "pmdarima.*", "prophet.*",
+    "pytabkit.*", "scipy.*", "sklearn.*", "statsmodels.*",
+]
+ignore_missing_imports = true
+
 [tool.pydantic-mypy]
 init_forbid_extra = true
 init_typed = true
