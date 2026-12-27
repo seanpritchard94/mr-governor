@@ -4,6 +4,7 @@
 [importlinter]
 root_packages =
     governor_core
+    governor_engine
     governor_testkit
 
 # The adapters-and-domains contract is added when the first project
