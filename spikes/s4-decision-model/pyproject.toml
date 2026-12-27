@@ -1,0 +1,24 @@
+# Standalone spike project with no dependencies: both scripts use only the
+# standard library, so `python3 latency.py` is all it takes to run. It is not
+# meant to join the uv workspace; subphase 0.1 (built in parallel) excludes
+# spikes/ from the workspace, mypy, pytest and import-linter.
+[project]
+name = "s4-decision-model-spike"
+version = "0.0.0"
+description = "Spike S4: time guard-sized calls to a decision-model endpoint"
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "N", "A", "SIM", "RUF"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
