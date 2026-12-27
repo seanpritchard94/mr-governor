@@ -143,6 +143,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
   - an agent role that no phase uses;
   - an engine role assigned to a phase;
   - an agent role that holds a tool the domain manifest marks `engine_only`.
+- Built in `governor_core.lifecycle` and `governor_core.policy`. The domain validates `domain_config` with its own model and passes its goals' tool lists to `resolve_lifecycle`, which expands goal roles, builds engine roles and checks every role against the tool catalog (review queue, "Phase 0.5").
 
 **0.6 Testkit** (M)
 - A contract suite for each port, parameterized over adapters.

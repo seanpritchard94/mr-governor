@@ -1,6 +1,6 @@
 # governor-core
 
-The core of mr-governor: the engine, the lifecycle schema, the policy model, the ports, the events and the registry (architecture section 9). It imports nothing else in the workspace, and no vendor SDK; its only dependencies are pydantic and pydantic-settings.
+The core of mr-governor: the engine, the lifecycle schema, the policy model, the ports, the events and the registry (architecture section 9). It imports nothing else in the workspace, and no vendor SDK; its only dependencies are pydantic, pydantic-settings and PyYAML.
 
 ## The kernel (plan 0.3)
 
@@ -29,4 +29,9 @@ Keep that module light and import the vendor SDK inside the loader.
 
 **Source labels are not a control.** Every `Section` carries a `Source` (instruction, gate, README, tool result, memory, model) so prompt assembly can frame untrusted text as data (`render_section`). Gate text renders unframed, so a gate that quotes a tool result or model text puts the quote in its own section with that source. The worker writes these labels, so guards never rely on them: the guard service screens everything but the instruction sections the engine registered for the visit (architecture section 7.6).
 
-Ports, decorators (0.4) and the lifecycle and policy model (0.5) are not here yet.
+## The lifecycle and policy model (plan 0.5)
+
+- `governor_core.lifecycle`: the lifecycle schema (`LifecycleSchema`), `load_lifecycle`, and `resolve_lifecycle`, which expands goal roles into plain roles, builds engine roles and validates every role against the tool catalog. Also the budget-exhausted trigger order (`choose_budget_exhausted_trigger`).
+- `governor_core.policy`: qualified tool names (`QualifiedTool`, `target/tool`), the tool catalog input (`ToolCatalog`, with `engine_only` marks) and the `PolicyModel` (roles, the `deny` overlay and the `catalog` role).
+
+Ports and decorators (0.4) are not here yet.
