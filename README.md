@@ -17,6 +17,7 @@ Shipped so far (each line dated):
 - 2026-12-27: spikes S1 and S2, agentgateway MCP and LLM.
 - 2026-12-27: subphase 0.1, the `uv` workspace, its checks and CI, with skeleton `governor-core` and `governor-testkit` packages.
 - 2026-12-27: subphase 0.6, the testkit: a contract suite for every port (passing against the null and stub adapters), the fake gateway, a scripted LLM and fakes for the other ports.
+- 2026-12-27: spikes S3 and S5, Pydantic AI against the port, and RealMLP on Linux with child-process costs.
 - 2026-12-27: subphase 1.5, the reference runtime (`governor-runtime`, with a `ToolSession` over MCP streamable HTTP), the core's generic gates, the `llm-anthropic` adapter and the agent-worker service.
 
 Decision records are in [`docs/decisions/`](docs/decisions/). Start with the [reference architecture](docs/design/reference-architecture.md), then read the [implementation plan](docs/design/implementation-plan.md).

@@ -1,0 +1,3 @@
+{"method": "fork", "rc": -9, "kill_to_exit_s": 0.020295749985962175}
+{"method": "forkserver", "rc": -9, "kill_to_exit_s": 0.0179194579977775}
+{"method": "spawn", "rc": -9, "kill_to_exit_s": 0.019724540994502604}
