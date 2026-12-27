@@ -10,6 +10,7 @@ resolution-markers = [
 [manifest]
 members = [
     "governor-core",
+    "governor-data-science",
     "governor-monitor-phoenix",
     "governor-testkit",
 ]
@@ -428,6 +429,33 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [{ name = "types-pyyaml", specifier = ">=6.0" }]
+
+[[package]]
+name = "governor-data-science"
+version = "0.1.0"
+source = { editable = "domains/data-science" }
+dependencies = [
+    { name = "governor-core" },
+    { name = "pydantic" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "governor-monitor-phoenix" },
+    { name = "governor-testkit" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "governor-core", editable = "packages/governor-core" },
+    { name = "pydantic", specifier = ">=2.14.4,<3" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "governor-monitor-phoenix", editable = "adapters/monitor-phoenix" },
+    { name = "governor-testkit", editable = "packages/governor-testkit" },
+]
 
 [[package]]
 name = "governor-monitor-phoenix"

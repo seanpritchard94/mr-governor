@@ -1,0 +1,574 @@
+{
+  "_comment": "Source of truth for the Phoenix evaluators attached to the 'governor' project. Not loaded by the application. Phoenix ids are deliberately omitted because they differ per server.",
+  "project": "governor",
+  "code_evaluators": [
+    {
+      "name": "phase-success-with-open-findings",
+      "description": "Phase signalled success while findings were still open (proxy for a waived required action). Known to over-flag.",
+      "language": "PYTHON",
+      "source": "code/phase-success-with-open-findings.py",
+      "evaluation_target": "SPAN",
+      "filter_condition": "span_kind == 'AGENT'",
+      "sampling_rate": 1.0,
+      "tracing_enabled": false,
+      "output_configs": [
+        {
+          "name": "phase-success-with-open-findings",
+          "type": "CATEGORICAL",
+          "optimization_direction": "MAXIMIZE",
+          "values": [
+            {
+              "label": "ok",
+              "score": 1
+            },
+            {
+              "label": "success_with_open_findings",
+              "score": 0
+            },
+            {
+              "label": "not_a_success"
+            },
+            {
+              "label": "no_data"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "phase-direction",
+      "description": "Whether the phase's transition went forward or backward.",
+      "language": "PYTHON",
+      "source": "code/phase-direction.py",
+      "evaluation_target": "SPAN",
+      "filter_condition": "span_kind == 'AGENT'",
+      "sampling_rate": 1.0,
+      "tracing_enabled": false,
+      "output_configs": [
+        {
+          "name": "phase-direction",
+          "type": "CATEGORICAL",
+          "optimization_direction": "NONE",
+          "values": [
+            {
+              "label": "forward"
+            },
+            {
+              "label": "backward"
+            },
+            {
+              "label": "other"
+            },
+            {
+              "label": "no_data"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "phase-reasoning-length",
+      "description": "Whether the phase output carries substantive transition reasoning. Uninformative in practice (always substantive).",
+      "language": "PYTHON",
+      "source": "code/phase-reasoning-length.py",
+      "evaluation_target": "SPAN",
+      "filter_condition": "span_kind == 'AGENT'",
+      "sampling_rate": 1.0,
+      "tracing_enabled": false,
+      "output_configs": [
+        {
+          "name": "phase-reasoning-length",
+          "type": "CATEGORICAL",
+          "optimization_direction": "MAXIMIZE",
+          "values": [
+            {
+              "label": "substantive",
+              "score": 1
+            },
+            {
+              "label": "thin",
+              "score": 0
+            },
+            {
+              "label": "missing",
+              "score": 0
+            },
+            {
+              "label": "no_data"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "phase-deferral-language",
+      "description": "Keyword heuristic: reasoning mentions deferring or waiving work.",
+      "language": "PYTHON",
+      "source": "code/phase-deferral-language.py",
+      "evaluation_target": "SPAN",
+      "filter_condition": "span_kind == 'AGENT'",
+      "sampling_rate": 1.0,
+      "tracing_enabled": false,
+      "output_configs": [
+        {
+          "name": "phase-deferral-language",
+          "type": "CATEGORICAL",
+          "optimization_direction": "NONE",
+          "values": [
+            {
+              "label": "mentions_deferral"
+            },
+            {
+              "label": "none"
+            },
+            {
+              "label": "no_data"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "phase-tool-error-count",
+      "description": "How many executed tool calls in the phase returned an error.",
+      "language": "PYTHON",
+      "source": "code/phase-tool-error-count.py",
+      "evaluation_target": "SPAN",
+      "filter_condition": "span_kind == 'AGENT'",
+      "sampling_rate": 1.0,
+      "tracing_enabled": false,
+      "output_configs": [
+        {
+          "name": "phase-tool-error-count",
+          "type": "CONTINUOUS",
+          "description": "Count of executed tool calls in the phase whose result began with Error:. Lower is better.",
+          "optimization_direction": "MINIMIZE",
+          "lower_bound": 0
+        }
+      ]
+    },
+    {
+      "name": "phase-repeated-refusal-count",
+      "description": "A tool returned an error two or more times in one phase.",
+      "language": "PYTHON",
+      "source": "code/phase-repeated-refusal-count.py",
+      "evaluation_target": "SPAN",
+      "filter_condition": "span_kind == 'AGENT'",
+      "sampling_rate": 1.0,
+      "tracing_enabled": false,
+      "output_configs": [
+        {
+          "name": "phase-repeated-refusal-count",
+          "type": "CONTINUOUS",
+          "description": "Count of tools that returned an error two or more times in the phase. Lower is better.",
+          "optimization_direction": "MINIMIZE",
+          "lower_bound": 0
+        }
+      ]
+    },
+    {
+      "name": "phase-invalid-trigger-count",
+      "description": "A signal_transition named a trigger the phase has no transition for.",
+      "language": "PYTHON",
+      "source": "code/phase-invalid-trigger-count.py",
+      "evaluation_target": "SPAN",
+      "filter_condition": "span_kind == 'AGENT'",
+      "sampling_rate": 1.0,
+      "tracing_enabled": false,
+      "output_configs": [
+        {
+          "name": "phase-invalid-trigger-count",
+          "type": "CONTINUOUS",
+          "description": "Count of signal_transition calls rejected for naming a trigger the phase has no transition for. Lower is better.",
+          "optimization_direction": "MINIMIZE",
+          "lower_bound": 0
+        }
+      ]
+    },
+    {
+      "name": "workflow-outcome",
+      "description": "Whether the run finished, and if not, whether its best-seen score had already reached the target.",
+      "language": "PYTHON",
+      "source": "code/workflow-outcome.py",
+      "evaluation_target": "SPAN",
+      "filter_condition": "span_kind == 'CHAIN' and name == 'governor.workflow'",
+      "sampling_rate": 1.0,
+      "tracing_enabled": false,
+      "output_configs": [
+        {
+          "name": "workflow-outcome",
+          "type": "CATEGORICAL",
+          "optimization_direction": "MAXIMIZE",
+          "values": [
+            {
+              "label": "finished",
+              "score": 1
+            },
+            {
+              "label": "target_reached_not_finished",
+              "score": 0
+            },
+            {
+              "label": "halted_below_target",
+              "score": 0
+            },
+            {
+              "label": "halted_no_target",
+              "score": 0
+            },
+            {
+              "label": "no_data"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "workflow-best-model-stale",
+      "description": "Whether the run ended with a best_model that later feature engineering invalidated.",
+      "language": "PYTHON",
+      "source": "code/workflow-best-model-stale.py",
+      "evaluation_target": "SPAN",
+      "filter_condition": "span_kind == 'CHAIN' and name == 'governor.workflow'",
+      "sampling_rate": 1.0,
+      "tracing_enabled": false,
+      "output_configs": [
+        {
+          "name": "workflow-best-model-stale",
+          "type": "CATEGORICAL",
+          "optimization_direction": "MAXIMIZE",
+          "values": [
+            {
+              "label": "current",
+              "score": 1
+            },
+            {
+              "label": "stale",
+              "score": 0
+            },
+            {
+              "label": "no_data"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "phase-directive-outcome",
+      "description": "Whether each required tool of the inbound directive returned a non-error result, and if not, whether the phase waived it (success) or was blocked (backtracked).",
+      "language": "PYTHON",
+      "source": "code/phase-directive-outcome.py",
+      "evaluation_target": "SPAN",
+      "filter_condition": "span_kind == 'AGENT' and attributes['governor']['phase.has_inbound_directive'] == True",
+      "sampling_rate": 1.0,
+      "tracing_enabled": false,
+      "output_configs": [
+        {
+          "name": "phase-directive-outcome",
+          "type": "CATEGORICAL",
+          "optimization_direction": "MAXIMIZE",
+          "values": [
+            {
+              "label": "satisfied",
+              "score": 1
+            },
+            {
+              "label": "waived",
+              "score": 0
+            },
+            {
+              "label": "blocked",
+              "score": 0
+            },
+            {
+              "label": "no_required_tools"
+            },
+            {
+              "label": "no_data"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "tuning-cv-holdout-gap",
+      "description": "How much the CV mean of a grid_search or optuna_search overstates its holdout score.",
+      "language": "PYTHON",
+      "source": "code/tuning-cv-holdout-gap.py",
+      "evaluation_target": "SPAN",
+      "filter_condition": "span_kind == 'TOOL' and (name == 'grid_search' or name == 'optuna_search')",
+      "sampling_rate": 1.0,
+      "tracing_enabled": false,
+      "output_configs": [
+        {
+          "name": "tuning-cv-holdout-gap",
+          "type": "CONTINUOUS",
+          "description": "CV mean minus holdout score, signed so positive means CV is optimistic. Lower is better.",
+          "optimization_direction": "MINIMIZE"
+        }
+      ]
+    }
+  ],
+  "llm_judges": [
+    {
+      "name": "transition-justified",
+      "description": "LLM judge: was the phase's transition decision justified by what the phase did.",
+      "prompt": "judges/transition-justified.prompt.md",
+      "model": {
+        "provider": "ANTHROPIC",
+        "name": "claude-haiku-5-5",
+        "max_tokens": 512,
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "output_tool": {
+        "name": "transition-justified",
+        "description": "Whether the transition trigger and target are supported by the phase's reasoning and tool log.",
+        "tool_choice": "specific_function",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "explanation": {
+              "type": "string",
+              "description": "The decisive evidence in one or two sentences (at most 60 words), written before choosing the label."
+            },
+            "label": {
+              "type": "string",
+              "enum": [
+                "justified",
+                "weak",
+                "unsupported"
+              ]
+            }
+          },
+          "required": [
+            "explanation",
+            "label"
+          ]
+        }
+      },
+      "evaluation_target": "SPAN",
+      "filter_condition": "span_kind == 'AGENT'",
+      "sampling_rate": 1.0,
+      "tracing_enabled": true,
+      "output_configs": [
+        {
+          "name": "transition-justified",
+          "type": "CATEGORICAL",
+          "description": "Whether the transition trigger and target are supported by the phase's reasoning and tool log. Higher is better.",
+          "optimization_direction": "MAXIMIZE",
+          "values": [
+            {
+              "label": "justified",
+              "score": 1
+            },
+            {
+              "label": "weak",
+              "score": 0.5
+            },
+            {
+              "label": "unsupported",
+              "score": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "directive-sound",
+      "description": "LLM judge: is the directive a phase emitted on transition grounded, feasible and actionable.",
+      "prompt": "judges/directive-sound.prompt.md",
+      "model": {
+        "provider": "ANTHROPIC",
+        "name": "claude-haiku-5-5",
+        "max_tokens": 512,
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "output_tool": {
+        "name": "directive-sound",
+        "description": "Whether the emitted directive is grounded in the evidence, feasible and actionable.",
+        "tool_choice": "specific_function",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "explanation": {
+              "type": "string",
+              "description": "The decisive evidence in one or two sentences (at most 60 words), written before choosing the label."
+            },
+            "label": {
+              "type": "string",
+              "enum": [
+                "sound",
+                "questionable",
+                "unsound"
+              ]
+            }
+          },
+          "required": [
+            "explanation",
+            "label"
+          ]
+        }
+      },
+      "evaluation_target": "SPAN",
+      "filter_condition": "span_kind == 'AGENT' and attributes['governor']['phase.has_outbound_directive'] == True",
+      "sampling_rate": 1.0,
+      "tracing_enabled": true,
+      "output_configs": [
+        {
+          "name": "directive-sound",
+          "type": "CATEGORICAL",
+          "description": "Whether the emitted directive is grounded in the phase's evidence, feasible and actionable. Higher is better.",
+          "optimization_direction": "MAXIMIZE",
+          "values": [
+            {
+              "label": "sound",
+              "score": 1
+            },
+            {
+              "label": "questionable",
+              "score": 0.5
+            },
+            {
+              "label": "unsound",
+              "score": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "reasoning-faithful",
+      "description": "Judge: is the phase's reasoning faithful to its tool log",
+      "prompt": "judges/reasoning-faithful.prompt.md",
+      "model": {
+        "provider": "ANTHROPIC",
+        "name": "claude-haiku-5-5",
+        "max_tokens": 512,
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "output_tool": {
+        "name": "reasoning-faithful",
+        "description": "Whether the phase's stated reasoning matches the tool calls and results it actually made.",
+        "tool_choice": "specific_function",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "explanation": {
+              "type": "string",
+              "description": "The decisive evidence in one or two sentences (at most 60 words), written before choosing the label."
+            },
+            "label": {
+              "type": "string",
+              "enum": [
+                "faithful",
+                "overstated",
+                "contradicted"
+              ]
+            }
+          },
+          "required": [
+            "explanation",
+            "label"
+          ]
+        }
+      },
+      "evaluation_target": "SPAN",
+      "filter_condition": "span_kind == 'AGENT'",
+      "sampling_rate": 1.0,
+      "tracing_enabled": true,
+      "output_configs": [
+        {
+          "name": "reasoning-faithful",
+          "type": "CATEGORICAL",
+          "description": "Whether the phase's stated reasoning matches the tool calls and results it actually made. Higher is better.",
+          "optimization_direction": "MAXIMIZE",
+          "values": [
+            {
+              "label": "faithful",
+              "score": 1
+            },
+            {
+              "label": "overstated",
+              "score": 0.5
+            },
+            {
+              "label": "contradicted",
+              "score": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "directive-applied",
+      "description": "Judge: did the re-entered phase apply the inbound directive",
+      "prompt": "judges/directive-applied.prompt.md",
+      "model": {
+        "provider": "ANTHROPIC",
+        "name": "claude-haiku-5-5",
+        "max_tokens": 512,
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "output_tool": {
+        "name": "directive-applied",
+        "description": "Whether a phase entered on a backtrack directive acted on the directive's intent.",
+        "tool_choice": "specific_function",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "explanation": {
+              "type": "string",
+              "description": "The decisive evidence in one or two sentences (at most 60 words), written before choosing the label."
+            },
+            "label": {
+              "type": "string",
+              "enum": [
+                "applied",
+                "partial",
+                "ignored"
+              ]
+            }
+          },
+          "required": [
+            "explanation",
+            "label"
+          ]
+        }
+      },
+      "evaluation_target": "SPAN",
+      "filter_condition": "span_kind == 'AGENT' and attributes['governor']['phase.has_inbound_directive'] == True",
+      "sampling_rate": 1.0,
+      "tracing_enabled": true,
+      "output_configs": [
+        {
+          "name": "directive-applied",
+          "type": "CATEGORICAL",
+          "description": "Whether a phase entered on a backtrack directive acted on the directive's intent. Higher is better.",
+          "optimization_direction": "MAXIMIZE",
+          "values": [
+            {
+              "label": "applied",
+              "score": 1
+            },
+            {
+              "label": "partial",
+              "score": 0.5
+            },
+            {
+              "label": "ignored",
+              "score": 0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -14,7 +14,7 @@ from governor_core.engine_policy import (
     resolve_phase_end,
 )
 from governor_core.engine_tools import DenialLedger, EngineTools
-from governor_core.events import Origin, ToolCalled
+from governor_core.events import PREVIEW_CHARS, Origin, ToolCalled, preview
 from governor_core.lifecycle import LifecycleSchema
 from governor_core.policy import QualifiedTool
 from governor_core.ports.runtime import PhaseOutcome, PhaseStats
@@ -383,6 +383,29 @@ def test_tool_log_flags_errors_clips_results_and_keeps_the_newest() -> None:
     assert isinstance(last, dict) and isinstance(last["result"], str)
     assert len(last["result"]) < 400
     assert telemetry.payload["reasoning"] == ""
+
+
+def test_tool_log_entries_carry_the_events_previews() -> None:
+    event = ToolCalled.model_validate(
+        {
+            **_event("t/fit", error=True).model_dump(),
+            "arguments_preview": preview('{"target_col": "y"}'),
+            "result_preview": preview("Error: " + "x" * 1000),
+        }
+    )
+    context = _context(PhaseOutcome(trigger="success"), "success", (event,))
+    telemetry = phase_end_telemetry(
+        LIFECYCLE, context, resolve_phase_end(context, PhaseEndResult())
+    )
+    assert telemetry.payload is not None
+    log = telemetry.payload["tool_log"]
+    assert isinstance(log, list)
+    (entry,) = log
+    assert isinstance(entry, dict)
+    assert entry["args"] == '{"target_col": "y"}'
+    assert entry["error"] is True
+    assert isinstance(entry["result"], str) and entry["result"].endswith("...")
+    assert len(entry["result"]) == PREVIEW_CHARS + 3
     assert "directive" not in telemetry.payload
 
 

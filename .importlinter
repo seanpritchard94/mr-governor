@@ -4,6 +4,7 @@
 [importlinter]
 root_packages =
     governor_core
+    governor_data_science
     governor_monitor_phoenix
     governor_testkit
 
@@ -23,7 +24,9 @@ forbidden_modules = governor_testkit
 name = Adapters and domains import only governor_core and governor_mcp_kit
 type = forbidden
 source_modules =
+    governor_data_science
     governor_monitor_phoenix
 forbidden_modules =
+    governor_data_science
     governor_monitor_phoenix
     governor_testkit

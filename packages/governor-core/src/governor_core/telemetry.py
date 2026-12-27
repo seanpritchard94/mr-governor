@@ -31,7 +31,8 @@ monitor's content policy governs it. Attributes hold filterable facts.
 Everything here except the two ``record_*`` helpers is a pure function over
 typed values; the helpers only write the result to a :class:`Span`.
 
-Tool-call counts and the tool log come from the worker's tool-call events,
+Tool-call counts and the tool log (with the events' clipped argument and
+result previews) come from the worker's tool-call events,
 which are untrusted (architecture principle 6). That is fine for telemetry:
 these spans steer evaluation, and nothing here is an audit record.
 """
@@ -46,7 +47,7 @@ from typing import Final, Protocol, runtime_checkable
 from pydantic import Field
 
 from governor_core.engine_policy import PhaseEnd, PhaseEndContext
-from governor_core.events import ToolCalled
+from governor_core.events import ToolCalled, preview
 from governor_core.lifecycle.schema import LifecycleSchema
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.monitor import Span
@@ -107,8 +108,6 @@ TOOL_IS_ERROR: Final = "governor.tool.is_error"
 
 TOOL_LOG_MAX_ENTRIES: Final = 40
 """The phase output's tool log keeps the newest calls only (GOVERNOR's limit)."""
-
-_LOG_FIELD_CHARS = 300
 
 
 class PhaseAttr:
@@ -322,19 +321,21 @@ def _transition(lifecycle: LifecycleSchema, phase: str, trigger: str) -> dict[st
     }
 
 
-def _clip(value: JsonValue) -> str:
-    text = value if isinstance(value, str) else json.dumps(value, sort_keys=True)
-    return text if len(text) <= _LOG_FIELD_CHARS else text[:_LOG_FIELD_CHARS] + "..."
-
-
 def _tool_log(events: Sequence[ToolCalled]) -> list[JsonValue]:
-    """The newest calls, compact. Events carry no arguments or text, only the
-    outcome and structured content, so that is what the log shows."""
+    """The newest calls, compact: clipped arguments and result, and whether it
+    errored, as GOVERNOR's phase output had. A result with no text preview
+    shows its structured content instead."""
     return [
         {
             "tool": e.tool,
+            "args": e.arguments_preview,
+            "result": e.result_preview
+            or (
+                ""
+                if e.structured_content is None
+                else preview(json.dumps(e.structured_content, sort_keys=True))
+            ),
             "error": e.is_error,
-            "result": "" if e.structured_content is None else _clip(e.structured_content),
         }
         for e in events[-TOOL_LOG_MAX_ENTRIES:]
     ]

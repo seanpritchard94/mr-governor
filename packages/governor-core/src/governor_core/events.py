@@ -29,6 +29,7 @@ from governor_core.types.json import JsonObject
 from governor_core.types.tools import TOOL_NAME_PATTERN
 
 __all__ = [
+    "PREVIEW_CHARS",
     "AnyEvent",
     "DomainEvent",
     "EventBus",
@@ -39,9 +40,18 @@ __all__ = [
     "RunFinished",
     "Subscription",
     "ToolCalled",
+    "preview",
 ]
 
 _log = logging.getLogger(__name__)
+
+PREVIEW_CHARS = 300
+"""How much of a tool call's arguments and result a :class:`ToolCalled` keeps."""
+
+
+def preview(text: str) -> str:
+    """``text`` clipped to :data:`PREVIEW_CHARS`, with ``...`` when it was cut."""
+    return text if len(text) <= PREVIEW_CHARS else text[:PREVIEW_CHARS] + "..."
 
 
 class Origin(StrEnum):
@@ -78,7 +88,9 @@ class ToolCalled(_VisitEvent):
     """A tool call finished during a visit.
 
     Carries the call's outcome and structured content (for gates and engine
-    policy), not its arguments or text.
+    policy). Its arguments and text appear only as short previews, for the
+    phase span's tool log, which Phoenix judges read (span contract, plan
+    1.6); nothing may steer on them.
     """
 
     kind: Literal["tool_called"] = "tool_called"
@@ -86,6 +98,10 @@ class ToolCalled(_VisitEvent):
     tool: str = Field(pattern=TOOL_NAME_PATTERN)
     is_error: bool = False
     structured_content: JsonObject | None = None
+    arguments_preview: str = Field(default="", max_length=PREVIEW_CHARS + 3)
+    """The call's arguments as JSON, clipped with :func:`preview` (model-written)."""
+    result_preview: str = Field(default="", max_length=PREVIEW_CHARS + 3)
+    """The start of the result's text, clipped with :func:`preview` (tool output)."""
 
 
 class PhaseFinished(_VisitEvent):
