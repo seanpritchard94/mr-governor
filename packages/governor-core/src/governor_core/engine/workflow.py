@@ -327,7 +327,11 @@ class WorkflowEngine:
                     "governor.cost_usd": str(result.cost.usd),
                 }
             )
-        await self._write_records(result)
+        try:
+            await self._write_records(result)
+        except Exception:
+            # The result still reaches the caller and the bus; the records are lost.
+            _log.exception("Could not write the records of run %s", request.run_id)
         self._bus.publish(
             RunFinished(
                 run_id=request.run_id,

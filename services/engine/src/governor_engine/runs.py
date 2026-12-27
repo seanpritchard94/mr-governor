@@ -19,8 +19,9 @@ from typing import Protocol
 from pydantic import Field
 
 from governor_core.budget import utc_now
-from governor_core.engine import RunRequest, RunResult
+from governor_core.engine import FAILED, RunRequest, RunResult
 from governor_core.events import DomainEvent, EventBus, RunFinished
+from governor_core.ports.run_store import RunStoreReader, StoreTree
 from governor_core.types.base import FrozenModel
 from governor_core.types.ids import RunId
 from governor_core.types.json import JsonObject
@@ -29,6 +30,7 @@ from governor_engine.records import AuditRecorder
 __all__ = [
     "Engine",
     "RunBusyError",
+    "RunExistsError",
     "RunManager",
     "RunStatus",
     "RunView",
@@ -65,6 +67,10 @@ class RunBusyError(Exception):
     """A run is already active."""
 
 
+class RunExistsError(RunBusyError):
+    """The run id is taken, here or in the run store."""
+
+
 class UnknownRunError(KeyError):
     pass
 
@@ -75,7 +81,7 @@ class _Run:
     submitted_at: datetime
     cancel: asyncio.Event = field(default_factory=asyncio.Event)
     events: list[DomainEvent] = field(default_factory=list)
-    changed: asyncio.Condition = field(default_factory=asyncio.Condition)
+    changed: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task[RunResult] | None = None
     result: RunResult | None = None
 
@@ -98,11 +104,13 @@ class RunManager:
         engine: Engine,
         bus: EventBus,
         recorder: AuditRecorder,
+        store: RunStoreReader,
         *,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self._engine = engine
         self._recorder = recorder
+        self._store = store
         self._clock = clock
         self._runs: dict[str, _Run] = {}
         self._active: str | None = None
@@ -113,19 +121,18 @@ class RunManager:
         if run is None:
             return
         run.events.append(event)
-        asyncio.get_running_loop().create_task(self._notify(run))
+        run.changed.set()
 
-    @staticmethod
-    async def _notify(run: _Run) -> None:
-        async with run.changed:
-            run.changed.notify_all()
-
-    def submit(self, body: SubmitRequest) -> RunView:
+    async def submit(self, body: SubmitRequest) -> RunView:
         if self._active is not None:
             raise RunBusyError(f"run {self._active} is still running")
         run_id = body.run_id or new_run_id(self._clock)
-        if run_id in self._runs:
-            raise RunBusyError(f"run {run_id} already exists")
+        self._active = run_id  # held across the store check, so two submits cannot race
+        try:
+            await self._check_new(run_id)
+        except BaseException:
+            self._active = None
+            raise
         request = RunRequest(
             run_id=run_id,
             launch_options=body.launch_options,
@@ -135,22 +142,40 @@ class RunManager:
         )
         run = _Run(request=request, submitted_at=self._clock())
         self._runs[run_id] = run
-        self._active = run_id
         run.task = asyncio.get_running_loop().create_task(self._execute(run))
         return self.view(run_id)
 
+    async def _check_new(self, run_id: str) -> None:
+        """Refuse an id this process or the run store already knows: its records must not be overwritten."""
+        if run_id in self._runs:
+            raise RunExistsError(f"run {run_id} already exists")
+        for tree in StoreTree:
+            if run_id in await self._store.runs(tree):
+                raise RunExistsError(f"run {run_id} already has {tree.value} in the run store")
+
     async def _execute(self, run: _Run) -> RunResult:
+        run_id = run.request.run_id
         try:
             result = await self._engine.run(run.request, run.cancel)
-            run.result = result
-            return result
-        finally:
-            self._active = None
-            try:
-                await self._recorder.flush(run.request.run_id)
-            except Exception:
-                _log.exception("Could not write the audit log of %s", run.request.run_id)
-            await self._notify(run)
+        except Exception as exc:
+            # The engine reports failed runs in its result; this is a defect in it.
+            _log.exception("The engine raised for run %s", run_id)
+            now = self._clock()
+            result = RunResult(
+                run_id=run_id,
+                termination_reason=FAILED,
+                error=f"{type(exc).__name__}: {exc}",
+                started_at=run.submitted_at,
+                finished_at=now,
+            )
+        run.result = result
+        self._active = None
+        try:
+            await self._recorder.flush(run_id)
+        except Exception:
+            _log.exception("Could not write the audit log of %s", run_id)
+        run.changed.set()
+        return result
 
     def _get(self, run_id: str) -> _Run:
         try:
@@ -189,6 +214,6 @@ class RunManager:
                     return
             if run.result is not None:
                 return
-            async with run.changed:
-                if sent >= len(run.events) and run.result is None:
-                    await run.changed.wait()
+            # No await between the checks above and the clear, so no event is missed.
+            run.changed.clear()
+            await run.changed.wait()

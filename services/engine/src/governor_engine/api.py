@@ -69,7 +69,7 @@ def build_app(
                 status_code=422,
             )
         try:
-            view = runs.submit(body)
+            view = await runs.submit(body)
         except RunBusyError as exc:
             return _error(409, str(exc))
         return _json(view.model_dump_json(), 201)

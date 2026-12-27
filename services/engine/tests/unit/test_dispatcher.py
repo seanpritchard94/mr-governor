@@ -108,9 +108,11 @@ def test_events_reach_the_callback_and_the_outcome_returns() -> None:
         (_sse(("tool_called", _called(origin="engine"))), "origin"),
     ],
 )
-def test_a_bad_stream_is_a_dispatch_error(stream: bytes, message: str) -> None:
+def test_a_bad_stream_is_a_dispatch_error_and_stops_the_worker(stream: bytes, message: str) -> None:
+    worker = Worker(stream)
     with pytest.raises(DispatchError, match=message):
-        asyncio.run(_dispatcher(Worker(stream)).dispatch(_spec(), lambda e: None))
+        asyncio.run(_dispatcher(worker).dispatch(_spec(), lambda e: None))
+    assert worker.deleted == ["pr-1"]
 
 
 def test_a_refused_create_is_a_dispatch_error() -> None:

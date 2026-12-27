@@ -8,9 +8,11 @@ Tool-call events go to the engine as they arrive, for the bus and for
 prove nothing (architecture principle 6).
 
 When the engine cancels a dispatch (the visit's deadline passed, or the
-run was cancelled), the dispatcher sends ``DELETE /phase-runs/{id}`` and
-waits for the worker to confirm the visit has stopped before the
-cancellation goes on.
+run was cancelled), or the event stream fails, the dispatcher sends
+``DELETE /phase-runs/{id}`` and waits for the worker to confirm the visit
+has stopped before the cancellation or error goes on. A ``failed`` event
+also cancels, which is harmless: the worker treats cancelling a finished
+run as a no-op.
 """
 
 from __future__ import annotations
@@ -85,7 +87,9 @@ class HttpPhaseDispatcher:
         run_id = await self._create(spec)
         try:
             return await self._follow(spec, run_id, on_event)
-        except asyncio.CancelledError:
+        except BaseException:
+            # Cancelled, or the stream broke: either way the worker's run must
+            # stop before the engine closes the visit (the visit fence).
             await asyncio.shield(self._cancel(run_id))
             raise
 

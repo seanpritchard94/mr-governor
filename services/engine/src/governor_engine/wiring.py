@@ -134,7 +134,7 @@ def wire(
         max_iterations=settings.max_iterations,
         token_ttl=timedelta(seconds=settings.token_ttl_seconds),
     )
-    manager = RunManager(engine, bus, recorder)
+    manager = RunManager(engine, bus, recorder, run_store)
     return EngineService(settings, build_app(manager, on_shutdown=client.aclose), manager)
 
 

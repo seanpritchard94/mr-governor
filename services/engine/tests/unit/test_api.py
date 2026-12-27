@@ -65,7 +65,7 @@ def _service() -> tuple[FakeEngine, InMemoryRunStore, httpx2.AsyncClient]:
     recorder = AuditRecorder(store)
     recorder.attach(bus)
     engine = FakeEngine(bus)
-    manager = RunManager(engine, bus, recorder, clock=lambda: NOW)
+    manager = RunManager(engine, bus, recorder, store, clock=lambda: NOW)
     client = httpx2.AsyncClient(
         transport=httpx2.ASGITransport(app=build_app(manager)), base_url="http://engine.invalid"
     )
@@ -126,6 +126,46 @@ def test_the_event_stream_replays_the_run() -> None:
                 if line.startswith("event:")
             ]
         assert kinds == ["phase_started", "tool_called", "run_finished"]
+
+    asyncio.run(scenario())
+
+
+def test_a_run_id_with_stored_records_is_refused() -> None:
+    async def scenario() -> None:
+        engine, store, client = _service()
+        engine.hold.set()
+        ref = StoredRef(run_id="run-old", tree=StoreTree.CHECKPOINTS, name="x.json")
+        await store.write(ref, b"{}")
+        refused = await client.post("/runs", json={"run_id": "run-old"})
+        assert refused.status_code == 409
+        assert "already has checkpoints" in refused.json()["error"]
+        assert engine.requests == []
+        # The refusal released the slot.
+        assert (await client.post("/runs", json={"run_id": "run-new"})).status_code == 201
+
+    asyncio.run(scenario())
+
+
+def test_an_engine_that_raises_still_finishes_the_run() -> None:
+    async def scenario() -> None:
+        engine, _, client = _service()
+
+        async def broken(request: RunRequest, cancel: asyncio.Event | None = None) -> RunResult:
+            raise OSError("disk full")
+
+        engine.run = broken  # type: ignore[method-assign]  # swap in a failing engine
+        await client.post("/runs", json={"run_id": "run-1"})
+        for _ in range(100):
+            view = (await client.get("/runs/run-1")).json()
+            if view["status"] == "finished":
+                break
+            await asyncio.sleep(0)
+        assert view["result"]["termination_reason"] == "failed"
+        assert "disk full" in view["result"]["error"]
+        async with client.stream("GET", "/runs/run-1/events") as response:
+            assert [
+                line async for line in response.aiter_lines() if line.startswith("event:")
+            ] == []
 
     asyncio.run(scenario())
 
