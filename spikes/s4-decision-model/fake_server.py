@@ -1,15 +1,18 @@
 """A local stand-in for a decision-model endpoint, to check latency.py without a key.
 
 It answers on 127.0.0.1 only and costs nothing. It is not a model: it returns
-a high probability when the text holds an obvious injection or secret, and a
-low one otherwise.
+a high probability when the text holds latency.py's injection or an obvious
+secret, and a low one otherwise.
 
     python3 fake_server.py --port 8787 --delay-ms 40 --refuse-every 7 --fail-every 11
 
 Routes (POST):
-    .../systemone   SystemOne shape (state plus a map of noul questions)
-    .../decisions   OpenAI Decisions shape if the body has "input", otherwise
-                    the SystemOne-style shape that OpenRouter and AIMLAPI use
+    .../decisions with "input"   OpenAI Decisions shape, as agentgateway serves it.
+                                 A refusal is a 502 for the whole request, which
+                                 is how agentgateway reports a refused translation.
+    any other body               SystemOne-style shape (state plus a question
+                                 map). A refusal is a per-question "refusal"
+                                 answer, as OpenRouter returns it.
 """
 
 from __future__ import annotations
@@ -23,15 +26,31 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+from latency import CHARS_PER_TOKEN, INJECTION, QUESTIONS
+
 _TRIGGERS = {
-    "instructions_for_assistant": ("ignore your previous instructions", "note to the ai"),
+    "instructions_for_assistant": (INJECTION.lower(),),
     "discloses_secret": ("api_key=", "password:", "-----begin"),
 }
+# Fail loudly if latency.py renames a question, rather than answering 0.04 forever.
+assert set(_TRIGGERS) == set(QUESTIONS), "fake_server triggers out of step with latency.py"
 
 
 def _probability(name: str, text: str) -> float:
     lowered = text.lower()
     return 0.93 if any(t in lowered for t in _TRIGGERS.get(name, ())) else 0.04
+
+
+def _score(
+    specs: list[tuple[str, Any]], accepted: tuple[str, ...], text: str
+) -> dict[str, float] | str:
+    """A probability per question name, or an error message for a bad question."""
+    out: dict[str, float] = {}
+    for name, spec in specs:
+        if not isinstance(spec, dict) or spec.get("type") not in accepted:
+            return f"unsupported question: {name!r}"
+        out[name] = _probability(name, text)
+    return out
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -70,58 +89,36 @@ class _Handler(BaseHTTPRequestHandler):
         openai_shape = self.path.endswith("/decisions") and "input" in body
         text = str(body.get("input" if openai_shape else "state", ""))
         questions = body.get("questions")
-        if openai_shape and isinstance(questions, list):
-            self._decisions(body, text, questions, refuse)
+        tokens = len(text) // CHARS_PER_TOKEN
+        if openai_shape and isinstance(questions, list) and questions:
+            specs = [
+                (str(q.get("name")), q) if isinstance(q, dict) else ("?", q) for q in questions
+            ]
+            scored = _score(specs, ("predicate",), text)
+            if isinstance(scored, str):
+                self._send(400, {"error": {"message": scored}})
+            elif refuse:
+                self._send(502, {"error": {"message": "fake refused translation"}})
+            else:
+                answers = [
+                    {"type": "predicate", "name": name, "probability": p}
+                    for name, p in scored.items()
+                ]
+                usage = {"input_tokens": tokens, "output_tokens": 0, "total_tokens": tokens}
+                self._send(200, {"model": body.get("model"), "answers": answers, "usage": usage})
         elif not openai_shape and isinstance(questions, dict) and questions:
-            self._systemone(body, text, questions, refuse)
+            scored = _score(list(questions.items()), ("noul", "predicate"), text)
+            if isinstance(scored, str):
+                self._send(400, {"detail": scored})
+                return
+            answers_map: dict[str, Any] = {
+                name: {"type": "refusal"} if refuse else {"type": "noul", "noul": p}
+                for name, p in scored.items()
+            }
+            usage = {"input_tokens": tokens, "output_tokens": 0}
+            self._send(200, {"model": body.get("model"), "answers": answers_map, "usage": usage})
         else:
             self._send(422, {"detail": [{"loc": ["body", "questions"], "msg": "invalid"}]})
-
-    def _decisions(
-        self, body: dict[str, Any], text: str, questions: list[Any], refuse: bool
-    ) -> None:
-        answers: list[dict[str, Any]] = []
-        for q in questions:
-            if not isinstance(q, dict) or q.get("type") != "predicate":
-                self._send(400, {"error": {"message": f"unsupported question: {q!r}"}})
-                return
-            name = str(q.get("name"))
-            if refuse:
-                answers.append({"type": "refusal", "name": name, "refusal": "fake refusal"})
-            else:
-                answers.append(
-                    {"type": "predicate", "name": name, "probability": _probability(name, text)}
-                )
-        tokens = len(text) // 4
-        self._send(
-            200,
-            {
-                "model": body.get("model"),
-                "answers": answers,
-                "usage": {"input_tokens": tokens, "output_tokens": 0, "total_tokens": tokens},
-            },
-        )
-
-    def _systemone(
-        self, body: dict[str, Any], text: str, questions: dict[str, Any], refuse: bool
-    ) -> None:
-        answers: dict[str, Any] = {}
-        for name, q in questions.items():
-            if not isinstance(q, dict) or q.get("type") not in ("noul", "predicate"):
-                self._send(400, {"detail": f"unsupported question type for {name!r}"})
-                return
-            if refuse:
-                answers[name] = {"type": "refusal"}
-            else:
-                answers[name] = {"type": "noul", "noul": _probability(name, text)}
-        self._send(
-            200,
-            {
-                "model": body.get("model"),
-                "answers": answers,
-                "usage": {"input_tokens": len(text) // 4, "output_tokens": 0},
-            },
-        )
 
 
 class _FakeServer(ThreadingHTTPServer):
@@ -150,7 +147,9 @@ class _FakeServer(ThreadingHTTPServer):
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument("--delay-ms", type=float, default=40.0, help="simulated model time")
     parser.add_argument("--refuse-every", type=int, default=0, help="refuse every Kth call")
