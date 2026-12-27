@@ -5,7 +5,10 @@ description = "mr-governor core: engine, lifecycle schema, policy model, ports, 
 readme = "README.md"
 requires-python = ">=3.14"
 # The core imports nothing else in the workspace (import-linter enforces it).
-dependencies = []
+dependencies = ["pydantic>=2.14", "pyyaml>=6.0"]
+
+[dependency-groups]
+dev = ["types-pyyaml>=6.0"]
 
 [build-system]
 requires = ["hatchling>=1.27"]

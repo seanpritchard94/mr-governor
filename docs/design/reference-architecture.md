@@ -242,7 +242,7 @@ mcp_targets:
   - { name: web-search, url: "https://search.example.com/mcp", trust: third-party, credentials: secret://web-search-key }
 ```
 
-- **Qualified tool names.** Roles reference tools as `target/tool`, which matches how agentgateway prefixes tool names when it multiplexes targets. Two servers can therefore expose tools with the same name.
+- **Qualified tool names.** Roles, the lifecycle and the policy model name tools as `target/tool`, which is also how CEL sees them (`mcp.tool.target` and `mcp.tool.name`). Two servers can therefore expose tools with the same name. On the wire agentgateway shows the multiplexed name `<target>_<tool>` (decision record 0001); only the gateway adapter maps between the two. Target names may hold only lowercase letters, digits, `-` and `.`, so the wire name splits unambiguously at its first `_`, and the lifecycle loader rejects any other target name.
 - **Credential brokering.** The gateway attaches upstream credentials to third-party targets. The worker and the agent never see a third-party secret.
 - **Pinned tool catalog.**
   - `mrg catalog approve` writes the catalog: every target's tool names, descriptions and schemas, with hashes. It lists each image the engine launches offline, by running the image with its list-tools entrypoint, which prints the server's listing without serving, and records the image's digest. It asks the engine to list every other target through the gateway. It is the catalog's only writer.

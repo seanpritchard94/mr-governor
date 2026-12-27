@@ -1,0 +1,55 @@
+# A small example lifecycle for the core's tests. It is not the data-science
+# lifecycle (plan 1.3): it only exercises the core schema.
+domain: "example_v1"
+initial_phase: "Gather"
+
+model_tiers: [fast, standard, reasoning]
+default_model_tier: standard
+
+budgets:
+  phase: { tool_calls: 20, turns: 40, deadline_seconds: 600 }
+  run: { tool_calls: 200, cost_usd: 5.0, deadline_seconds: 7200 }
+max_backtracks: 3
+
+# GOVERNOR's order (arch 7.7), used here only as an example.
+budget_exhausted_triggers: [data_issue, below_threshold]
+
+roles:
+  example.gather:
+    tools: [notes/search, notes/read, memory/recall_memory]
+  example.draft:
+    tools: ["$goal.draft_tools", memory/recall_memory]   # expands to example.draft.<goal>
+  example.review:
+    tools: [notes/read, notes/score]
+  example.engine:
+    kind: engine
+    tools: [memory/recall_memory, memory/remember]
+
+phases:
+  - id: "Gather"
+    role: example.gather
+    prompt: "prompts/gather.txt"
+    model_tier: fast
+    transitions:
+      - { "on": success, target: Draft }
+  - id: "Draft"
+    role: example.draft
+    prompt: "prompts/draft.txt"
+    budgets: { tool_calls: 40 }
+    transitions:
+      - { "on": success, target: Review }
+      - { "on": data_issue, target: Gather }
+  - id: "Review"
+    role: example.review
+    prompt: "prompts/review.txt"
+    model_tier: reasoning
+    transitions:
+      - { "on": success, target: null }
+      - { "on": below_threshold, target: Draft }
+      - { "on": data_issue, target: Gather }
+
+# Opaque to the core. The domain validates it with its own model.
+domain_config:
+  goals:
+    summary: { draft_tools: [notes/summarize] }
+    report: { draft_tools: [notes/summarize, notes/outline] }
