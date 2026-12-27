@@ -1,0 +1,113 @@
+"""The ``ToolServerLauncher`` port: a run's stateful tool servers (architecture 7.1).
+
+``launch`` starts a per-run target from the image digest the pinned catalog
+approved, with the run's launch options, waits until it is ready, and
+registers it with the gateway under the run's id. Only then does it return:
+the caller may hand the endpoint to a worker straight away. ``remove``
+deregisters and stops it, and is idempotent, so the engine can call it on
+every path that ends a run.
+
+What "ready" means is the adapter's business. For agentgateway (decision
+record 0001) it is ``initialize`` returning 200 on the run's endpoint with a
+token for that run, and 403 with a token for another run.
+"""
+
+from __future__ import annotations
+
+from typing import Protocol, runtime_checkable
+
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl
+
+from governor_core.fail_mode import FailMode
+from governor_core.policy.names import TARGET_PATTERN
+from governor_core.registry import Port
+from governor_core.types.ids import RunId
+from governor_core.types.json import JsonObject
+
+__all__ = [
+    "TOOL_SERVER_LAUNCHER_PORT",
+    "ImageRef",
+    "LaunchError",
+    "LaunchRequest",
+    "LaunchedTarget",
+    "StubToolServerLauncher",
+    "ToolServerLauncher",
+]
+
+_TARGET = f"^{TARGET_PATTERN.pattern}$"
+
+
+class ImageRef(BaseModel):
+    """A container image pinned by digest. The launcher never starts a tag."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    repository: str = Field(min_length=1)
+    digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+
+    def __str__(self) -> str:
+        return f"{self.repository}@{self.digest}"
+
+
+class LaunchRequest(BaseModel):
+    """Start one per-run target. ``options`` are the domain's launch options
+    (for ds-tools: the dataset location and the job timeout)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    run_id: RunId
+    target: str = Field(pattern=_TARGET)
+    image: ImageRef
+    options: JsonObject = Field(default_factory=dict)
+
+
+class LaunchedTarget(BaseModel):
+    """A ready, registered target. ``handle`` is the adapter's own id for it."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    run_id: RunId
+    target: str = Field(pattern=_TARGET)
+    endpoint: HttpUrl
+    """The gateway endpoint that routes to this run's targets."""
+    handle: str = Field(min_length=1)
+
+
+class LaunchError(Exception):
+    """A target failed to start, become ready or register. The run cannot start."""
+
+
+@runtime_checkable
+class ToolServerLauncher(Protocol):
+    async def launch(self, request: LaunchRequest) -> LaunchedTarget: ...
+
+    async def remove(self, target: LaunchedTarget) -> None:
+        """Deregister and stop ``target``. Removing it twice is not an error."""
+        ...
+
+
+class StubToolServerLauncher:
+    """Starts nothing; returns a placeholder endpoint and tracks what is "running"."""
+
+    def __init__(self) -> None:
+        self.running: dict[str, LaunchedTarget] = {}
+
+    async def launch(self, request: LaunchRequest) -> LaunchedTarget:
+        handle = f"{request.run_id}/{request.target}"
+        target = LaunchedTarget(
+            run_id=request.run_id,
+            target=request.target,
+            endpoint=HttpUrl(f"http://gateway.invalid/runs/{request.run_id}/mcp"),
+            handle=handle,
+        )
+        self.running[handle] = target
+        return target
+
+    async def remove(self, target: LaunchedTarget) -> None:
+        self.running.pop(target.handle, None)
+
+
+TOOL_SERVER_LAUNCHER_PORT = Port[ToolServerLauncher](
+    name="tool_server_launcher", fail_mode=FailMode.CLOSED
+)
+"""Run isolation depends on it, so it has no "off" mode."""
