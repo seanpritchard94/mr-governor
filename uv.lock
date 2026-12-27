@@ -10,6 +10,7 @@ resolution-markers = [
 [manifest]
 members = [
     "governor-core",
+    "governor-data-science",
     "governor-testkit",
 ]
 
@@ -312,6 +313,17 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [{ name = "types-pyyaml", specifier = ">=6.0" }]
+
+[[package]]
+name = "governor-data-science"
+version = "0.1.0"
+source = { editable = "domains/data-science" }
+dependencies = [
+    { name = "governor-core" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "governor-core", editable = "packages/governor-core" }]
 
 [[package]]
 name = "governor-testkit"

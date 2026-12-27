@@ -35,7 +35,7 @@ This interface is frozen for 0.6, Phase 1 and Phase 7 (review queue, 0.4).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal, Protocol, Self, runtime_checkable
 
 from pydantic import AwareDatetime, Field, NonNegativeInt, model_validator
@@ -65,6 +65,7 @@ __all__ = [
     "PreflightContext",
     "PreflightResult",
     "Proceed",
+    "SubjectIdentity",
     "VisitRecord",
     "resolve_phase_end",
 ]
@@ -91,8 +92,25 @@ class VisitRecord(FrozenModel):
 # ----- Results ------------------------------------------------------------------
 
 
+class SubjectIdentity(FrozenModel):
+    """What the run works on, as the domain identifies it.
+
+    ``fingerprint`` identifies the subject's content: it is recorded with each
+    checkpoint and selects one on resume. ``scope`` keys cross-run memory
+    (from Phase 4); a domain may let the run override it (the DS pack's
+    ``dataset_id``).
+    """
+
+    fingerprint: str = Field(min_length=1)
+    scope: str | None = Field(default=None, min_length=1)
+
+
 class Proceed(FrozenModel):
+    """Start the run. ``goal`` picks goal-dependent roles (``ResolvedLifecycle.phase_role``)."""
+
     kind: Literal["proceed"] = "proceed"
+    goal: str | None = None
+    subject: SubjectIdentity | None = None
 
 
 class Halt(FrozenModel):
@@ -150,6 +168,8 @@ class HaltReason(FrozenModel):
 class PreflightContext:
     run_id: str
     tools: EngineTools
+    parameters: JsonObject = field(default_factory=dict)
+    """The domain's run parameters from the submit request; the policy validates them."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,6 +212,8 @@ class FinalizeContext:
     run_id: str
     history: tuple[VisitRecord, ...]
     tools: EngineTools
+    backtrack_cap_reached: bool = False
+    """The run stopped because a backtrack edge hit ``max_backtracks``."""
 
 
 # ----- The interface --------------------------------------------------------------
