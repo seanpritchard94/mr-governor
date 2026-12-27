@@ -137,7 +137,10 @@ class TestInvalidTriggers:
         self, make_runtime: MakeRuntime, make_spec: MakeSpec, make_hooks: MakeHooks
     ) -> None:
         runtime, _ = make_runtime([finish("bogus"), finish("bogus"), finish("success")])
-        assert _run(runtime, make_spec(), make_hooks()).trigger == "success"
+        outcome = _run(runtime, make_spec(), make_hooks())
+        assert outcome.trigger == "success"
+        # The phase span's governor.phase.invalid_trigger_count (span contract, 1.6).
+        assert outcome.stats.invalid_triggers == 2
 
     def test_a_persistent_invalid_trigger_is_returned_after_the_cap(
         self, make_runtime: MakeRuntime, make_spec: MakeSpec, make_hooks: MakeHooks
@@ -390,6 +393,9 @@ class TestGatesAndEvents:
         events = sink.of_type(ToolCalled)
         assert [(e.tool, e.is_error) for e in events] == [(ECHO, False), (FAIL, True)]
         assert events[0].structured_content == {"text": "x"}
+        # Previews for the phase span's tool log (span contract, 1.6).
+        assert events[0].arguments_preview == '{"text": "x"}'
+        assert events[0].result_preview == '{"text":"x"}'
         assert all(e.run_id == "run-1" and e.phase == "Work" and e.visit == 0 for e in events)
 
     def test_long_results_are_cut_for_the_model_only(

@@ -44,6 +44,7 @@ loop itself:
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from contextlib import AbstractAsyncContextManager
@@ -132,6 +133,7 @@ class _Visit:
     turns: int = 0
     tool_calls: int = 0
     tool_errors: int = 0
+    invalid_triggers: int = 0
     called: set[QualifiedTool] = field(default_factory=set)
     pending: list[Section] = field(default_factory=list)
 
@@ -148,7 +150,10 @@ class _Visit:
 
     def stats(self) -> PhaseStats:
         return PhaseStats(
-            turns=self.turns, tool_calls=self.tool_calls, tool_errors=self.tool_errors
+            turns=self.turns,
+            tool_calls=self.tool_calls,
+            tool_errors=self.tool_errors,
+            invalid_triggers=self.invalid_triggers,
         )
 
 
@@ -355,6 +360,7 @@ class ReferenceRuntime:
                 is_error=True,
             )
         if signal.trigger not in spec.triggers:
+            visit.invalid_triggers += 1
             return ToolResult(
                 text=(
                     f"{call.name} rejected: trigger '{signal.trigger}' is not a valid "
@@ -476,6 +482,9 @@ class ReferenceRuntime:
                 is_error=result.is_error,
                 structured_content=result.structured_content,
                 refusal_code=result.refusal_code,
+                # Previews for the phase span's tool log (span contract, 1.6).
+                arguments_preview=json.dumps(call.arguments, sort_keys=True, default=str),
+                result_preview=result.text,
             )
         )
 
