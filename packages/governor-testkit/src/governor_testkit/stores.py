@@ -1,7 +1,7 @@
 """Fakes for ``RunStore`` and ``CallLog``.
 
-Both build on the core's in-memory stubs and add what tests need: a view of
-everything stored, failure injection, and (for the call log) the spend the
+The run store builds on the core's in-memory stub. Both add what tests
+need: a view of everything stored, failure injection, and (for the call log) the spend the
 budget check would read. The fake gateway appends to a :class:`FakeCallLog`
 for every call it serves, as agentgateway's access log does, so a test can
 check the audit and budget paths against what the gateway really saw.
@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from governor_core.budget import Spend
-from governor_core.ports.call_log import CallKind, CallRecord, CallStatus, InMemoryCallLog, spend_of
+from governor_core.ports.call_log import CallKind, CallRecord, CallStatus, spend_of
 from governor_core.ports.run_store import InMemoryRunStore, RunStoreError, StoredRef, StoreTree
 
 __all__ = ["FakeCallLog", "FakeRunStore", "ReadOnlyRunStore"]
@@ -58,18 +58,17 @@ class ReadOnlyRunStore:
         return await self._store.list(run_id, tree, prefix)
 
 
-class FakeCallLog(InMemoryCallLog):
+class FakeCallLog:
     """The gateway's call record, in memory. The fake gateway appends to it."""
 
     def __init__(self, records: Iterable[CallRecord] = ()) -> None:
-        super().__init__()
-        self._all: list[CallRecord] = []
-        for record in records:
-            self.append(record)
+        self._all: list[CallRecord] = list(records)
 
     def append(self, record: CallRecord) -> None:
-        super().append(record)
         self._all.append(record)
+
+    async def records(self, sub: str) -> tuple[CallRecord, ...]:
+        return tuple(r for r in self._all if r.sub == sub)
 
     @property
     def all(self) -> tuple[CallRecord, ...]:

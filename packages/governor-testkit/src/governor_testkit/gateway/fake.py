@@ -111,7 +111,7 @@ class FakeGateway:
     ``issuer`` resolves token text to claims; without one, open sessions
     with :class:`TokenClaims`. ``call_log`` receives a record per call; one
     is created if none is given. ``clock`` decides token expiry and record
-    times.
+    times; it defaults to the issuer's clock, else the wall clock.
     """
 
     def __init__(
@@ -121,13 +121,14 @@ class FakeGateway:
         issuer: FakeCredentialIssuer | None = None,
         call_log: FakeCallLog | None = None,
         jobs: JobProtocol = DEFAULT_JOBS,
-        clock: Callable[[], datetime] = utc_now,
+        clock: Callable[[], datetime] | None = None,
     ) -> None:
         self.policy = policy
         self.call_log = call_log if call_log is not None else FakeCallLog()
         self._issuer = issuer
         self._jobs = jobs
-        self._clock = clock
+        # Expiry must be judged on the clock the tokens were minted on.
+        self._clock = clock or (issuer.now if issuer is not None else utc_now)
         self._mounts: dict[tuple[str, str | None], _Mount] = {}
 
     def mount(self, target: str, server: McpServer, *, run_id: str | None = None) -> None:

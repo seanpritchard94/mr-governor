@@ -357,3 +357,28 @@ def test_the_engine_facade_fails_the_run_on_a_gateway_denial(clock: Clock) -> No
     assert denial.tool == Q("contract/secret")
     assert denial.hook == "preflight"
     assert denial.detail == "unknown resource"
+
+
+def test_the_gateway_judges_expiry_on_the_issuers_clock(clock: Clock) -> None:
+    issuer = FakeCredentialIssuer(clock=clock)  # NOW, in the past of the wall clock or not
+    gateway = FakeGateway(policy(role("r", "contract/echo")), issuer=issuer)
+    gateway.mount("contract", sample_server(), run_id=RUN)
+
+    async def go() -> list[str]:
+        token = await issuer.mint(
+            TokenRequest(
+                run_id=RUN,
+                sub=f"{RUN}/phase-0",
+                role="r",
+                audience=("mcp-gateway",),
+                ttl=timedelta(minutes=5),
+            )
+        )
+        async with gateway.session(token.token) as session:
+            names = [s.name for s in await session.list_tools()]
+            clock.now += timedelta(minutes=6)
+            with pytest.raises(UnauthenticatedError):
+                await session.list_tools()
+            return names
+
+    assert run(go()) == ["contract/echo"]

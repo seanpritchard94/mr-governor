@@ -198,3 +198,8 @@ def test_every_contract_suite_runs_against_an_adapter_here() -> None:
     text = "\n".join(p.read_text(encoding="utf-8") for p in contract_tests.glob("test_*.py"))
     for suite in CONTRACTS.values():
         assert f"({suite.__name__})" in text, f"no adapter runs {suite.__name__}"
+
+
+def test_a_scripted_bool_is_not_a_probability() -> None:
+    with pytest.raises(ScriptError):
+        run(ScriptedDecisionClient({"q.ok": True}).decide(DecisionInput(text="x"), (PREDICATE,)))

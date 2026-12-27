@@ -89,6 +89,8 @@ def _build(scripted: ScriptedAnswer, input: DecisionInput, question: Question) -
         return scripted
     if callable(scripted):
         return scripted(input, question)
+    if isinstance(scripted, bool):
+        raise ScriptError(f"a scripted probability must be a number, not {scripted}")
     if isinstance(scripted, float | int):
         if not math.isfinite(scripted):
             raise ScriptError(f"a scripted probability must be finite, not {scripted}")
