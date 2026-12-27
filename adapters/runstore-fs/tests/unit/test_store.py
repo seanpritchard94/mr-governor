@@ -43,7 +43,7 @@ def test_a_failed_write_keeps_the_earlier_entry(
     store = FsRunStore(tmp_path)
     asyncio.run(store.write(_ref("ckpt.pkl"), b"committed"))
 
-    def crash(src: object, dst: object) -> None:
+    def crash(src: object, dst: object, **_: object) -> None:
         raise OSError("disk full")
 
     monkeypatch.setattr(os, "replace", crash)
@@ -82,6 +82,8 @@ def test_a_symbolic_link_cannot_lead_out_of_the_run(tmp_path: Path) -> None:
         asyncio.run(store.write(_ref("escape/summary.json", tree=StoreTree.ARTIFACTS), b"x"))
     with pytest.raises(RunStoreError, match="outside"):
         asyncio.run(store.delete(_ref("file", tree=StoreTree.ARTIFACTS)))
+    with pytest.raises(RunStoreError, match="outside"):
+        asyncio.run(store.delete(_ref("escape/summary.json", tree=StoreTree.ARTIFACTS)))
     assert asyncio.run(store.list("run-a", StoreTree.ARTIFACTS)) == ()
     assert (tmp_path / "runs/run-a/summary.json").read_bytes() == b"engine only"
 
@@ -154,3 +156,26 @@ def test_a_run_directory_that_is_a_link_is_refused(tmp_path: Path) -> None:
     with pytest.raises(RunStoreError, match="outside its tree"):
         asyncio.run(store.list("run-b", StoreTree.ARTIFACTS))
     assert (tmp_path / "runs/run-a/summary.json").read_bytes() == b"engine only"
+
+
+def test_a_directory_swapped_for_a_link_after_listing_is_not_followed(tmp_path: Path) -> None:
+    """A tool server can swap a directory of its own run for a link while the engine prunes.
+
+    The engine lists the entry, the directory becomes a link to another run's
+    records, then the engine deletes the listed name: the delete must not
+    reach through the link (review round 2).
+    """
+    store = FsRunStore(tmp_path)
+    asyncio.run(store.write(_ref("summary.json", run_id="run-b", tree=StoreTree.RECORDS), b"other"))
+    asyncio.run(store.write(_ref("evil/summary.json"), b"bait"))
+    listed = asyncio.run(store.list("run-a", StoreTree.CHECKPOINTS))
+    assert [r.name for r in listed] == ["evil/summary.json"]
+    run_dir = tmp_path / "checkpoints/run-a"
+    (run_dir / "evil/summary.json").unlink()
+    (run_dir / "evil").rmdir()
+    (run_dir / "evil").symlink_to("../../runs/run-b")
+    with pytest.raises(RunStoreError, match="outside"):
+        asyncio.run(store.delete(listed[0]))
+    with pytest.raises(RunStoreError, match="outside"):
+        asyncio.run(store.read(listed[0]))
+    assert (tmp_path / "runs/run-b/summary.json").read_bytes() == b"other"

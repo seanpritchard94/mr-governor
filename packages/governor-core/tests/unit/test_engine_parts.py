@@ -3,9 +3,11 @@
 The workflow engine itself is tested on the real path in ``services/engine``.
 """
 
+import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from pydantic import ValidationError
 
 from governor_core.engine import (
     GLOBAL_STAGNATION,
@@ -36,6 +38,7 @@ from governor_core.engine import (
     resolve_transition,
     transition_direction,
 )
+from governor_core.engine.checkpoints import CHECKPOINT_NAME_PATTERN, checkpoint_name
 from governor_core.engine.prompting import attempt_sections, directive_sections
 from governor_core.engine_policy import VisitRecord
 from governor_core.lifecycle import LifecycleSchema, parse_lifecycle
@@ -96,7 +99,9 @@ def _index(
     minutes: int = 0,
 ) -> CheckpointIndex:
     committed = tuple(
-        Boundary(phase_index=i, record=_record(p), checkpoint=_ref(f"{i}_{p}", run))
+        Boundary(
+            phase_index=i, record=_record(p), checkpoint=_ref(f"phase_{i}_{p}/visit_0.pkl", run)
+        )
         for i, p in enumerate(phases)
     )
     return CheckpointIndex(
@@ -115,16 +120,24 @@ def _index(
 
 def test_pruning_deletes_the_runs_unreferenced_checkpoints() -> None:
     current = _index("run-2", ["A", "B"], next_phase="C")
-    plan = plan_prune(current, ["0_A", "1_B", "2_C", "stray"], [], frozenset())
-    assert plan.deletes == (("run-2", "2_C"), ("run-2", "stray"))
+    own = ["phase_0_A/visit_0.pkl", "phase_1_B/visit_0.pkl", "phase_2_C/visit_0.pkl", "cache.bin"]
+    plan = plan_prune(current, own, [], frozenset(), across_runs=False)
+    # cache.bin is not a checkpoint's name: a tool wrote it, so it stays.
+    assert plan.deletes == (("run-2", "phase_2_C/visit_0.pkl"),)
     assert plan.rewrites == ()
 
 
 def test_pruning_takes_a_finished_runs_checkpoint_for_the_phases_this_run_committed() -> None:
     old = _index("run-1", ["A", "B", "C"], next_phase=None, minutes=1)
     current = _index("run-2", ["A"], next_phase="B", minutes=5)
-    plan = plan_prune(current, ["0_A"], [old], frozenset({"run-1"}))
-    assert plan.deletes == (("run-1", "0_A"),)
+    during = plan_prune(
+        current, ["phase_0_A/visit_0.pkl"], [old], frozenset({"run-1"}), across_runs=False
+    )
+    assert during == type(during)(), "nothing is taken from another run before this one ends"
+    plan = plan_prune(
+        current, ["phase_0_A/visit_0.pkl"], [old], frozenset({"run-1"}), across_runs=True
+    )
+    assert plan.deletes == (("run-1", "phase_0_A/visit_0.pkl"),)
     (rewritten,) = plan.rewrites
     assert rewritten.committed[0].checkpoint is None
     assert rewritten.committed[1].checkpoint == old.committed[1].checkpoint
@@ -142,13 +155,17 @@ def test_pruning_spares_unfinished_runs_other_subjects_and_inherited_phases() ->
         run_id="run-2",
         fingerprint="fp",
         committed=inherited.committed,
-        latest=_ref("1_B", "run-2"),
+        latest=_ref("phase_1_B/visit_0.pkl", "run-2"),
         next_phase="C",
         updated_at=T0,
     )
     finished = frozenset({"run-3", "run-4", "run-5"})
     plan = plan_prune(
-        current, ["1_B"], [unfinished, other_subject, other_goal, inherited], finished
+        current,
+        ["phase_1_B/visit_0.pkl"],
+        [unfinished, other_subject, other_goal, inherited],
+        finished,
+        across_runs=True,
     )
     assert plan == type(plan)()
 
@@ -158,8 +175,23 @@ def test_pruning_never_takes_what_an_unfinished_run_still_names() -> None:
     # run-3 resumed from run-1, has not ended, and still names run-1's A.
     resumed = shared.model_copy(update={"run_id": "run-3", "next_phase": "B"})
     current = _index("run-2", ["A"], next_phase="B")
-    plan = plan_prune(current, ["0_A"], [shared, resumed], frozenset({"run-1"}))
+    plan = plan_prune(
+        current,
+        ["phase_0_A/visit_0.pkl"],
+        [shared, resumed],
+        frozenset({"run-1"}),
+        across_runs=True,
+    )
     assert plan.deletes == ()
+
+
+def test_checkpoint_names_are_the_form_pruning_deletes() -> None:
+    assert re.fullmatch(CHECKPOINT_NAME_PATTERN, checkpoint_name(2, "Modeling", 7))
+
+
+def test_a_checkpoint_reference_refuses_a_dot_segment() -> None:
+    with pytest.raises(ValidationError):
+        _ref("phase_0_A/../x.pkl")
 
 
 # ----- backtrack cap (ported from GOVERNOR's test_loop_guard.py) -------------------

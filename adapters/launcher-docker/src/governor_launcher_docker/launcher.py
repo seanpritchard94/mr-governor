@@ -110,19 +110,20 @@ class DockerLauncher:
                 # The daemon may have made it before the reply was lost; 409 is another's name.
                 await self._undo(request.run_id, request.target, name)
             raise LaunchError(f"could not create {name}: {exc}") from exc
+        except BaseException:
+            # Cancelled mid-create: the daemon may have made it already.
+            await self._undo(request.run_id, request.target, name)
+            raise
         try:
             await self._docker.start_container(name)
             await self._wait_until_healthy(name)
             upstream = self._upstream(request.target, request.run_id)
             endpoint = await self._gateway.register(request.run_id, request.target, upstream)
-        except (DockerError, GatewayError, LaunchError) as exc:
+        except BaseException as exc:
+            # Failed or cancelled while starting: never leave a container behind.
             await self._undo(request.run_id, request.target, name)
-            if isinstance(exc, LaunchError):
-                raise
-            raise LaunchError(f"could not launch {name}: {exc}") from exc
-        except BaseException:
-            # Cancelled while starting: never leave a container behind.
-            await self._undo(request.run_id, request.target, name)
+            if isinstance(exc, (DockerError, GatewayError)):
+                raise LaunchError(f"could not launch {name}: {exc}") from exc
             raise
         return LaunchedTarget(
             run_id=request.run_id, target=request.target, endpoint=endpoint, handle=name
@@ -235,9 +236,14 @@ class DockerLauncher:
             raise LaunchError(f"could not remove {target.handle}: {exc}") from exc
 
     async def _remove(self, run_id: str, target: str, name: str) -> None:
-        # The gateway first, so no request is routed to a container that is going away.
-        await self._gateway.deregister(run_id, target)
-        await self._docker.remove_container(name, stop_timeout=self._options.stop_timeout_seconds)
+        # The gateway first, so no request is routed to a container that is going away;
+        # the container goes even when the gateway cannot be reached, so it never leaks.
+        try:
+            await self._gateway.deregister(run_id, target)
+        finally:
+            await self._docker.remove_container(
+                name, stop_timeout=self._options.stop_timeout_seconds
+            )
 
 
 def _matches(info: ImageInfo, ref: ImageRef) -> bool:

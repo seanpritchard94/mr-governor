@@ -270,3 +270,33 @@ def test_a_lost_create_reply_does_not_leave_the_container_behind(tmp_path: Path)
         world.launch()
     assert world.docker.containers == {}
     assert world.docker.removed == ["mrg-ds-tools-run-1"]
+
+
+def test_remove_still_removes_the_container_when_the_gateway_fails(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    launched = world.launch()
+    world.gateway.refuse_deletes = True
+    with pytest.raises(LaunchError, match="could not remove"):
+        asyncio.run(world.launcher.remove(launched))
+    assert world.docker.removed == ["mrg-ds-tools-run-1"]
+
+
+def test_a_failed_launch_removes_the_container_when_the_gateway_is_down(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    world.gateway.refuse_puts = True
+    world.gateway.refuse_deletes = True
+    with pytest.raises(LaunchError, match="refused"):
+        world.launch()
+    assert world.docker.containers == {}
+    assert world.docker.removed == ["mrg-ds-tools-run-1"]
+
+
+def test_a_launch_cancelled_mid_create_does_not_leave_the_container_behind(
+    tmp_path: Path,
+) -> None:
+    world = World(tmp_path)
+    world.docker.cancel_create = True
+    with pytest.raises(asyncio.CancelledError):
+        world.launch()
+    assert world.docker.containers == {}
+    assert world.docker.removed == ["mrg-ds-tools-run-1"]

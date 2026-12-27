@@ -238,6 +238,10 @@ class _RunState:
     """Other runs' checkpoint indexes, read at the start and kept current by pruning."""
     finished: frozenset[str] = frozenset()
     """The other runs that have ended (their summary is written)."""
+    all_indexes_read: bool = True
+    """False when another run's index could not be read: nothing is pruned across runs."""
+    index: CheckpointIndex | None = None
+    """The run's last committed index."""
     committed: list[Boundary] = field(default_factory=list)
     committed_tools: list[frozenset[str]] = field(default_factory=list)
     attempts: list[VisitRecord] = field(default_factory=list)
@@ -363,6 +367,8 @@ class WorkflowEngine:
         except Exception:
             # The result still reaches the caller and the bus; the records are lost.
             _log.exception("Could not write the records of run %s", request.run_id)
+        # Its final index is durable now, so older runs' copies of what it committed can go.
+        await self._prune_checkpoints(state, across_runs=True)
         self._bus.publish(
             RunFinished(
                 run_id=request.run_id,
@@ -449,7 +455,9 @@ class WorkflowEngine:
         request = state.request
         checkpointed = self._profile.checkpoint_target is not None
         if checkpointed:
-            state.others, state.finished = await self._indexes(request.run_id)
+            state.others, state.finished, state.all_indexes_read = await self._indexes(
+                request.run_id
+            )
         candidates = list(state.others.values())
         start = plan_start(
             self._schema,
@@ -478,29 +486,37 @@ class WorkflowEngine:
             [*start.attempts, *(b.record for b in start.committed)], key=lambda r: r.ended_at
         )
 
-    async def _indexes(self, run_id: str) -> tuple[dict[str, CheckpointIndex], frozenset[str]]:
-        """Every other run's checkpoint index, and which of those runs have ended."""
+    async def _indexes(
+        self, run_id: str
+    ) -> tuple[dict[str, CheckpointIndex], frozenset[str], bool]:
+        """Every other run's checkpoint index, which of those runs have ended, and
+        whether every index could be read.
+
+        An index that cannot be read is skipped, as a run with none is, so one
+        damaged run never stops later runs from starting.
+        """
         found: dict[str, CheckpointIndex] = {}
         finished: set[str] = set()
+        complete = True
         for other in await self._store.runs(StoreTree.RECORDS):
             if other == run_id:
                 continue
             ref = StoredRef(run_id=other, tree=StoreTree.RECORDS, name=CHECKPOINT_INDEX_ENTRY)
             try:
                 index = CheckpointIndex.model_validate_json(await self._store.read(ref))
+                if index.run_id != other:
+                    raise ValueError(f"the index names run {index.run_id}")
+                entries = await self._store.list(other, StoreTree.RECORDS, SUMMARY_ENTRY)
             except EntryNotFoundError:
                 continue
-            except ValidationError:
-                _log.warning("Ignoring an unreadable checkpoint index in run %s", other)
-                continue
-            if index.run_id != other:
-                _log.warning("Ignoring run %s's index, which names run %s", other, index.run_id)
+            except (RunStoreError, ValueError) as exc:  # ValidationError is a ValueError
+                _log.warning("Ignoring the unreadable checkpoint index of run %s: %s", other, exc)
+                complete = False
                 continue
             found[other] = index
-            entries = await self._store.list(other, StoreTree.RECORDS, SUMMARY_ENTRY)
             if any(entry.name == SUMMARY_ENTRY for entry in entries):
                 finished.add(other)
-        return found, frozenset(finished)
+        return found, frozenset(finished), complete
 
     async def _restore(self, state: _RunState, tools: EngineTools, ref: CheckpointRef) -> bool:
         target = self._profile.checkpoint_target
@@ -931,19 +947,29 @@ class WorkflowEngine:
             StoredRef(run_id=run_id, tree=StoreTree.RECORDS, name=CHECKPOINT_INDEX_ENTRY),
             index.model_dump_json(indent=2).encode(),
         )
-        await self._prune_checkpoints(state, index)
+        state.index = index
+        await self._prune_checkpoints(state, across_runs=False)
 
-    async def _prune_checkpoints(self, state: _RunState, index: CheckpointIndex) -> None:
+    async def _prune_checkpoints(self, state: _RunState, *, across_runs: bool) -> None:
         """Delete the checkpoints the committed index no longer needs (:func:`plan_prune`).
 
-        Best effort: a failure leaves files on disk, never an index that names
-        a missing file, so it is logged and the run goes on.
+        Within the run after each commit; across runs once, when the run has
+        ended, and only if every other run's index was read. Best effort: a
+        failure leaves files on disk, never an index that names a missing
+        file, so it is logged and the run goes on.
         """
+        index = state.index
+        if index is None:
+            return
         run_id = index.run_id
         try:
             own = await self._store.list(run_id, StoreTree.CHECKPOINTS)
             plan = plan_prune(
-                index, [r.name for r in own], list(state.others.values()), state.finished
+                index,
+                [r.name for r in own],
+                list(state.others.values()),
+                state.finished,
+                across_runs=across_runs and state.all_indexes_read,
             )
             for rewritten in plan.rewrites:
                 await self._store.write(
@@ -959,7 +985,7 @@ class WorkflowEngine:
                 await self._store.delete(
                     StoredRef(run_id=owner, tree=StoreTree.CHECKPOINTS, name=name)
                 )
-        except RunStoreError:
+        except RunStoreError, ValueError:
             _log.warning("Could not prune the checkpoints of run %s", run_id, exc_info=True)
 
     async def _remove_targets(self, state: _RunState) -> None:

@@ -10,6 +10,6 @@ The root holds three trees, each split by run:
 | `artifacts` | `results/<run>/` | the run's tool servers: out-of-fold predictions, deliverables |
 | `checkpoints` | `checkpoints/<run>/` | the run's checkpoint target (ds-tools); the engine commits and prunes |
 
-Writes go to a temporary file that is flushed and renamed over the entry, so a crash mid-write leaves the earlier entry whole. A name that resolves outside its run's directory (through a planted symbolic link) is refused. Which runs a process may write is enforced by its container's mounts, which `launcher-docker` sets up, not by this adapter.
+Writes go to a temporary file that is flushed and renamed over the entry, so a crash mid-write leaves the earlier entry whole. The store never follows a symbolic link: it opens each directory on the way to an entry with `O_NOFOLLOW`, relative to the one before, so a link planted in a tree (even one swapped in mid-operation) is refused and no entry can leave its run. Which runs a process may write is enforced by its container's mounts, which `launcher-docker` sets up, not by this adapter.
 
 Tests: `tests/contract/` runs the `RunStore` contract suite, and a checkpoint round trip through the MCP kit that shows a restore never brings back the new run's configuration keys. `tests/unit/` covers atomic writes, symbolic links and the loader.

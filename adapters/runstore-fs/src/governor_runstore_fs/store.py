@@ -8,8 +8,12 @@ The root holds three trees, each split by run::
 
 An entry's name is its path below ``<tree>/<run>/``. Names are checked by the
 core's :class:`~governor_core.ports.run_store.StoredRef`, and the adapter
-also refuses a path that resolves outside its run's directory (a symbolic
-link planted in a tree), so no entry can leave its run.
+never follows a symbolic link: it opens each directory on the way to an
+entry relative to the one before, with ``O_NOFOLLOW``, and acts on the entry
+through that directory's descriptor. A link planted in a tree, even one
+swapped in while the engine works (a tool server can write its own run's
+``results/`` and ``checkpoints/``), is refused, so no read, write or delete
+can leave its run.
 
 Writes are atomic: the bytes go to a temporary file in the same directory,
 which is flushed to disk and renamed over the entry, then the directory is
@@ -25,8 +29,11 @@ server's container mounts only its own run's ``results/`` and
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import secrets
+import stat
+from collections.abc import Generator
 from pathlib import Path
 
 from governor_core.ports.run_store import EntryNotFoundError, RunStoreError, StoredRef, StoreTree
@@ -46,6 +53,14 @@ an entry name cannot start with it, since names are plain segments and this
 prefix is refused for the last one."""
 
 
+_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+_FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+class _Missing(Exception):
+    """A directory on the way to an entry does not exist (or is a file)."""
+
+
 class FsRunStore:
     """Run records, artifacts and checkpoints as files under ``root``."""
 
@@ -56,32 +71,48 @@ class FsRunStore:
     def root(self) -> Path:
         return self._root
 
-    def tree_dir(self, tree: StoreTree) -> Path:
-        return self._root / TREE_DIRS[tree]
+    # ----- descriptors ----------------------------------------------------------
 
-    def run_dir(self, run_id: str, tree: StoreTree) -> Path:
-        """The directory of one run's tree (it may not exist yet)."""
-        # Validate the run id the same way an entry does.
-        StoredRef(run_id=run_id, tree=tree, name="x")
-        return self.tree_dir(tree) / run_id
+    def _open_run(self, run_id: str, tree: StoreTree, *, create: bool) -> int:
+        """A descriptor of the run's directory; ``_Missing`` if it is absent."""
+        StoredRef(run_id=run_id, tree=tree, name="x")  # validates the run id
+        try:
+            root = os.open(self._root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        except OSError as exc:
+            raise RunStoreError(f"could not open the store root: {exc}") from exc
+        try:
+            tree_fd = _open_dir(root, TREE_DIRS[tree], create=create, what=f"the {tree.value} tree")
+        finally:
+            os.close(root)
+        try:
+            return _open_dir(
+                tree_fd, run_id, create=create, what=f"{tree.value}/{run_id}", outside="its tree"
+            )
+        finally:
+            os.close(tree_fd)
 
-    def _path(self, ref: StoredRef) -> Path:
-        if ref.name.rsplit("/", 1)[-1].startswith(TEMP_PREFIX):
+    def _open_parent(self, ref: StoredRef, *, create: bool) -> tuple[int, int, str]:
+        """Descriptors of the run's directory and of the entry's directory, and the leaf name.
+
+        Every directory below the run's is opened without following links.
+        """
+        leaf = ref.name.rsplit("/", 1)[-1]
+        if leaf.startswith(TEMP_PREFIX):
             raise RunStoreError(f"entry name {ref.name!r} uses the reserved prefix {TEMP_PREFIX}")
-        base = self._checked_run_dir(ref.run_id, ref.tree)
-        path = base / ref.name
-        # A symbolic link anywhere below the run's directory could point outside it.
-        resolved = path.resolve()
-        if not resolved.is_relative_to(base.resolve()) or resolved == base.resolve():
-            raise RunStoreError(f"entry {ref} resolves outside its run's directory")
-        return path
-
-    def _checked_run_dir(self, run_id: str, tree: StoreTree) -> Path:
-        """The run's directory, refused if it is itself a link that leads elsewhere."""
-        base = self.run_dir(run_id, tree)
-        if base.resolve() != self.tree_dir(tree).resolve() / run_id:
-            raise RunStoreError(f"{tree.value}/{run_id} resolves outside its tree")
-        return base
+        run_fd = self._open_run(ref.run_id, ref.tree, create=create)
+        fd = os.dup(run_fd)
+        try:
+            for segment in ref.name.split("/")[:-1]:
+                child = _open_dir(
+                    fd, segment, create=create, what=str(ref), outside="its run's directory"
+                )
+                os.close(fd)
+                fd = child
+        except BaseException:
+            os.close(fd)
+            os.close(run_fd)
+            raise
+        return run_fd, fd, leaf
 
     # ----- RunStoreReader -------------------------------------------------------
 
@@ -89,59 +120,88 @@ class FsRunStore:
         return await asyncio.to_thread(self._read, ref)
 
     def _read(self, ref: StoredRef) -> bytes:
-        path = self._path(ref)
         try:
-            return path.read_bytes()
-        except FileNotFoundError, NotADirectoryError, IsADirectoryError:
+            run_fd, parent, leaf = self._open_parent(ref, create=False)
+        except _Missing:
+            raise EntryNotFoundError(ref) from None
+        try:
+            _refuse_link(parent, leaf, ref)
+            try:
+                fd = os.open(leaf, _FILE_FLAGS, dir_fd=parent)
+            except FileNotFoundError, NotADirectoryError:
+                raise EntryNotFoundError(ref) from None
+            with os.fdopen(fd, "rb") as handle:
+                if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                    raise EntryNotFoundError(ref)
+                return handle.read()
+        except IsADirectoryError:
             raise EntryNotFoundError(ref) from None
         except OSError as exc:
             raise RunStoreError(f"could not read {ref}: {exc}") from exc
+        finally:
+            os.close(parent)
+            os.close(run_fd)
 
     async def list(self, run_id: str, tree: StoreTree, prefix: str = "") -> tuple[StoredRef, ...]:
         return await asyncio.to_thread(self._list, run_id, tree, prefix)
 
     def _list(self, run_id: str, tree: StoreTree, prefix: str) -> tuple[StoredRef, ...]:
-        base = self._checked_run_dir(run_id, tree)
-        found: list[StoredRef] = []
+        return tuple(sorted(self._entries(run_id, tree, prefix), key=lambda ref: ref.name))
+
+    def _entries(self, run_id: str, tree: StoreTree, prefix: str) -> Generator[StoredRef]:
+        """The run's entries, walked through descriptors so no link is followed."""
         try:
-            walk = list(os.walk(base, followlinks=False))
+            run_fd = self._open_run(run_id, tree, create=False)
+        except _Missing:
+            return
+        try:
+            for directory, _dirs, files, dir_fd in os.fwalk(
+                ".", dir_fd=run_fd, follow_symlinks=False
+            ):
+                relative = Path(directory)
+                for filename in files:
+                    if filename.startswith(TEMP_PREFIX):
+                        continue
+                    try:
+                        if not stat.S_ISREG(
+                            os.stat(filename, dir_fd=dir_fd, follow_symlinks=False).st_mode
+                        ):
+                            continue  # a link or anything else not written through the port
+                    except OSError:
+                        continue
+                    name = (relative / filename).as_posix()
+                    if not name.startswith(prefix):
+                        continue
+                    try:
+                        yield StoredRef(run_id=run_id, tree=tree, name=name)
+                    except ValueError:
+                        continue  # a file the port could not name was not written through it
         except OSError as exc:
             raise RunStoreError(f"could not list {tree.value}/{run_id}: {exc}") from exc
-        for directory, _dirs, files in walk:
-            relative = Path(directory).relative_to(base)
-            for filename in files:
-                if filename.startswith(TEMP_PREFIX):
-                    continue
-                full = Path(directory) / filename
-                if full.is_symlink():
-                    continue
-                name = (relative / filename).as_posix()
-                if not name.startswith(prefix):
-                    continue
-                try:
-                    found.append(StoredRef(run_id=run_id, tree=tree, name=name))
-                except ValueError:
-                    continue  # a file the port could not name was not written through it
-        return tuple(sorted(found, key=lambda ref: ref.name))
+        finally:
+            os.close(run_fd)
 
     async def runs(self, tree: StoreTree) -> tuple[str, ...]:
         return await asyncio.to_thread(self._runs, tree)
 
     def _runs(self, tree: StoreTree) -> tuple[str, ...]:
-        base = self.tree_dir(tree)
+        base = self._root / TREE_DIRS[tree]
         try:
-            children = sorted(p for p in base.iterdir() if p.is_dir() and not p.is_symlink())
+            children = sorted(p.name for p in base.iterdir() if p.is_dir() and not p.is_symlink())
         except FileNotFoundError:
             return ()
         except OSError as exc:
             raise RunStoreError(f"could not list the runs of {tree.value}: {exc}") from exc
         found: list[str] = []
         for child in children:
+            entries = self._entries(child, tree, "")
             try:
-                if self._list(child.name, tree, ""):
-                    found.append(child.name)
+                if next(entries, None) is not None:
+                    found.append(child)
             except ValueError:
                 continue  # not a run id
+            finally:
+                entries.close()
         return tuple(found)
 
     # ----- RunStore -------------------------------------------------------------
@@ -150,66 +210,121 @@ class FsRunStore:
         await asyncio.to_thread(self._write, ref, bytes(data))
 
     def _write(self, ref: StoredRef, data: bytes) -> None:
-        path = self._path(ref)
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-        except (FileExistsError, NotADirectoryError) as exc:
-            raise RunStoreError(f"could not write {ref}: a parent is an entry ({exc})") from exc
-        except OSError as exc:
-            raise RunStoreError(f"could not write {ref}: {exc}") from exc
-        temp = path.parent / f"{TEMP_PREFIX}{secrets.token_hex(8)}"
+            run_fd, parent, leaf = self._open_parent(ref, create=True)
+        except _Missing as exc:
+            raise RunStoreError(f"could not write {ref}: a parent is an entry") from exc
+        temp = f"{TEMP_PREFIX}{secrets.token_hex(8)}"
         try:
-            with open(temp, "xb") as handle:
+            _refuse_link(parent, leaf, ref)
+            fd = os.open(
+                temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _FILE_FLAGS, 0o644, dir_fd=parent
+            )
+            with os.fdopen(fd, "wb") as handle:
                 handle.write(data)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(temp, path)
-            _fsync_dir(path.parent)
+            os.replace(temp, leaf, src_dir_fd=parent, dst_dir_fd=parent)
+            _fsync(parent)
         except OSError as exc:
-            temp.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                os.unlink(temp, dir_fd=parent)
             raise RunStoreError(f"could not write {ref}: {exc}") from exc
+        finally:
+            os.close(parent)
+            os.close(run_fd)
 
     async def delete(self, ref: StoredRef) -> None:
         await asyncio.to_thread(self._delete, ref)
 
     def _delete(self, ref: StoredRef) -> None:
-        path = self._path(ref)
-        if path.is_dir():
-            return  # a prefix of other entries, not an entry
         try:
-            path.unlink()
-        except FileNotFoundError, NotADirectoryError:
+            run_fd, parent, leaf = self._open_parent(ref, create=False)
+        except _Missing:
             return
-        except OSError as exc:
-            raise RunStoreError(f"could not delete {ref}: {exc}") from exc
-        _fsync_dir(path.parent)
-        self._remove_empty_parents(path.parent, self.tree_dir(ref.tree) / ref.run_id)
-
-    @staticmethod
-    def _remove_empty_parents(directory: Path, run_dir: Path) -> None:
-        """Remove directories the delete left empty, below the run's own directory.
-
-        The run's directory stays: a running tool server's container mounts
-        it, and removing it would cut that mount off.
-        """
-        current = directory
-        while current != run_dir and current.is_relative_to(run_dir):
+        try:
+            _refuse_link(parent, leaf, ref)
             try:
-                current.rmdir()
+                os.unlink(leaf, dir_fd=parent)
+            except FileNotFoundError, NotADirectoryError:
+                return
+            except OSError as exc:
+                if _is_dir(parent, leaf):
+                    return  # a prefix of other entries, not an entry
+                raise RunStoreError(f"could not delete {ref}: {exc}") from exc
+            _fsync(parent)
+        finally:
+            os.close(parent)
+        try:
+            _remove_empty_dirs(run_fd, ref.name.split("/")[:-1])
+        finally:
+            os.close(run_fd)
+
+
+def _open_dir(parent: int, name: str, *, create: bool, what: str, outside: str = "") -> int:
+    """Open ``name`` below the ``parent`` descriptor as a directory, never through a link."""
+    for attempt in range(2):
+        try:
+            return os.open(name, _DIR_FLAGS, dir_fd=parent)
+        except FileNotFoundError:
+            if not create or attempt:
+                raise _Missing(what) from None
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(name, dir_fd=parent)
+        except OSError as exc:
+            try:
+                mode = os.stat(name, dir_fd=parent, follow_symlinks=False).st_mode
             except OSError:
-                return  # not empty, or busy: an empty directory left behind is harmless
-            current = current.parent
+                raise RunStoreError(f"could not open {what}: {exc}") from exc
+            if stat.S_ISLNK(mode):
+                raise RunStoreError(f"{what} resolves outside {outside or 'the store'}") from None
+            if not stat.S_ISDIR(mode):
+                raise _Missing(what) from None
+            raise RunStoreError(f"could not open {what}: {exc}") from exc
+    raise _Missing(what)
 
 
-def _fsync_dir(directory: Path) -> None:
-    """Flush a directory entry change (a rename or unlink) to disk, where the OS allows it."""
+def _refuse_link(parent: int, leaf: str, ref: StoredRef) -> None:
     try:
-        fd = os.open(directory, os.O_RDONLY)
-    except OSError:
+        mode = os.stat(leaf, dir_fd=parent, follow_symlinks=False).st_mode
+    except FileNotFoundError:
         return
+    if stat.S_ISLNK(mode):
+        raise RunStoreError(f"entry {ref} is a link, which could lead outside its run's directory")
+
+
+def _is_dir(parent: int, leaf: str) -> bool:
     try:
-        os.fsync(fd)
+        return stat.S_ISDIR(os.stat(leaf, dir_fd=parent, follow_symlinks=False).st_mode)
     except OSError:
-        pass  # some filesystems refuse fsync on a directory
-    finally:
-        os.close(fd)
+        return False
+
+
+def _remove_empty_dirs(run_fd: int, segments: list[str]) -> None:
+    """Remove directories a delete left empty, deepest first, below the run's own directory.
+
+    The run's directory stays: a running tool server's container mounts it,
+    and removing it would cut that mount off. Each removal goes through the
+    descriptor of the directory above, so no link is followed.
+    """
+    for depth in range(len(segments), 0, -1):
+        try:
+            parent = os.dup(run_fd)
+            for segment in segments[: depth - 1]:
+                child = os.open(segment, _DIR_FLAGS, dir_fd=parent)
+                os.close(parent)
+                parent = child
+        except OSError:
+            return
+        try:
+            os.rmdir(segments[depth - 1], dir_fd=parent)
+        except OSError:
+            return  # not empty, or busy: an empty directory left behind is harmless
+        finally:
+            os.close(parent)
+
+
+def _fsync(fd: int) -> None:
+    """Flush a directory entry change (a rename or unlink) to disk, where the OS allows it."""
+    with contextlib.suppress(OSError):
+        os.fsync(fd)

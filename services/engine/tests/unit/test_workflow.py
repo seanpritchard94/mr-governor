@@ -735,6 +735,41 @@ def test_a_failed_prune_does_not_fail_the_run(lab: Lab) -> None:
     assert_every_reference_exists(lab)
 
 
+def test_a_phase_demoted_before_the_run_ends_keeps_the_older_runs_copy(lab: Lab) -> None:
+    run(lab, LabPolicy(), sequence("success", "success", "success"))
+    # run-2 commits Explore, then Build backtracks to Explore and the run halts:
+    # its final index commits nothing, so run-1 keeps every checkpoint (review round 2).
+    second = run(
+        lab,
+        LabPolicy(halt_after=2),
+        sequence("success", "below_threshold"),
+        run_id="run-2",
+        resume=False,
+    )
+    assert second.phases_visited == ("Explore", "Build")
+    assert asyncio.run(index_of(lab, "run-2")).committed == ()
+    assert len(checkpoint_files(lab, "run-1")) == 3
+    assert all(b.checkpoint for b in asyncio.run(index_of(lab, "run-1")).committed)
+    assert_every_reference_exists(lab)
+
+
+def test_pruning_leaves_a_file_that_is_not_a_checkpoint(lab: Lab) -> None:
+    cache = StoredRef(run_id="run-1", tree=StoreTree.CHECKPOINTS, name="cache/encoder.bin")
+    asyncio.run(lab.store.write(cache, b"a tool wrote this"))
+    run(lab, LabPolicy(), sequence("success", "below_threshold", "success", "success", "success"))
+    assert asyncio.run(lab.store.read(cache)) == b"a tool wrote this"
+
+
+def test_an_unreadable_index_stops_pruning_across_runs_but_not_the_run(lab: Lab) -> None:
+    run(lab, LabPolicy(), sequence("success", "success", "success"))
+    broken = StoredRef(run_id="run-9", tree=StoreTree.RECORDS, name=CHECKPOINT_INDEX_ENTRY)
+    asyncio.run(lab.store.write(broken, b'{"written": "by a newer engine"}'))
+    second = run(lab, LabPolicy(halt_after=1), sequence("success"), run_id="run-2", resume=False)
+    assert second.error is None
+    # run-9 might still name run-1's checkpoints, so none of them goes.
+    assert len(checkpoint_files(lab, "run-1")) == 3
+
+
 def test_a_denied_engine_call_fails_the_run_even_when_caught(lab: Lab) -> None:
     async def sneaky(context: PhaseEndContext) -> PhaseEndResult:
         try:

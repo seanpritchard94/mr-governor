@@ -30,9 +30,10 @@ from dataclasses import dataclass, field
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from pydantic import BaseModel, ConfigDict, HttpUrl, JsonValue, SecretStr
+from pydantic import BaseModel, ConfigDict, HttpUrl, JsonValue, NonNegativeInt, SecretStr
 
 from governor_core.budget import utc_now
+from governor_core.engine.checkpoints import checkpoint_name
 from governor_core.engine.dispatch import EventCallback
 from governor_core.events import Origin, ToolCalled
 from governor_core.ports.launcher import LaunchedTarget, LaunchRequest
@@ -122,9 +123,10 @@ def ledger_server(
         return Closed(visit=visit)
 
     @server.tool(description="Write the ledger to the run's checkpoint tree.")
-    async def save_checkpoint(phase: str, phase_index: int, visit: int) -> Saved:
+    async def save_checkpoint(phase: str, phase_index: NonNegativeInt, visit: int) -> Saved:
+        # NonNegativeInt, as the MCP kit's tool takes it.
         data = json.dumps(kept.ledger, sort_keys=True).encode()
-        entry = f"phase_{phase_index}_{phase}/visit_{visit}.json"
+        entry = checkpoint_name(phase_index, phase, visit)
         await store.write(StoredRef(run_id=run_id, tree=StoreTree.CHECKPOINTS, name=entry), data)
         kept.saved.append(entry)
         return Saved(name=entry, sha256=hashlib.sha256(data).hexdigest())

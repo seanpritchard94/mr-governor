@@ -9,6 +9,7 @@ probes after their target is registered, as a file-watched reload does.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import dataclass, field
 from typing import Any
@@ -28,7 +29,7 @@ __all__ = ["FakeAgentgateway", "FakeContainer", "FakeDocker", "FakeTime", "build
 class FakeContainer:
     id: str
     name: str
-    spec: dict[str, Any]
+    spec: dict[str, Any]  # Any: Docker's create body is free-form JSON, kept as sent
     status: str = "created"
     health: str | None = "starting"
     inspections: int = 0
@@ -39,6 +40,7 @@ class FakeContainer:
 class FakeDocker:
     """The daemon: ``images`` maps a reference (id or ``repo@digest``) to its inspect body."""
 
+    # Any: a Docker image inspect body is free-form JSON
     images: dict[str, dict[str, Any]] = field(default_factory=dict)
     containers: dict[str, FakeContainer] = field(default_factory=dict)
     healthy_after: int = 2
@@ -47,6 +49,8 @@ class FakeDocker:
     """What it turns into: ``healthy``, ``unhealthy``, ``exited``, or ``none`` (no HEALTHCHECK)."""
     lose_create_reply: bool = False
     """Create the container, then answer 500, as when the reply is lost."""
+    cancel_create: bool = False
+    """Create the container, then cancel the caller, as when a run is cancelled mid-create."""
     removed: list[str] = field(default_factory=list)
     requests: list[tuple[str, str]] = field(default_factory=list)
 
@@ -89,6 +93,8 @@ class FakeDocker:
             self.containers[cid] = FakeContainer(id=cid, name=name, spec=spec)
             if self.lose_create_reply:
                 return httpx2.Response(500, json={"message": "connection reset"})
+            if self.cancel_create:
+                raise asyncio.CancelledError
             return httpx2.Response(201, json={"Id": cid, "Warnings": []})
         container = self._find(parts[1])
         if container is None:
@@ -109,6 +115,7 @@ class FakeDocker:
             return httpx2.Response(200, json=self._inspect(container))
         return _missing("unknown endpoint")
 
+    # Any: a Docker container inspect body is free-form JSON
     def _inspect(self, container: FakeContainer) -> dict[str, Any]:
         if container.status == "running":
             container.inspections += 1
@@ -119,7 +126,11 @@ class FakeDocker:
                     container.health = None
                 else:
                     container.health = self.outcome
-        state: dict[str, Any] = {"Status": container.status, "ExitCode": 0, "Running": True}
+        state: dict[str, Any] = {  # Any: free-form inspect JSON
+            "Status": container.status,
+            "ExitCode": 0,
+            "Running": True,
+        }
         if container.status == "exited":
             state["ExitCode"] = 3
         if container.health is not None and self.outcome != "none":
@@ -133,10 +144,13 @@ class FakeAgentgateway:
 
     routable_after: int = 1
     """Probes that answer 404 after a registration, before the reload lands."""
+    # Any: an agentgateway resource body is free-form JSON
     targets: dict[str, dict[str, Any]] = field(default_factory=dict)
     """Registered targets by resource id (``<endpoint>:<name>``)."""
     probes: dict[str, int] = field(default_factory=dict)
     refuse_puts: bool = False
+    refuse_deletes: bool = False
+    """Answer every DELETE with 500, as when the admin API is down."""
     deleted: list[str] = field(default_factory=list)
 
     def admin_transport(self) -> httpx2.MockTransport:
@@ -159,6 +173,8 @@ class FakeAgentgateway:
         if request.method == "DELETE" and path.startswith(prefix + "/"):
             resource = unquote(path[len(prefix) + 1 :])
             self.deleted.append(resource)
+            if self.refuse_deletes:
+                return httpx2.Response(500, text="admin API unavailable")
             if self.targets.pop(resource, None) is None:
                 return httpx2.Response(404, text="not found")
             return httpx2.Response(200, json={})
@@ -208,7 +224,7 @@ def build_launcher(
     *,
     run_store_root: str,
     time: FakeTime | None = None,
-    **overrides: Any,
+    **overrides: Any,  # Any: raw option values, checked by DockerLauncherOptions
 ) -> DockerLauncher:
     """A real :class:`DockerLauncher`, its HTTP clients on the fakes' transports."""
     time = time or FakeTime()
