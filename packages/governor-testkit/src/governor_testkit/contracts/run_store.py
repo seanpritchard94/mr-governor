@@ -95,3 +95,46 @@ class RunStoreContract:
             assert await run_store.runs(StoreTree.ARTIFACTS) == ("run-c",)
 
         run(go())
+
+    def test_delete_removes_one_entry(self, run_store: RunStore) -> None:
+        async def go() -> None:
+            await run_store.write(_ref("ckpt/a.pkl", tree=StoreTree.CHECKPOINTS), b"a")
+            await run_store.write(_ref("ckpt/b.pkl", tree=StoreTree.CHECKPOINTS), b"b")
+            await run_store.write(_ref("ckpt/a.pkl"), b"other tree")
+            await run_store.delete(_ref("ckpt/a.pkl", tree=StoreTree.CHECKPOINTS))
+            with pytest.raises(EntryNotFoundError):
+                await run_store.read(_ref("ckpt/a.pkl", tree=StoreTree.CHECKPOINTS))
+            listed = await run_store.list("run-a", StoreTree.CHECKPOINTS)
+            assert [r.name for r in listed] == ["ckpt/b.pkl"]
+            assert await run_store.read(_ref("ckpt/a.pkl")) == b"other tree"
+
+        run(go())
+
+    def test_delete_is_idempotent(self, run_store: RunStore) -> None:
+        async def go() -> None:
+            await run_store.delete(_ref("never-written"))
+            await run_store.write(_ref("x"), b".")
+            await run_store.delete(_ref("x"))
+            await run_store.delete(_ref("x"))
+            assert await run_store.list("run-a", StoreTree.ARTIFACTS) == ()
+
+        run(go())
+
+    def test_a_run_with_only_deleted_entries_is_not_listed(self, run_store: RunStore) -> None:
+        async def go() -> None:
+            await run_store.write(_ref("x", run_id="run-gone", tree=StoreTree.RECORDS), b".")
+            await run_store.delete(_ref("x", run_id="run-gone", tree=StoreTree.RECORDS))
+            assert await run_store.runs(StoreTree.RECORDS) == ()
+
+        run(go())
+
+    def test_an_entry_name_can_be_reused_as_a_prefix_after_delete(
+        self, run_store: RunStore
+    ) -> None:
+        async def go() -> None:
+            await run_store.write(_ref("phase_0"), b"file")
+            await run_store.delete(_ref("phase_0"))
+            await run_store.write(_ref("phase_0/visit_0.pkl"), b"nested")
+            assert await run_store.read(_ref("phase_0/visit_0.pkl")) == b"nested"
+
+        run(go())

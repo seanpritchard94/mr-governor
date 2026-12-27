@@ -22,12 +22,13 @@ class FakeRunStore(InMemoryRunStore):
     """An in-memory run store that records each write and can be made to fail.
 
     Set :attr:`fail_writes` to an exception (a :class:`RunStoreError`, as an
-    adapter would raise) to make every later write raise it.
+    adapter would raise) to make every later write and delete raise it.
     """
 
     def __init__(self) -> None:
         super().__init__()
         self.writes: list[StoredRef] = []
+        self.deletes: list[StoredRef] = []
         self.fail_writes: RunStoreError | None = None
 
     async def write(self, ref: StoredRef, data: bytes) -> None:
@@ -35,6 +36,12 @@ class FakeRunStore(InMemoryRunStore):
             raise self.fail_writes
         await super().write(ref, data)
         self.writes.append(ref)
+
+    async def delete(self, ref: StoredRef) -> None:
+        if self.fail_writes is not None:
+            raise self.fail_writes
+        await super().delete(ref)
+        self.deletes.append(ref)
 
     async def entries(self, run_id: str, tree: StoreTree) -> dict[str, bytes]:
         """Every entry of one run's tree, by name."""

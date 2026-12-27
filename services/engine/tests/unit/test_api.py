@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import UTC, datetime
+from pathlib import Path
 
 import httpx2
 
@@ -197,3 +198,19 @@ def test_without_a_domain_only_health_answers() -> None:
         assert (await client.post("/runs", json={})).status_code == 503
 
     asyncio.run(scenario())
+
+
+def test_the_engines_registries_find_the_run_store_and_launcher_adapters(tmp_path: Path) -> None:
+    """The compose stack selects them by name; the engine finds them through entry points."""
+    registries = Registries()
+    store = registries.run_store.resolve("fs", {"root": str(tmp_path)})
+    launcher = registries.launcher.resolve(
+        "docker",
+        {
+            "network": "mrg",
+            "run_store": {"volume": "mrg-runstore", "local_root": str(tmp_path)},
+            "gateway": {"admin_url": "http://gw:15000", "mcp_url": "https://gw:8443"},
+        },
+    )
+    assert type(store.instance).__name__ == "FsRunStore" and not store.degraded
+    assert type(launcher.instance).__name__ == "DockerLauncher" and not launcher.degraded

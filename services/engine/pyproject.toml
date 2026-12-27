@@ -7,6 +7,9 @@ requires-python = ">=3.14"
 # Workspace dependencies also need an entry under [tool.uv.sources].
 dependencies = [
     "governor-core",
+    # Adapters are found through their entry points; the settings select them.
+    "governor-launcher-docker",
+    "governor-runstore-fs",
     "governor-runtime",
     "httpx2>=2.18.2",
     "sse-starlette>=5.0.0",
@@ -19,6 +22,8 @@ dev = ["governor-testkit"]
 
 [tool.uv.sources]
 governor-core = { workspace = true }
+governor-launcher-docker = { workspace = true }
+governor-runstore-fs = { workspace = true }
 governor-runtime = { workspace = true }
 governor-testkit = { workspace = true }
 

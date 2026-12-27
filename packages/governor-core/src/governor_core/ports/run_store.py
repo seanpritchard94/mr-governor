@@ -16,9 +16,9 @@ reads, such as a report builder, cannot write.
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Protocol, runtime_checkable
+from typing import Annotated, Protocol, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from governor_core.fail_mode import FailMode
 from governor_core.registry import Port
@@ -26,6 +26,7 @@ from governor_core.types.ids import RunId
 
 __all__ = [
     "ENTRY_NAME_PATTERN",
+    "EntryName",
     "RUN_STORE_PORT",
     "EntryNotFoundError",
     "InMemoryRunStore",
@@ -41,6 +42,18 @@ ENTRY_NAME_PATTERN = r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$"
 segments are refused separately."""
 
 
+def _no_dot_segments(name: str) -> str:
+    if any(segment in (".", "..") for segment in name.split("/")):
+        raise ValueError(f"entry name {name!r} has a '.' or '..' segment")
+    return name
+
+
+type EntryName = Annotated[
+    str, Field(pattern=ENTRY_NAME_PATTERN, max_length=512), AfterValidator(_no_dot_segments)
+]
+"""An entry's name: plain segments joined by ``/``, none of them ``.`` or ``..``."""
+
+
 class StoreTree(StrEnum):
     RECORDS = "records"
     ARTIFACTS = "artifacts"
@@ -54,14 +67,7 @@ class StoredRef(BaseModel):
 
     run_id: RunId
     tree: StoreTree
-    name: str = Field(pattern=ENTRY_NAME_PATTERN, max_length=512)
-
-    @field_validator("name")
-    @classmethod
-    def _no_dot_segments(cls, name: str) -> str:
-        if any(segment in (".", "..") for segment in name.split("/")):
-            raise ValueError(f"entry name {name!r} has a '.' or '..' segment")
-        return name
+    name: EntryName
 
     def __str__(self) -> str:
         return f"{self.tree.value}/{self.run_id}/{self.name}"
@@ -90,6 +96,11 @@ class RunStoreReader(Protocol):
     async def runs(self, tree: StoreTree) -> tuple[str, ...]:
         """The ids of the runs with at least one entry in ``tree``, sorted.
 
+        A run the store cannot read is still listed (its reads then raise
+        :class:`RunStoreError`), never left out: the engine prunes nothing
+        across runs while one run's index cannot be read, and only knows
+        that if the run is listed.
+
         The engine uses it to find earlier runs' checkpoint indexes on resume.
         """
         ...
@@ -98,7 +109,19 @@ class RunStoreReader(Protocol):
 @runtime_checkable
 class RunStore(RunStoreReader, Protocol):
     async def write(self, ref: StoredRef, data: bytes) -> None:
-        """Store ``data`` under ``ref``, replacing any earlier entry."""
+        """Store ``data`` under ``ref``, replacing any earlier entry.
+
+        A reader sees either the earlier entry or the whole new one, never
+        part of it, so a crash mid-write cannot destroy what was there.
+        """
+        ...
+
+    async def delete(self, ref: StoredRef) -> None:
+        """Remove the entry ``ref``. Deleting a missing entry is not an error.
+
+        Only the engine deletes, to prune checkpoints it no longer needs
+        (plan 1.9).
+        """
         ...
 
 
@@ -110,6 +133,9 @@ class InMemoryRunStore:
 
     async def write(self, ref: StoredRef, data: bytes) -> None:
         self._entries[ref] = bytes(data)
+
+    async def delete(self, ref: StoredRef) -> None:
+        self._entries.pop(ref, None)
 
     async def read(self, ref: StoredRef) -> bytes:
         try:

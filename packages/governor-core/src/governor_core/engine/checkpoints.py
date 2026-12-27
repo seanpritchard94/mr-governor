@@ -26,10 +26,37 @@ Ported from GOVERNOR's ``CheckpointManager`` and the resume logic in
   checkpoint. A run that already reached a terminal state (no next phase)
   starts fresh, as ``get_resume_phase`` returning ``None`` did (review queue,
   open finding 6).
+
+:func:`plan_prune` keeps disk use near GOVERNOR's, which overwrote one
+checkpoint per lifecycle position (plan 1.9, review queue open finding 14).
+ds-tools writes every visit's checkpoint under a new name
+(``phase_<i>_<phase>/visit_<v>.pkl``, :data:`CHECKPOINT_NAME_PATTERN`), so a
+crash mid-write never touches a committed checkpoint; the engine deletes what
+the index no longer needs:
+
+- **Within the run, after each commit:** every checkpoint in the run's tree
+  that its index does not reference (on a backtrack, the demoted visits'
+  checkpoints and the previous latest one; any file left by a crash between
+  a save and its commit). Only names of the checkpoint form are deleted:
+  another file a tool wrote in the tree is left alone.
+- **Across runs, once, when the run ends:** for each phase the run's final
+  index committed with its own checkpoint, a *finished* older run with the
+  same fingerprint and goal loses its checkpoint for that phase. Waiting for
+  the end means a phase committed and then demoted by a backtrack never
+  costs the older run its copy. Every index that references a pruned
+  checkpoint is rewritten without it (keeping its ``updated_at``) before the
+  file is deleted, so no index ever names a missing file. A checkpoint that
+  an unfinished run's index references is never pruned, and nothing is
+  pruned across runs when another run's index could not be read.
+
+The other runs' indexes are those read when the run started. That is sound
+while one run executes at a time (Phase 1); concurrent runs need a lease on
+the store first (review queue, Phase 1.9).
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -38,18 +65,24 @@ from pydantic import AwareDatetime, Field, NonNegativeInt
 
 from governor_core.engine_policy import VisitRecord
 from governor_core.lifecycle.schema import LifecycleSchema
-from governor_core.ports.run_store import ENTRY_NAME_PATTERN
+from governor_core.ports.run_store import EntryName
 from governor_core.types.base import FrozenModel
 from governor_core.types.ids import RunId
 
 __all__ = [
     "CHECKPOINT_INDEX_ENTRY",
+    "CHECKPOINT_NAME_PATTERN",
     "Boundary",
     "CheckpointIndex",
     "CheckpointRef",
+    "EntryKey",
+    "PrunePlan",
     "RestartError",
     "StartKind",
     "StartPoint",
+    "checkpoint_name",
+    "is_checkpoint_name",
+    "plan_prune",
     "plan_start",
 ]
 
@@ -57,11 +90,29 @@ CHECKPOINT_INDEX_ENTRY = "checkpoints.json"
 """The index's entry name in the run's records tree."""
 
 
+type EntryKey = tuple[str, str]
+"""A checkpoint's run id and entry name in that run's checkpoint tree."""
+
+
+CHECKPOINT_NAME_PATTERN = r"^phase_\d+_[^/]+/visit_\d+\.pkl$"
+"""The names :func:`checkpoint_name` makes. Pruning, within a run and across runs, deletes only these."""
+
+
+def is_checkpoint_name(name: str) -> bool:
+    """Whether ``name`` has the form :func:`checkpoint_name` makes, the only form pruned."""
+    return re.fullmatch(CHECKPOINT_NAME_PATTERN, name) is not None
+
+
+def checkpoint_name(phase_index: int, phase: str, visit: int) -> str:
+    """The entry name of a visit's checkpoint, as ``save_checkpoint`` writes it."""
+    return f"phase_{phase_index}_{phase}/visit_{visit}.pkl"
+
+
 class CheckpointRef(FrozenModel):
     """A checkpoint ds-tools wrote: the run whose tree holds it, its name and hash."""
 
     run_id: RunId
-    name: str = Field(pattern=ENTRY_NAME_PATTERN, max_length=512)
+    name: EntryName
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
@@ -90,6 +141,34 @@ class CheckpointIndex(FrozenModel):
     next_phase: str | None = None
     """Where the run goes next. ``None`` once it reached a terminal state."""
     updated_at: AwareDatetime
+
+    def references(self) -> frozenset[EntryKey]:
+        """Every checkpoint this index names, as ``(run_id, name)``."""
+        refs = [b.checkpoint for b in self.committed] + [self.latest]
+        return frozenset((r.run_id, r.name) for r in refs if r is not None)
+
+    def without(self, doomed: frozenset[EntryKey]) -> CheckpointIndex:
+        """This index with every reference in ``doomed`` cleared."""
+
+        def keep(ref: CheckpointRef | None) -> CheckpointRef | None:
+            return None if ref is None or (ref.run_id, ref.name) in doomed else ref
+
+        return self.model_copy(
+            update={
+                "committed": tuple(
+                    b.model_copy(update={"checkpoint": keep(b.checkpoint)}) for b in self.committed
+                ),
+                "latest": keep(self.latest),
+            }
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class PrunePlan:
+    """What :func:`plan_prune` decided: rewrite these indexes first, then delete."""
+
+    rewrites: tuple[CheckpointIndex, ...] = ()
+    deletes: tuple[EntryKey, ...] = ()
 
 
 class RestartError(ValueError):
@@ -207,3 +286,54 @@ def _split_at_phase(found: CheckpointIndex, order: list[str], restart_from: str)
             f"{len(found.attempts) + len(demoted)} prior attempt(s) loaded."
         ),
     )
+
+
+def plan_prune(
+    current: CheckpointIndex,
+    own_entries: Sequence[str],
+    others: Sequence[CheckpointIndex],
+    finished: frozenset[str],
+    *,
+    across_runs: bool,
+) -> PrunePlan:
+    """The checkpoints to delete for ``current``, and the indexes to rewrite first.
+
+    ``own_entries`` are the names in the current run's checkpoint tree;
+    ``others`` are the other runs' indexes; ``finished`` holds the ids of
+    runs that have ended (their summary is written). ``across_runs`` is set
+    once, when the run has ended and ``current`` is its final index.
+    """
+    keep = set(current.references())
+    for other in others:
+        if other.run_id not in finished:
+            keep |= other.references()
+    own = current.run_id
+    deletes: list[EntryKey] = [
+        (own, n) for n in sorted(own_entries) if (own, n) not in keep and is_checkpoint_name(n)
+    ]
+    if not across_runs:
+        return PrunePlan(rewrites=(), deletes=tuple(deletes))
+    phases = {
+        b.phase
+        for b in current.committed
+        if b.checkpoint is not None and b.checkpoint.run_id == own
+    }
+    doomed: set[EntryKey] = set()
+    for other in others:
+        if (
+            other.run_id == own
+            or other.run_id not in finished
+            or other.fingerprint != current.fingerprint
+            or other.goal != current.goal
+        ):
+            continue
+        for boundary in other.committed:
+            ref = boundary.checkpoint
+            if ref is None or boundary.phase not in phases or ref.run_id != other.run_id:
+                continue
+            key = (ref.run_id, ref.name)
+            if key not in keep and is_checkpoint_name(ref.name):
+                doomed.add(key)
+    frozen = frozenset(doomed)
+    rewrites = tuple(o.without(frozen) for o in others if o.references() & frozen)
+    return PrunePlan(rewrites=rewrites, deletes=(*deletes, *sorted(frozen)))

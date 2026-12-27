@@ -14,9 +14,11 @@ members = [
     "governor-data-science",
     "governor-engine",
     "governor-example",
+    "governor-launcher-docker",
     "governor-llm-anthropic",
     "governor-mcp-kit",
     "governor-monitor-phoenix",
+    "governor-runstore-fs",
     "governor-runtime",
     "governor-testkit",
 ]
@@ -482,7 +484,9 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "governor-mcp-kit" },
     { name = "governor-monitor-phoenix" },
+    { name = "governor-runstore-fs" },
     { name = "governor-testkit" },
 ]
 
@@ -494,7 +498,9 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "governor-mcp-kit", editable = "packages/governor-mcp-kit" },
     { name = "governor-monitor-phoenix", editable = "adapters/monitor-phoenix" },
+    { name = "governor-runstore-fs", editable = "adapters/runstore-fs" },
     { name = "governor-testkit", editable = "packages/governor-testkit" },
 ]
 
@@ -504,6 +510,8 @@ version = "0.1.0"
 source = { editable = "services/engine" }
 dependencies = [
     { name = "governor-core" },
+    { name = "governor-launcher-docker" },
+    { name = "governor-runstore-fs" },
     { name = "governor-runtime" },
     { name = "httpx2" },
     { name = "sse-starlette" },
@@ -519,6 +527,8 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "governor-core", editable = "packages/governor-core" },
+    { name = "governor-launcher-docker", editable = "adapters/launcher-docker" },
+    { name = "governor-runstore-fs", editable = "adapters/runstore-fs" },
     { name = "governor-runtime", editable = "packages/governor-runtime" },
     { name = "httpx2", specifier = ">=2.18.2" },
     { name = "sse-starlette", specifier = ">=5.0.0" },
@@ -559,6 +569,31 @@ dev = [
     { name = "governor-runtime", editable = "packages/governor-runtime" },
     { name = "governor-testkit", editable = "packages/governor-testkit" },
 ]
+
+[[package]]
+name = "governor-launcher-docker"
+version = "0.1.0"
+source = { editable = "adapters/launcher-docker" }
+dependencies = [
+    { name = "governor-core" },
+    { name = "httpx2" },
+    { name = "pydantic" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "governor-testkit" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "governor-core", editable = "packages/governor-core" },
+    { name = "httpx2", specifier = ">=2.18.2,<3" },
+    { name = "pydantic", specifier = ">=2.14.4,<3" },
+]
+
+[package.metadata.requires-dev]
+dev = [{ name = "governor-testkit", editable = "packages/governor-testkit" }]
 
 [[package]]
 name = "governor-llm-anthropic"
@@ -654,6 +689,33 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [{ name = "governor-testkit", editable = "packages/governor-testkit" }]
+
+[[package]]
+name = "governor-runstore-fs"
+version = "0.1.0"
+source = { editable = "adapters/runstore-fs" }
+dependencies = [
+    { name = "governor-core" },
+    { name = "pydantic" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "governor-mcp-kit" },
+    { name = "governor-testkit" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "governor-core", editable = "packages/governor-core" },
+    { name = "pydantic", specifier = ">=2.14.4,<3" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "governor-mcp-kit", editable = "packages/governor-mcp-kit" },
+    { name = "governor-testkit", editable = "packages/governor-testkit" },
+]
 
 [[package]]
 name = "governor-runtime"

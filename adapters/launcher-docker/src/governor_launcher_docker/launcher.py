@@ -1,0 +1,291 @@
+"""``DockerLauncher``: the ``ToolServerLauncher`` port on the Docker Engine API (plan 1.9).
+
+``launch`` does four things, and undoes what it did if any of them fails:
+
+1. **Start** the run's container from the image pinned by digest. The image
+   must already be on the daemon (the compose build made it); the launcher
+   never pulls and never starts a tag. The container gets the run's launch
+   options as ``MRG_LAUNCH_OPTIONS`` (JSON), its run id, and the run store's
+   mounts: every run's ``results/`` and ``checkpoints/`` read-only, its own
+   run's directories read-write on top, and never ``runs/``, so concurrent
+   runs never write each other's files.
+2. **Wait** for the image's health check, through the Docker Engine API. An
+   image without one is refused: there would be no readiness signal.
+3. **Register** the container with the gateway under the run's id
+   (:class:`~governor_launcher_docker.gateway.GatewayRegistrar`), and wait
+   until the run's endpoint serves.
+4. ``remove`` deregisters the target, then stops and removes the container.
+
+Until the pinned tool catalog (6.6), the image digest is the one the
+engine's ``images`` setting names, which the compose stack sets to the image
+it has just built (review queue, open finding 1): only that image's digest
+is approved that way, and nothing else is.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import secrets
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+
+from governor_core.ports.launcher import ImageRef, LaunchedTarget, LaunchError, LaunchRequest
+from governor_core.types.json import JsonObject, JsonValue
+from governor_launcher_docker.docker_api import DockerEngine, DockerError, ImageInfo
+from governor_launcher_docker.gateway import GatewayError, GatewayRegistrar
+from governor_launcher_docker.options import DockerLauncherOptions, MountKind, MountSpec
+
+__all__ = [
+    "ENV_LAUNCH_OPTIONS",
+    "ENV_RUN_ID",
+    "ENV_RUN_STORE_ROOT",
+    "ENV_TARGET",
+    "LABEL_LAUNCH",
+    "LABEL_RUN_ID",
+    "LABEL_TARGET",
+    "DockerLauncher",
+    "container_name",
+]
+
+_log = logging.getLogger(__name__)
+
+type Clock = Callable[[], float]
+type Sleep = Callable[[float], Awaitable[None]]
+
+ENV_RUN_ID = "MRG_RUN_ID"
+ENV_TARGET = "MRG_TARGET"
+ENV_LAUNCH_OPTIONS = "MRG_LAUNCH_OPTIONS"
+"""The run's launch options as one JSON object (for ds-tools: the dataset
+location, ``train_file``, ``ignore_files``, the job timeout)."""
+ENV_RUN_STORE_ROOT = "MRG_RUN_STORE_ROOT"
+"""Where the run store's trees are mounted in the container."""
+RESERVED_ENV = frozenset({ENV_RUN_ID, ENV_TARGET, ENV_LAUNCH_OPTIONS, ENV_RUN_STORE_ROOT})
+
+LABEL_RUN_ID = "dev.mr-governor.run-id"
+LABEL_TARGET = "dev.mr-governor.target"
+LABEL_LAUNCH = "dev.mr-governor.launch"
+"""A nonce per launch, so a failed create removes only the container it made."""
+
+_SHARED_TREES = ("results", "checkpoints")
+"""The run store's tool trees (``runs/`` is the engine's alone and never mounted)."""
+
+
+def container_name(target: str, run_id: str) -> str:
+    return f"mrg-{target}-{run_id}"
+
+
+class DockerLauncher:
+    """Starts each run's tool server as its own container."""
+
+    def __init__(
+        self,
+        options: DockerLauncherOptions,
+        *,
+        docker: DockerEngine,
+        gateway: GatewayRegistrar,
+        clock: Clock,
+        sleep: Sleep,
+    ) -> None:
+        reserved = RESERVED_ENV & set(options.env)
+        if reserved:
+            raise ValueError(f"env may not set the launcher's own variables {sorted(reserved)}")
+        self._options = options
+        self._docker = docker
+        self._gateway = gateway
+        self._clock = clock
+        self._sleep = sleep
+
+    async def aclose(self) -> None:
+        await self._docker.aclose()
+        await self._gateway.aclose()
+
+    # ----- launch -------------------------------------------------------------------
+
+    async def launch(self, request: LaunchRequest) -> LaunchedTarget:
+        name = container_name(request.target, request.run_id)
+        image = await self._approved_image_or_fail(request.image)
+        self._make_run_dirs(request.run_id)
+        nonce = secrets.token_hex(8)
+        spec = self._container_spec(request, image, nonce)
+        try:
+            await self._docker.create_container(name, spec)
+        except BaseException as exc:
+            # The reply was lost, or the launch cancelled mid-create: the daemon may
+            # have made the container. Remove it only if this launch made it (a 409
+            # means the name belongs to another launch).
+            await self._undo_create(name, nonce)
+            if isinstance(exc, DockerError):
+                raise LaunchError(f"could not create {name}: {exc}") from exc
+            raise
+        try:
+            await self._docker.start_container(name)
+            await self._wait_until_healthy(name)
+            upstream = self._upstream(request.target, request.run_id)
+            endpoint = await self._gateway.register(request.run_id, request.target, upstream)
+        except BaseException as exc:
+            # Failed or cancelled while starting: never leave a container behind.
+            await self._undo(request.run_id, request.target, name)
+            if isinstance(exc, (DockerError, GatewayError)):
+                raise LaunchError(f"could not launch {name}: {exc}") from exc
+            raise
+        return LaunchedTarget(
+            run_id=request.run_id, target=request.target, endpoint=endpoint, handle=name
+        )
+
+    async def _approved_image_or_fail(self, ref: ImageRef) -> str:
+        try:
+            return await self._approved_image(ref)
+        except DockerError as exc:
+            raise LaunchError(f"could not inspect image {ref}: {exc}") from exc
+
+    async def _approved_image(self, ref: ImageRef) -> str:
+        """The local image id for ``ref``, which must match its digest and repository."""
+        info = await self._docker.inspect_image(str(ref))
+        if info is None:
+            # A local build has no repo digest: its digest is its image id.
+            info = await self._docker.inspect_image(ref.digest)
+        if info is None or not _matches(info, ref):
+            raise LaunchError(f"image {ref} is not on the Docker daemon (the launcher never pulls)")
+        return info.id
+
+    def _make_run_dirs(self, run_id: str) -> None:
+        root = Path(self._options.run_store.local_root)
+        try:
+            for tree in _SHARED_TREES:
+                (root / tree / run_id).mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise LaunchError(
+                f"could not create run {run_id}'s run-store directories: {exc}"
+            ) from exc
+
+    def _container_spec(self, request: LaunchRequest, image_id: str, nonce: str) -> JsonObject:
+        options = self._options
+        store = options.run_store
+        mounts: list[MountSpec] = [*options.mounts]
+        for tree in _SHARED_TREES:
+            mounts.append(
+                MountSpec(
+                    source=store.volume, subpath=tree, target=f"{store.container_root}/{tree}"
+                )
+            )
+            mounts.append(
+                MountSpec(
+                    source=store.volume,
+                    subpath=f"{tree}/{request.run_id}",
+                    target=f"{store.container_root}/{tree}/{request.run_id}",
+                    read_only=False,
+                )
+            )
+        env = {
+            **options.env,
+            ENV_RUN_ID: request.run_id,
+            ENV_TARGET: request.target,
+            ENV_LAUNCH_OPTIONS: json.dumps(request.options, sort_keys=True),
+            ENV_RUN_STORE_ROOT: store.container_root,
+        }
+        alias = self._host(request.target, request.run_id)
+        return {
+            "Image": image_id,
+            "Env": list[JsonValue](f"{k}={v}" for k, v in sorted(env.items())),
+            "Labels": {
+                LABEL_RUN_ID: request.run_id,
+                LABEL_TARGET: request.target,
+                LABEL_LAUNCH: nonce,
+            },
+            "HostConfig": {
+                "Mounts": list[JsonValue](_mount_body(m) for m in mounts),
+                "NetworkMode": options.network,
+                "RestartPolicy": {"Name": "no"},
+            },
+            "NetworkingConfig": {"EndpointsConfig": {options.network: {"Aliases": [alias]}}},
+        }
+
+    def _host(self, target: str, run_id: str) -> str:
+        return self._options.host_template.format(target=target, run_id=run_id)
+
+    def _upstream(self, target: str, run_id: str) -> str:
+        o = self._options
+        return f"{o.scheme}://{self._host(target, run_id)}:{o.port}{o.mcp_path}"
+
+    async def _wait_until_healthy(self, name: str) -> None:
+        deadline = self._clock() + self._options.health_timeout_seconds
+        while True:
+            info = await self._docker.inspect_container(name)
+            if info is None:
+                raise LaunchError(f"{name} disappeared while starting")
+            state = info.state
+            if state.status in ("exited", "dead"):
+                raise LaunchError(f"{name} stopped while starting (exit code {state.exit_code})")
+            if state.health is None:
+                raise LaunchError(f"{name}'s image has no HEALTHCHECK, so it cannot report ready")
+            if state.health.status == "healthy":
+                return
+            if state.health.status == "unhealthy":
+                raise LaunchError(f"{name} reported unhealthy")
+            if self._clock() >= deadline:
+                raise LaunchError(
+                    f"{name} was not healthy after {self._options.health_timeout_seconds:g}s"
+                )
+            await self._sleep(self._options.poll_interval_seconds)
+
+    async def _undo_create(self, name: str, nonce: str) -> None:
+        """Remove ``name`` if this launch's create made it; nothing is registered yet."""
+        try:
+            info = await self._docker.inspect_container(name)
+            if info is not None and (info.config.labels or {}).get(LABEL_LAUNCH) == nonce:
+                await self._docker.remove_container(
+                    name, stop_timeout=self._options.stop_timeout_seconds
+                )
+        except Exception:
+            _log.exception("Could not clean up %s after a failed create", name)
+
+    async def _undo(self, run_id: str, target: str, name: str) -> None:
+        try:
+            await self._remove(run_id, target, name)
+        except Exception:
+            _log.exception("Could not clean up %s after a failed launch", name)
+
+    # ----- remove -------------------------------------------------------------------
+
+    async def remove(self, target: LaunchedTarget) -> None:
+        try:
+            await self._remove(target.run_id, target.target, target.handle)
+        except (DockerError, GatewayError) as exc:
+            raise LaunchError(f"could not remove {target.handle}: {exc}") from exc
+
+    async def _remove(self, run_id: str, target: str, name: str) -> None:
+        # The gateway first, so no request is routed to a container that is going away;
+        # the container goes even when the gateway cannot be reached, so it never leaks.
+        try:
+            await self._gateway.deregister(run_id, target)
+        finally:
+            await self._docker.remove_container(
+                name, stop_timeout=self._options.stop_timeout_seconds
+            )
+
+
+def _matches(info: ImageInfo, ref: ImageRef) -> bool:
+    """The image is ``ref``: its id or a repo digest is the digest, under the repository."""
+    repository = ref.repository
+    digests = info.repo_digests or ()
+    if f"{repository}@{ref.digest}" in digests:
+        return True
+    if info.id != ref.digest:
+        return False
+    tags = info.repo_tags or ()
+    return any(tag.rsplit(":", 1)[0] == repository for tag in tags) or any(
+        d.split("@", 1)[0] == repository for d in digests
+    )
+
+
+def _mount_body(mount: MountSpec) -> JsonObject:
+    body: JsonObject = {
+        "Type": mount.kind.value,
+        "Source": mount.source,
+        "Target": mount.target,
+        "ReadOnly": mount.read_only,
+    }
+    if mount.kind is MountKind.VOLUME and mount.subpath is not None:
+        body["VolumeOptions"] = {"Subpath": mount.subpath}
+    return body
