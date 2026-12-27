@@ -382,7 +382,9 @@ class WorkflowEngine:
             preflight = await run_policy_hook(
                 state.ledger,
                 "preflight",
-                lambda: self._policy.preflight(PreflightContext(request.run_id, tools)),
+                lambda: self._policy.preflight(
+                    PreflightContext(request.run_id, tools, request.parameters)
+                ),
             )
             if isinstance(preflight, Halt):
                 state.termination = preflight.reason
@@ -519,7 +521,9 @@ class WorkflowEngine:
             elif state.termination is None:
                 if target is None:
                     state.termination = TERMINAL_SUCCESS
-                elif target in [b.phase for b in state.committed[:-1]]:
+                elif target == phase or target in [b.phase for b in state.committed[:-1]]:
+                    # A self-loop (another pass of the same phase) is a backtrack too:
+                    # it carries its directive and counts against the cap.
                     if record.directive is not None:
                         inbound = record.directive
                     try:

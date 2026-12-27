@@ -198,7 +198,7 @@ class TestStubDomainPack(DomainPackContract):
             policy=NullEnginePolicy(),
             goal_tools={"summary": {"work_tools": ("contract/fail",)}},
             profile=EngineProfile(
-                tool_catalog=_stub_pack_catalog(), prompts={"prompts/work.txt": "Work."}
+                tool_catalog=_stub_pack_catalog(), prompts={"prompts/work.txt": "Do the work."}
             ),
         )
 

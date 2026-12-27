@@ -51,6 +51,7 @@ class SubmitRequest(FrozenModel):
 
     run_id: RunId | None = None
     launch_options: JsonObject = Field(default_factory=dict)
+    parameters: JsonObject = Field(default_factory=dict)
     models: dict[str, str] = Field(default_factory=dict)
     resume: bool = True
     restart_from: str | None = Field(default=None, min_length=1)
@@ -136,6 +137,7 @@ class RunManager:
         request = RunRequest(
             run_id=run_id,
             launch_options=body.launch_options,
+            parameters=body.parameters,
             models=body.models,
             resume=body.resume,
             restart_from=body.restart_from,

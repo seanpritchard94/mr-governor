@@ -2,8 +2,8 @@
 
 The reference :class:`~governor_core.ports.domain.DomainPack` for the
 contract suite (plan 1.10): a two-phase lifecycle, one MCP server of its own
-(``notes``), prompts, one gate, a progress signal and an engine policy. It is
-also the core's fitness function (architecture 7.8): if the core must change
+(``notes``), prompts, one gate, a progress signal, an engine policy and the
+run-span attributes of its outcome. It is also the core's fitness function (architecture 7.8): if the core must change
 to support it, the core has a domain leak.
 """
 
@@ -24,6 +24,7 @@ from governor_example.config import ExampleConfig, LaunchOptions
 from governor_example.gates import NoNotesGate
 from governor_example.policy import ExampleEnginePolicy
 from governor_example.progress import DraftScoreSignal
+from governor_example.telemetry import ExampleOutcomeTelemetry
 from governor_example.tools import TARGET, TARGET_SCORE_KEY, build_server
 
 __all__ = ["DOMAIN", "ExamplePack", "load", "tool_catalog"]
@@ -58,6 +59,7 @@ class ExamplePack:
         self._schema = _lifecycle()
         self._config = self._schema.domain_config_as(ExampleConfig)
         self._policy = ExampleEnginePolicy(self._config)
+        self._telemetry = ExampleOutcomeTelemetry()
         self._profile = EngineProfile(
             tool_catalog=tool_catalog(),
             tool_servers=(TARGET,),
@@ -94,6 +96,9 @@ class ExamplePack:
 
     def engine_profile(self) -> EngineProfile:
         return self._profile
+
+    def outcome_telemetry(self) -> ExampleOutcomeTelemetry:
+        return self._telemetry
 
 
 class _NoOptions(BaseModel):

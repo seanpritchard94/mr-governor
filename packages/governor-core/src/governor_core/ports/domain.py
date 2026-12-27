@@ -6,10 +6,15 @@ engine launches, the tool catalog, the checkpoint target and restore skip
 list, the prompts and the progress signal. Phase 1 adds the rest (context
 providers, memory policy, output guard and outcome builder), so this protocol
 is **not** frozen yet.
+
+``phase_gates`` returns new gate instances on every call: domain gates may
+keep state across one visit (a scorecard, a baseline shape), so a worker calls
+it once per visit and never shares the gates between visits.
 """
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Iterable
 from typing import Protocol, runtime_checkable
 
@@ -21,6 +26,7 @@ from governor_core.lifecycle.loader import GoalToolLists
 from governor_core.lifecycle.schema import LifecycleSchema
 from governor_core.policy.catalog import ToolCatalog
 from governor_core.registry import Port
+from governor_core.telemetry import NoOutcomeTelemetry, OutcomeTelemetry
 
 __all__ = ["DOMAIN_PORT", "DomainPack", "StubDomainPack"]
 
@@ -43,21 +49,20 @@ class DomainPack(Protocol):
     def engine_policy(self) -> EnginePolicy: ...
 
     def phase_gates(self) -> tuple[PhaseGate, ...]:
-        """The domain's gates, which run after the core's generic gates.
-
-        Fresh gates on every call: the worker asks once per visit, and a gate
-        may count within its visit (review queue, 1.5 item 2; the testkit's
-        ``DomainPackContract`` checks it).
-        """
+        """New instances of the domain's gates for one visit; they run after the core's generic gates."""
         ...
 
     def engine_profile(self) -> EngineProfile:
         """What the engine launches, checkpoints and prompts with (plan 1.4)."""
         ...
 
+    def outcome_telemetry(self) -> OutcomeTelemetry:
+        """The run-span attributes mapped from the domain's outcome (plan 1.6)."""
+        ...
+
 
 class StubDomainPack:
-    """A domain pack assembled from given parts."""
+    """A domain pack assembled from given parts. ``phase_gates`` returns copies of the given gates."""
 
     def __init__(
         self,
@@ -67,12 +72,14 @@ class StubDomainPack:
         gates: Iterable[PhaseGate] = (),
         goal_tools: GoalToolLists | None = None,
         profile: EngineProfile | None = None,
+        telemetry: OutcomeTelemetry | None = None,
     ) -> None:
         self._schema = schema
         self._policy = policy or NullEnginePolicy()
         self._gates = tuple(gates)
         self._goal_tools = goal_tools or {}
         self._profile = profile or EngineProfile(tool_catalog=ToolCatalog(tools=()))
+        self._telemetry = telemetry or NoOutcomeTelemetry()
 
     @property
     def name(self) -> str:
@@ -88,10 +95,13 @@ class StubDomainPack:
         return self._policy
 
     def phase_gates(self) -> tuple[PhaseGate, ...]:
-        return self._gates
+        return tuple(copy.deepcopy(gate) for gate in self._gates)
 
     def engine_profile(self) -> EngineProfile:
         return self._profile
+
+    def outcome_telemetry(self) -> OutcomeTelemetry:
+        return self._telemetry
 
 
 DOMAIN_PORT = Port[DomainPack](name="domain", fail_mode=FailMode.CLOSED)

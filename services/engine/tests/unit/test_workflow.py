@@ -105,6 +105,7 @@ phases:
     transitions:
       - { on: success }
       - { on: below_threshold, target: Build }
+      - { on: data_issue, target: Check }
 """
 
 INSPECT = QualifiedTool.parse("lab/inspect")
@@ -426,6 +427,29 @@ def test_a_backtrack_carries_its_directive_and_narrows_the_token(lab: Lab) -> No
 
 async def _ret(value: PhaseOutcome) -> PhaseOutcome:
     return value
+
+
+def test_a_self_loop_is_a_backtrack_that_carries_its_directive(lab: Lab) -> None:
+    directive = BacktrackDirective(
+        hypothesis="check again", required_tools=frozenset({QualifiedTool.parse("lab/get")})
+    )
+
+    async def again(spec: PhaseSpec, session: Any) -> PhaseOutcome:
+        assert spec.directive == directive
+        return outcome("success")
+
+    script = sequence(
+        "success",
+        "success",
+        lambda spec, session: _ret(outcome("data_issue", directive=directive)),
+        again,
+    )
+    result = run(lab, LabPolicy(), script)
+
+    assert result.termination_reason == TERMINAL_SUCCESS
+    assert result.phases_visited == ("Explore", "Build", "Check", "Check")
+    assert [r.phase for r in result.attempts] == ["Check"]
+    assert result.backtracks == 1
 
 
 def test_the_backtrack_cap_halts_the_run(lab: Lab) -> None:
