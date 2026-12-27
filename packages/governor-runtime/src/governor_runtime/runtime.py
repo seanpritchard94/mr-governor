@@ -278,11 +278,17 @@ class ReferenceRuntime:
     async def _run_call(
         self, visit: _Visit, session: ToolSession, gates: Sequence[PhaseGate], call: ToolCall
     ) -> ToolResult:
+        is_finish = call.name == visit.spec.finish_tool.name
+        if is_finish and call.arguments.get("trigger") not in visit.spec.triggers:
+            # Counted before the gates, so the call that trips
+            # InvalidTriggerGate is counted too (GOVERNOR's
+            # invalid_trigger_count, the phase span's in 1.6).
+            visit.invalid_triggers += 1
         decision, gate = _ask(
             gates, lambda g: g.before_tool(BeforeTool(context=visit.context(), call=call))
         )
         self._apply(visit, decision, gate)
-        if call.name == visit.spec.finish_tool.name:
+        if is_finish:
             return self._finish(visit, call)
 
         result, tool = await self._call_or_refuse(visit, session, call)
@@ -360,7 +366,6 @@ class ReferenceRuntime:
                 is_error=True,
             )
         if signal.trigger not in spec.triggers:
-            visit.invalid_triggers += 1
             return ToolResult(
                 text=(
                     f"{call.name} rejected: trigger '{signal.trigger}' is not a valid "

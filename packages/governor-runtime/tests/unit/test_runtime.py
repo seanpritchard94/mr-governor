@@ -150,6 +150,8 @@ class TestInvalidTriggers:
         # As GOVERNOR's specialist did, so the engine's invalid-transition path decides.
         assert outcome.trigger == "bogus"
         assert outcome.exited_by == "InvalidTriggerGate"
+        # The tripping call counts too, as GOVERNOR's invalid_trigger_count did.
+        assert outcome.stats.invalid_triggers == 3
         model.assert_exhausted()
 
     def test_a_malformed_trigger_exits_with_the_stuck_trigger(
