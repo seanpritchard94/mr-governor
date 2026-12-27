@@ -367,3 +367,35 @@ def test_run_child_reports_a_failure_directly() -> None:
                 progress=lambda _text: None,
             )
         )
+
+
+def test_a_cancel_that_arrives_during_the_commit_reports_the_job_complete() -> None:
+    """The writes went in, so the status must say so (review round 1)."""
+    from governor_mcp_kit.ledger import MemoryBackend
+
+    committing = asyncio.Event()
+
+    class SlowCommit(MemoryBackend):
+        async def put_many(self, items: Any) -> None:
+            committing.set()
+            await asyncio.sleep(0.05)
+            await super().put_many(items)
+
+    ledger = StateLedger(SlowCommit())
+
+    async def work(control: JobControl) -> ToolOutput:
+        assert isinstance(control, Job)
+        await control.handle.put("k", 1)
+        return ToolOutput(message="done")
+
+    async def body() -> tuple[Job, list[str], list[str]]:
+        jobs = JobManager(rss=None)
+        job = await jobs.submit("tool", JobMode.CHILD, LedgerHandle(ledger, label="t"), work)
+        await committing.wait()
+        cancelled = await jobs.cancel_all()
+        return job, cancelled, await ledger.list_keys()
+
+    job, cancelled, keys = run(body())
+    assert keys == ["k"]
+    assert job.state is JobState.COMPLETE
+    assert cancelled == []

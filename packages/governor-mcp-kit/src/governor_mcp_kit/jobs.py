@@ -138,7 +138,9 @@ class Job:
     _task: asyncio.Task[None] | None = field(default=None, repr=False)
 
     def progress(self, message: str) -> None:
-        if not self.handle.is_open:
+        # Only a thread job needs the cooperative stop: the kit kills a child job itself,
+        # and raising inside the child runner's stdout reader would misreport the cancel.
+        if self.mode is JobMode.THREAD and not self.handle.is_open:
             raise JobCancelledError(f"job {self.id} ({self.tool_name}) was stopped")
         self.progress_text = message
         logger.info("[%s] %s (job %s)", self.tool_name, message, self.id)
@@ -344,7 +346,11 @@ class JobManager:
             logger.error(job.error)
         except asyncio.CancelledError:
             await job.handle.close()
-            job.state = JobState.CANCELLED
+            if job.handle.committed and job.output is not None:
+                # The cancel arrived after the commit: the writes are in, so the job is complete.
+                job.state = JobState.COMPLETE
+            else:
+                job.state = JobState.CANCELLED
         except ToolFailure as failure:
             await self._finish(job, failure.output())
         except (LedgerClosedError, JobCancelledError) as exc:
@@ -363,14 +369,15 @@ class JobManager:
 
     async def _finish(self, job: Job, output: ToolOutput) -> None:
         """Commit a successful job's writes; drop an error result's. Then mark it complete."""
+        job.output = output
         if output.is_error:
             await job.handle.close()
         elif not await job.handle.commit():
             # The handle closed first: the job was stopped as it finished.
             job.state = JobState.CANCELLED
             job.error = f"Job {job.id} ({job.tool_name}) was stopped before its writes applied."
+            job.output = None
             return
-        job.output = output
         job.state = JobState.COMPLETE
         logger.info("Job %s (%s) complete: %s", job.id, job.tool_name, output.message[:120])
 

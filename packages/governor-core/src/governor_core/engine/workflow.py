@@ -606,10 +606,11 @@ class WorkflowEngine:
             *attempt_sections(phase, state.attempts),
             *start.sections,
         )
+        sub = f"{run_id}/phase-{visit}"
         token = await self._issuer.mint(
             TokenRequest(
                 run_id=run_id,
-                sub=f"{run_id}/phase-{visit}",
+                sub=sub,
                 role=self._resolved.phase_role(phase, state.goal),
                 deny=inbound.forbidden_tools if inbound is not None else frozenset(),
                 audience=AUDIENCE,
@@ -663,7 +664,7 @@ class WorkflowEngine:
                 events.append(event)
                 self._bus.publish(event)
 
-            await self._open_visit(state, tools, visit, f"{run_id}/phase-{visit}")
+            await self._open_visit(state, tools, visit, sub)
             outcome = await self._dispatch(spec, on_event, deadline, cancel)
             await self._close_visit(state, tools, visit)
             if outcome is None:

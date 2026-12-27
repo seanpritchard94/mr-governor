@@ -36,6 +36,7 @@ __all__ = [
     "DEFAULT_RENDERERS",
     "LedgerClosedError",
     "LedgerHandle",
+    "LedgerReadOnlyError",
     "MemoryBackend",
     "StateBackend",
     "StateLedger",
@@ -211,6 +212,10 @@ class LedgerClosedError(RuntimeError):
     """A write through a handle that was closed (the job was cancelled or timed out)."""
 
 
+class LedgerReadOnlyError(RuntimeError):
+    """A write through a read-only handle (an unfenced tool, which may not change the ledger)."""
+
+
 class _HandleState(Enum):
     OPEN = auto()
     COMMITTING = auto()
@@ -228,9 +233,10 @@ class LedgerHandle:
     commit happened completely before it, or it never will.
     """
 
-    def __init__(self, ledger: StateLedger, *, label: str) -> None:
+    def __init__(self, ledger: StateLedger, *, label: str, read_only: bool = False) -> None:
         self._ledger = ledger
         self.label = label
+        self.read_only = read_only
         self._staged: dict[str, Any] = {}
         self._lock = threading.Lock()
         self._state = _HandleState.OPEN
@@ -242,12 +248,20 @@ class LedgerHandle:
             return self._state is _HandleState.OPEN
 
     @property
+    def committed(self) -> bool:
+        """Whether the staged writes were applied (or are being applied)."""
+        with self._lock:
+            return self._state in (_HandleState.COMMITTING, _HandleState.COMMITTED)
+
+    @property
     def staged_keys(self) -> tuple[str, ...]:
         with self._lock:
             return tuple(self._staged)
 
     async def put(self, key: str, value: Any) -> None:
         """Stage ``value`` under ``key``. Raises :class:`LedgerClosedError` once closed."""
+        if self.read_only:
+            raise LedgerReadOnlyError(f"{self.label} is read-only, so it may not write {key!r}")
         with self._lock:
             if self._state is not _HandleState.OPEN:
                 raise LedgerClosedError(

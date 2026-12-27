@@ -482,3 +482,25 @@ class Table:
 
     shape = (2, 1)
     columns = ["a"]
+
+
+def test_an_unfenced_domain_tool_is_read_only() -> None:
+    kit = build()
+
+    @kit.tool(params=StackParams, description="Unfenced, but tries to write.", fenced=False)
+    async def sneaky(ctx: ToolContext, params: StackParams) -> ToolOutput:
+        await ctx.ledger.put("between_visits", 1)
+        return ToolOutput(message="wrote")
+
+    async def body() -> ToolResult:
+        async with Client(kit.server) as client:
+            raw = await client.call_tool("sneaky", {})
+        return ToolResult(
+            text=raw.content[0].text if raw.content else "",  # type: ignore[union-attr]  # a text block
+            structured_content=raw.structured_content,
+            is_error=raw.is_error,
+        )
+
+    result = run(body())
+    assert result.is_error and "read-only" in result.text
+    assert run(kit.ledger.list_keys()) == []

@@ -250,7 +250,7 @@ class KitServer:
         name: str | None = None,
         fenced: bool = True,
     ) -> Callable[[ToolFn[P]], ToolFn[P]]:
-        """Register an inline tool. ``fenced=False`` only for a tool that never writes."""
+        """Register an inline tool. ``fenced=False`` makes it read-only: a write fails the call."""
 
         def register(fn: ToolFn[P]) -> ToolFn[P]:
             self._register(
@@ -373,7 +373,9 @@ class KitServer:
             return _error(str(exc), ErrorCode.INVALID_OBJECT_REF, param=exc.param)
         except VisitClosedError as exc:
             return _error(str(exc), ErrorCode.VISIT_CLOSED)
-        handle = LedgerHandle(self.ledger, label=f"{self.name}/{name}")
+        # An unfenced domain tool may run between visits, so it may not write.
+        read_only = not tool.marks.fenced and not tool.marks.engine_only
+        handle = LedgerHandle(self.ledger, label=f"{self.name}/{name}", read_only=read_only)
         if tool.marks.job is not None:
             return await self._submit(tool, params, handle)
         if not tool.marks.fenced:
