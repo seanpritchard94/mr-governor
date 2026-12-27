@@ -56,11 +56,11 @@ test: test-unit test-contract
 test-unit:
 	$(UV) run pytest -m "not contract"
 
-# pytest exits 5 when it selects no tests, which is expected until the first
-# port contract suite lands (plan 0.6).
+# Every adapter and domain pack must run a port contract suite, and the run
+# must select some tests (pytest exits 5 if it selects none).
 test-contract:
-	@$(UV) run pytest -m contract; status=$$?; \
-	if [ $$status -eq 5 ]; then echo "No contract suites yet."; exit 0; fi; exit $$status
+	$(UV) run python scripts/workspace.py contract-suites
+	$(UV) run pytest -m contract
 
 fmt:
 	$(UV) run ruff check --fix .
