@@ -52,6 +52,9 @@ class RunRequest(FrozenModel):
 
     run_id: RunId
     launch_options: JsonObject = Field(default_factory=dict)
+    parameters: JsonObject = Field(default_factory=dict)
+    """The domain's run parameters, which its engine policy's ``preflight`` validates
+    (for data science: the target column, goal, metric and target score)."""
     models: dict[str, str] = Field(default_factory=dict)
     resume: bool = True
     restart_from: str | None = Field(default=None, min_length=1)

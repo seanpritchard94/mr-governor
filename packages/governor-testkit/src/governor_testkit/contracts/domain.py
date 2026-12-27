@@ -1,20 +1,25 @@
 """The ``DomainPack`` contract: its parts fit together and resolve against its tool catalog.
 
 The ``domain_pack`` fixture is the pack; ``tool_catalog`` the catalog its
-targets serve (its manifest, from Phase 1); ``control_plane`` the core's
-control-plane tools its engine role must hold.
+targets serve (by default its engine profile's catalog; a pack whose servers
+publish a manifest overrides it with that); ``control_plane`` the core's
+control-plane tools its engine role must hold (by default those its engine
+profile implies).
 """
 
 from __future__ import annotations
 
 import pytest
 
+from governor_core.engine.profile import control_plane_tools
+from governor_core.engine.progress import ProgressSignal
 from governor_core.engine_policy import EnginePolicy
 from governor_core.hooks import PhaseGate
 from governor_core.lifecycle import EngineGrants, resolve_lifecycle
 from governor_core.policy.catalog import ToolCatalog
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.domain import DomainPack
+from governor_core.telemetry import OutcomeTelemetry
 
 __all__ = ["DomainPackContract"]
 
@@ -25,12 +30,12 @@ class DomainPackContract:
         raise NotImplementedError("override domain_pack")
 
     @pytest.fixture
-    def tool_catalog(self) -> ToolCatalog:
-        raise NotImplementedError("override tool_catalog")
+    def tool_catalog(self, domain_pack: DomainPack) -> ToolCatalog:
+        return domain_pack.engine_profile().tool_catalog
 
     @pytest.fixture
-    def control_plane(self) -> frozenset[QualifiedTool]:
-        return frozenset()
+    def control_plane(self, domain_pack: DomainPack) -> frozenset[QualifiedTool]:
+        return control_plane_tools(domain_pack.engine_profile())
 
     def test_satisfies_the_protocol(self, domain_pack: DomainPack) -> None:
         assert isinstance(domain_pack, DomainPack)
@@ -59,7 +64,26 @@ class DomainPackContract:
 
     def test_parts_satisfy_their_protocols(self, domain_pack: DomainPack) -> None:
         assert isinstance(domain_pack.engine_policy(), EnginePolicy)
+        assert isinstance(domain_pack.outcome_telemetry(), OutcomeTelemetry)
         gates = domain_pack.phase_gates()
         assert all(isinstance(gate, PhaseGate) for gate in gates)
         names = [gate.name for gate in gates]
         assert len(names) == len(set(names)), "gate names must be unique"
+
+    def test_every_phase_has_its_prompt(self, domain_pack: DomainPack) -> None:
+        profile = domain_pack.engine_profile()
+        for phase in domain_pack.lifecycle().phases:
+            assert profile.prompt_text(phase.prompt).strip(), phase.id
+
+    def test_gates_are_new_for_each_visit(self, domain_pack: DomainPack) -> None:
+        first, second = domain_pack.phase_gates(), domain_pack.phase_gates()
+        assert [g.name for g in first] == [g.name for g in second]
+        assert not any(a is b for a, b in zip(first, second, strict=True)), (
+            "phase_gates() must build new gates for each visit"
+        )
+
+    def test_progress_signal_satisfies_its_protocol(self, domain_pack: DomainPack) -> None:
+        signal = domain_pack.engine_profile().progress_signal
+        assert signal is None or isinstance(signal, ProgressSignal)
+        if signal is not None:
+            assert signal.score(()) is None, "a visit with no tool results has no score"
