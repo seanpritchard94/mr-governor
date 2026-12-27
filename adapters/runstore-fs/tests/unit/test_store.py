@@ -140,3 +140,17 @@ def test_loader_refuses_a_missing_root(tmp_path: Path) -> None:
 def test_loader_refuses_unknown_options(tmp_path: Path) -> None:
     with pytest.raises(AdapterOptionsError):
         load({"root": str(tmp_path), "rooot": "typo"})
+
+
+def test_a_run_directory_that_is_a_link_is_refused(tmp_path: Path) -> None:
+    store = FsRunStore(tmp_path)
+    asyncio.run(store.write(_ref("summary.json", tree=StoreTree.RECORDS), b"engine only"))
+    (tmp_path / "results").mkdir()
+    (tmp_path / "results/run-b").symlink_to(tmp_path / "runs/run-a")
+    ref = _ref("summary.json", run_id="run-b", tree=StoreTree.ARTIFACTS)
+    for attempt in (store.read(ref), store.write(ref, b"x"), store.delete(ref)):
+        with pytest.raises(RunStoreError, match="outside its tree"):
+            asyncio.run(attempt)
+    with pytest.raises(RunStoreError, match="outside its tree"):
+        asyncio.run(store.list("run-b", StoreTree.ARTIFACTS))
+    assert (tmp_path / "runs/run-a/summary.json").read_bytes() == b"engine only"

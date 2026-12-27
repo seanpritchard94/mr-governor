@@ -261,3 +261,12 @@ def test_the_loader_validates_its_options(tmp_path: Path) -> None:
     )
     assert isinstance(launcher, DockerLauncher)
     asyncio.run(launcher.aclose())
+
+
+def test_a_lost_create_reply_does_not_leave_the_container_behind(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    world.docker.lose_create_reply = True
+    with pytest.raises(LaunchError, match="could not create"):
+        world.launch()
+    assert world.docker.containers == {}
+    assert world.docker.removed == ["mrg-ds-tools-run-1"]

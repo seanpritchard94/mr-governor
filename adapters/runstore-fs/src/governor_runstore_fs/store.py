@@ -68,14 +68,20 @@ class FsRunStore:
     def _path(self, ref: StoredRef) -> Path:
         if ref.name.rsplit("/", 1)[-1].startswith(TEMP_PREFIX):
             raise RunStoreError(f"entry name {ref.name!r} uses the reserved prefix {TEMP_PREFIX}")
-        base = self.tree_dir(ref.tree) / ref.run_id
+        base = self._checked_run_dir(ref.run_id, ref.tree)
         path = base / ref.name
-        # A symbolic link anywhere below the root could point outside the run.
-        resolved_base = base.resolve()
+        # A symbolic link anywhere below the run's directory could point outside it.
         resolved = path.resolve()
-        if not resolved.is_relative_to(resolved_base) or resolved == resolved_base:
+        if not resolved.is_relative_to(base.resolve()) or resolved == base.resolve():
             raise RunStoreError(f"entry {ref} resolves outside its run's directory")
         return path
+
+    def _checked_run_dir(self, run_id: str, tree: StoreTree) -> Path:
+        """The run's directory, refused if it is itself a link that leads elsewhere."""
+        base = self.run_dir(run_id, tree)
+        if base.resolve() != self.tree_dir(tree).resolve() / run_id:
+            raise RunStoreError(f"{tree.value}/{run_id} resolves outside its tree")
+        return base
 
     # ----- RunStoreReader -------------------------------------------------------
 
@@ -95,7 +101,7 @@ class FsRunStore:
         return await asyncio.to_thread(self._list, run_id, tree, prefix)
 
     def _list(self, run_id: str, tree: StoreTree, prefix: str) -> tuple[StoredRef, ...]:
-        base = self.run_dir(run_id, tree)
+        base = self._checked_run_dir(run_id, tree)
         found: list[StoredRef] = []
         try:
             walk = list(os.walk(base, followlinks=False))

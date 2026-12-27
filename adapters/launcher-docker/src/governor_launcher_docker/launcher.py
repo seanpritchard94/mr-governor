@@ -100,12 +100,15 @@ class DockerLauncher:
 
     async def launch(self, request: LaunchRequest) -> LaunchedTarget:
         name = container_name(request.target, request.run_id)
+        image = await self._approved_image_or_fail(request.image)
+        self._make_run_dirs(request.run_id)
+        spec = self._container_spec(request, image)
         try:
-            image = await self._approved_image(request.image)
-            self._make_run_dirs(request.run_id)
-            spec = self._container_spec(request, image)
             await self._docker.create_container(name, spec)
         except DockerError as exc:
+            if exc.status != 409:
+                # The daemon may have made it before the reply was lost; 409 is another's name.
+                await self._undo(request.run_id, request.target, name)
             raise LaunchError(f"could not create {name}: {exc}") from exc
         try:
             await self._docker.start_container(name)
@@ -124,6 +127,12 @@ class DockerLauncher:
         return LaunchedTarget(
             run_id=request.run_id, target=request.target, endpoint=endpoint, handle=name
         )
+
+    async def _approved_image_or_fail(self, ref: ImageRef) -> str:
+        try:
+            return await self._approved_image(ref)
+        except DockerError as exc:
+            raise LaunchError(f"could not inspect image {ref}: {exc}") from exc
 
     async def _approved_image(self, ref: ImageRef) -> str:
         """The local image id for ``ref``, which must match its digest and repository."""

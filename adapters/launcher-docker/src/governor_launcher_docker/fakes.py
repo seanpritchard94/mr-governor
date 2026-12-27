@@ -45,6 +45,8 @@ class FakeDocker:
     """Inspections a started container reports ``starting`` before ``healthy``."""
     outcome: str = "healthy"
     """What it turns into: ``healthy``, ``unhealthy``, ``exited``, or ``none`` (no HEALTHCHECK)."""
+    lose_create_reply: bool = False
+    """Create the container, then answer 500, as when the reply is lost."""
     removed: list[str] = field(default_factory=list)
     requests: list[tuple[str, str]] = field(default_factory=list)
 
@@ -85,6 +87,8 @@ class FakeDocker:
                 return _missing("no such image")
             cid = f"c{len(self.containers) + 1:063d}"
             self.containers[cid] = FakeContainer(id=cid, name=name, spec=spec)
+            if self.lose_create_reply:
+                return httpx2.Response(500, json={"message": "connection reset"})
             return httpx2.Response(201, json={"Id": cid, "Warnings": []})
         container = self._find(parts[1])
         if container is None:
