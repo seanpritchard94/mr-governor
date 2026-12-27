@@ -22,6 +22,7 @@ Shipped so far (each line dated):
 - 2026-12-27: subphase 1.5, the reference runtime (`governor-runtime`, with a `ToolSession` over MCP streamable HTTP), the core's generic gates, the `llm-anthropic` adapter and the agent-worker service.
 - 2026-12-27: subphase 1.1, the MCP kit (`governor-mcp-kit`): native MCP tools over HTTPS with a health probe, the state ledger with atomic per-call writes, jobs in threads or spawned child processes with real cancellation, the visit fence, checkpoint tools, schema helpers and a `RunStore` client.
 - 2026-12-27: subphase 1.6, Phoenix: the span contract in `governor_core.telemetry`, the `monitor-phoenix` adapter, the data-science pack's Phoenix eval definitions with a contract test per span filter, and the `infra/phoenix` container (TLS, persistent volume).
+- 2026-12-27: subphase 1.3, the data-science domain pack: lifecycle, prompts, gates, engine policy, progress signal and outcome, against a stand-in ds-tools catalog.
 
 Decision records are in [`docs/decisions/`](docs/decisions/). Start with the [reference architecture](docs/design/reference-architecture.md), then read the [implementation plan](docs/design/implementation-plan.md).
 
