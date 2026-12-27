@@ -54,7 +54,7 @@ async def test_per_run_headers_function(gateway: Any) -> None:
         headers=lambda ctx: {"Authorization": f"Bearer {ctx.deps.spec.phase_token}"},
     )
     spec = make_spec(gateway)
-    agent = build_agent(spec, [], model=scripted([call("get_stats", dataset="train")], [finish()]), toolset=toolset)
+    agent = build_agent(spec, model=scripted([call("get_stats", dataset="train")], [finish()]), toolset=toolset)
     result = await agent.run(spec.user_prompt, deps=RunState(spec=spec))
     assert result.output["trigger"] == "success"
     assert all(r["headers"]["authorization"] == f"Bearer {VALID_TOKEN}" for r in STATE.mcp_requests)
@@ -116,7 +116,7 @@ async def test_job_handles_are_polled_inside_one_tool_call(gateway: Any) -> None
     toolset = build_toolset(spec, client)
     assert toolset.process_tool_call is poll_jobs
     model = scripted([call("fit_realmlp", n_cv=1)], [finish()])
-    agent = build_agent(spec, [], model=model, toolset=toolset)
+    agent = build_agent(spec, model=model, toolset=toolset)
     state = RunState(spec=spec)
     result = await agent.run(spec.user_prompt, deps=state)
     await client.aclose()

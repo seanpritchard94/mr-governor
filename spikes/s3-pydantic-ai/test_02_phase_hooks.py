@@ -134,6 +134,32 @@ async def test_after_tool_sees_tool_errors(gateway: Any) -> None:
     assert [(e.name, e.is_error) for e in outcome.tool_events] == [("impute_nulls", True), ("impute_nulls", True)]
 
 
+async def test_after_tool_sees_a_failed_job(gateway: Any) -> None:
+    """A job that fails ends in a retry from the polling wrapper; after_tool still sees it."""
+    model = scripted([call("fit_realmlp", n_cv=0)], [call("fit_realmlp", n_cv=0)], [finish()])
+    outcome = await run_phase(make_spec(gateway), [ConsecutiveErrorsGate()], model=model)
+    assert outcome.exit_reason == "gate" and outcome.trigger == "data_issue"
+    assert [(e.name, e.is_error) for e in outcome.tool_events] == [("fit_realmlp", True), ("fit_realmlp", True)]
+
+
+class CountingGate(BaseGate):
+    def __init__(self) -> None:
+        self.asked = 0
+
+    async def after_tool(self, call: ToolCall, outcome: ToolOutcome) -> GateDecision:
+        self.asked += 1
+        return Continue()
+
+
+async def test_gates_after_an_exit_are_not_asked(gateway: Any) -> None:
+    """As in governor_core.hooks, the first Exit ends the chain."""
+    counter = CountingGate()
+    model = scripted([call("drop_columns", columns=["a", "b"])], [finish()])
+    outcome = await run_phase(make_spec(gateway), [ColumnCapGate(), counter], model=model)
+    assert outcome.exit_reason == "gate"
+    assert counter.asked == 0
+
+
 class InjectBeforeGate(BaseGate):
     async def before_tool(self, call: ToolCall) -> GateDecision:
         return Inject("Held note.") if call.name == "train_final_model" else Continue()

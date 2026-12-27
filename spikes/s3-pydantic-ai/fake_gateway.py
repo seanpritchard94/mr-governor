@@ -56,6 +56,7 @@ class GatewayState:
     llm_script: list[dict[str, Any]] = field(default_factory=list)
     tool_calls: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     jobs: dict[str, int] = field(default_factory=dict)
+    failing_jobs: set[str] = field(default_factory=set)
 
     def reset(self) -> None:
         self.mcp_requests.clear()
@@ -63,6 +64,7 @@ class GatewayState:
         self.llm_script.clear()
         self.tool_calls.clear()
         self.jobs.clear()
+        self.failing_jobs.clear()
 
 
 STATE = GatewayState()
@@ -108,6 +110,8 @@ def build_mcp_server() -> MCPServer:
         STATE.tool_calls.append(("fit_realmlp", {"n_cv": n_cv}))
         job_id = uuid.uuid4().hex[:8]
         STATE.jobs[job_id] = 0
+        if n_cv == 0:
+            STATE.failing_jobs.add(job_id)  # n_cv=0 makes a job that fails
         return {"job_id": job_id, "status": "submitted", "tool": "fit_realmlp"}
 
     @server.tool()
@@ -115,6 +119,8 @@ def build_mcp_server() -> MCPServer:
         """Poll a job. Completes after POLLS_UNTIL_DONE polls."""
         STATE.tool_calls.append(("get_job_status", {"job_id": job_id}))
         STATE.jobs[job_id] += 1
+        if job_id in STATE.failing_jobs:
+            return {"job_id": job_id, "status": "failed", "error": "n_cv must be at least 1"}
         if STATE.jobs[job_id] < POLLS_UNTIL_DONE:
             return {"job_id": job_id, "status": "running", "progress": f"epoch {STATE.jobs[job_id]}"}
         return {

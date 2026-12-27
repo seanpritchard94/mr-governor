@@ -20,6 +20,7 @@ It maps the sketch port in `port.py` onto Pydantic AI 2.84:
 from __future__ import annotations
 
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
@@ -124,10 +125,12 @@ def outcome_from_result(result: Any) -> ToolOutcome:
     return ToolOutcome(structured=None, text=str(value))
 
 
-def apply_decisions(ctx: RunContext[RunState], decisions: list[GateDecision]) -> str | None:
-    """Act on a chain's decisions. Returns an injected message, if any, for the caller to place."""
+async def run_chain(ctx: RunContext[RunState], ask: Callable[[PhaseGate], Awaitable[GateDecision]]) -> str | None:
+    """Ask the run's gates in order. The first Exit ends the chain (later gates are not asked, as
+    in governor_core.hooks); otherwise returns the joined injected messages, if any."""
     injected: list[str] = []
-    for decision in decisions:
+    for gate in ctx.deps.gates:
+        decision = await ask(gate)
         if isinstance(decision, Exit):
             ctx.deps.exit = decision
             ctx.cancel()
@@ -143,7 +146,10 @@ async def tool_failed(ctx: RunContext[RunState], name: str, args: dict[str, Any]
     ctx.deps.tool_events.append(ToolEvent(name=name, args=args, refusal=None, is_error=True, denied=denied))
     outcome = ToolOutcome(structured=None, text=error, is_error=True)
     view = ToolCall(name=name, args=dict(args))
-    message = apply_decisions(ctx, [await g.after_tool(view, outcome) for g in ctx.deps.gates])
+    after = await run_chain(ctx, lambda g: g.after_tool(view, outcome))
+    # Same order as the success path: this call's held before_tool sections first.
+    held = ctx.deps.pending.pop(ctx.tool_call_id, None) if ctx.tool_call_id else None
+    message = "\n\n".join(m for m in (held, after) if m)
     if message:
         ctx.enqueue(message)
 
@@ -151,12 +157,10 @@ async def tool_failed(ctx: RunContext[RunState], name: str, args: dict[str, Any]
 class GateCapability(AbstractCapability[RunState]):
     """Runs the `PhaseGate` chain at Pydantic AI's hook points."""
 
-    def __init__(self, gates: list[PhaseGate], finish_tool_name: str) -> None:
-        self.gates = gates
+    def __init__(self, finish_tool_name: str) -> None:
+        # The gates live on the run's deps (RunState.gates), the one place every hook, and the
+        # call wrapper's error path, read them from.
         self.finish_tool_name = finish_tool_name
-
-    async def _apply(self, ctx: RunContext[RunState], decisions: list[GateDecision]) -> str | None:
-        return apply_decisions(ctx, decisions)
 
     # before_model / after_model ---------------------------------------------------------
 
@@ -169,7 +173,7 @@ class GateCapability(AbstractCapability[RunState]):
             ctx.enqueue(held)
         ctx.deps.pending.clear()
         turn = ModelTurn(turn=ctx.run_step)
-        message = await self._apply(ctx, [await g.before_model(turn) for g in self.gates])
+        message = await run_chain(ctx, lambda g: g.before_model(turn))
         if ctx.deps.exit is not None:
             # From before_model the call is not made (governor_core.hooks): answer it with an empty
             # response instead; the cancellation then ends the run before anything acts on it.
@@ -204,7 +208,7 @@ class GateCapability(AbstractCapability[RunState]):
             tool_calls=[p.tool_name for p in response.parts if isinstance(p, ToolCallPart)],
             text="".join(p.content for p in response.parts if isinstance(p, TextPart)),
         )
-        message = await self._apply(ctx, [await g.after_model(turn) for g in self.gates])
+        message = await run_chain(ctx, lambda g: g.after_model(turn))
         if message:
             ctx.enqueue(message)
         return response
@@ -220,7 +224,7 @@ class GateCapability(AbstractCapability[RunState]):
         args: dict[str, Any],
     ) -> dict[str, Any]:
         view = ToolCall(name=call.tool_name, args=dict(args))
-        message = await self._apply(ctx, [await g.before_tool(view) for g in self.gates])
+        message = await run_chain(ctx, lambda g: g.before_tool(view))
         if ctx.deps.exit is not None:
             # The run is cancelled at the next await; don't run the tool.
             raise SkipToolExecution("phase ended by a gate")
@@ -243,7 +247,7 @@ class GateCapability(AbstractCapability[RunState]):
         refusal = (outcome.structured or {}).get("refusal")
         ctx.deps.tool_events.append(ToolEvent(name=call.tool_name, args=dict(args), refusal=refusal, is_error=False))
         view = ToolCall(name=call.tool_name, args=dict(args))
-        after = await self._apply(ctx, [await g.after_tool(view, outcome) for g in self.gates])
+        after = await run_chain(ctx, lambda g: g.after_tool(view, outcome))
         message = "\n\n".join(m for m in (ctx.deps.pending.pop(call.tool_call_id, None), after) if m)
         if message:
             ctx.enqueue(message)  # goes right after this call's tool return, as GOVERNOR does
@@ -271,7 +275,7 @@ class GateCapability(AbstractCapability[RunState]):
             return output
         args = output if isinstance(output, dict) else output_context.tool_call.args_as_dict()
         view = ToolCall(name=self.finish_tool_name, args=dict(args))
-        message = await self._apply(ctx, [await g.before_tool(view) for g in self.gates])
+        message = await run_chain(ctx, lambda g: g.before_tool(view))
         if ctx.deps.exit is not None:
             return output  # the cancellation ends the run; run_phase reports the gate's exit
         # The frozen hooks give a gate no way to refuse a call, so the runtime itself rejects a
@@ -344,8 +348,15 @@ async def poll_jobs(ctx: RunContext[RunState], call_tool: CallToolFunc, name: st
         await anyio.sleep(POLL_INTERVALS_S[min(i, len(POLL_INTERVALS_S) - 1)])
         i += 1
         ctx.deps.polls += 1
-        status = await call_tool(JOB_STATUS_TOOL, {"job_id": job_id})
+        try:
+            status = await call_tool(JOB_STATUS_TOOL, {"job_id": job_id})
+        except ModelRetry as exc:
+            reason = f"{name}: polling job {job_id} failed: {exc}"
+            await tool_failed(ctx, name, args, reason, denied=False)
+            raise ModelRetry(reason) from exc
         status_value = status.return_value if isinstance(status, ToolReturn) else status
+        if not isinstance(status_value, dict):
+            status_value = {"status": "failed", "error": f"unexpected job status {status_value!r}"}
         if status_value.get("status") == "completed":
             return status_value["result"]
         if status_value.get("status") == "failed":
@@ -386,7 +397,6 @@ def build_toolset(spec: PhaseSpec, http_client: httpx2.AsyncClient) -> MCPToolse
 
 def build_agent(
     spec: PhaseSpec,
-    gates: list[PhaseGate],
     *,
     model: Model,
     toolset: MCPToolset[RunState],
@@ -401,7 +411,7 @@ def build_agent(
         output_type=ToolOutput(finish, name=spec.finish_tool_name, max_retries=GATE_RETRY_HEADROOM),
         instructions=[s.text for s in spec.system_sections],
         toolsets=[toolset],
-        capabilities=[GateCapability(gates, spec.finish_tool_name)],
+        capabilities=[GateCapability(spec.finish_tool_name)],
     )
 
 
@@ -430,7 +440,7 @@ async def run_phase(
         client.event_hooks = {**hooks, "response": [*hooks.get("response", []), state.denials]}
     model = model or build_model(spec, client)
     toolset = build_toolset(spec, client)
-    agent = build_agent(spec, gates, model=model, toolset=toolset)
+    agent = build_agent(spec, model=model, toolset=toolset)
 
     # Run under the engine's phase span: extract the W3C carrier from the spec.
     token = otel_context.attach(propagate.extract(spec.span_context))

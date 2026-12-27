@@ -73,7 +73,7 @@ async def test_engine_cancel_with_a_token(gateway: Any) -> None:
         time.sleep(0.2)
         return [call("get_stats", dataset="x")]
 
-    agent = build_agent(spec, [], model=scripted(*([slow] * 20)), toolset=build_toolset(spec, client))
+    agent = build_agent(spec, model=scripted(*([slow] * 20)), toolset=build_toolset(spec, client))
     state = RunState(spec=spec)
 
     async def cancel_soon() -> None:
@@ -108,7 +108,6 @@ async def test_per_call_usage_is_on_every_response(gateway: Any) -> None:
 
     agent = build_agent(
         spec,
-        [],
         model=scripted(step([call("get_stats", dataset="x")]), step([finish()])),
         toolset=build_toolset(spec, client),
     )

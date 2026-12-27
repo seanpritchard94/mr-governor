@@ -75,7 +75,7 @@ async def test_agent_spans_nest_under_the_phase_span(gateway: Any) -> None:
 
     client = build_http_client(spec)
     state = RunState(spec=spec)
-    agent = build_agent(spec, [], model=build_model(spec, client), toolset=build_toolset(spec, client))
+    agent = build_agent(spec, model=build_model(spec, client), toolset=build_toolset(spec, client))
     agent.instrument = InstrumentationSettings(tracer_provider=worker, include_content=False)
     token = otel_context.attach(propagate.extract(spec.span_context))
     try:
