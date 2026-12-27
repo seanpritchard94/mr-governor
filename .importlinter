@@ -23,6 +23,7 @@ type = forbidden
 source_modules = governor_mcp_kit
 forbidden_modules =
     governor_agent_worker
+    governor_engine
     governor_llm_anthropic
     governor_runtime
     governor_testkit

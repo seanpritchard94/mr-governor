@@ -79,7 +79,7 @@ def test_a_kit_server_serves_mcp_and_health_over_https(
                 async with Client(streamable_http_client(url, http_client=http)) as client:
                     tools = (await client.list_tools()).tools
                     status = await client.call_tool("get_job_status", {"job_id": "job-x"})
-            assert marks_of(next(t for t in tools if t.name == "close_visit").meta).engine_only
+            assert marks_of(next(t for t in tools if t.name == "cancel_jobs").meta).engine_only
             assert status.structured_content is not None
             assert status.structured_content["status"] == "failed"
             # Plain HTTP to the TLS port does not get through.

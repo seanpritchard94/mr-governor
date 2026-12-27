@@ -16,6 +16,7 @@ from governor_core.policy.names import TARGET_PATTERN, QualifiedTool
 
 __all__ = [
     "CANCEL_JOBS",
+    "OPEN_VISIT",
     "LOAD_CHECKPOINT",
     "SAVE_CHECKPOINT",
     "EngineProfile",
@@ -27,6 +28,10 @@ CANCEL_JOBS = "cancel_jobs"
 cancels the run's unfinished jobs and returns once they have stopped and the
 visit's in-flight calls have drained (plan 1.1, the visit fence)."""
 
+OPEN_VISIT = "open_visit"
+"""The MCP kit's engine-only tool that opens a visit on a tool server, so its
+fenced tools accept calls until ``cancel_jobs`` closes it (plan 1.1)."""
+
 SAVE_CHECKPOINT = "save_checkpoint"
 LOAD_CHECKPOINT = "load_checkpoint"
 
@@ -37,7 +42,8 @@ class EngineProfile:
 
     - ``tool_servers``: the per-run targets the engine launches, in order,
       each through the ``ToolServerLauncher`` (ds-tools for data science).
-      Every one is built on the MCP kit, so each serves ``cancel_jobs``.
+      Every one is built on the MCP kit, so each serves ``open_visit`` and
+      ``cancel_jobs``.
     - ``tool_catalog``: every tool the domain's targets serve, with the
       ``engine_only`` marks of the domain manifest.
     - ``checkpoint_target``: the launched target whose ledger is
@@ -78,7 +84,11 @@ class EngineProfile:
 
 def control_plane_tools(profile: EngineProfile) -> frozenset[QualifiedTool]:
     """The core's control-plane tools for ``profile``: pass them to ``EngineGrants``."""
-    tools = {QualifiedTool(target=t, tool=CANCEL_JOBS) for t in profile.tool_servers}
+    tools = {
+        QualifiedTool(target=t, tool=name)
+        for t in profile.tool_servers
+        for name in (OPEN_VISIT, CANCEL_JOBS)
+    }
     if profile.checkpoint_target is not None:
         for tool in (SAVE_CHECKPOINT, LOAD_CHECKPOINT):
             tools.add(QualifiedTool(target=profile.checkpoint_target, tool=tool))

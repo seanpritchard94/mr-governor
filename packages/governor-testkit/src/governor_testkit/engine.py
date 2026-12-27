@@ -11,10 +11,11 @@
   reported as a ``ToolCalled`` event, as the worker's event stream does.
 - :func:`ledger_server` is a stand-in for an MCP-kit server (plan 1.1): a
   ledger of JSON values with the kit's engine-only control-plane tools
-  (``cancel_jobs``, ``save_checkpoint``, ``load_checkpoint``) and plain
+  (``open_visit``, ``cancel_jobs``, ``save_checkpoint``, ``load_checkpoint``) and plain
   ``put`` and ``get`` tools. Its checkpoint tools follow the contract the
-  engine expects (see :mod:`governor_core.engine.workflow`); the real kit
-  must match it, or the engine must follow the kit.
+  engine expects (see :mod:`governor_core.engine.workflow`), as the real kit
+  (``governor_mcp_kit.server``) does. Unlike the kit, it does not refuse
+  calls outside an open visit.
 """
 
 from __future__ import annotations
@@ -59,6 +60,11 @@ class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+class Opened(_Model):
+    visit: int
+    sub: str
+
+
 class Closed(_Model):
     visit: int
     cancelled_jobs: int = 0
@@ -84,6 +90,7 @@ class ServerState:
     """What one launched stand-in server keeps, for tests to inspect."""
 
     ledger: Ledger
+    opened_visits: list[int] = field(default_factory=list)
     closed_visits: list[int] = field(default_factory=list)
     saved: list[str] = field(default_factory=list)
     loaded: list[Loaded] = field(default_factory=list)
@@ -103,6 +110,11 @@ def ledger_server(
     """
     server: MCPServer = MCPServer(name, log_level="WARNING")
     kept = state or ServerState(ledger=ledger if ledger is not None else {})
+
+    @server.tool(description="Open the visit, so fenced tools accept calls.")
+    def open_visit(visit: int, sub: str) -> Opened:
+        kept.opened_visits.append(visit)
+        return Opened(visit=visit, sub=sub)
 
     @server.tool(description="Cancel the run's unfinished jobs and close the visit.")
     def cancel_jobs(visit: int) -> Closed:

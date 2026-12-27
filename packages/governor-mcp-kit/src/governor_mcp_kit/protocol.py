@@ -12,7 +12,7 @@ then ``get_job_status``), with two changes:
 - a finished job carries the tool's structured content and its error flag,
   not only its message (open review finding 12), so a refusal code from a
   slow tool such as ``stack_models`` reaches the gates;
-- a job can be ``cancelled`` (the engine's ``close_visit``), which a session
+- a job can be ``cancelled`` (the engine's ``cancel_jobs``), which a session
   reports as an error result, like ``failed``.
 
 **Tool marks.** Each tool's ``_meta`` carries :data:`META_KEY` with a
@@ -36,13 +36,15 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from governor_core.types.json import JsonObject
 
 __all__ = [
-    "CLOSE_VISIT_TOOL",
+    "CANCEL_JOBS_TOOL",
     "CONTROL_PLANE_TOOLS",
     "JOB_STATUS_TOOL",
     "LEDGER_SUMMARY_TOOL",
     "LIST_JOBS_TOOL",
+    "LOAD_CHECKPOINT_TOOL",
     "META_KEY",
     "OPEN_VISIT_TOOL",
+    "SAVE_CHECKPOINT_TOOL",
     "STANDARD_TOOLS",
     "ErrorCode",
     "JobHandle",
@@ -61,10 +63,19 @@ JOB_STATUS_TOOL = "get_job_status"
 LIST_JOBS_TOOL = "list_jobs"
 LEDGER_SUMMARY_TOOL = "get_ledger_summary"
 OPEN_VISIT_TOOL = "open_visit"
-CLOSE_VISIT_TOOL = "close_visit"
+CANCEL_JOBS_TOOL = "cancel_jobs"
+SAVE_CHECKPOINT_TOOL = "save_checkpoint"
+LOAD_CHECKPOINT_TOOL = "load_checkpoint"
 
-CONTROL_PLANE_TOOLS: tuple[str, ...] = (OPEN_VISIT_TOOL, CLOSE_VISIT_TOOL)
-"""The kit's engine-only tools. The engine role needs them on every kit target."""
+CONTROL_PLANE_TOOLS: tuple[str, ...] = (
+    OPEN_VISIT_TOOL,
+    CANCEL_JOBS_TOOL,
+    SAVE_CHECKPOINT_TOOL,
+    LOAD_CHECKPOINT_TOOL,
+)
+"""The kit's engine-only tools, named as the engine calls them
+(``governor_core.engine.profile``): the visit fence on every kit target, and
+the checkpoint tools on the checkpointed one."""
 
 STANDARD_TOOLS: tuple[str, ...] = (
     JOB_STATUS_TOOL,
@@ -85,6 +96,9 @@ class ErrorCode(StrEnum):
     VISIT_OPEN = "visit_open"
     WRITE_AFTER_CLOSE = "write_after_close"
     TOOL_ERROR = "tool_error"
+    NO_RUN_STORE = "no_run_store"
+    CHECKPOINT_MISSING = "checkpoint_missing"
+    CHECKPOINT_MISMATCH = "checkpoint_mismatch"
 
 
 class JobMode(StrEnum):

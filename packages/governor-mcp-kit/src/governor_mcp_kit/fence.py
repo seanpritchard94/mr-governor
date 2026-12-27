@@ -6,20 +6,20 @@ which is still valid for a few minutes. Either could change the ledger while
 the engine takes its checkpoint. So the kit fences visits:
 
 1. The engine calls ``open_visit`` (engine-only) when a visit starts. Until
-   then, and after ``close_visit``, every fenced tool (each domain tool,
+   then, and after ``cancel_jobs``, every fenced tool (each domain tool,
    unless it is marked unfenced or engine-only) is refused with the error
    code ``visit_closed``.
-2. When the visit ends, the engine calls ``close_visit``. The fence closes,
+2. When the visit ends, the engine calls ``cancel_jobs``. The fence closes,
    so new calls are refused; the run's unfinished jobs are cancelled; and
    the call waits for in-flight inline calls to finish. A call still running
    after ``drain_timeout`` has its ledger handle closed, so its writes are
-   dropped. Then ``close_visit`` returns, and the ledger is still until the
+   dropped. Then ``cancel_jobs`` returns, and the ledger is still until the
    next ``open_visit``.
 
 Engine-only tools (seeding, checkpoints) are not fenced: the engine calls
 them between visits. From Phase 2 the gateway can also check that a call's
 token ``sub`` matches the open visit (2.3); :attr:`VisitFence.visit` holds
-the label the engine opened the visit with for that check.
+and :attr:`VisitFence.sub` hold what the engine opened the visit with.
 """
 
 from __future__ import annotations
@@ -54,15 +54,21 @@ class VisitFence:
     """Tracks the open visit and the fenced calls in flight. Runs on the server's event loop."""
 
     def __init__(self) -> None:
-        self._visit: str | None = None
+        self._visit: int | None = None
+        self._sub: str | None = None
         self._in_flight: set[LedgerHandle] = set()
         self._idle = asyncio.Event()
         self._idle.set()
 
     @property
-    def visit(self) -> str | None:
-        """The open visit's label, or ``None`` while the fence is closed."""
+    def visit(self) -> int | None:
+        """The open visit's number, or ``None`` while the fence is closed."""
         return self._visit
+
+    @property
+    def sub(self) -> str | None:
+        """The open visit's token subject (``<run>/phase-<visit>``), for the Phase 2 check."""
+        return self._sub
 
     @property
     def is_open(self) -> bool:
@@ -72,17 +78,17 @@ class VisitFence:
     def in_flight(self) -> int:
         return len(self._in_flight)
 
-    def open(self, visit: str) -> None:
+    def open(self, visit: int, sub: str) -> None:
         """Open ``visit``. Opening the visit that is already open is a no-op."""
-        if self._visit is not None and self._visit != visit:
+        if self._visit is not None and (self._visit, self._sub) != (visit, sub):
             raise VisitOpenError(
-                f"visit {self._visit!r} is still open; close it before opening {visit!r}"
+                f"visit {self._visit} is still open; close it before opening visit {visit}"
             )
-        self._visit = visit
+        self._visit, self._sub = visit, sub
 
-    def close(self) -> str | None:
+    def close(self) -> int | None:
         """Close the fence; return the visit that was open. New fenced calls are refused."""
-        visit, self._visit = self._visit, None
+        visit, self._visit, self._sub = self._visit, None, None
         return visit
 
     def check(self) -> None:

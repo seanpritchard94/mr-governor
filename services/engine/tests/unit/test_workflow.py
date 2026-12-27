@@ -203,6 +203,7 @@ def lab_catalog() -> ToolCatalog:
         engine_only=[
             "lab/inspect",
             "lab/seed",
+            "lab/open_visit",
             "lab/cancel_jobs",
             "lab/save_checkpoint",
             "lab/load_checkpoint",

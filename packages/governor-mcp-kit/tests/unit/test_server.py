@@ -120,7 +120,14 @@ AGENT_TOOLS = (
     "list_jobs",
     "get_ledger_summary",
 )
-ENGINE_TOOLS = ("seed", "open_visit", "close_visit", "get_ledger_summary")
+ENGINE_TOOLS = (
+    "seed",
+    "open_visit",
+    "cancel_jobs",
+    "save_checkpoint",
+    "load_checkpoint",
+    "get_ledger_summary",
+)
 
 
 def gateway(kit: KitServer) -> FakeGateway:
@@ -166,6 +173,10 @@ async def call(session: FakeToolSession, tool: str, **arguments: Any) -> ToolRes
     return await session.call_tool(ToolCall(id="c", name=f"{TARGET}/{tool}", arguments=arguments))
 
 
+async def open_visit(session: FakeToolSession, visit: int = 0) -> ToolResult:
+    return await call(session, "open_visit", visit=visit, sub=f"{RUN}/phase-{visit}")
+
+
 def code(result: ToolResult) -> str | None:
     return result.refusal_code
 
@@ -184,15 +195,21 @@ def test_the_listing_marks_job_status_jobs_and_engine_only_tools() -> None:
     assert marks["resample"].job is JobMode.THREAD
     assert marks["fit_slow"].job is JobMode.CHILD
     assert marks["seed"].engine_only and not marks["seed"].fenced
-    assert marks["open_visit"].engine_only and marks["close_visit"].engine_only
+    assert all(
+        marks[t].engine_only and not marks[t].fenced
+        for t in ("open_visit", "cancel_jobs", "save_checkpoint", "load_checkpoint")
+    )
     assert marks["write"] == ToolMarks()
 
 
 def test_the_catalog_feeds_the_policy_model_and_refuses_engine_tools_in_agent_roles() -> None:
     kit = build()
     catalog = kit.catalog(TARGET)
-    assert catalog.engine_only() == {Q("kit/seed"), Q("kit/open_visit"), Q("kit/close_visit")}
-    assert control_plane_tools(TARGET) == {Q("kit/open_visit"), Q("kit/close_visit")}
+    control = {
+        Q(f"kit/{t}") for t in ("open_visit", "cancel_jobs", "save_checkpoint", "load_checkpoint")
+    }
+    assert catalog.engine_only() == {Q("kit/seed")} | control
+    assert control_plane_tools(TARGET) == control
     assert catalog_from_listing(TARGET, kit.listing()) == catalog
     grants = EngineGrants(control_plane=control_plane_tools(TARGET))
     assert grants.control_plane <= catalog.engine_only()
@@ -221,7 +238,7 @@ def test_bad_arguments_and_refs_are_error_results_the_model_can_correct() -> Non
 
     async def body() -> tuple[ToolResult, ToolResult, ToolResult]:
         async with sessions(kit) as (agent, engine):
-            await call(engine, "open_visit", visit=f"{RUN}/phase-0")
+            await open_visit(engine)
             return (
                 await call(agent, "write", keys="not a list"),
                 await call(agent, "write", typo=1),
@@ -239,7 +256,7 @@ def test_an_inline_call_commits_all_its_writes_or_none() -> None:
 
     async def body() -> tuple[ToolResult, list[str], ToolResult, list[str]]:
         async with sessions(kit) as (agent, engine):
-            await call(engine, "open_visit", visit="v0")
+            await open_visit(engine)
             failed = await call(agent, "write", keys=["a", "b", "c"], fail_after=2)
             after_failure = await kit.ledger.list_keys()
             done = await call(agent, "write", keys=["a", "b"])
@@ -258,7 +275,7 @@ def test_a_job_refusal_code_survives_polling() -> None:
 
     async def body() -> ToolResult:
         async with sessions(kit) as (agent, engine):
-            await call(engine, "open_visit", visit="v0")
+            await open_visit(engine)
             return await call(agent, "stack_models")
 
     result = run(body())
@@ -272,7 +289,7 @@ def test_a_thread_job_commits_through_polling() -> None:
 
     async def body() -> tuple[ToolResult, list[str]]:
         async with sessions(kit) as (agent, engine):
-            await call(engine, "open_visit", visit="v0")
+            await open_visit(engine)
             result = await call(agent, "resample", keys=["train", "_config_resampled"])
             return result, await kit.ledger.list_keys()
 
@@ -287,7 +304,7 @@ def test_job_status_polls_are_logged_as_job_status_calls() -> None:
 
     async def body() -> None:
         async with fake.session(claims("kit.engine")) as engine:
-            await call(engine, "open_visit", visit="v0")
+            await open_visit(engine)
         async with fake.session(claims("kit.agent")) as agent:
             await call(agent, "resample", keys=["x"])
 
@@ -308,9 +325,9 @@ def test_fenced_tools_are_refused_until_a_visit_opens_and_after_it_closes() -> N
             job_before = await call(agent, "resample", keys=["a"])
             seeded = await call(engine, "seed", keys=["_config_goal"])
             summary = await call(agent, "get_ledger_summary")
-            await call(engine, "open_visit", visit="v0")
+            await open_visit(engine)
             during = await call(agent, "write", keys=["a"])
-            await call(engine, "close_visit")
+            await call(engine, "cancel_jobs", visit=0)
             after = await call(agent, "write", keys=["b"])
             return [before, job_before, seeded, summary, during, after]
 
@@ -328,9 +345,9 @@ def test_open_visit_refuses_a_second_visit_while_one_is_open() -> None:
 
     async def body() -> tuple[ToolResult, ToolResult]:
         async with sessions(kit) as (_agent, engine):
-            await call(engine, "open_visit", visit="v0")
-            again = await call(engine, "open_visit", visit="v0")
-            other = await call(engine, "open_visit", visit="v1")
+            await open_visit(engine)
+            again = await open_visit(engine)
+            other = await open_visit(engine, 1)
             return again, other
 
     again, other = run(body())
@@ -338,12 +355,12 @@ def test_open_visit_refuses_a_second_visit_while_one_is_open() -> None:
     assert code(other) == "visit_open"
 
 
-def test_close_visit_cancels_jobs_drains_inline_calls_and_then_returns() -> None:
+def test_cancel_jobs_cancels_jobs_drains_inline_calls_and_then_returns() -> None:
     kit = build(drain_timeout=5.0)
 
     async def body() -> tuple[ToolResult, ToolResult, list[str]]:
         async with sessions(kit) as (agent, engine):
-            await call(engine, "open_visit", visit="v0")
+            await open_visit(engine)
             # A child job (a long fit) and a slow inline call, both in flight.
             handle = await agent._call(  # the raw handle, without the session's polling
                 Q("kit/fit_slow"), {"seconds": 30, "keys": []}, job_status=False
@@ -354,14 +371,15 @@ def test_close_visit_cancels_jobs_drains_inline_calls_and_then_returns() -> None
             assert job is not None
             while job.pid is None:
                 await asyncio.sleep(0.02)
-            closed = await call(engine, "close_visit")
+            closed = await call(engine, "cancel_jobs", visit=0)
             # It returned only after the inline call finished and the child was killed.
             assert inline.done()
             return closed, await inline, await kit.ledger.list_keys()
 
     closed, inline, keys = run(body())
     assert closed.structured_content is not None
-    assert closed.structured_content["cancelled_jobs"] == ["job-1"]
+    assert closed.structured_content["cancelled_job_ids"] == ["job-1"]
+    assert closed.structured_content["cancelled_jobs"] == 1
     assert closed.structured_content["drained_calls"] == 1
     assert closed.structured_content["abandoned_calls"] == 0
     assert not inline.is_error
@@ -373,10 +391,10 @@ def test_a_call_still_running_at_the_drain_timeout_has_its_writes_dropped() -> N
 
     async def body() -> tuple[ToolResult, ToolResult, list[str]]:
         async with sessions(kit) as (agent, engine):
-            await call(engine, "open_visit", visit="v0")
+            await open_visit(engine)
             inline = asyncio.create_task(call(agent, "wait", seconds=0.5))
             await asyncio.sleep(0.05)
-            closed = await call(engine, "close_visit")
+            closed = await call(engine, "cancel_jobs", visit=0)
             return closed, await inline, await kit.ledger.list_keys()
 
     closed, inline, keys = run(body())
@@ -394,3 +412,73 @@ def test_unknown_job_ids_are_failed_statuses() -> None:
     result = run(body())
     assert result.structured_content is not None
     assert result.structured_content["status"] == "failed"
+
+
+# ----- checkpoints (the engine's contract, governor_core.engine.workflow) -------------
+
+
+def test_checkpoints_round_trip_with_their_hash_and_skip_the_new_runs_configuration() -> None:
+    from governor_core.ports.run_store import InMemoryRunStore
+    from governor_mcp_kit.run_files import RunFiles
+
+    store = InMemoryRunStore()
+    first = build(files=RunFiles(store, RUN))
+    second_run = "run-2"
+    second = build(files=RunFiles(store, second_run))
+
+    async def body() -> tuple[ToolResult, ToolResult, ToolResult, ToolResult, dict[str, Any]]:
+        await first.ledger.put("train", Table())
+        await first.ledger.put("_config_goal", "old goal")
+        async with sessions(first) as (_agent, engine):
+            await open_visit(engine)
+            during = await call(engine, "save_checkpoint", phase="Cleaning", phase_index=0, visit=0)
+            await call(engine, "cancel_jobs", visit=0)
+            saved = await call(engine, "save_checkpoint", phase="Cleaning", phase_index=0, visit=0)
+        assert saved.structured_content is not None
+        name, digest = saved.structured_content["name"], saved.structured_content["sha256"]
+        await second.ledger.put("_config_goal", "new goal")
+        fake = FakeGateway(gateway(first).policy, clock=lambda: NOW)
+        fake.mount(TARGET, second.server, run_id=second_run)
+        engine_claims = claims("kit.engine").model_copy(
+            update={"run_id": second_run, "sub": f"{second_run}/engine"}
+        )
+        async with fake.session(engine_claims) as engine:
+            tampered = await call(
+                engine, "load_checkpoint", run_id=RUN, name=name, sha256="0" * 64, skip_keys=[]
+            )
+            loaded = await call(
+                engine,
+                "load_checkpoint",
+                run_id=RUN,
+                name=name,
+                sha256=digest,
+                skip_keys=["_config_goal"],
+            )
+        values = {k: await second.ledger.get(k) for k in await second.ledger.list_keys()}
+        return during, saved, tampered, loaded, values
+
+    during, saved, tampered, loaded, values = run(body())
+    assert code(during) == "visit_open", "no checkpoint of a moving ledger"
+    assert saved.structured_content is not None
+    assert saved.structured_content["name"] == "phase_0_Cleaning/visit_0.pkl"
+    assert code(tampered) == "checkpoint_mismatch"
+    assert loaded.structured_content is not None
+    assert loaded.structured_content["keys"] == ["train"]
+    assert loaded.structured_content["skipped"] == ["_config_goal"]
+    assert values["_config_goal"] == "new goal"
+    assert isinstance(values["train"], Table)
+
+
+def test_checkpoints_need_a_run_store() -> None:
+    async def body() -> ToolResult:
+        async with sessions(build()) as (_agent, engine):
+            return await call(engine, "save_checkpoint", phase="P", phase_index=0, visit=0)
+
+    assert code(run(body())) == "no_run_store"
+
+
+class Table:
+    """A picklable stand-in for a dataframe."""
+
+    shape = (2, 1)
+    columns = ["a"]

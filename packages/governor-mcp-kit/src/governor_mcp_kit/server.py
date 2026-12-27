@@ -31,16 +31,25 @@ HTTPS. Each call:
 
 The kit adds its standard tools to every server, marked in their ``_meta``
 (:mod:`governor_mcp_kit.protocol`): ``get_job_status`` (the job-status tool),
-``list_jobs``, ``get_ledger_summary``, and the engine-only ``open_visit`` and
-``close_visit``. ``close_visit`` closes the fence, cancels the run's
+``list_jobs``, ``get_ledger_summary``, and the engine-only control-plane
+tools the engine calls (``governor_core.engine.profile``): ``open_visit``,
+``cancel_jobs``, ``save_checkpoint`` and ``load_checkpoint``. ``cancel_jobs``
+closes the fence, cancels the run's
 unfinished jobs, drains in-flight calls, and returns once all have stopped.
 The container serves one run, so every job belongs to that run.
+``save_checkpoint`` pickles the whole ledger into the run's checkpoint tree
+between visits and returns its name and sha256, which the engine commits;
+``load_checkpoint`` checks that hash before it unpickles anything, and
+restores every key but the new run's configuration (``skip_keys``) at once.
 """
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
 import logging
+import pickle
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -48,23 +57,27 @@ from typing import Any
 import mcp_types as types
 from mcp.server import Server
 from mcp.server.context import ServerRequestContext
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, NonNegativeInt, ValidationError
 
 from governor_core.policy.catalog import CatalogTool, ToolCatalog
 from governor_core.policy.names import QualifiedTool
+from governor_core.ports.run_store import EntryNotFoundError, StoreTree
+from governor_core.types.ids import RunId
 from governor_core.types.json import JsonValue
 from governor_mcp_kit.child import ChildFunction, ChildTask, FunctionRef, run_child
 from governor_mcp_kit.fence import VisitClosedError, VisitFence, VisitOpenError
 from governor_mcp_kit.jobs import JobCancelledError, JobControl, JobManager
 from governor_mcp_kit.ledger import LedgerClosedError, LedgerHandle, StateLedger
 from governor_mcp_kit.protocol import (
-    CLOSE_VISIT_TOOL,
+    CANCEL_JOBS_TOOL,
     CONTROL_PLANE_TOOLS,
     JOB_STATUS_TOOL,
     LEDGER_SUMMARY_TOOL,
     LIST_JOBS_TOOL,
+    LOAD_CHECKPOINT_TOOL,
     META_KEY,
     OPEN_VISIT_TOOL,
+    SAVE_CHECKPOINT_TOOL,
     STANDARD_TOOLS,
     ErrorCode,
     JobHandle,
@@ -91,7 +104,7 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 DEFAULT_DRAIN_TIMEOUT = 30.0
-"""Seconds ``close_visit`` waits for in-flight inline calls before dropping their writes."""
+"""Seconds ``cancel_jobs`` waits for in-flight inline calls before dropping their writes."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,12 +178,29 @@ class _JobIdParams(ToolParams):
     job_id: str = Field(min_length=1)
 
 
-class _OpenVisitParams(ToolParams):
-    visit: str = Field(
+class _VisitParams(ToolParams):
+    visit: NonNegativeInt
+
+
+class _OpenVisitParams(_VisitParams):
+    sub: str = Field(
         min_length=1,
         max_length=256,
-        description="The visit's label: the phase token's sub (run id and visit).",
+        description="The visit's phase-token subject (<run>/phase-<visit>).",
     )
+
+
+class _SaveParams(ToolParams):
+    phase: str = Field(pattern=r"^[A-Za-z0-9._-]{1,128}$")
+    phase_index: NonNegativeInt
+    visit: NonNegativeInt
+
+
+class _LoadParams(ToolParams):
+    run_id: RunId
+    name: str = Field(min_length=1, max_length=512)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    skip_keys: list[str] = Field(default_factory=list)
 
 
 class KitServer:
@@ -460,18 +490,34 @@ class KitServer:
         engine = ToolMarks(engine_only=True, fenced=False)
         self._builtin(
             OPEN_VISIT_TOOL,
-            "Engine only. Open a phase visit, so fenced tools accept calls until close_visit.",
+            "Engine only. Open a phase visit, so fenced tools accept calls until cancel_jobs.",
             _OpenVisitParams,
             engine,
             self._open_visit,
         )
         self._builtin(
-            CLOSE_VISIT_TOOL,
+            CANCEL_JOBS_TOOL,
             "Engine only. Close the phase visit: refuse new fenced calls, cancel the run's "
             "unfinished jobs, wait for in-flight calls, and return once all have stopped.",
-            _NoParams,
+            _VisitParams,
             engine,
-            self._close_visit,
+            self._cancel_jobs,
+        )
+        self._builtin(
+            SAVE_CHECKPOINT_TOOL,
+            "Engine only. Write the whole ledger to the run's checkpoint tree, between visits; "
+            "returns the entry's name and sha256 for the engine to commit.",
+            _SaveParams,
+            engine,
+            self._save_checkpoint,
+        )
+        self._builtin(
+            LOAD_CHECKPOINT_TOOL,
+            "Engine only. Restore a committed checkpoint, after checking its hash, skipping "
+            "skip_keys (the new run's configuration).",
+            _LoadParams,
+            engine,
+            self._load_checkpoint,
         )
 
     async def _job_status(self, params: _JobIdParams) -> types.CallToolResult:
@@ -500,29 +546,107 @@ class KitServer:
 
     async def _open_visit(self, params: _OpenVisitParams) -> types.CallToolResult:
         try:
-            self.fence.open(params.visit)
+            self.fence.open(params.visit, params.sub)
         except VisitOpenError as exc:
             return _error(str(exc), ErrorCode.VISIT_OPEN, open_visit=self.fence.visit)
         return _output(
-            ToolOutput(message=f"Visit {params.visit!r} is open.", data={"visit": params.visit})
+            ToolOutput(
+                message=f"Visit {params.visit} is open.",
+                data={"visit": params.visit, "sub": params.sub},
+            )
         )
 
-    async def _close_visit(self, params: _NoParams) -> types.CallToolResult:
-        visit = self.fence.close()
+    async def _cancel_jobs(self, params: _VisitParams) -> types.CallToolResult:
+        was_open = self.fence.close()
         cancelled = await self.jobs.cancel_all()
         drained = await self.fence.drain(self._drain_timeout)
+        if was_open is not None and was_open != params.visit:
+            logger.warning(
+                "cancel_jobs named visit %d, but visit %d was open", params.visit, was_open
+            )
         return _output(
             ToolOutput(
                 message=(
-                    f"Visit {visit!r} is closed: {len(cancelled)} job(s) cancelled, "
+                    f"Visit {params.visit} is closed: {len(cancelled)} job(s) cancelled, "
                     f"{drained.abandoned} call(s) abandoned."
                 ),
                 data={
-                    "visit": visit,
-                    "cancelled_jobs": list[JsonValue](cancelled),
+                    "visit": params.visit,
+                    "was_open": was_open,
+                    "cancelled_jobs": len(cancelled),
+                    "cancelled_job_ids": list[JsonValue](cancelled),
                     "drained_calls": drained.finished,
                     "abandoned_calls": drained.abandoned,
                 },
+            )
+        )
+
+    def _between_visits(self, tool: str) -> types.CallToolResult | None:
+        """A refusal unless the fence is closed and the server has a ``RunStore``."""
+        if self.files is None:
+            return _error(f"{tool}: this server has no RunStore.", ErrorCode.NO_RUN_STORE)
+        if self.fence.is_open:
+            return _error(
+                f"{tool}: visit {self.fence.visit} is open; checkpoints are taken between visits.",
+                ErrorCode.VISIT_OPEN,
+            )
+        return None
+
+    async def _save_checkpoint(self, params: _SaveParams) -> types.CallToolResult:
+        refused = self._between_visits(SAVE_CHECKPOINT_TOOL)
+        if refused is not None:
+            return refused
+        assert self.files is not None
+        snapshot: dict[str, Any] = {}
+        for key in await self.ledger.list_keys():
+            snapshot[key] = await self.ledger.get(key)
+        data = await asyncio.to_thread(pickle.dumps, snapshot, pickle.HIGHEST_PROTOCOL)
+        name = f"phase_{params.phase_index}_{params.phase}/visit_{params.visit}.pkl"
+        try:
+            await self.files.write(StoreTree.CHECKPOINTS, name, data)
+        except ValueError as exc:
+            return _error(f"Bad checkpoint name {name!r}: {exc}", ErrorCode.INVALID_PARAMS)
+        digest = hashlib.sha256(data).hexdigest()
+        return _output(
+            ToolOutput(
+                message=f"Saved checkpoint {name} ({len(snapshot)} keys).",
+                data={"name": name, "sha256": digest, "keys": len(snapshot)},
+            )
+        )
+
+    async def _load_checkpoint(self, params: _LoadParams) -> types.CallToolResult:
+        refused = self._between_visits(LOAD_CHECKPOINT_TOOL)
+        if refused is not None:
+            return refused
+        assert self.files is not None
+        try:
+            data = await self.files.read(StoreTree.CHECKPOINTS, params.name, run_id=params.run_id)
+        except EntryNotFoundError:
+            return _error(
+                f"No checkpoint {params.name!r} for run {params.run_id}.",
+                ErrorCode.CHECKPOINT_MISSING,
+            )
+        except ValueError as exc:
+            return _error(f"Bad checkpoint name {params.name!r}: {exc}", ErrorCode.INVALID_PARAMS)
+        # The hash is the engine's commit: check it before unpickling anything.
+        if hashlib.sha256(data).hexdigest() != params.sha256:
+            return _error(
+                f"Checkpoint {params.name!r} does not match its committed hash.",
+                ErrorCode.CHECKPOINT_MISMATCH,
+            )
+        restored = await asyncio.to_thread(pickle.loads, data)
+        if not isinstance(restored, dict):
+            return _error(
+                f"Checkpoint {params.name!r} does not hold a ledger.", ErrorCode.CHECKPOINT_MISMATCH
+            )
+        skip = set(params.skip_keys)
+        keys = sorted(str(k) for k in restored if k not in skip)
+        skipped = sorted(str(k) for k in restored if k in skip)
+        await self.ledger.put_many({key: restored[key] for key in keys})
+        return _output(
+            ToolOutput(
+                message=f"Restored {len(keys)} keys from {params.name} ({len(skipped)} skipped).",
+                data={"keys": list[JsonValue](keys), "skipped": list[JsonValue](skipped)},
             )
         )
 
