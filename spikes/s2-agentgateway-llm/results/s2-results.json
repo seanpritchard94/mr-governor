@@ -43,7 +43,7 @@
         "path": "/v1/systemone",
         "headers": {
           "authorization": "Bearer spike-not-a-real-...",
-          "traceparent": "00-ade7f54a305eb51b8a780b8e96281951-1fe1b180ad1c187d-01",
+          "traceparent": "00-71656532a59746c8828f9d6dc71819b2-bca3efff6c019cdd-01",
           "content-type": "application/json"
         },
         "body": {
@@ -118,8 +118,8 @@
       },
       "access_log": {
         "http.status": 200,
-        "jwt.sub": "run-a/phase-57136000",
-        "trace.id": "ade7f54a305eb51b8a780b8e96281951",
+        "jwt.sub": "run-a/phase-269078000",
+        "trace.id": "71656532a59746c8828f9d6dc71819b2",
         "gen_ai.operation.name": "decisions",
         "gen_ai.provider.name": "typesafe",
         "gen_ai.request.model": "jev-latest",
@@ -129,7 +129,7 @@
         "gen_ai.usage.output_tokens": 0,
         "agw.ai.usage.cost.total": "0.000008904",
         "agw.ai.guardrails": null,
-        "jwt_sub": "run-a/phase-57136000",
+        "jwt_sub": "run-a/phase-269078000",
         "jwt_role": "ds.engine",
         "llm_input_tokens": 212,
         "llm_output_tokens": 0,
@@ -145,8 +145,8 @@
       "webhook_request_call": {
         "path": "/request",
         "headers": {
-          "traceparent": "00-bdd160b03e9cf1aebe9cb29db79e5dd8-6c7bedd7ff735fea-01",
-          "x-mrg-sub": "run-a/phase-57136001",
+          "traceparent": "00-b5fba177771ceb20146d8e8e37860cc6-37f677114c1eb8d4-01",
+          "x-mrg-sub": "run-a/phase-269078001",
           "x-mrg-role": "ds.cleaning",
           "content-type": "application/json"
         },
@@ -176,8 +176,8 @@
       "webhook_response_call": {
         "path": "/response",
         "headers": {
-          "traceparent": "00-bdd160b03e9cf1aebe9cb29db79e5dd8-e9acc9561ccbb451-01",
-          "x-mrg-sub": "run-a/phase-57136001",
+          "traceparent": "00-b5fba177771ceb20146d8e8e37860cc6-60d5768f377dec86-01",
+          "x-mrg-sub": "run-a/phase-269078001",
           "x-mrg-role": "ds.cleaning",
           "content-type": "application/json"
         },
@@ -257,9 +257,9 @@
             "finish_reason": "stop"
           }
         ],
-        "id": "chatcmpl-99f69617",
+        "id": "chatcmpl-6ceeada6",
         "object": "chat.completion",
-        "created": 1798397372
+        "created": 1798397540
       }
     },
     "mcp_guardrail_hook": {
@@ -278,7 +278,7 @@
         "method": "tools/list",
         "metadata_context": {
           "role": "ds.cleaning",
-          "sub": "run-a/phase-57136002"
+          "sub": "run-a/phase-269078002"
         },
         "mcp_response": {
           "resultType": "complete",
@@ -374,8 +374,8 @@
         "method": "tools/call",
         "metadata_context": {
           "role": "ds.cleaning",
-          "risky": false,
-          "sub": "run-a/phase-57136002"
+          "sub": "run-a/phase-269078002",
+          "risky": false
         },
         "mcp_request": {
           "name": "get_stats",
@@ -405,7 +405,7 @@
       },
       "allowed_call": {
         "tool": "get_stats",
-        "traceparent": "00-a4b3cb81dd1ecd275bb4c5610a27f482-c2972f8a62748cfc-01",
+        "traceparent": "00-4b96727cf6dc4fad259c6d153e494642-5b234883584dc509-01",
         "column": "age"
       },
       "blocked_call_on_the_wire": {
@@ -457,9 +457,9 @@
                 "finish_reason": "stop"
               }
             ],
-            "id": "chatcmpl-afbaf3ab",
+            "id": "chatcmpl-9c2ea32f",
             "object": "chat.completion",
-            "created": 1798397372
+            "created": 1798397540
           }
         },
         "no_token": {
@@ -568,7 +568,7 @@
           "descriptors": [
             {
               "entries": {
-                "sub": "run-a/phase-57136013"
+                "sub": "run-a/phase-269078013"
               },
               "hits_addend": 0,
               "spent_micros": 0
@@ -582,7 +582,7 @@
           "descriptors": [
             {
               "entries": {
-                "sub": "run-a/phase-57136013"
+                "sub": "run-a/phase-269078013"
               },
               "hits_addend": 6000,
               "spent_micros": 6000
@@ -596,7 +596,7 @@
           "descriptors": [
             {
               "entries": {
-                "sub": "run-a/phase-57136013"
+                "sub": "run-a/phase-269078013"
               },
               "hits_addend": 0,
               "spent_micros": 6000
@@ -610,7 +610,7 @@
           "descriptors": [
             {
               "entries": {
-                "sub": "run-a/phase-57136013"
+                "sub": "run-a/phase-269078013"
               },
               "hits_addend": 6000,
               "spent_micros": 12000
@@ -624,7 +624,7 @@
           "descriptors": [
             {
               "entries": {
-                "sub": "run-a/phase-57136013"
+                "sub": "run-a/phase-269078013"
               },
               "hits_addend": 0,
               "spent_micros": 12000
@@ -671,7 +671,7 @@
       "cost_before_edit": "0.0020",
       "cost_after_input_rate_1_to_10": "0.0110",
       "cost_after_restoring_the_file": "0.0020",
-      "reload_seen_after_seconds": 0.48,
+      "reload_seen_after_seconds": 0.28,
       "gateway_log": [
         "model catalog loaded",
         "watching model catalog files",
@@ -685,8 +685,8 @@
       "summary": "Every LLM call logs input and output tokens, the catalog cost, the model, the guardrail actions, the trace id and the claims we add, on stdout and over OTLP.",
       "stdout_line": {
         "http.status": 200,
-        "jwt.sub": "run-a/phase-57136017",
-        "trace.id": "2af0dfae80cefebcf17131ab3ceb0d06",
+        "jwt.sub": "run-a/phase-269078017",
+        "trace.id": "b2ebde2faa377561b2abf8baea2ecb46",
         "gen_ai.operation.name": "chat",
         "gen_ai.provider.name": "openai",
         "gen_ai.request.model": "gpt-mock-standard",
@@ -707,15 +707,15 @@
             "action": "allow"
           }
         ],
-        "jwt_sub": "run-a/phase-57136017",
+        "jwt_sub": "run-a/phase-269078017",
         "jwt_role": "ds.cleaning",
         "llm_input_tokens": 1000,
         "llm_output_tokens": 500,
         "llm_cost_usd": 0.002
       },
       "otlp_log_record_attributes": {
-        "jwt.sub": "run-a/phase-57136013",
-        "trace.id": "4e2d49ae3e957c61cad1219a78a328e4",
+        "jwt.sub": "run-a/phase-269078013",
+        "trace.id": "9bd61b39d9b0de9be3ee03815dd8fcf9",
         "gen_ai.operation.name": "chat",
         "gen_ai.provider.name": "openai",
         "gen_ai.request.model": "gpt-mock-reasoning",
@@ -725,7 +725,7 @@
         "gen_ai.usage.output_tokens": "500",
         "agw.ai.usage.cost.total": "0.0060",
         "agw.ai.guardrails": "[{\"phase\": \"request\", \"guard\": \"webhook\", \"action\": \"allow\"}, {\"phase\": \"response\", \"guard\": \"webhook\", \"action\": \"allow\"}]",
-        "jwt_sub": "run-a/phase-57136013",
+        "jwt_sub": "run-a/phase-269078013",
         "jwt_role": "ds.modeling.classification",
         "llm_input_tokens": "1000",
         "llm_output_tokens": "500",
@@ -736,87 +736,87 @@
       "question": "Is the trace context propagated?",
       "verdict": "yes",
       "summary": "An incoming W3C traceparent is continued: the provider, the guardrail webhook and the MCP server all receive the caller's trace id with the gateway's span as parent, and the gateway exports its spans over OTLP under that trace.",
-      "client_traceparent": "00-f990d5d7025488e885c264c71aca3988-ee7fefdd5ff78932-01",
-      "provider_received": "00-f990d5d7025488e885c264c71aca3988-232c0ec253a4230f-01",
+      "client_traceparent": "00-77cbed06ebea01b31275f1d7a1b16e59-c9f90d070be353d5-01",
+      "provider_received": "00-77cbed06ebea01b31275f1d7a1b16e59-f249e75d99cde04f-01",
       "webhook_received": [
-        "00-f990d5d7025488e885c264c71aca3988-36d73c6732a6d90f-01",
-        "00-f990d5d7025488e885c264c71aca3988-4f877b143406dfa0-01"
+        "00-77cbed06ebea01b31275f1d7a1b16e59-6186eb8f306f4e95-01",
+        "00-77cbed06ebea01b31275f1d7a1b16e59-ec972eddc2c9da18-01"
       ],
       "gateway_spans_for_llm_trace": [
         {
-          "trace_id": "f990d5d7025488e885c264c71aca3988",
-          "span_id": "d688a2a3bf049e2e",
-          "parent_span_id": "ee7fefdd5ff78932",
+          "trace_id": "77cbed06ebea01b31275f1d7a1b16e59",
+          "span_id": "404bdf1ae5936e1b",
+          "parent_span_id": "c9f90d070be353d5",
           "name": "POST /v1/chat/completions"
         },
         {
-          "trace_id": "f990d5d7025488e885c264c71aca3988",
-          "span_id": "36d73c6732a6d90f",
-          "parent_span_id": "d688a2a3bf049e2e",
+          "trace_id": "77cbed06ebea01b31275f1d7a1b16e59",
+          "span_id": "6186eb8f306f4e95",
+          "parent_span_id": "404bdf1ae5936e1b",
           "name": "Guardrail"
         },
         {
-          "trace_id": "f990d5d7025488e885c264c71aca3988",
-          "span_id": "78f63d3da4c0720c",
-          "parent_span_id": "d688a2a3bf049e2e",
+          "trace_id": "77cbed06ebea01b31275f1d7a1b16e59",
+          "span_id": "791d18f82f5c048e",
+          "parent_span_id": "404bdf1ae5936e1b",
           "name": "RateLimit"
         },
         {
-          "trace_id": "f990d5d7025488e885c264c71aca3988",
-          "span_id": "4f877b143406dfa0",
-          "parent_span_id": "d688a2a3bf049e2e",
+          "trace_id": "77cbed06ebea01b31275f1d7a1b16e59",
+          "span_id": "ec972eddc2c9da18",
+          "parent_span_id": "404bdf1ae5936e1b",
           "name": "Guardrail"
         },
         {
-          "trace_id": "f990d5d7025488e885c264c71aca3988",
-          "span_id": "232c0ec253a4230f",
-          "parent_span_id": "d688a2a3bf049e2e",
+          "trace_id": "77cbed06ebea01b31275f1d7a1b16e59",
+          "span_id": "f249e75d99cde04f",
+          "parent_span_id": "404bdf1ae5936e1b",
           "name": "POST mock-llm:8000"
         }
       ],
-      "mcp_client_traceparent": "00-dc57b8ffaad3adca6acc8604528f0add-26f804409167c367-01",
-      "mcp_server_received": "00-dc57b8ffaad3adca6acc8604528f0add-8a90cbf0b7c17a20-01",
+      "mcp_client_traceparent": "00-daa0103e9730657a6a909f4e6ad25852-c467724295f0e5a1-01",
+      "mcp_server_received": "00-daa0103e9730657a6a909f4e6ad25852-7051f8ecd4363f1b-01",
       "gateway_spans_for_mcp_trace": [
         {
-          "trace_id": "dc57b8ffaad3adca6acc8604528f0add",
-          "span_id": "f09684f9fc37a068",
-          "parent_span_id": "26f804409167c367",
+          "trace_id": "daa0103e9730657a6a909f4e6ad25852",
+          "span_id": "3d240a0ff3ba2da8",
+          "parent_span_id": "c467724295f0e5a1",
           "name": "initialize"
         },
         {
-          "trace_id": "dc57b8ffaad3adca6acc8604528f0add",
-          "span_id": "c297d15bb74d94cf",
-          "parent_span_id": "f09684f9fc37a068",
+          "trace_id": "daa0103e9730657a6a909f4e6ad25852",
+          "span_id": "60bbf68c62b987e1",
+          "parent_span_id": "3d240a0ff3ba2da8",
           "name": "initialize ds-tools"
         },
         {
-          "trace_id": "dc57b8ffaad3adca6acc8604528f0add",
-          "span_id": "75e03fcb5fe942c5",
-          "parent_span_id": "26f804409167c367",
+          "trace_id": "daa0103e9730657a6a909f4e6ad25852",
+          "span_id": "0b6af867db1bee45",
+          "parent_span_id": "c467724295f0e5a1",
           "name": "notifications/initialized"
         },
         {
-          "trace_id": "dc57b8ffaad3adca6acc8604528f0add",
-          "span_id": "023f482b928d055f",
-          "parent_span_id": "75e03fcb5fe942c5",
+          "trace_id": "daa0103e9730657a6a909f4e6ad25852",
+          "span_id": "ef449d95f996f1d6",
+          "parent_span_id": "0b6af867db1bee45",
           "name": "notifications/initialized ds-tools"
         },
         {
-          "trace_id": "dc57b8ffaad3adca6acc8604528f0add",
-          "span_id": "b4df6cf6e0f5fde9",
-          "parent_span_id": "26f804409167c367",
+          "trace_id": "daa0103e9730657a6a909f4e6ad25852",
+          "span_id": "059e8059128f42d8",
+          "parent_span_id": "c467724295f0e5a1",
           "name": "tools/call"
         },
         {
-          "trace_id": "dc57b8ffaad3adca6acc8604528f0add",
-          "span_id": "0673a6f507a79a0c",
-          "parent_span_id": "b4df6cf6e0f5fde9",
+          "trace_id": "daa0103e9730657a6a909f4e6ad25852",
+          "span_id": "5e4a3d839948a765",
+          "parent_span_id": "059e8059128f42d8",
           "name": "Guardrail"
         },
         {
-          "trace_id": "dc57b8ffaad3adca6acc8604528f0add",
-          "span_id": "8a90cbf0b7c17a20",
-          "parent_span_id": "b4df6cf6e0f5fde9",
+          "trace_id": "daa0103e9730657a6a909f4e6ad25852",
+          "span_id": "7051f8ecd4363f1b",
+          "parent_span_id": "059e8059128f42d8",
           "name": "tools/call ds-tools_get_stats"
         }
       ]

@@ -5,7 +5,7 @@
 name = "spike-s2-agentgateway-llm"
 version = "0.0.0"
 description = "Spike S2: agentgateway LLM listener, decisions route, guardrail hooks, limits, cost, tracing"
-requires-python = ">=3.12"
+requires-python = ">=3.14"
 dependencies = [
   "cryptography==51.0.1",
   "httpx==0.29.0",
@@ -19,7 +19,7 @@ package = false
 # Kept ruff-clean with the workspace's rules (the root config excludes spikes/).
 # Run `uvx ruff@0.17.8 check . && uvx ruff@0.17.8 format --check .` here.
 [tool.ruff]
-target-version = "py312"
+target-version = "py314"
 line-length = 100
 extend-exclude = [".gen"]
 

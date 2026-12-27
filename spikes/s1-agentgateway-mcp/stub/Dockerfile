@@ -1,5 +1,5 @@
 # Stub MCP target for spike S1 (throwaway). One image plays every target.
-FROM python:3.12-slim
+FROM python:3.14-slim
 RUN useradd --create-home --uid 10001 stub
 WORKDIR /app
 COPY requirements.txt .

@@ -10,7 +10,7 @@
           "http_status": 200,
           "headers": {
             "content-type": "text/event-stream",
-            "mcp-session-id": "mbehjbkkgkJ/AGaicSfttvZaJTYTkCQdp4NCVXPxaL2hbhm1kQUYr/SPapPn7zrgqu4Jj25JkmiLn3OyvZDNqm8nI58rBQltkmCXp86GEMySTZlET5suaRijAZuGSr3N63GPJnaVIdpwxTn68jwY9qXccCkHBr1U0xGgbJ1ueKP46CSKIDTR1Ad6CHBCeXwgv6uc"
+            "mcp-session-id": "24OS+HTOwSosrg1TDVDMLc28b+kvjTnfZucWwYs4GBKPLEIKaD213DLQM9zyqW3amCB9mnklVDXKKzQWFJv+mSMa5E7fniJDfBcji5WRy6w7pbmj2OxJBj1xF8NaPHz8eDuvMaTr602jD9KdTKUTfixf5l9E7F6gqR5vpUI9DaO35UO/2q2Bmow2tXTksmtDYHyA"
           },
           "body": {
             "jsonrpc": "2.0",
@@ -80,7 +80,7 @@
         }
       },
       "jwks_fetches_seen_by_jwks_server": [
-        "172.18.0.7 - - [27/Dec/2026 18:48:59] \"GET /jwks.json HTTP/1.1\" 200 -"
+        "172.18.0.7 - - [27/Dec/2026 18:51:01] \"GET /jwks.json HTTP/1.1\" 200 -"
       ]
     },
     "cel_claims_and_tool_names": {
@@ -297,8 +297,8 @@
       },
       "admin_put_policy": 200,
       "admin_put_targets": 200,
-      "registration_to_routable_seconds": 0.38,
-      "routable_after_last_put_seconds": 0.359,
+      "registration_to_routable_seconds": 0.355,
+      "routable_after_last_put_seconds": 0.332,
       "run_b_token_on_run_b": {
         "server": "ds-tools-run-b",
         "run_id": "run-b",
@@ -634,12 +634,12 @@
       "stdout_sample": [
         {
           "level": "info",
-          "time": "2026-12-27T18:49:00.616851Z",
+          "time": "2026-12-27T18:51:02.645184Z",
           "scope": "request",
           "gateway": "default/default",
           "listener": "mcp",
           "route": "internal//runs/run-a/mcp",
-          "src.addr": "172.18.0.1:57890",
+          "src.addr": "172.18.0.1:61252",
           "http.method": "POST",
           "http.host": "127.0.0.1",
           "http.path": "/runs/run-a/mcp",
@@ -651,11 +651,11 @@
           "mcp.target": "ds-tools",
           "mcp.resource.type": "tool",
           "gen_ai.tool.name": "cast_dtype",
-          "mcp.session.id": "5VIVkE9qIyxzHo/zWrgkRl+OVzVl27zjymIxzDwnC9yFUQAxrLtn0HgarHNheDPW7MUziBOtXZjlIWzR2/mFsL27Q3z/Nz3Be/FfGFEMTg9xXs80TEpQtzRMRSs6vuOyKkS0QMNaQjAZHMuZFYZuHiit3sFKros+2HmMW5JpTZR5TnQEtjfuNTu5J8q0L6dISDCw",
-          "duration": "5ms",
+          "mcp.session.id": "EJ4c4AFjNb+LxUDuXFpYrIH3iK9cM46QYSiiWP3E1MDvt2h9wAIRy7sNYKoyXeWh37nhwsoFA7vTbVGhC/mL5AjJf4weaPxbq/wCadBC0XTQIXcE5tNStYIe9L2ScJCP2qEcFq2HUcpdvf71rY5m3O92SpB4Q9960DkrXuY9cWso8ayZXfgaUHDGTfgOF2tPkxC4",
+          "duration": "2ms",
           "agentgateway.user": "run-a/phase-107",
           "jwt_sub": "run-a/phase-107",
-          "jwt_jti": "5ebd7111-ee4c-45d0-aa6e-9a50f54dcacd",
+          "jwt_jti": "4411d72c-7dc3-4e4a-8c46-1f993182f153",
           "jwt_role": "ds.cleaning",
           "jwt_run_id": "run-a",
           "mcp_method": "tools/call",
@@ -663,12 +663,12 @@
         },
         {
           "level": "error",
-          "time": "2026-12-27T18:49:00.665772Z",
+          "time": "2026-12-27T18:51:02.694367Z",
           "scope": "request",
           "gateway": "default/default",
           "listener": "mcp",
           "route": "internal//runs/run-a/mcp",
-          "src.addr": "172.18.0.1:57902",
+          "src.addr": "172.18.0.1:61268",
           "http.method": "POST",
           "http.host": "127.0.0.1",
           "http.path": "/runs/run-a/mcp",
@@ -680,13 +680,13 @@
           "mcp.target": "ds-tools",
           "mcp.resource.type": "tool",
           "gen_ai.tool.name": "fit_model",
-          "mcp.session.id": "1w41aztJxe+uRxqRxEkxRgZqd0p5YoJncw8WOJ/ISU9OdVSsT5boBYMdzpdMAkzE/FsWWbaWPDzs8t2vutqQRh18fI1xBf9ZvHtuFx7RhWyqLj07dNwbxDnHPgcnbiJEeqC1CPf973z+PdoKm6mdRBV3p3wecx9VivH5LKPsSwsAcie+mzbm4DVYqgVVbmamlRAH",
+          "mcp.session.id": "Uh6aKlD0rlIBcPJNPU7pPO51gnLHbdqZ5T9unMpd1Xf7kY426W4i5FML14ty8N/EGiNdfRIkT8fmWcfnmUSyWhxiXO9sokXFuHXfxWFPxmK3o+qhgXDuFceywQ6BOYnAJhOf1hoCey+Yink6+bzcfba5LWegRMpBPtakghIZ5DNE8QKR2l2E9JMLu85a+RoMDjmJ",
           "error": "mcp: authorization denied for tool: ds-tools_fit_model",
           "reason": "Authorization",
           "duration": "0ms",
           "agentgateway.user": "run-a/phase-108",
           "jwt_sub": "run-a/phase-108",
-          "jwt_jti": "14f61231-9ef9-48ed-955f-e24fca737cd3",
+          "jwt_jti": "0512ccbe-93a9-4ee1-9843-22e2d372aa4b",
           "jwt_role": "ds.cleaning",
           "jwt_run_id": "run-a",
           "mcp_method": "tools/call",
@@ -713,13 +713,13 @@
           "mcp.target": "ds-tools",
           "mcp.resource.type": "tool",
           "gen_ai.tool.name": "cast_dtype",
-          "mcp.session.id": "5VIVkE9qIyxzHo/zWrgkRl+OVzVl27zjymIxzDwnC9yFUQAxrLtn0HgarHNheDPW7MUziBOtXZjlIWzR2/mFsL27Q3z/Nz3Be/FfGFEMTg9xXs80TEpQtzRMRSs6vuOyKkS0QMNaQjAZHMuZFYZuHiit3sFKros+2HmMW5JpTZR5TnQEtjfuNTu5J8q0L6dISDCw",
-          "duration": "5ms",
+          "mcp.session.id": "EJ4c4AFjNb+LxUDuXFpYrIH3iK9cM46QYSiiWP3E1MDvt2h9wAIRy7sNYKoyXeWh37nhwsoFA7vTbVGhC/mL5AjJf4weaPxbq/wCadBC0XTQIXcE5tNStYIe9L2ScJCP2qEcFq2HUcpdvf71rY5m3O92SpB4Q9960DkrXuY9cWso8ayZXfgaUHDGTfgOF2tPkxC4",
+          "duration": "2ms",
           "agentgateway.user": "run-a/phase-107",
           "url.scheme": "http",
           "server.port": "3000",
           "jwt_sub": "run-a/phase-107",
-          "jwt_jti": "5ebd7111-ee4c-45d0-aa6e-9a50f54dcacd",
+          "jwt_jti": "4411d72c-7dc3-4e4a-8c46-1f993182f153",
           "jwt_role": "ds.cleaning",
           "jwt_run_id": "run-a",
           "mcp_method": "tools/call",
@@ -746,7 +746,7 @@
       "summary": "Replacing the config file by rename twice (a rejected config, then a good one) loaded the good file, but broke the file watch: later in-place admin API writes triggered no reload.",
       "rename_outcomes": [
         "Failed to reload config: invalid MCP target name \"memory_bad\": must match Gateway API SectionName pattern (lowercase letters, digits, '-' and '.'; '+' and '_' are reserved MCP delimiters)",
-        "loaded"
+        "no reload seen"
       ],
       "admin_put_status": [
         200,
@@ -756,8 +756,8 @@
       "last_config_log_lines": [
         "loaded config from File(\"/gateway/agentgateway.yaml\")",
         "loaded config from File(\"/gateway/agentgateway.yaml\")",
-        "Failed to reload config: invalid MCP target name \"memory_bad\": must match Gateway API Sect",
-        "loaded config from File(\"/gateway/agentgateway.yaml\")"
+        "loaded config from File(\"/gateway/agentgateway.yaml\")",
+        "Failed to reload config: invalid MCP target name \"memory_bad\": must match Gateway API Sect"
       ]
     }
   }
