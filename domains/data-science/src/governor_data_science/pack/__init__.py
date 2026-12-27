@@ -81,6 +81,7 @@ class DataSciencePack:
             checkpoint_target=TARGET,
             restore_skip_keys=RESTORE_SKIP_KEYS,
             prompts={name: _read(name) for name in _prompt_names(self._schema, self._config)},
+            goal_prompts={goal: dict(c.prompts) for goal, c in self._config.goals.items()},
             progress_signal=DsProgressSignal(),
         )
 
@@ -113,14 +114,9 @@ class DataSciencePack:
     def prompt(self, phase: str, goal: str | None = None) -> str:
         """The phase's prompt, or the goal's override for it (GOVERNOR's ``specialist_prompts``).
 
-        The engine (1.4) reads only the phase's own prompt name from the
-        profile, so the forecasting overrides are served but not yet picked;
-        see the review queue (Phase 1.3).
+        The engine picks the same text from the profile's ``goal_prompts``.
         """
-        name = self._schema.get_phase(phase).prompt
-        goal_config = self._config.goals.get(goal) if goal else None
-        if goal_config is not None:
-            name = goal_config.prompts.get(phase, name)
+        name = self._profile.phase_prompt_name(phase, self._schema.get_phase(phase).prompt, goal)
         return self._profile.prompt_text(name)
 
 

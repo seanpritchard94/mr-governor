@@ -4,32 +4,67 @@ For each visit the worker builds a fresh gate chain, the core's generic
 gates then the domain pack's (architecture 7.7), and a reference runtime
 whose session opens on the visit's gateway URL with the visit's token. At
 startup it refuses a runtime that cannot honour the gates
-(``check_runtime_supports``), before any paid call.
+(``check_runtime_supports``), before any paid call. Every tool call the
+visit makes runs through the ``Monitoring`` decorator, so it gets a tool span
+named by the span contract (plan 1.6).
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from contextlib import AbstractAsyncContextManager
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
 from starlette.applications import Starlette
 
 from governor_agent_worker.app import PhaseRunService, UnknownPhaseError, create_app
 from governor_agent_worker.settings import AgentWorkerSettings
 from governor_core.composition import Resolver
+from governor_core.decorators import Monitoring, decorate
 from governor_core.events import EventBus
 from governor_core.gates import generic_gates
 from governor_core.hooks import PhaseHooks, check_runtime_supports
 from governor_core.lifecycle.triggers import choose_budget_exhausted_trigger
 from governor_core.ports.domain import DOMAIN_PORT, DomainPack
 from governor_core.ports.model import MODEL_PORT, ModelClient
+from governor_core.ports.monitor import MONITOR_PORT, Monitor, NoopMonitor, SpanKind
 from governor_core.ports.runtime import AgentRuntime, PhaseSpec
-from governor_core.ports.tools import ToolSession
+from governor_core.ports.tools import TOOL_SESSION_PORT, ToolSession
 from governor_core.registry import Registry
+from governor_core.telemetry import PHASE, RUN_ID, PhaseAttr
 from governor_runtime.mcp_session import open_mcp_session
 from governor_runtime.runtime import REFERENCE_CAPABILITIES, ReferenceRuntime
 
-__all__ = ["VisitWiring", "build_app", "wire"]
+__all__ = ["VisitWiring", "build_app", "monitored_sessions", "wire"]
+
+type SessionOpener = Callable[[PhaseSpec], AbstractAsyncContextManager[ToolSession]]
+
+
+def monitored_sessions(open_session: SessionOpener, monitor: Monitor) -> SessionOpener:
+    """``open_session`` with each session's tool calls wrapped in ``Monitoring``.
+
+    Each tool span carries the visit's run, phase and visit, so it can be
+    found by them while it is not yet nested under its phase span.
+    """
+
+    @asynccontextmanager
+    async def opened(spec: PhaseSpec) -> AsyncIterator[ToolSession]:
+        async with open_session(spec) as session:
+            yield decorate(
+                session,
+                Monitoring(
+                    monitor,
+                    SpanKind.TOOL,
+                    attributes={
+                        RUN_ID: spec.run_id,
+                        PHASE: spec.phase,
+                        PhaseAttr.VISIT: spec.visit,
+                    },
+                ),
+                port=TOOL_SESSION_PORT.name,
+                methods=("call_tool",),
+            )
+
+    return opened
 
 
 class VisitWiring:
@@ -40,13 +75,15 @@ class VisitWiring:
         model: ModelClient,
         domain: DomainPack | None,
         *,
-        open_session: Callable[[PhaseSpec], AbstractAsyncContextManager[ToolSession]],
+        open_session: SessionOpener,
+        monitor: Monitor | None = None,
         success_trigger: str = "success",
         max_tokens: int = 4096,
     ) -> None:
         self._model = model
         self._domain = domain
-        self._open_session = open_session
+        self.monitor: Monitor = monitor or NoopMonitor()
+        self._open_session = monitored_sessions(open_session, self.monitor)
         self._lifecycle = domain.lifecycle() if domain is not None else None
         self._success = (
             self._lifecycle.success_trigger if self._lifecycle is not None else success_trigger
@@ -95,7 +132,10 @@ class VisitWiring:
 
 def build_app(wiring: VisitWiring, *, keep: int = 100) -> Starlette:
     wiring.check()
-    return create_app(PhaseRunService(wiring.runtime, wiring.hooks, keep=keep))
+    return create_app(
+        PhaseRunService(wiring.runtime, wiring.hooks, keep=keep),
+        on_shutdown=wiring.monitor.shutdown,
+    )
 
 
 def wire(
@@ -107,6 +147,7 @@ def wire(
     serves with the same, once-read configuration.
     """
     model = adapters.resolve(Registry(MODEL_PORT), settings.model)
+    monitor = adapters.resolve(Registry(MONITOR_PORT), settings.monitor)
     domain = adapters.resolve(Registry(DOMAIN_PORT), settings.domain) if settings.domain else None
     verify: str | bool = settings.gateway_ca_bundle or True
 
@@ -117,6 +158,7 @@ def wire(
         model,
         domain,
         open_session=open_session,
+        monitor=monitor,
         success_trigger=settings.success_trigger,
         max_tokens=settings.max_tokens,
     )

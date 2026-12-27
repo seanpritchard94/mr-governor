@@ -17,14 +17,16 @@ run's records is the engine's (1.4) over the ``RunStore`` (1.9).
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from typing import Final
 
 from pydantic import BaseModel, ConfigDict, JsonValue
 
+from governor_core.events import ToolCalled
 from governor_core.types.json import JsonObject
 from governor_data_science.pack.metrics import better, is_lower_better
-from governor_data_science.pack.progress import FINAL_MODEL
+from governor_data_science.pack.progress import FINAL_MODEL, score_reports
 from governor_data_science.pack.results import ScoreReport
 from governor_data_science.pack.runconfig import RunConfig
 
@@ -32,6 +34,7 @@ __all__ = [
     "LEAK_GAP_THRESHOLD",
     "TRAINING_PHASES",
     "DsOutcome",
+    "best_seen_metrics",
     "build_summary",
     "detect_actual_target",
     "detect_suspected_leak",
@@ -70,10 +73,13 @@ class DsOutcome(BaseModel):
         historic_best_config: JsonObject | None,
         target_metric_ever_computed: bool,
         config: RunConfig | None,
+        best_seen: Mapping[str, float] | None = None,
     ) -> DsOutcome:
         """GOVERNOR's end-of-run reads, including the lift of ``best_model``'s score.
 
-        The ledger's ``metrics`` come first. When ``best_model`` is not stale
+        The ledger's ``metrics`` come first; ``best_seen`` (from
+        :func:`best_seen_metrics`) fills the metrics they lack, as when Modeling
+        ended ``below_threshold`` and Evaluation never ran. When ``best_model`` is not stale
         and its recorded score beats the reported value for its metric, the
         score is lifted, so the metric matches the model ``best_model`` names.
         """
@@ -84,6 +90,8 @@ class DsOutcome(BaseModel):
                 for k, v in metrics.items()
                 if isinstance(v, int | float) and not isinstance(v, bool)
             }
+        for name, value in (best_seen or {}).items():
+            numbers.setdefault(name, value)
         if (
             best_model_stale_reason is None
             and isinstance(best_model_score, int | float)
@@ -106,6 +114,21 @@ class DsOutcome(BaseModel):
             target_col=config.target_col if config else None,
             group_col=config.group_col if config else None,
         )
+
+
+def best_seen_metrics(events: Sequence[ToolCalled]) -> dict[str, float]:
+    """The best value each metric reached in any successful scored result, by direction.
+
+    GOVERNOR's ``_aggregate_best_metrics``, over every visit's tool events
+    (committed and pruned, as ``FinalizeContext.tool_events`` gives them).
+    A non-finite value is skipped, as the progress signal skips it.
+    """
+    best: dict[str, float] = {}
+    for report in score_reports(events):
+        for name, value in report.metrics.items():
+            if math.isfinite(value):
+                _absorb(best, name, value)
+    return best
 
 
 def select_best_for_summary(

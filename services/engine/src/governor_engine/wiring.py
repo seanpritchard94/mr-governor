@@ -142,7 +142,14 @@ def wire(
         token_ttl=timedelta(seconds=settings.token_ttl_seconds),
     )
     manager = RunManager(engine, bus, recorder, run_store)
-    return EngineService(settings, build_app(manager, on_shutdown=client.aclose), manager)
+
+    async def shutdown() -> None:
+        try:
+            await client.aclose()
+        finally:
+            monitor.shutdown()
+
+    return EngineService(settings, build_app(manager, on_shutdown=shutdown), manager)
 
 
 def build() -> EngineService:
