@@ -21,6 +21,7 @@ the served manifest against the pack's catalog. Each is marked
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 from pathlib import Path
@@ -32,7 +33,12 @@ from pydantic import Field
 
 from governor_core.types.json import JsonObject, JsonValue
 from governor_ds_tools.ledger import Ledger
-from governor_ds_tools.loading import PRIMARY_KEY, content_fingerprint, schema_hash
+from governor_ds_tools.loading import (
+    FINGERPRINT_KEY,
+    PRIMARY_KEY,
+    content_fingerprint,
+    schema_hash,
+)
 from governor_ds_tools.settings import LaunchSettings
 from governor_ds_tools.tools._helpers import is_supported_target_metric
 from governor_mcp_kit.schemas import ToolFailure, ToolOutput, ToolParams
@@ -107,7 +113,8 @@ def target_profile(frame: pd.DataFrame, target_col: str) -> JsonObject | None:
     if target_col not in frame.columns:
         return None
     column = frame[target_col]
-    if isinstance(column, pd.DataFrame):  # a duplicated column name  # type: ignore[unreachable]  # pandas-stubs type df[name] as a Series; a duplicated name gives a DataFrame
+    # A duplicated column name gives a DataFrame, which pandas-stubs do not allow for.
+    if isinstance(column, pd.DataFrame):  # type: ignore[unreachable]  # see above
         return None  # type: ignore[unreachable]  # see above
     values = column.dropna()
     return {
@@ -146,7 +153,8 @@ async def _persist_oofs(ledger: Ledger) -> ToolOutput:
     results_dir = await _get(ledger, "_config_results_dir")
     if not results_dir:
         raise ToolFailure(
-            "persist_oofs: this run has no results directory (MRG_DS_RESULTS_DIR).",
+            "persist_oofs: this run has no results directory (the container sets it from "
+            "MRG_RUN_STORE_ROOT).",
             code="no_results_dir",
         )
     oofs_dir = Path(results_dir) / "oofs"
@@ -168,6 +176,14 @@ async def _persist_oofs(ledger: Ledger) -> ToolOutput:
     )
 
 
+async def _fingerprint(ledger: Ledger, settings: LaunchSettings) -> str:
+    stored = await _get(ledger, FINGERPRINT_KEY)
+    if isinstance(stored, str) and stored:
+        return stored
+    # Not loaded through load(), as in some tests: read the files off the event loop.
+    return await asyncio.to_thread(content_fingerprint, settings)
+
+
 def register_engine_tools(kit: KitServer, settings: LaunchSettings) -> None:
     """Add the engine-only tools to ``kit``."""
 
@@ -187,7 +203,7 @@ def register_engine_tools(kit: KitServer, settings: LaunchSettings) -> None:
             data={
                 "columns": columns,
                 "target": profile,
-                "fingerprint": content_fingerprint(settings),
+                "fingerprint": await _fingerprint(ctx.ledger, settings),
                 "schema_hash": schema_hash(frame),
                 "rows": int(frame.shape[0]),
             },

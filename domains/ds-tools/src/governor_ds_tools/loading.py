@@ -9,7 +9,8 @@ later (``seed_run_config``):
   (but the ignored ones) under its stem, listed in
   ``_config_auxiliary_datasets``;
 - a README next to the data loads as ``_config_readme`` (``path``, ``text``);
-- the results directory from the launch options is ``_config_results_dir``.
+- the run's results directory is ``_config_results_dir``;
+- the content fingerprint is ``_config_content_fingerprint``.
 
 Two identities, both computed here so the engine never reads the dataset:
 
@@ -35,9 +36,11 @@ from governor_ds_tools.csv_io import read_csv_autodetect_sep
 from governor_ds_tools.readme import discover_readme, discover_readme_bytes, read_readme_text
 from governor_ds_tools.settings import LaunchSettings
 
-__all__ = ["PRIMARY_KEY", "content_fingerprint", "load_initial", "schema_hash"]
+__all__ = ["FINGERPRINT_KEY", "PRIMARY_KEY", "content_fingerprint", "load_initial", "schema_hash"]
 
 PRIMARY_KEY = "dataset"
+FINGERPRINT_KEY = "_config_content_fingerprint"
+"""The content fingerprint, computed once at start-up (the files cannot change during a run)."""
 
 
 def load_initial(settings: LaunchSettings) -> dict[str, Any]:
@@ -65,6 +68,7 @@ def load_initial(settings: LaunchSettings) -> dict[str, Any]:
         entries["_config_readme"] = {"path": str(readme), "text": read_readme_text(readme)}
     if settings.results_dir is not None:
         entries["_config_results_dir"] = str(settings.results_dir)
+    entries[FINGERPRINT_KEY] = content_fingerprint(settings)
     return entries
 
 

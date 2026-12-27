@@ -48,6 +48,7 @@ RESTORE_SKIP_KEYS = frozenset(
         "_config_readme",
         "_config_results_dir",
         "_config_auxiliary_datasets",
+        "_config_content_fingerprint",
     }
 )
 """The ``_config_*`` keys a restore leaves alone, so the new run's configuration

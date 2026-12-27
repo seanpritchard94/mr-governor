@@ -10,6 +10,9 @@ two read-only standard tools, which no role holds, so the gateway denies them.
 
 from __future__ import annotations
 
+import asyncio
+
+from governor_data_science.pack import RESTORE_SKIP_KEYS
 from governor_data_science.pack.tools import DS_TOOLS_CATALOG, TARGET
 from governor_ds_tools.registry import TOOLS
 from governor_mcp_kit.protocol import LEDGER_SUMMARY_TOOL, LIST_JOBS_TOOL
@@ -36,3 +39,10 @@ def test_every_governor_tool_is_served(kit: KitServer) -> None:
     served = _served(kit)
     assert len(TOOLS) == 73
     assert {f"{TARGET}/{tool.name}" for tool in TOOLS} <= set(served)
+
+
+def test_every_key_the_start_up_load_sets_is_skipped_on_restore(kit: KitServer) -> None:
+    # A restore must leave the new run's launch-time keys alone (plan 1.9).
+    loaded = {key for key in asyncio.run(kit.ledger.list_keys()) if key.startswith("_config")}
+    assert loaded
+    assert loaded <= RESTORE_SKIP_KEYS
