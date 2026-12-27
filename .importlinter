@@ -5,6 +5,7 @@
 root_packages =
     governor_agent_worker
     governor_core
+    governor_engine
     governor_llm_anthropic
     governor_runtime
     governor_testkit
@@ -28,6 +29,7 @@ source_modules =
     governor_llm_anthropic
 forbidden_modules =
     governor_agent_worker
+    governor_engine
     governor_llm_anthropic
     governor_runtime
     governor_testkit

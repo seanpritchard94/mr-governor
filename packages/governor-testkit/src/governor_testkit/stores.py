@@ -57,6 +57,9 @@ class ReadOnlyRunStore:
     async def list(self, run_id: str, tree: StoreTree, prefix: str = "") -> tuple[StoredRef, ...]:
         return await self._store.list(run_id, tree, prefix)
 
+    async def runs(self, tree: StoreTree) -> tuple[str, ...]:
+        return await self._store.runs(tree)
+
 
 class FakeCallLog:
     """The gateway's call record, in memory. The fake gateway appends to it."""

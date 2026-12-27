@@ -83,3 +83,15 @@ class RunStoreContract:
             assert await run_store.list("run-z", StoreTree.ARTIFACTS) == ()
 
         run(go())
+
+    def test_runs_lists_the_runs_of_one_tree(self, run_store: RunStore) -> None:
+        async def go() -> None:
+            assert await run_store.runs(StoreTree.RECORDS) == ()
+            await run_store.write(_ref("x", run_id="run-b", tree=StoreTree.RECORDS), b".")
+            await run_store.write(_ref("y", run_id="run-a", tree=StoreTree.RECORDS), b".")
+            await run_store.write(_ref("z", run_id="run-a", tree=StoreTree.RECORDS), b".")
+            await run_store.write(_ref("x", run_id="run-c"), b".")
+            assert await run_store.runs(StoreTree.RECORDS) == ("run-a", "run-b")
+            assert await run_store.runs(StoreTree.ARTIFACTS) == ("run-c",)
+
+        run(go())
