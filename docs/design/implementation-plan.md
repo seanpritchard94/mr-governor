@@ -6,7 +6,7 @@
 
 The work is split into nine phases. Each is numbered to match a milestone in section 10 of the architecture (Phase 0 is M0, Phase 1 is M1, and so on). Each phase is split into subphases.
 
-- **A subphase** lands as one pull request, or a short series of them, and leaves `main` green.
+- **A subphase** lands as one pull request, or a short series of them, and leaves `main` green. Subphase numbers identify work. They do not set its order: where order matters, the phase says so.
 - **A phase** ends with the exit criteria from the architecture and a demo in the compose stack.
 
 Sizes are rough estimates for one engineer: **S** is a few days, **M** one to two weeks, **L** several weeks, **XL** a month or more. Re-estimate once the Phase 0 spikes have answered the unknowns.
@@ -19,44 +19,53 @@ Sizes are rough estimates for one engineer: **S** is a few days, **M** one to tw
   - each container it touches builds and passes its health check;
   - the docs are updated.
 - **Port with tests, file by file.** Code moves from GOVERNOR along with its tests. If domain logic turns up in a generic module, it moves to the domain pack in the same pull request, not later.
-- **The parity suite is the regression oracle.** GOVERNOR's 13 scripted end-to-end scenarios (`tests/e2e/scenarios/`) are ported in Phase 1 and run on every pull request after that. A phase may change how a scenario runs. It may not change what the scenario asserts unless a decision record says why.
-- **No security control in the worker.** Phase 1 needs one temporary shim in the worker. It is marked `TEMPORARY(phase-2)`, and Phase 2 deletes it, with a test that fails while the marker remains.
+- **Ported tests use the testkit's fakes.** GOVERNOR's tests carry about 30 private stubs of its `MCPClient` and LLM client (`_StubMCP`, `MockMCPClient`, `_StubLLM`, `_ScriptedLLM` and others). Those interfaces no longer exist, so the ported tests switch to the fakes in 0.6 rather than bringing new private stubs.
+- **The parity suite is the regression oracle.** GOVERNOR has 12 scripted end-to-end scenarios (`tests/e2e/scenarios/`): 11 run in `test_scripted.py`, plus the two-run restart test in `test_resume.py`. Phase 1 ports them.
+  - On every pull request they run in-process, against the testkit's fake gateway, which enforces the compiled policy.
+  - On every merge to `main`, and nightly, they run through the full compose stack.
+  - A phase may change how a scenario runs. It may not change what the scenario asserts unless a decision record says why.
+- **No security control in the worker, even temporarily.** Phase 1 runs only scripted scenarios, which don't need the tool list filtered. Live model runs start in Phase 2, once the gateway enforces roles.
 - **Record decisions.** Spike results and any departure from the architecture go in `docs/decisions/` as short records: context, decision, consequences.
-- **GOVERNOR stays read-only.** It remains the working system until Phase 1 reaches parity. No changes flow back to it.
+- **GOVERNOR stays read-only.** It remains the working system until mr-governor runs live in Phase 2. No changes flow back to it.
 
 ## 3. Overview
 
 | Phase | Milestone | Outcome | Size | Needs |
 |-------|-----------|---------|------|-------|
 | 0 | Foundations | Workspace, ports, registry, testkit; spikes answered | L | |
-| 1 | Domain split and containers | DS runs end to end in compose on a core that knows nothing about data science | XL | 0 |
-| 2 | Gateway enforcement | Role-bearing phase tokens, compiled CEL policy, 403 at the gateway | M | 1 |
-| 3 | LLM gateway | Model tiers, two wire protocols, nested traces | M | 2 |
+| 1 | Domain split and containers | DS and a minimal `example` domain run end to end in compose, on a core that knows nothing about data science | XL | 0 |
+| 2 | Gateway enforcement | Role-bearing phase tokens, compiled CEL policy, 403 at the gateway, audit from gateway logs | M | 1 |
+| 3 | LLM gateway | Model tiers, two wire protocols, nested traces | M | 1 (2 for 3.3) |
 | 4 | Memory | memory-service, engine priming, agent recall, outbox, Mem0 | L | 2 |
-| 5 | Decision models | DecisionClient, question catalog, calibration, transition check | M | 3 (4 for memory triage) |
-| 6 | Guardrails | guard-service in shadow mode, then enforcing; pinned tool catalog | L | 3, 5 |
-| 7 | Pydantic AI | A second agent runtime behind the same port | M | 3 |
-| 8 | Second domain | A new domain with a third-party MCP server and no core change | M | 4, 6 |
+| 5 | Decision models | DecisionClient, question catalog, calibration, transition check | M | 3 (4 for 5.6) |
+| 6 | Guardrails | guard-service in shadow mode, then enforcing; pinned tool catalog | L | 3, 4, 5 (2 for 6.6) |
+| 7 | Pydantic AI | A second agent runtime behind the same port | M | 2, 3 |
+| 8 | Second domain | `example` grows into a real domain with a third-party MCP server | M | 4, 6 |
 
 ```mermaid
 flowchart LR
   P0["0 Foundations"] --> P1["1 Domain split<br/>and containers"]
   P1 --> P2["2 Gateway<br/>enforcement"]
-  P2 --> P3["3 LLM gateway"]
+  P1 --> P3["3 LLM gateway"]
+  P2 -->|"3.3 only"| P3
   P2 --> P4["4 Memory"]
   P3 --> P5["5 Decision models"]
   P4 -.->|"memory triage (5.6)"| P5
   P3 --> P6["6 Guardrails"]
+  P4 -->|"G5 (6.5)"| P6
   P5 --> P6
-  P3 --> P7["7 Pydantic AI"]
+  P2 --> P7["7 Pydantic AI"]
+  P3 --> P7
   P4 --> P8["8 Second domain"]
   P6 --> P8
 ```
 
-The critical path is 0, 1, 2, 3, 5, 6, 8. With two or more engineers:
+The critical path is 0, 1, 2, 3.3, 5, 6, 8. With two or more engineers:
+- Most of Phase 3 can run alongside Phase 2. Only 3.3 needs Phase 2's tokens.
 - Phase 4 can run alongside Phase 3.
 - Phase 7 can run alongside Phases 5 and 6.
 - Guardrail subphases 6.1 and 6.2 need only Phase 3, so they can start before Phase 5 finishes.
+- Subphase 6.6, the pinned tool catalog, needs only Phase 2, so it can start alongside Phases 3 to 5.
 
 ## 4. Where GOVERNOR's code goes
 
@@ -64,27 +73,29 @@ The critical path is 0, 1, 2, 3, 5, 6, 8. With two or more engineers:
 |----------|-------------|----------|
 | `governor_common/lifecycle.py` | Core lifecycle schema. `GoalConfig` moves to the DS pack's `domain_config` | 0.5, 1.3 |
 | `governor_common/_types.py` | Core types. DS fields move to `domain_outcome` | 0.3, 1.3 |
-| `governor_client/monitoring/*` | `Monitor` port and `NoopMonitor` in core; `monitor-phoenix` adapter | 0.4, 1.6 |
-| `governor_client/engine.py` | State machine in core, hosted by `services/engine`. The DS helpers at the end of the file move to the DS pack | 1.3, 1.4 |
-| `orchestration/governor.py` | The engine's phase dispatcher, which calls the worker over HTTPS | 1.4 |
-| `orchestration/specialist.py` | Loop and generic gates move to `governor-runtime`. DS gates and context providers move to the DS pack | 1.3, 1.5 |
+| `governor_client/monitoring/*` | `Monitor` port and `NoopMonitor` in core; `monitor-phoenix` adapter. `InMemoryMonitor` moves to the testkit | 0.4, 0.6, 1.6 |
+| `governor_client/engine.py` | State machine and backtrack cap (from `LoopGuard`) in core, hosted by `services/engine`. The DS actions inside `run()` and the DS helpers at the end of the file move to the DS engine policy | 1.3, 1.4 |
+| `orchestration/governor.py` | The engine's phase dispatcher, which calls the worker over HTTPS. Its phase-span attributes become the span contract in 1.6 | 1.4, 1.6 |
+| `orchestration/specialist.py` | The loop moves to `governor-runtime`. Generic gates move to `governor-core`. DS gates and context providers move to the DS pack | 1.3, 1.5 |
 | `orchestration/anthropic_client.py`, `models.py` | `llm-anthropic` adapter; model catalog | 1.5, 3.2 |
-| `governor_client/mcp_client.py` | `ToolSession` over streamable HTTP | 1.5 |
-| `security/audit.py`, `security/loop_guard.py` | Audit becomes an event subscriber in the engine; the loop guard becomes a core generic gate | 1.4, 1.5 |
-| `governor_client/runner.py` | Split three ways: `mrg-cli`, the engine's run API, and the DS report builder | 1.3, 1.4, 1.7 |
-| `governor_common/checkpoint.py` | Engine checkpoints; the dataset fingerprinter moves to the DS pack | 1.3, 1.4 |
+| `governor_client/mcp_client.py` | `ToolSession` over streamable HTTP, including its job polling | 1.5 |
+| `security/audit.py` | An engine event subscriber, fed by gateway access logs from Phase 2 | 1.4, 2.4 |
+| `security/loop_guard.py` | The engine's backtrack cap. Its unused tool-call counter is replaced by the budget breaker | 1.4 |
+| `governor_client/runner.py` | Split four ways: `mrg-cli`, the engine's run API, the DS report builder, and pre-run checks in the DS engine policy's `preflight` | 1.3, 1.4, 1.7 |
+| `governor_common/checkpoint.py` | Engine checkpoints, keyed by the content fingerprinter in the DS pack | 1.3, 1.4 |
 | `governor_common/readme.py` | DS context provider | 1.3 |
-| `governor_server/server.py` | ds-tools server with native MCP tools. The `call_tool` dispatcher is dropped | 1.2 |
+| `governor_server/server.py` | ds-tools server with native MCP tools. The `call_tool` dispatcher is dropped. Setup in `main()` comes from the run configuration the launcher passes in | 1.2, 1.9 |
 | `governor_server/tools/**`, `realmlp_worker.py`, `governor_common/csv_io.py` | ds-tools | 1.2 |
 | `governor_server/state/*`, `jobs.py`, `security/sanitizer.py` | `governor-mcp-kit` | 1.1 |
 | `domains/data_science/lifecycle.yaml` and prompts | DS domain pack. Roles replace `allowed_tools` | 1.3 |
-| `tests/e2e/` (13 scenarios) | Parity suite | 1.8 |
+| `evals/phoenix/` (code evaluators and judges) | The DS pack's Phoenix eval definitions | 1.6 |
+| `tests/e2e/` (12 scenarios) | Parity suite | 1.8 |
 
 ## 5. Phases
 
 ### Phase 0: Foundations (M0)
 
-**Goal:** a workspace where every port exists, each with a null or reference adapter and a contract suite, and where the unknowns that shape later phases have answers.
+**Goal:** a workspace where every port exists, each with a null or stub adapter and a contract suite, and where the unknowns that shape later phases have answers.
 
 **0.1 Workspace and CI** (S)
 - A `uv` workspace at the repository root on Python 3.12, with ruff, mypy (strict), pytest and pre-commit.
@@ -96,9 +107,9 @@ The critical path is 0, 1, 2, 3, 5, 6, 8. With two or more engineers:
 
 | Spike | Question to answer | Feeds |
 |-------|--------------------|-------|
-| S1 agentgateway MCP | Pin a release, then confirm each of these: JWT authentication against a remote JWKS; CEL access to custom claims (`jwt.role`, `jwt.deny`) and to `mcp.tool.target` and `mcp.tool.name`; `tools/list` filtering; the tool-name prefix format when targets are multiplexed; session affinity for a stateful target; what a denial looks like on the wire. | 0.5, 2.2, 2.3 |
-| S2 agentgateway LLM and hooks | In the pinned release: is the `/v1/decisions` route there, with Jev translation? What contracts do the guardrail webhook and the MCP guardrail hook use? Does the LLM listener accept a JWT? Is the trace context propagated? | 3.3, 5.1, 6.1 |
-| S3 Pydantic AI | Map every `PhaseHooks` point and `PhaseSpec` field to a real API: MCP over streamable HTTP with an auth header, tool-call interception, message injection, forced exit, usage limits, per-call usage. | 0.4, 7.1 |
+| S1 agentgateway MCP | Pin a release, then confirm each of these: JWT authentication against a remote JWKS; CEL access to custom claims (`jwt.role`, `jwt.deny`) and to `mcp.tool.target` and `mcp.tool.name`; `tools/list` filtering, and whether a rule can allow listing a tool without allowing calls (for the `catalog` role); the tool-name prefix format when targets are multiplexed; session affinity for a stateful target; how a per-run target is registered (an admin API or a naming convention); access logs that carry JWT claims; what a denial looks like on the wire. | 0.5, 1.9, 2.2, 2.3, 2.4, 6.6 |
+| S2 agentgateway LLM and hooks | In the pinned release: is the `/v1/decisions` route there, with Jev translation? What contracts do the guardrail webhook and the MCP guardrail hook use, and can the MCP hook see `tools/list` responses? Does the LLM listener accept a JWT? Can the engine read token usage metered per token `sub`? Is the trace context propagated? | 2.1, 3.3, 3.4, 5.1, 6.1, 6.6 |
+| S3 Pydantic AI | Map every `PhaseHooks` point and `PhaseSpec` field to a real API: MCP over streamable HTTP with an auth header, tool-call interception, wrapping a tool call (for job polling), message injection, forced exit, usage limits, per-call usage, and trace propagation through its HTTP clients. | 0.4, 7.1 |
 | S4 Decision model access | Which endpoint we use for Jev (TypeSafe, OpenRouter or AIMLAPI); its latency on a guard-sized input; how it refuses; what it costs. | 5.1 |
 | S5 RealMLP on Linux | Does GOVERNOR's macOS-only crash happen in a Linux container? Decide whether to keep the subprocess. | 1.2 |
 
@@ -108,87 +119,127 @@ If S1 shows that CEL cannot express the role policy, stop and revisit section 7.
 - A generic `Registry[T]` with entry-point groups and lazy loaders, generalized from GOVERNOR's `register_monitor`. An unknown adapter name is a startup error. When a known adapter fails to start, a fail-open port falls back to its null object and a fail-closed port stops the run.
 - Typed configuration (pydantic-settings), plus a helper for building each service's composition root.
 - An event bus (Observer) carrying the domain events in principle 6.
-- Canonical types: messages, tool specs, tool results and cost.
+- Canonical types: messages, tool specs, tool results and cost. Message sections carry their source (instruction, README, tool result, memory), so prompt assembly and guards can treat untrusted content as data.
 
 **0.4 Ports and generic decorators** (M)
-- Protocols, value types, and null or stub implementations for every port in section 6.
+- Protocols, value types, and null or stub implementations for every port in section 6, including `ToolServerLauncher`.
 - The `PhaseHooks` and `PhaseGate` interface. Check it against spike S3 before freezing it.
+- The `EnginePolicy` interface (`preflight`, `on_phase_start`, `on_phase_end` with trigger and directive overrides, `should_halt`, `finalize`), based on `ClientPolicy` in GOVERNOR's `designs/domain-split.md`.
 - Decorators that wrap any port: timeout, circuit breaker, budget breaker and monitoring.
 
 **0.5 Lifecycle and policy model** (M)
-- The core lifecycle schema: phases, transitions, backtracking, roles (including per-goal role selection), model tiers, budgets, and an opaque `domain_config` block. `GoalConfig` is not ported into the core.
-- The policy model: each role maps to a set of qualified tools (`target/tool`), plus the `deny` overlay and the engine role. Validation rejects unknown tools, agent roles that hold engine-only tools, and roles that no phase uses.
+- The core lifecycle schema: phases, transitions, backtracking with a backtrack cap, roles (including per-goal role selection), model tiers, budgets and deadlines, and an opaque `domain_config` block. `GoalConfig` is not ported into the core.
+- The policy model:
+  - Each role maps to a set of qualified tools (`target/tool`). A role can name a goal's tool list (`$goal.modeling_tools`) instead of copying it.
+  - Roles are agent roles, or engine roles marked `kind: engine`.
+  - It also covers the `deny` overlay and the `catalog` role.
+- Validation rejects:
+  - unknown tools;
+  - an agent role that no phase uses;
+  - an engine role assigned to a phase;
+  - an agent role that holds a tool the domain manifest marks `engine_only`.
 
 **0.6 Testkit** (M)
 - A contract suite for each port, parameterized over adapters.
-- A scripted LLM that returns canned completions in mr-governor's canonical format, a stub decision client and an in-memory event sink.
-- A fake gateway: an in-process `ToolSession` that enforces the compiled policy model, for unit and contract tests.
+- A scripted LLM that returns canned completions in mr-governor's canonical format, a stub decision client, an in-memory event sink, and an in-memory monitor (GOVERNOR's `InMemoryMonitor`).
+- A fake gateway: an in-process `ToolSession` that enforces the compiled policy model and can serve an MCP server in-process. Unit tests, contract tests and the per-PR parity run use it.
 
 **Exit:**
-- Contract suites pass against the reference and null adapters.
+- Contract suites pass against the null and stub adapters. Each reference adapter joins its port's suite when it lands.
 - CI is green, including import-linter.
 - Decision records for spikes S1 to S5 are merged.
-- The hook interface is frozen.
+- The hook and engine-policy interfaces are frozen.
 
 ### Phase 1: Domain split and containers (M1)
 
-**Goal:** data science runs end to end as separate containers over HTTPS, on a core that knows nothing about data science. This is the largest phase.
+**Goal:** data science runs end to end as separate containers over HTTPS, on a core that knows nothing about data science, and a minimal second domain proves it. This is the largest phase.
 
-**A refinement to the architecture.** In this plan, agentgateway joins in Phase 1 as a pass-through proxy for both its listeners, with no authentication or authorization yet. That has three benefits:
-- The worker talks only to gateway URLs from the start.
-- The worker never holds a provider API key.
-- Phase 2 only adds checks. It doesn't change any routes.
+**Two refinements to the architecture:**
+- agentgateway joins in Phase 1 as a pass-through proxy for both its listeners, with no authentication or authorization yet. The worker talks only to gateway URLs from the start and never holds a provider API key. Phase 2 only adds checks. It doesn't change any routes.
+- Phase 1 runs only scripted scenarios, so nothing in the worker needs to filter tools. Live model runs start in Phase 2.
 
-**Order:** 1.1 comes first. Then 1.2, 1.3 and 1.6 can run in parallel, along with 1.4 and 1.5. 1.7 needs 1.2 and 1.5. Work on the parity harness (1.8) can start alongside 1.4.
+**Order:**
+- 1.2 needs 1.1.
+- 1.3, 1.4, 1.5 and 1.6 can start at once.
+- 1.9 needs 1.4.
+- 1.7 needs 1.2, 1.4, 1.5 and 1.9.
+- 1.8 needs 1.3, and its compose run needs 1.7. Harness work can start alongside 1.4.
+- 1.10 needs 1.1 and 1.4.
 
 **1.1 MCP kit** (M)
-- Scaffolding for streamable-HTTP MCP servers: TLS, health and readiness endpoints.
+- Scaffolding for streamable-HTTP MCP servers: TLS, health and readiness endpoints, and an in-process mode for tests.
 - The state ledger (from `governor_server/state/`), the job manager for slow tools (from `jobs.py`), the input sanitizer (from `security/sanitizer.py`) and schema helpers.
 
 **1.2 ds-tools server** (L)
-- Each of the 73 tools in GOVERNOR's `_TOOL_TABLE` becomes a native MCP tool. The `call_tool` dispatcher and `list_phase_tools` are not ported.
+- Every MCP tool in GOVERNOR's `server.py` becomes a native MCP tool: the 73 tools in `_TOOL_TABLE`, plus the job, ledger, config, dataset and checkpoint endpoints. The `call_tool` dispatcher and `list_phase_tools` are not ported.
 - Port the tool modules, `schemas.py` and their unit tests. Tools in `_SLOW_TOOLS` become job tools.
+- Tools whose results DS gates react to (shape changes, refusals such as resample) return MCP structured content, such as a shape or a refusal code, so gates read fields rather than message text.
 - RealMLP and TabM fits run inside or outside a subprocess, as spike S5 decided.
-- One container image, with one instance per run.
+- One container image, with one instance per run, started by the launcher (1.9). Its readiness endpoint reports optional capabilities, such as the forecasting extra.
 
 **1.3 Data-science domain pack** (L)
-- **`lifecycle.yaml` in the new schema.** Generate roles from today's per-phase `allowed_tools`, then review them by hand. `GoalConfig` and `report_metrics` move into `domain_config`.
+- **`lifecycle.yaml` in the new schema.** Roles come from today's per-phase `allowed_tools`. Goal-dependent phases name the goal's tool list (`$goal.modeling_tools`) instead of copying it, so `GoalConfig` in `domain_config` stays the only copy of those lists. `report_metrics` moves into `domain_config` too.
 - **Prompts**, from `governor_client/domains/data_science/prompts/`.
-- **Context providers:** the README block and the data-size guidance.
-- **Phase gates:** the FE column cap, the past-peak redirect and the `resample` refusal augmentation.
+- **Context providers:** the README block and the data-size guidance. The README is presented as data with its source labelled, not as GOVERNOR's "authoritative guidance" (problem P5).
+- **Phase gates:** the FE column cap, the past-peak redirect and the `resample` refusal augmentation, reading the structured results from 1.2. GOVERNOR's tests that pin both ends of these messages become tests across the pack and ds-tools.
+- **Engine policy:**
+  - `preflight`, from `runner.py`: goal and target validation, goal inference, and the forecasting-dependency check against ds-tools' reported capabilities.
+  - The between-phase actions now inline in `WorkflowEngine.run()`: the metric-unsupported halt, the early-backtrack directive, the wide-dataset override, iteration keying and archive, the resample undo before Tuning, the last-chance blend on a backtrack-cap halt, and the final metric refresh.
+  - The engine role lists the tools these actions call.
 - **Progress signal:** metric direction and the historic-best ledger key. This replaces the metric names hard-coded in `specialist.py`, `engine.py` and `runner.py`.
 - **Outcome and report builder:** `best_config`, `target_metric_ever_computed`, plus the summary, narrative, leak detection and target detection now in `runner.py`.
-- **Subject identity:** the dataset fingerprinter from `checkpoint.py`.
+- **Subject identities:** the content fingerprinter from `checkpoint.py` keys checkpoints and resume. A schema hash (`compute_dataset_id` in GOVERNOR's `designs/cross-run-memory.md`) keys memory scope from Phase 4.
 
 **1.4 Engine service** (L)
-- Port `WorkflowEngine` from `engine.py`: the state machine, backtracking and directives. Stagnation and plateau detection now use the domain's progress signal.
-- Checkpoints and resume, keyed by the domain's subject identity.
+- Port `WorkflowEngine` from `engine.py`: the state machine, backtracking, directives and the backtrack cap (GOVERNOR's `LoopGuard.record_backtrack`). Stagnation and plateau detection now use the domain's progress signal. The engine calls the domain's engine policy at each hook.
+- Checkpoints and resume, keyed by the domain's content fingerprint and stored in the run's artifact store (1.9).
 - A run API over HTTPS: submit, status, cancel and an event stream.
-- The audit log and run records become event subscribers (from `security/audit.py`). They replace the specialist's 16 direct audit calls.
+- The audit log and run records become event subscribers (from `security/audit.py`). They replace the specialist's 16 direct audit calls. In Phase 2, gateway access logs become the source for tool and model calls (2.4).
 
 **1.5 Reference runtime and agent-worker** (L)
-- Extract the tool-use loop from `specialist.py` into `governor-runtime`. Keep only the generic gates: silence, consecutive errors, invalid triggers, the tool-call limit and the loop guard (from `security/loop_guard.py`).
+- Extract the tool-use loop from `specialist.py` into `governor-runtime`.
+- Port the generic gates into `governor-core`: silence, consecutive errors and invalid triggers. The per-phase tool-call limit becomes the budget breaker over `PhaseSpec`'s budgets, so there is one counter, not two.
 - The agent-worker service: `POST /phase-runs`, server-sent events and a `PhaseOutcome` at the end.
 - An `llm-anthropic` adapter (from `anthropic_client.py`), pointed at the gateway's LLM listener.
-- A `ToolSession` over streamable HTTP to the gateway's MCP listener.
-- `TEMPORARY(phase-2)`: the worker filters the advertised tool list by role, exactly as GOVERNOR does today. This keeps parity with GOVERNOR. It provides no security, and Phase 2 deletes it.
+- A `ToolSession` over streamable HTTP to the gateway's MCP listener. Like GOVERNOR's `MCPClient`, it polls job handles from slow tools itself, so polling costs no model turns and does not count against the tool-call budget.
 
 **1.6 Phoenix** (S)
 - The `monitor-phoenix` adapter and its tests, ported from `monitoring/phoenix.py`.
+- A span contract. Keep the attributes GOVERNOR's evaluators read: `governor.phase.*` on phase spans (set in `orchestration/governor.py`) and `governor.workflow` on the run span (set in `runner.py`). The tests in `test_monitoring.py` pin them.
+- Port `evals/phoenix/` (code evaluators and judges) into the DS pack as its Phoenix eval definitions.
 - An `infra/phoenix` project: container, persistent volume and configuration.
 
 **1.7 Compose stack** (M)
 - `infra/certs`: a local development CA and a certificate for each service.
-- `infra/agentgateway`: a pass-through configuration that multiplexes ds-tools, plus an LLM listener that holds the provider key.
-- `infra/compose`: the full stack from one `docker compose up`, with health checks and start order.
+- `infra/agentgateway`: a pass-through configuration that multiplexes the run's ds-tools, plus an LLM listener that holds the provider key.
+- `infra/compose`: the full stack from one `docker compose up`, with health checks and start order. It also provides the engine's access to the Docker Engine API (for the launcher) and the artifact volume.
 - `apps/mrg-cli`: submit a run, follow its events and fetch its results. This replaces the `governor` command in `runner.py`.
 
 **1.8 Parity suite** (M)
-- Port the e2e harness as a `ScriptedRuntime`, an `AgentRuntime` that replays canned tool calls through the real gateway. The 13 scenarios then exercise the real engine, gateway and ds-tools.
-- Run it in CI against the compose stack. A live smoke test (one run on a real model) runs on demand.
+- Port the e2e harness as a `ScriptedRuntime`, an `AgentRuntime` that replays canned tool calls through a `ToolSession`.
+- On every pull request, the 12 scenarios run in-process: engine, `ScriptedRuntime` and ds-tools served in-process by the MCP kit, behind the testkit's fake gateway.
+- On every merge to `main`, and nightly, they run through the compose stack, with the real gateway and a launched ds-tools container per scenario.
+- Add a scenario with a group column, so the configuration the launcher seeds is tested.
+
+**1.9 Run launcher and artifact store** (M)
+- A `ToolServerLauncher` adapter for the Docker Engine API. It does four things:
+  1. Starts the run's ds-tools container with the run's configuration.
+  2. Waits for readiness.
+  3. Registers the container with the gateway as the run's target, as spike S1 decided.
+  4. Removes the container when the run ends.
+- The configuration seeds the `_config_*` ledger keys that GOVERNOR's `server.py` `main()` set from its command line: target and group columns, metric, report metrics and results location. Leak guards and group-aware cross-validation keep working.
+- A per-run artifact store shared by ds-tools and the engine. It holds checkpoint pickles, out-of-fold predictions, holdout ids and deliverables such as `submission.csv`. Earlier runs' artifacts stay readable, for cross-run stacking.
+
+**1.10 Minimal example domain** (S)
+- A two-phase `example` pack:
+  - a small MCP server of its own, built on the MCP kit;
+  - roles, prompts, one gate, a progress signal and an engine policy.
+- It is the reference `DomainPack` for the contract suite.
+- Later phases implement each new domain extension point for `example` as well as for data science: the memory policy (4.2), domain questions (5.3), the output guard (6.5) and risky-tool marking (6.7).
 
 **Exit:**
-- The 13 scripted scenarios pass in compose.
+- The 12 scripted scenarios pass in-process and through compose.
+- An `example` run passes in compose.
 - `grep -ri "data.science" packages/` finds nothing.
 - The worker's environment holds no provider key and no third-party credential.
 
@@ -199,39 +250,49 @@ If S1 shows that CEL cannot express the role policy, stop and revisit section 7.
 **2.1 Identity** (M)
 - An `identity-local` adapter: the signing key on an engine volume, JWKS over HTTPS, and key rotation with overlapping keys.
 - One token per phase visit, with the claims in section 7.1 (`role`, `deny`, `mem_scope`, `run_id` and audiences) and a lifetime measured in minutes.
-- A refresh endpoint that renews tokens only for the active phase visit, plus an engine token for control-plane tools.
+- A refresh endpoint that renews tokens only for the active phase visit, only before the visit's deadline, and only within its budget. Spike S2 decides how the engine reads the usage the gateway metered. Until it can, the deadline alone bounds the visit.
+- An engine token for control-plane tools, memory recall and memory writes.
 
 **2.2 Policy compiler** (M)
-- A `gateway-agentgateway` adapter that compiles roles into CEL rules, including the `deny` overlay and the engine role, in the schema that spike S1 confirmed.
-- `mrg policy compile` writes the gateway configuration. CI fails if the checked-in configuration is out of date with the lifecycle files.
+- A `gateway-agentgateway` adapter that compiles roles into CEL rules, in the schema that spike S1 confirmed. It covers:
+  - the `deny` overlay;
+  - expansion of goal tool lists into one rule per goal;
+  - the engine role and the `catalog` role.
+- `mrg policy compile` writes the gateway configuration and runs offline. CI fails if the checked-in configuration is out of date with the lifecycle files.
 
 **2.3 Gateway configuration** (S)
 - JWT authentication on the MCP listener against the engine's JWKS.
 - The compiled authorization rules and `tools/list` filtering.
 - Session affinity to the run's ds-tools container.
+- Access logging that records each token's `sub` and `jti`.
 
 **2.4 Worker and engine changes** (S)
 - The worker sends the phase token as a bearer token and turns a 403 into an error tool result.
 - The engine's control-plane calls go through the gateway with the engine token.
-- Delete every `TEMPORARY(phase-2)` shim. A test fails if the marker is still anywhere in the code.
+- The engine ingests the gateway access log into the audit log as the record of tool and model calls, and it flags any call the worker's events omit or invent.
 
 **2.5 Network isolation** (S)
-- Set up the compose networks so that only agentgateway can reach ds-tools (and memory-service later), and the worker can reach only the engine and the gateway.
+- Set up the compose networks:
+  - Only agentgateway can reach ds-tools (and memory-service later).
+  - The worker can reach only the engine, the gateway and Phoenix's OTLP endpoint.
 
-**2.6 Security test suite** (M)
+**2.6 Security test suite and live runs** (M)
 - Negative tests against the real gateway. Each of these must fail:
   - a call outside the role;
   - a call to a tool that `tools/list` didn't advertise;
   - a call with an expired token, the wrong audience or a bad signature;
   - a call with a token from a finished phase visit;
+  - a refresh after the visit's deadline;
   - a call to a tool on the token's `deny` list;
   - an agent token calling an engine-only tool;
   - a direct connection to ds-tools.
 - The testkit's fake gateway runs the same cases, which proves it enforces the same policy as the real gateway.
+- A live smoke test (one run on a real model) runs on demand and nightly from here on.
 
 **Exit:**
-- An out-of-role tool call returns 403 at the gateway, with no change to the worker's code.
+- An out-of-role tool call returns 403 at the gateway, and the worker contains no authorization code.
 - No network route reaches ds-tools except through the gateway.
+- The audit log's tool calls come from the gateway.
 - The parity suite still passes.
 
 ### Phase 3: LLM gateway (M3)
@@ -244,26 +305,27 @@ If S1 shows that CEL cannot express the role policy, stop and revisit section 7.
 
 **3.2 Model tiers and catalog** (S)
 - Tiers (`fast`, `standard`, `reasoning`) in the lifecycle, bound to model ids in run configuration.
-- `models.py` becomes a catalog of pricing and capabilities. Cache markers and thinking settings go only to models that support them.
+- `models.py` becomes a catalog of pricing and capabilities. Cache markers and thinking settings go only to models that support them. Engine preflight rejects a model it cannot price, as GOVERNOR's runner does.
 
-**3.3 LLM listener** (M)
+**3.3 LLM listener** (M, needs Phase 2)
 - Provider routes and failover in agentgateway.
 - The listener requires the phase token, limits which tiers each role may use, and applies rate and token limits where the gateway supports them.
-- Cost is attributed to the run and the role.
+- The gateway meters usage per token, and the engine reads it when deciding a refresh (2.1). Cost is attributed to the run and the role.
 
 **3.4 Trace propagation** (S)
-- Add `Monitor.inject(carrier)`. The engine passes its phase span context in the phase-run request, and the worker injects `traceparent` into its gateway calls.
-- Check in Phoenix that the gateway's spans nest under the phase spans.
+- The Phoenix adapter configures OpenTelemetry's W3C propagator and HTTP client and server instrumentation (httpx, ASGI) against its own tracer provider, so every HTTP hop carries trace context.
+- Add `Monitor.inject(carrier)` for context carried in a payload, such as the phase span context in `PhaseSpec`.
+- Check in Phoenix that worker and gateway spans nest under the phase spans.
 
 **3.5 Worker resilience** (S)
-- Request timeout, circuit breaker and budget breaker decorators on `ModelClient`. Retries and failover stay at the gateway.
+- Request timeout, circuit breaker and budget breaker decorators on `ModelClient`. The worker's budget lets it end a phase cleanly before the engine's limits stop it. Retries and failover stay at the gateway.
 
 **3.6 Mock provider** (S)
 - A `mock-llm` container in the testkit that serves scripted completions on both wire protocols. The reference runtime (and Pydantic AI later) can then run the parity scenarios through the real LLM gateway without spending tokens.
 
 **Exit:**
 - The same run on two providers differs only in configuration.
-- Gateway spans nest under phase spans in Phoenix.
+- Worker and gateway spans nest under phase spans in Phoenix.
 
 ### Phase 4: Memory (M4)
 
@@ -272,32 +334,33 @@ If S1 shows that CEL cannot express the role policy, stop and revisit section 7.
 **4.1 memory-service** (M)
 - An MCP server with the `recall_memory` and `remember` tools and a filesystem (JSONL) `MemoryStore`.
 - It validates the forwarded token itself and takes the scope from the token's `mem_scope` claim.
+- It writes to its store synchronously and returns an error when the store is down, so the engine's outbox is the only retry loop.
 - It sits behind the gateway with the same network isolation as ds-tools.
 
 **4.2 Domain memory policy** (M)
 - The DS `MemoryPolicy` decides:
   - which facts to distill after each phase and each run;
-  - the subject identity, which is the dataset fingerprint;
+  - the subject identity, which is the schema hash from 1.3;
   - how recalled items render in a prompt.
 - It builds on GOVERNOR's `designs/cross-run-memory.md`.
+- A minimal memory policy for `example`.
 
 **4.3 Engine priming and the outbox** (M)
-- At phase start, the engine recalls memories under its engine role and adds them to the prompt as a labelled section.
-- Distilled facts go through a SQLite outbox on a volume, with idempotency keys (`run_id/phase/seq`).
-- The memory service buffers its own writes to the backing store.
+- At phase start, the engine recalls memories under its engine role and adds them to the prompt as a labelled, untrusted section.
+- Distilled facts go through a SQLite outbox on a volume, with idempotency keys (`run_id/phase/seq`). Only the engine writes memories.
 
 **4.4 Agent recall** (S)
 - Add `memory/recall_memory` to the DS roles that should have it, and add prompt guidance on when to call it. Then recompile the policy.
 
 **4.5 Mem0** (M)
 - A `memory-mem0` adapter that passes the `MemoryStore` contract suite, and an `infra/mem0` project.
-- A `CompositeMemoryStore` writes to both the filesystem and Mem0 during the migration.
+- A `CompositeMemoryStore` writes to both the filesystem and Mem0 during the migration. Existing filesystem items are copied over once.
 
 **4.6 Backfill** (S, optional)
 - A one-off importer that reads GOVERNOR `results/` directories and writes the distilled facts, so mr-governor starts with history.
 
 **4.7 Zep/Graphiti** (M, can come after Phase 8)
-- A `memory-zep` adapter, to prove that the port fits a graph store.
+- A `memory-zep` adapter and an `infra/zep` project, to prove that the port fits a graph store.
 
 **Exit:**
 - A second run on the same dataset recalls the first run's facts, both through priming and through an agent call.
@@ -317,19 +380,19 @@ If S1 shows that CEL cannot express the role policy, stop and revisit section 7.
 
 **5.3 Question catalog** (S)
 - Questions are versioned data: name, type, instructions, choices or levels, and version.
-- Core questions live in `governor-core` and DS questions in the domain pack. Questions are reviewed like prompts.
+- Core questions live in `governor-core`, and domain questions in each domain pack. The DS questions start from GOVERNOR's judge prompts (`transition-justified`, `directive-applied`). Questions are reviewed like prompts.
 
 **5.4 Policies and calibration** (M)
 - A `DecisionPolicy` for each use: thresholds, the uncertain band, the action on refusal, and escalation.
 - Calibration records, one per (question version, model) pair.
 - `mrg decisions calibrate` builds a Phoenix dataset from traces and fits the thresholds.
-- Startup fails if a binding has no calibration record.
+- Startup fails if a use that can block has no calibration record. Advisory and shadow uses may run on a provisional record, and their `DECISION` spans become the calibration data.
 
 **5.5 Transition check** (S)
-- Advisory only: after each `success` signal, the engine asks the question and flags the phase span. Nothing is blocked yet.
+- Advisory only: after every phase visit, whatever its trigger, the engine asks whether the phase met its exit criteria and, after a backtrack, whether the directive was applied. It flags the phase span and blocks nothing.
 
 **5.6 Memory triage** (S, needs Phase 4)
-- For each write, memory-service asks whether the item is durable and specific and whether it contains personal data. It then stores, redacts or drops the item.
+- For each write, memory-service asks whether the item is durable and specific, then stores or drops it. Personal data is left to G5 (6.5).
 
 **5.7 Second binding** (S)
 - Bind a second vendor's decision model, to prove that switching takes only configuration and a calibration record.
@@ -346,14 +409,15 @@ If S1 shows that CEL cannot express the role policy, stop and revisit section 7.
 **6.1 guard-service** (M)
 - Hosts the `GuardChain`.
 - Implements agentgateway's guardrail webhook (request and response) and the MCP guardrail hook, using the contracts that spike S2 confirmed.
-- Gives each guard a timeout budget and fails closed.
+- Caches verdicts by content hash, so each item is screened once however many turns repeat it, and gives each request a total latency budget as well as one per guard.
+- Fails closed.
 
 **6.2 Deterministic guards and Presidio** (M)
 - Regex rules, allowlists and size limits.
 - `guard-presidio` for PII (G2, G5, G6).
 
 **6.3 Classifier and judge** (M)
-- A decision-model guard for injection and secret disclosure (G1, G3), using questions and calibration from Phase 5.
+- A decision-model guard for injection and secret disclosure (G1, G3), using questions and calibration from Phase 5. It receives each new item, not the whole transcript.
 - An LLM judge for the uncertain band.
 - `guard-promptguard` as the fully local alternative.
 
@@ -363,17 +427,18 @@ If S1 shows that CEL cannot express the role policy, stop and revisit section 7.
 - Then G1 and G2 switch to enforcement.
 - LLM calls behind content-modifying response guards stay non-streaming.
 
-**6.5 Memory and output guards** (S)
-- G5 runs in memory-service.
-- G6 runs as the DS output guard in the engine, before reports and artifacts are written.
+**6.5 Memory and output guards** (S, needs Phase 4)
+- G5 runs in memory-service, including PII.
+- G6 runs as each domain's output guard in the engine, before reports and artifacts are written.
 
-**6.6 Pinned tool catalog (G7)** (M)
-- Policy compilation snapshots each target's tool names, descriptions and schemas, with hashes.
-- Engine preflight lists the tools through the gateway and compares them with the snapshot.
-- `mrg catalog approve` re-approves a changed catalog.
+**6.6 Pinned tool catalog (G7)** (M, needs only Phase 2)
+- `mrg catalog approve` lists every target's tool names, descriptions and schemas through the gateway under the `catalog` role, and writes the snapshot with hashes. It is the only writer.
+- `mrg policy compile` stays offline. It fails if a role names a tool that is not in the catalog.
+- Engine preflight, and the start of each phase visit, compare the live catalog with the snapshot.
+- If spike S2 showed that the MCP guardrail hook sees `tools/list` responses, guard-service compares every response instead.
 
 **6.7 Risky tool calls (G4)** (S)
-- The domain pack marks its risky tools. The MCP guardrail hook sends calls to them to the guard service for a decision-model check.
+- Each domain pack marks its risky tools. The MCP guardrail hook sends calls to them to the guard service for a decision-model check.
 
 **6.8 Bedrock Guardrails** (S, optional)
 - For teams that want a managed service, add Bedrock Guardrails as an extra link. It can be the `guard-bedrock` adapter or the gateway's native integration.
@@ -381,7 +446,7 @@ If S1 shows that CEL cannot express the role policy, stop and revisit section 7.
 **Exit:**
 - Verdicts show in Phoenix.
 - A seeded injection in a README is blocked.
-- A changed tool description fails preflight.
+- A changed tool description fails preflight, and so does one changed after preflight.
 
 ### Phase 7: Pydantic AI runtime (M7)
 
@@ -389,18 +454,19 @@ If S1 shows that CEL cannot express the role policy, stop and revisit section 7.
 
 **7.1 Adapter** (M)
 - A `runtime-pydantic-ai` adapter, built on the API mapping that spike S3 recorded:
-  - an MCP toolset over streamable HTTP, carrying the phase token;
+  - an MCP toolset over streamable HTTP, carrying the phase token, wrapped so that it polls job handles the way `ToolSession` does;
   - a model provider pointed at the LLM gateway;
   - `signal_transition` as the structured output;
   - usage limits for budgets;
   - tool-call interception for gates;
-  - a history processor for injecting messages mid-loop.
+  - a history processor for injecting messages mid-loop;
+  - trace propagation through its HTTP clients (3.4).
 
 **7.2 Capability declaration** (S)
 - The adapter declares which hooks it honours. At startup, the engine refuses a domain whose gates the runtime cannot honour.
 
 **7.3 Contract and parity runs** (S)
-- Run the runtime contract suite and the parity scenarios through `mock-llm`.
+- Run the runtime contract suite, and run the parity scenarios through `mock-llm`. Check that its spans nest in Phoenix.
 
 **7.4 Comparison** (S)
 - Run a few live scenarios on both runtimes. Compare cost, turns, outcome and trace quality, and write up the result as a decision record.
@@ -410,23 +476,24 @@ If S1 shows that CEL cannot express the role policy, stop and revisit section 7.
 
 ### Phase 8: Second domain (M8)
 
-**Goal:** prove that the core is domain-free.
+**Goal:** grow `example` into a real second domain and prove that the core is domain-free.
 
 **8.1 Domain spec** (S)
 - Choose and specify the domain (the architecture suggests document research): phases, roles, tools and a fitness measure.
 
 **8.2 Tool servers** (M)
-- The domain's own MCP server, built on the MCP kit.
-- One third-party MCP server behind the gateway. The gateway brokers its credentials, and its tools join the pinned catalog.
+- Grow the `example` MCP server into the domain's own server.
+- Add one third-party MCP server behind the gateway. The gateway brokers its credentials, and its tools join the pinned catalog.
 
 **8.3 Domain pack** (M)
-- Lifecycle, roles, prompts, gates, progress signal, memory policy, output guard and Phoenix evals.
+- Lifecycle, roles, prompts, gates, engine policy, progress signal, memory policy, output guard and Phoenix evals.
 
 **8.4 Leak review** (S)
 - Any change this domain needs in `governor-core` counts as a leak. For each one: fix it properly in the core, record it, and add a test that would have caught it.
 
 **Exit:**
-- The second domain runs end to end in compose with no change to `governor-core`.
+- The second domain runs end to end in compose, and `governor-core` gained no domain-specific code.
+- Every core change it needed is recorded as a leak, with a regression test.
 
 ## 6. Testing strategy
 
@@ -435,22 +502,24 @@ If S1 shows that CEL cannot express the role policy, stop and revisit section 7.
 | Unit | Logic inside one package | Every pull request |
 | Contract | Every adapter honours its port | Every pull request |
 | Component | One service in its container, with fakes for its neighbours | Every pull request |
-| Parity | GOVERNOR's 13 scripted scenarios through the real stack | Every pull request, from Phase 1 |
-| Security | Negative authorization tests against the real gateway (from Phase 2) and the red-team guard set (from Phase 6) | Every pull request |
-| Live smoke | One run on a real model for each domain | On demand and nightly |
+| Parity | GOVERNOR's 12 scripted scenarios | In-process against the fake gateway on every pull request (from Phase 1); through the compose stack on merge to `main` and nightly |
+| Security | Negative authorization tests (from Phase 2) and the red-team guard set (from Phase 6) | Against the fake gateway and stub or local classifiers on every pull request; against the real gateway and decision model on merge and nightly |
+| Live smoke | One run on a real model for each domain | On demand and nightly, from Phase 2 |
 
 ## 7. Risks
 
 | Risk | Impact | Mitigation |
 |------|--------|------------|
 | agentgateway's CEL cannot express the role policy, or its config schema changes between releases | Phase 2 needs a redesign | Spike S1 before Phase 2, and a pinned version. The policy compiler is the only code that knows the schema |
+| The gateway cannot meter usage per token, or cannot let a role list tools without calling them | The refresh budget check or the `catalog` role needs a fallback | Spikes S1 and S2. Fallbacks: the engine's deadline alone bounds a phase visit, and the engine lists the catalog under each agent role in turn |
+| The launcher needs the container runtime | A compromised engine controls the host's containers | The engine is already the trusted control plane, and only the launcher adapter uses the Docker API. A Kubernetes adapter with a narrowly scoped service account replaces it later |
 | Decisions API support exists only in nightly builds | Phase 5 blocks on the gateway | Use a nightly build in development only. Where a release build is needed, use the LLM-judge adapter, which works through any gateway |
 | Phase 1 takes longer than estimated | Everything after it slips | Land subphases independently. Start the parity harness early, so progress can be measured |
 | Pydantic AI cannot honour a gate | Phase 7 delivers only part of its goal | The capability declaration and the startup check catch it. The reference runtime stays the default |
 | A stateful ds-tools container loses session affinity at the gateway | Ledger state is lost mid-run | Spike S1 tests affinity. One container per run limits the damage |
-| Calibration needs data that exists only after real runs | Thresholds are guesses | Advisory checks and shadow mode collect data before anything blocks |
+| Calibration needs data that exists only after real runs | Thresholds are guesses | Advisory and shadow uses run on provisional records and collect data before anything blocks |
 | Guard false positives block real work | Runs fail | Shadow mode first, and a false-positive target for each guard before enforcement |
-| Model spend during development | Cost | `ScriptedRuntime` and `mock-llm` in CI; live runs only on demand |
+| Model spend during development | Cost | `ScriptedRuntime`, `mock-llm` and stub classifiers in pull-request CI; real models only on merge, nightly and on demand |
 
 ## 8. Defaults taken from the architecture's open questions
 
@@ -468,6 +537,6 @@ A stdio-only third-party server is allowed only inside its own container that ex
 
 The plan adds two things the architecture doesn't specify:
 - agentgateway joins in Phase 1 as a pass-through proxy.
-- A temporary tool filter runs in the worker during Phase 1 only.
+- Live model runs start in Phase 2, so the worker never needs a temporary tool filter.
 
 Both appear in the Phase 1 section above.
