@@ -17,13 +17,17 @@ The architecture was approved before review. These changes came from review roun
 9. **Goal-dependent tools** (`$goal.modeling_tools`) expand into one plain role per goal in the lifecycle loader. The per-phase goal-to-role map was dropped.
 10. **Memory scope** is the schema hash, as in GOVERNOR's `designs/cross-run-memory.md`, with the content hash recorded on each item and a `--dataset-id` override.
 11. **Personal data** is redacted in memory-service from Phase 4 (Presidio), before G5's classifier exists. G5 redaction enforces from the start, against the general shadow-mode-first rule.
-12. **Guard provenance.** The engine registers the hash of every prompt section it builds for a visit, labelled instruction or data. G1 trusts registered instructions and assistant turns G3 already screened, and screens everything else. Text the worker writes itself (gate messages) is not screened at G1, on the reasoning that a compromised worker can steer its own model anyway and the gateway bounds it.
-15. **Jobs are scoped to the run, not the phase visit.** An earlier round tied jobs to the token's `sub`, which needed token validation in every tool server before tokens exist (Phase 1). The run's container is already reachable only with that run's tokens, and the engine cancels unfinished jobs whenever a visit ends.
-16. **First-party images are listed offline for the catalog** (a list-tools entrypoint), with the launcher starting them only by approved digest. Long-lived services such as memory-service are compared live at preflight like third-party targets.
-17. **The resample directive rule moves entirely into `EnginePolicy.on_phase_end`** and applies to every exit, as in GOVERNOR. Tools record refusal codes in the ledger with a sequence number, a small change to ds-tools.
-18. **Restart from a named phase** (GOVERNOR's `--restart-from`) is in the run API and `mrg-cli`, which an earlier draft of the plan omitted.
-13. **Two new subphases in the plan:** 1.9 (run launcher and run store) and 1.10 (minimal `example` domain), so the plan has 54 subphases.
-14. **A per-PR policy suite** runs the compiled agentgateway configuration in one container, whenever policy inputs change.
+12. **Guard provenance.** The engine registers the text of the instruction sections it writes from trusted inputs, and the guard service removes them from the system text it screens. G1 screens everything else as untrusted, including gate messages and model-written text such as directive rationales, which may raise its false-positive rate; 6.4 measures it before enforcement. Assistant turns are left to G3.
+13. **Jobs are scoped to the run, not the phase visit.** An earlier round tied jobs to the token's `sub`, which needed token validation in every tool server before tokens exist (Phase 1). The run's container is already reachable only with that run's tokens, and the engine cancels unfinished jobs whenever a visit ends.
+14. **First-party images are listed offline for the catalog** (a list-tools entrypoint), with the launcher starting them only by approved digest. Long-lived services such as memory-service are compared live at preflight like third-party targets.
+15. **The resample directive rule moves entirely into `EnginePolicy.on_phase_end`** and applies to backtrack exits, as in GOVERNOR's `_augment_directive_for_l1_refusal`. It reads refusal codes from the worker's tool-call events, an untrusted source, which is acceptable because the rule only steers quality.
+16. **Restart from a named phase** (GOVERNOR's `--restart-from`) is in the run API and `mrg-cli`, which an earlier draft of the plan omitted.
+17. **Checkpoints are committed by the engine.** ds-tools writes a checkpoint; the engine then records it (phase, fingerprint, goal, hash) in an engine-only index, and only committed checkpoints are used. Older runs' checkpoints for the same fingerprint, goal and phase are pruned, to keep disk use near GOVERNOR's (its `checkpoints/` is about 65 GB).
+18. **Job cancellation needs killable child processes.** GOVERNOR's job timeout cannot stop a thread. The plan now runs slow tools in a child process the kit kills, with ledger writes through a handle that closes on cancel. This is a real cost (passing data to and from the child); spike S5 measures it, and the decision may need revisiting.
+19. **One image pin, owned by catalog approval.** The domain manifest names only the image repository; the launcher starts only the approved digest; compose and CI approve the image they just built.
+20. **Resume is automatic by default**, as in GOVERNOR (`--no-resume` to opt out).
+21. **Two new subphases in the plan:** 1.9 (run launcher and run store) and 1.10 (minimal `example` domain), so the plan has 54 subphases.
+22. **A per-PR policy suite** runs the compiled agentgateway configuration in one container, whenever policy inputs change.
 
 ## Process
 
