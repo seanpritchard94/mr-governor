@@ -23,7 +23,10 @@ dependencies = [
     "pytabkit>=1.7",
     "scikit-learn>=1.7",
     "scipy>=1.16",
-    "torch>=2.9",
+    # torch 2.16 drops torch.jit.script on Python 3.14, which pytabkit 1.8 imports
+    # (RealMLP and TabM fail on import). 2.14 is the version spike S5 ran;
+    # record 0008 and the review queue track lifting the cap.
+    "torch>=2.14,<2.15",
     "xgboost>=3.0",
 ]
 
