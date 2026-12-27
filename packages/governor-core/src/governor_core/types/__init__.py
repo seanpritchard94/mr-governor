@@ -15,6 +15,7 @@ from governor_core.types.messages import (
     ToolResultBlock,
     ToolUseBlock,
     render_section,
+    render_sections,
 )
 from governor_core.types.tools import TOOL_NAME_PATTERN, ToolCall, ToolResult, ToolSpec
 
@@ -35,4 +36,5 @@ __all__ = [
     "ToolUseBlock",
     "Usage",
     "render_section",
+    "render_sections",
 ]

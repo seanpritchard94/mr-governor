@@ -17,6 +17,7 @@ make prompt assembly safer; it can never make content trusted.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from enum import StrEnum
 from typing import Annotated, Literal
 
@@ -33,6 +34,7 @@ __all__ = [
     "ToolResultBlock",
     "ToolUseBlock",
     "render_section",
+    "render_sections",
 ]
 
 
@@ -44,7 +46,11 @@ class Source(StrEnum):
     and metric lines, the fixed frame of a backtrack directive."""
 
     GATE = "gate"
-    """A message a phase gate injected (a reminder, a scorecard)."""
+    """A message a phase gate injected (a reminder, a scorecard), in the
+    gate's own words. It renders unframed, like an instruction, so a gate
+    must never interpolate tool output, model text or memory into it: put
+    quoted content in its own section with that content's source, so the
+    data frame applies (``render_sections``)."""
 
     README = "readme"
     """Documentation supplied with the run's inputs."""
@@ -170,3 +176,13 @@ def render_section(section: Section) -> str:
         return section.text
     body = _CLOSING_TAG.sub(r"<\\/\1", section.text)
     return f"{_DATA_OPEN.format(source=section.source.value)}\n{body}\n{_DATA_CLOSE}"
+
+
+def render_sections(sections: Iterable[Section], *, separator: str = "\n\n") -> str:
+    """Render several sections in order, each framed by its own source.
+
+    Use this to assemble text that mixes instructions with quoted data (a
+    gate's scorecard that cites a tool result), rather than formatting the
+    data into the instruction text.
+    """
+    return separator.join(render_section(section) for section in sections)

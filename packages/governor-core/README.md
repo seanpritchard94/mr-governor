@@ -10,7 +10,7 @@ The core of mr-governor: the engine, the lifecycle schema, the policy model, the
 | `governor_core.config` | `GovernorSettings` (pydantic-settings, `GOVERNOR_` prefix, `__` nesting, unknown fields rejected) and `AdapterSelection` (an adapter name and its options). |
 | `governor_core.composition` | `compose(settings_type, wire)`: the one place a service reads its configuration and resolves its adapters. Returns the wired root and a `StartupReport` listing degraded ports. |
 | `governor_core.events` | The domain events of principle 6 (`PhaseStarted`, `ToolCalled`, `PhaseFinished`, `RunFinished`) and a synchronous in-process `EventBus` with fail-open or fail-closed subscriptions. |
-| `governor_core.types` | Canonical types: `Message` and its blocks (`Section`, `ToolUseBlock`, `ToolResultBlock`), `Source`, `render_section`, `ToolSpec`, `ToolCall`, `ToolResult`, `Usage` and `Cost`. |
+| `governor_core.types` | Canonical types: `Message` and its blocks (`Section`, `ToolUseBlock`, `ToolResultBlock`), `Source`, `render_section` and `render_sections`, `ToolSpec`, `ToolCall`, `ToolResult`, `Usage` and `Cost`. |
 | `governor_core.errors` | Typed startup errors: `ConfigurationError`, `UnknownAdapterError`, `DuplicateAdapterError`, `AdapterOptionsError` (in `registry`) and `AdapterStartError`. |
 
 Startup rules for a port (principle 5):
@@ -27,6 +27,6 @@ phoenix = "governor_monitor_phoenix.loader:load"
 
 Keep that module light and import the vendor SDK inside the loader.
 
-**Source labels are not a control.** Every `Section` carries a `Source` (instruction, gate, README, tool result, memory, model) so prompt assembly can frame untrusted text as data (`render_section`). The worker writes these labels, so guards never rely on them: the guard service screens everything but the instruction sections the engine registered for the visit (architecture section 7.6).
+**Source labels are not a control.** Every `Section` carries a `Source` (instruction, gate, README, tool result, memory, model) so prompt assembly can frame untrusted text as data (`render_section`). Gate text renders unframed, so a gate that quotes a tool result or model text puts the quote in its own section with that source. The worker writes these labels, so guards never rely on them: the guard service screens everything but the instruction sections the engine registered for the visit (architecture section 7.6).
 
 Ports, decorators (0.4) and the lifecycle and policy model (0.5) are not here yet.

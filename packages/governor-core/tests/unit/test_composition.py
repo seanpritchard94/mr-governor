@@ -132,6 +132,7 @@ def test_unknown_adapter_stops_startup(monkeypatch: pytest.MonkeyPatch) -> None:
         ("GOVERNOR_MONITR__ADAPTER", "phoenix"),  # top-level typo: unknown_variables
         ("GOVERNOR_PORT", "not-a-number"),
         ("GOVERNOR_MONITOR__ADAPTER", ""),
+        ("GOVERNOR_MONITOR__OPTIONS", "{not json"),  # pydantic-settings SettingsError
     ],
 )
 def test_bad_configuration_is_a_configuration_error(

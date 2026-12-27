@@ -29,6 +29,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from pydantic import ValidationError
+from pydantic_settings import SettingsError
 
 from governor_core.config import AdapterSelection, GovernorSettings, unknown_variables
 from governor_core.errors import ConfigurationError, StartupError
@@ -90,7 +91,8 @@ def compose[S: GovernorSettings, R](
         )
     try:
         settings = settings_type()
-    except ValidationError as exc:
+    except (ValidationError, SettingsError) as exc:
+        # SettingsError: a value pydantic-settings could not parse (bad JSON).
         raise ConfigurationError(f"Invalid {settings_type.__name__}: {exc}") from exc
     resolver = Resolver()
     try:
