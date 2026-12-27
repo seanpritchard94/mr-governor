@@ -42,18 +42,19 @@ KEBAB = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
 TEMPLATE_IGNORE = shutil.ignore_patterns(".*", "__pycache__", "*.py[cod]", "*.egg-info")
 # Tool settings live only in the root pyproject.toml: ruff stops at the nearest
 # config it finds, and pytest run inside a member would use the member's.
+# (mypy reads only the working directory's config, so a member's is inert.)
 ROOT_ONLY_TOOLS = ("ruff", "mypy", "pytest")
+# Files ruff or pytest read whatever they hold.
 TOOL_CONFIG_FILES = (
     "ruff.toml",
     ".ruff.toml",
+    "pytest.toml",
+    ".pytest.toml",
     "pytest.ini",
     ".pytest.ini",
-    "mypy.ini",
-    ".mypy.ini",
-    "setup.cfg",
-    "tox.ini",
-    "pyproject.toml",
 )
+# Files they read only when a section is present: (name, section headers).
+TOOL_CONFIG_SECTIONS = (("tox.ini", ("[pytest]",)), ("setup.cfg", ("[tool:pytest]",)))
 # Directories a member may hold that are never its own files.
 LOCAL_DIRS = (".venv", "venv", "env", "ENV", "__pycache__", "node_modules")
 
@@ -66,7 +67,10 @@ class Member:
 
 
 # Any: TOML documents are untyped nested tables; callers read known keys.
-def _load_toml(path: Path) -> dict[str, Any]:
+TomlTable = dict[str, Any]
+
+
+def _load_toml(path: Path) -> TomlTable:
     with path.open("rb") as f:
         return tomllib.load(f)
 
@@ -91,18 +95,30 @@ def _is_leftover(entry: Path) -> bool:
     return all("__pycache__" in f.parts or f.suffix in (".pyc", ".pyo") for f in files)
 
 
+def _own_files(project_dir: Path, name: str) -> list[Path]:
+    """Files called name in the project, outside hidden and local directories."""
+    return [
+        f
+        for f in project_dir.rglob(name)
+        if not any(
+            part.startswith(".") or part in LOCAL_DIRS
+            for part in f.relative_to(project_dir).parts[:-1]
+        )
+    ]
+
+
 def _tool_config_files(project_dir: Path) -> list[str]:
-    """Config files below the member's own pyproject.toml that ruff, mypy or pytest would read."""
-    found = []
-    for name in TOOL_CONFIG_FILES:
-        for f in project_dir.rglob(name):
-            rel = f.relative_to(project_dir)
-            if rel == Path("pyproject.toml"):
-                continue
-            if any(part.startswith(".") or part in LOCAL_DIRS for part in rel.parts[:-1]):
-                continue
-            found.append(rel.as_posix())
-    return sorted(found)
+    """Config files in the member, other than its own pyproject.toml, that ruff or pytest would read."""
+    found = [f for name in TOOL_CONFIG_FILES for f in _own_files(project_dir, name)]
+    for name, headers in TOOL_CONFIG_SECTIONS:
+        for f in _own_files(project_dir, name):
+            lines = {line.strip() for line in f.read_text(errors="replace").splitlines()}
+            if lines & set(headers):
+                found.append(f)
+    for f in _own_files(project_dir, "pyproject.toml"):
+        if f.parent != project_dir and set(ROOT_ONLY_TOOLS) & _load_toml(f).get("tool", {}).keys():
+            found.append(f)
+    return sorted(f.relative_to(project_dir).as_posix() for f in found)
 
 
 def _requirement_name(requirement: str) -> str:
@@ -110,7 +126,7 @@ def _requirement_name(requirement: str) -> str:
     return re.sub(r"[-_.]+", "-", match.group(0)).lower() if match else ""
 
 
-def _member_problems(path: str, project_dir: Path, pyproject: dict[str, Any]) -> list[str]:
+def _member_problems(path: str, project_dir: Path, pyproject: TomlTable) -> list[str]:
     """What is wrong with one member, so CI can say it before an image breaks."""
     problems = []
     dist = str(pyproject.get("project", {}).get("name", ""))
@@ -144,8 +160,10 @@ def _member_problems(path: str, project_dir: Path, pyproject: dict[str, Any]) ->
 def _group_problems() -> list[str]:
     """Each group must be collected by pytest and admitted to the image build context."""
     problems = []
-    testpaths = _load_toml(ROOT / "pyproject.toml")["tool"]["pytest"]["ini_options"]["testpaths"]
-    dockerignore = (ROOT / ".dockerignore").read_text().splitlines()
+    pytest = _load_toml(ROOT / "pyproject.toml").get("tool", {}).get("pytest", {})
+    testpaths = pytest.get("ini_options", pytest).get("testpaths", [])
+    dockerfile_ignore = ROOT / ".dockerignore"
+    dockerignore = dockerfile_ignore.read_text().splitlines() if dockerfile_ignore.is_file() else []
     for group in groups():
         if f"{group}/*/tests" not in testpaths:
             problems.append(f"pyproject.toml: [tool.pytest] testpaths lacks {group}/*/tests")

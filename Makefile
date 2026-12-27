@@ -50,8 +50,8 @@ typecheck:
 	  echo "mypy $$project"; MYPYPATH="$$project/src:$$project" $(UV) run mypy "$$project"; \
 	done
 
-test:
-	$(UV) run pytest
+# The two suites run separately, as the definition of done tracks them apart.
+test: test-unit test-contract
 
 test-unit:
 	$(UV) run pytest -m "not contract"

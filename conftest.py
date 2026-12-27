@@ -16,8 +16,9 @@ pytest.register_assert_rewrite("governor_testkit")
 def pytest_itemcollected(item: pytest.Item) -> None:
     """Mark tests under any project's tests/contract/ as port contract suites.
 
-    CI runs them as their own step (`pytest -m contract`), and the unit step
-    runs everything else (`pytest -m "not contract"`).
+    `make test` (and so `make build` and CI) runs them as their own pytest run
+    (`make test-contract`, `pytest -m contract`) after the unit run
+    (`make test-unit`, `pytest -m "not contract"`).
     """
     parts = item.path.relative_to(item.config.rootpath).parts
     if ("tests", "contract") in pairwise(parts):

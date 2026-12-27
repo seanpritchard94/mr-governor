@@ -23,7 +23,7 @@ The workspace root is not a package, and `uv sync --all-packages` installs every
 | `make format-check` | `uv run ruff format --check .` (`make fmt` fixes lint and formatting) |
 | `make imports` | checks `.importlinter` is current, then `uv run lint-imports` |
 | `make typecheck` | `uv run mypy` in strict mode, over `scripts/`, then once per project (`PROJECTS="a b"` limits it) |
-| `make test` | `uv run pytest` (`make test-unit` and `make test-contract` split it as CI does) |
+| `make test` | `make test-unit` (`pytest -m "not contract"`), then `make test-contract` (`pytest -m contract`, which passes with a notice while no contract suite exists) |
 | `make images` | `docker build --load` of every project's Dockerfile, from the repository root, tagged `mr-governor/<directory>:dev` (`PROJECTS=` limits it) |
 
 mypy runs once per project because test module names repeat across projects (every project can have `tests/unit/test_version.py`), and mypy needs module names to be unique within a run. Within a project, `explicit_package_bases` names test modules from the project root (`tests.unit.test_x`, `tests.contract.test_x`), so test directories need no `__init__.py` and suites may reuse file names. pytest uses `--import-mode=importlib` for the same reasons.
@@ -49,8 +49,8 @@ The script copies `templates/package/` (a `pyproject.toml`, a `src/` layout with
 
 Inside the new project:
 
-- Declare workspace dependencies twice: in `[project] dependencies`, and as `{ workspace = true }` under `[tool.uv.sources]`. The template already depends on `governor-core`.
-- Put unit tests in `tests/unit/`. An adapter runs its port's contract suite from `governor-testkit` in `tests/contract/`; pytest marks those tests `contract` automatically, and CI runs them as their own step.
+- Declare workspace dependencies twice: in `[project] dependencies` (or a `[dependency-groups]` group, for `governor-testkit`), and as `{ workspace = true }` under `[tool.uv.sources]`. The template already depends on `governor-core`.
+- Put unit tests in `tests/unit/`. An adapter runs its port's contract suite from `governor-testkit` in `tests/contract/`; pytest marks those tests `contract` automatically, and `make test` runs them as their own pytest run after the unit tests.
 - Keep the version in `pyproject.toml`. The package reads it back with `importlib.metadata`.
 - Keep one top-level package under `src/`, named after the distribution, and nothing else there. hatchling ships only that one, so any other module or package would work in the editable environment, escape the import contracts and be missing from images.
 - Keep tool settings in the root `pyproject.toml` only: no `[tool.ruff]`, `[tool.mypy]` or `[tool.pytest]` table in the member's `pyproject.toml`, and no `ruff.toml`, `.ruff.toml`, `pytest.ini`, `mypy.ini`, `setup.cfg`, `tox.ini` or second `pyproject.toml` anywhere in the project. ruff stops at the nearest config it finds, so a member's own would silently replace the shared rules.
