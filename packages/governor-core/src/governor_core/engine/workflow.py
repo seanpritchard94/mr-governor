@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from dataclasses import dataclass, field, replace
@@ -41,12 +40,12 @@ from governor_core.budget import BudgetDimension, utc_now
 from governor_core.engine.backtrack import BacktrackCap, BacktrackLimitError
 from governor_core.engine.checkpoints import (
     CHECKPOINT_INDEX_ENTRY,
-    CHECKPOINT_NAME_PATTERN,
     Boundary,
     CheckpointIndex,
     CheckpointRef,
     StartKind,
     StartPoint,
+    is_checkpoint_name,
     plan_prune,
     plan_start,
 )
@@ -944,7 +943,7 @@ class WorkflowEngine:
             except ValidationError:
                 _log.warning("save_checkpoint returned no name and hash: %s", content)
             else:
-                if not re.fullmatch(CHECKPOINT_NAME_PATTERN, latest.name):
+                if not is_checkpoint_name(latest.name):
                     _log.warning(
                         "Checkpoint %s is not named by checkpoint_name, so it is never pruned",
                         latest.name,

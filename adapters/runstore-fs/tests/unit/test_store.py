@@ -225,14 +225,17 @@ def test_a_fifo_is_not_an_entry_and_never_blocks_a_read(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads any directory")
-def test_an_unreadable_run_directory_is_skipped_by_runs(tmp_path: Path) -> None:
+def test_an_unreadable_run_directory_is_still_listed(tmp_path: Path) -> None:
+    """Listing it makes the reader of its records fail closed, never treat it as absent."""
     store = FsRunStore(tmp_path)
     for run_id in ("run-a", "run-b"):
         asyncio.run(store.write(_ref("x", run_id=run_id, tree=StoreTree.RECORDS), b"."))
     locked = tmp_path / "runs/run-b"
     locked.chmod(0)
     try:
-        assert asyncio.run(store.runs(StoreTree.RECORDS)) == ("run-a",)
+        assert asyncio.run(store.runs(StoreTree.RECORDS)) == ("run-a", "run-b")
+        with pytest.raises(RunStoreError):
+            asyncio.run(store.read(_ref("x", run_id="run-b", tree=StoreTree.RECORDS)))
     finally:
         locked.chmod(0o755)
 

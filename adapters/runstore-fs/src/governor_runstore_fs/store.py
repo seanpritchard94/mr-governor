@@ -132,19 +132,18 @@ class FsRunStore:
                 fd = os.open(leaf, _FILE_FLAGS, dir_fd=chain[-1])
             except FileNotFoundError, NotADirectoryError:
                 raise EntryNotFoundError(ref) from None
-            except OSError as exc:
+            except OSError:
                 if _is_link(chain[-1], leaf):
                     raise RunStoreError(
                         f"entry {ref} is a link, which could lead outside its run's directory"
                     ) from None
-                raise RunStoreError(f"could not read {ref}: {exc}") from exc
+                raise
             stack.callback(os.close, fd)
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise EntryNotFoundError(ref)  # a directory, a FIFO: not an entry
-            parts: list[bytes] = []
-            while chunk := os.read(fd, 1 << 20):
-                parts.append(chunk)
-            return b"".join(parts)
+            # One buffer sized from the file (a checkpoint can be hundreds of MB).
+            with os.fdopen(fd, "rb", closefd=False) as handle:
+                return handle.read()
 
     async def list(self, run_id: str, tree: StoreTree, prefix: str = "") -> tuple[StoredRef, ...]:
         return await asyncio.to_thread(
@@ -199,8 +198,12 @@ class FsRunStore:
                 try:
                     if next(self._entries(stack, child, tree, ""), None) is not None:
                         found.append(child)
-                except ValueError, RunStoreError, OSError:
-                    continue  # not a run id, or a run directory that cannot be read
+                except ValueError:
+                    continue  # not a run id
+                except RunStoreError, OSError:
+                    # A run that cannot be read is still listed, so whoever reads its
+                    # records finds out (fail closed), never mistakes it for absent.
+                    found.append(child)
         return tuple(found)
 
     # ----- RunStore -------------------------------------------------------------
@@ -277,6 +280,8 @@ def _open_dir(parent: int, name: str, *, create: bool, what: str, outside: str) 
             pass
         except OSError as exc:
             raise RunStoreError(f"could not create {what}: {exc}") from exc
+        else:
+            _fsync(parent)  # the new directory's own entry must survive a crash too
     try:
         return os.open(name, _DIR_FLAGS, dir_fd=parent)
     except FileNotFoundError:

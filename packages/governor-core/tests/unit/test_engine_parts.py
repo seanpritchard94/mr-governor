@@ -194,6 +194,21 @@ def test_a_checkpoint_reference_refuses_a_dot_segment() -> None:
         _ref("phase_0_A/../x.pkl")
 
 
+def test_pruning_across_runs_takes_only_checkpoint_names() -> None:
+    old = CheckpointIndex(
+        run_id="run-1",
+        fingerprint="fp",
+        committed=(Boundary(phase_index=0, record=_record("A"), checkpoint=_ref("custom/m.bin")),),
+        next_phase=None,
+        updated_at=T0,
+    )
+    current = _index("run-2", ["A"], next_phase="B")
+    plan = plan_prune(
+        current, ["phase_0_A/visit_0.pkl"], [old], frozenset({"run-1"}), across_runs=True
+    )
+    assert plan == type(plan)(), "a file not named by checkpoint_name is never pruned"
+
+
 # ----- backtrack cap (ported from GOVERNOR's test_loop_guard.py) -------------------
 
 

@@ -81,6 +81,7 @@ __all__ = [
     "StartKind",
     "StartPoint",
     "checkpoint_name",
+    "is_checkpoint_name",
     "plan_prune",
     "plan_start",
 ]
@@ -94,7 +95,12 @@ type EntryKey = tuple[str, str]
 
 
 CHECKPOINT_NAME_PATTERN = r"^phase_\d+_[^/]+/visit_\d+\.pkl$"
-"""The names :func:`checkpoint_name` makes. Pruning deletes only these."""
+"""The names :func:`checkpoint_name` makes. Pruning, within a run and across runs, deletes only these."""
+
+
+def is_checkpoint_name(name: str) -> bool:
+    """Whether ``name`` has the form :func:`checkpoint_name` makes, the only form pruned."""
+    return re.fullmatch(CHECKPOINT_NAME_PATTERN, name) is not None
 
 
 def checkpoint_name(phase_index: int, phase: str, visit: int) -> str:
@@ -303,9 +309,7 @@ def plan_prune(
             keep |= other.references()
     own = current.run_id
     deletes: list[EntryKey] = [
-        (own, n)
-        for n in sorted(own_entries)
-        if (own, n) not in keep and re.fullmatch(CHECKPOINT_NAME_PATTERN, n)
+        (own, n) for n in sorted(own_entries) if (own, n) not in keep and is_checkpoint_name(n)
     ]
     if not across_runs:
         return PrunePlan(rewrites=(), deletes=tuple(deletes))
@@ -328,7 +332,7 @@ def plan_prune(
             if ref is None or boundary.phase not in phases or ref.run_id != other.run_id:
                 continue
             key = (ref.run_id, ref.name)
-            if key not in keep:
+            if key not in keep and is_checkpoint_name(ref.name):
                 doomed.add(key)
     frozen = frozenset(doomed)
     rewrites = tuple(o.without(frozen) for o in others if o.references() & frozen)
