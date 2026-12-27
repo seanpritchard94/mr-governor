@@ -78,7 +78,9 @@ class ToolCalled(_VisitEvent):
     """A tool call finished during a visit.
 
     Carries the call's outcome and structured content (for gates and engine
-    policy), not its arguments or text.
+    policy), not its arguments or text. ``refusal_code`` is the result's
+    :data:`~governor_core.types.tools.REFUSAL_CODE_KEY`, lifted out so
+    ``on_phase_end`` can match on it; it is kept for a job's result too.
     """
 
     kind: Literal["tool_called"] = "tool_called"
@@ -86,6 +88,7 @@ class ToolCalled(_VisitEvent):
     tool: str = Field(pattern=TOOL_NAME_PATTERN)
     is_error: bool = False
     structured_content: JsonObject | None = None
+    refusal_code: str | None = None
 
 
 class PhaseFinished(_VisitEvent):
