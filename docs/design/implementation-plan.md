@@ -130,7 +130,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 - The `PhaseHooks` and `PhaseGate` interface. Check it against spike S3 before freezing it.
 - The `EnginePolicy` interface (declared tools, `preflight`, `on_phase_start`, `on_phase_end` with trigger and directive overrides, `should_halt`, `finalize`), based on `ClientPolicy` in GOVERNOR's `designs/domain-split.md`. `on_phase_end` runs before the engine closes the phase span.
 - Decorators that wrap any port: timeout, circuit breaker, budget breaker and monitoring.
-- The engine-side tool facade, which raises a typed authorization error on a 403 and records the denial on the run. The engine checks for a recorded denial after each hook returns, so a missing grant fails the run whatever an `EnginePolicy` hook does with the error.
+- The engine-side tool facade, which raises a typed authorization error on a gateway denial (for agentgateway, JSON-RPC `-32602 "unknown resource"` or the run binding's HTTP 403, decision record 0001) and records the denial on the run. The engine checks for a recorded denial after each hook returns, so a missing grant fails the run whatever an `EnginePolicy` hook does with the error.
 
 **0.5 Lifecycle and policy model** (M)
 - The core lifecycle schema: phases, transitions, backtracking with a backtrack cap, roles (including expansion of goal tool lists), model tiers, budgets and deadlines, one order of preference for the trigger of a budget-exhausted exit, and an opaque `domain_config` block. `GoalConfig` is not ported into the core.

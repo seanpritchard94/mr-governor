@@ -34,4 +34,16 @@ Keep that module light and import the vendor SDK inside the loader.
 - `governor_core.lifecycle`: the lifecycle schema (`LifecycleSchema`), `load_lifecycle`, and `resolve_lifecycle`, which expands goal roles into plain roles, builds engine roles and validates every role against the tool catalog. Also the budget-exhausted trigger order (`choose_budget_exhausted_trigger`).
 - `governor_core.policy`: qualified tool names (`QualifiedTool`, `target/tool`), the tool catalog input (`ToolCatalog`, with `engine_only` marks) and the `PolicyModel` (roles, the `deny` overlay and the `catalog` role).
 
-Ports and decorators (0.4) are not here yet.
+## Ports, hooks, engine policy and decorators (plan 0.4)
+
+| Module | What it holds |
+|--------|---------------|
+| `governor_core.ports.*` | One module per port of architecture section 6: its `typing.Protocol`, its value types, a null object or stub, and its `Port` (`agent_runtime`, `model`, `tool_session`, `tool_server_launcher`, `run_store`, `credential_issuer`, `policy_compiler`, `call_log`, `decisions`, `memory`, `guard`, `monitor`, `domain`). `governor_core.ports.all.ALL_PORTS` lists them. Only `monitor` (`NoopMonitor`) and `memory` (`NullMemoryStore`, which recalls nothing and refuses writes so the engine's outbox retries) fail open. |
+| `governor_core.hooks` | `PhaseGate`, `BaseGate` and the `PhaseHooks` chain (`before_model`, `after_model`, `before_tool`, `after_tool`, each returning `Continue`, `Inject` or `Exit`), runtime capabilities and `check_runtime_supports`. |
+| `governor_core.ports.runtime` | `AgentRuntime.run_phase(spec, hooks)`, `PhaseSpec` (prompt sections, gateway URL and token, tier and model, budgets and an absolute deadline, triggers, finish tool, span context) and `PhaseOutcome` (a trigger or the budget that ran out). |
+| `governor_core.engine_policy` | `EnginePolicy` (`declared_tools`, `preflight`, `on_phase_start`, `on_phase_end`, `should_halt`, `finalize`), its contexts and results, `NullEnginePolicy` and `resolve_phase_end`. `on_phase_end` runs before the engine closes the phase span. |
+| `governor_core.engine_tools` | The engine-side tool facade: `EngineTools` records every denial on the run's `DenialLedger` and raises `ToolAuthorizationError`; `run_policy_hook` fails the run with `MissingGrantError` after any hook that left a denial, whatever the hook did; `verify_declared_tools` is preflight's listing check. |
+| `governor_core.decorators` | `decorate(port, interceptor, port=...)` and four interceptors: `Timeout`, `CircuitBreaker`, `BudgetBreaker` (over a shared `governor_core.budget.BudgetLedger`) and `Monitoring`. No retry decorator. |
+| `governor_core.types.directives` | `BacktrackDirective`, with qualified tool names. |
+
+Tool names across `ToolSession` are qualified (`target/tool`). The gateway adapter maps them to the wire form, and a model adapter maps them to whatever its provider accepts. A gateway denial is classified by the adapter from a `DenialSignature` table (`AGENTGATEWAY_DENIALS` holds agentgateway's), so the core's error type carries no wire detail.
