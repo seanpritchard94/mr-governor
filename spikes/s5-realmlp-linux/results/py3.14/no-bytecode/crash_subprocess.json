@@ -1,0 +1,130 @@
+{
+ "meta": {
+  "platform": "Linux-7.0.14-linuxkit-aarch64-with-glibc2.41",
+  "machine": "aarch64",
+  "python": "3.14.11",
+  "cpus": 10
+ },
+ "results": [
+  {
+   "rc": 0,
+   "status": "ok",
+   "fit_total_s": 14.405018548000953,
+   "predict_total_s": 8.729807504001656,
+   "auc": 0.7626262626262627,
+   "openmp_parent": [
+    "/usr/lib/aarch64-linux-gnu/libgomp.so.1.0.0",
+    "/usr/local/lib/python3.14/site-packages/scikit_learn.libs/libgomp-a49a47f9.so.1.0.0"
+   ],
+   "wall_s": 26.396349928996642,
+   "mode": "subprocess",
+   "rows": 600,
+   "cols": 60,
+   "seed": 0,
+   "epochs": 8,
+   "estimator": "realmlp",
+   "cycles": 1,
+   "driver_wall_s": 27.311417345990776
+  },
+  {
+   "rc": 0,
+   "status": "ok",
+   "fit_total_s": 13.890144798002439,
+   "predict_total_s": 8.54216383700259,
+   "auc": 0.8351434140907825,
+   "openmp_parent": [
+    "/usr/lib/aarch64-linux-gnu/libgomp.so.1.0.0",
+    "/usr/local/lib/python3.14/site-packages/scikit_learn.libs/libgomp-a49a47f9.so.1.0.0"
+   ],
+   "wall_s": 25.535170302988263,
+   "mode": "subprocess",
+   "rows": 600,
+   "cols": 60,
+   "seed": 1,
+   "epochs": 8,
+   "estimator": "realmlp",
+   "cycles": 1,
+   "driver_wall_s": 26.455554261992802
+  },
+  {
+   "rc": 0,
+   "status": "ok",
+   "fit_total_s": 33.742078348994255,
+   "predict_total_s": 8.52514296300069,
+   "auc": 0.996560486241945,
+   "openmp_parent": [
+    "/usr/lib/aarch64-linux-gnu/libgomp.so.1.0.0",
+    "/usr/local/lib/python3.14/site-packages/scikit_learn.libs/libgomp-a49a47f9.so.1.0.0"
+   ],
+   "wall_s": 46.576585688002524,
+   "mode": "subprocess",
+   "rows": 20000,
+   "cols": 60,
+   "seed": 0,
+   "epochs": 8,
+   "estimator": "realmlp",
+   "cycles": 1,
+   "driver_wall_s": 47.533978688996285
+  },
+  {
+   "rc": 0,
+   "status": "ok",
+   "fit_total_s": 30.980376598003204,
+   "predict_total_s": 8.387982961998205,
+   "auc": 0.9970074839158825,
+   "openmp_parent": [
+    "/usr/lib/aarch64-linux-gnu/libgomp.so.1.0.0",
+    "/usr/local/lib/python3.14/site-packages/scikit_learn.libs/libgomp-a49a47f9.so.1.0.0"
+   ],
+   "wall_s": 42.74750026900438,
+   "mode": "subprocess",
+   "rows": 20000,
+   "cols": 60,
+   "seed": 1,
+   "epochs": 8,
+   "estimator": "realmlp",
+   "cycles": 1,
+   "driver_wall_s": 43.68138547800481
+  },
+  {
+   "rc": 0,
+   "status": "ok",
+   "fit_total_s": 89.67313904099865,
+   "predict_total_s": 12.31803279700398,
+   "auc": 0.9947896266653611,
+   "openmp_parent": [
+    "/usr/lib/aarch64-linux-gnu/libgomp.so.1.0.0",
+    "/usr/local/lib/python3.14/site-packages/scikit_learn.libs/libgomp-a49a47f9.so.1.0.0"
+   ],
+   "wall_s": 105.43388213199796,
+   "mode": "subprocess",
+   "rows": 100000,
+   "cols": 60,
+   "seed": 0,
+   "epochs": 8,
+   "estimator": "realmlp",
+   "cycles": 1,
+   "driver_wall_s": 106.81451425800333
+  },
+  {
+   "rc": 0,
+   "status": "ok",
+   "fit_total_s": 98.52710075399955,
+   "predict_total_s": 9.998877546007861,
+   "auc": 0.9943558084346131,
+   "openmp_parent": [
+    "/usr/lib/aarch64-linux-gnu/libgomp.so.1.0.0",
+    "/usr/local/lib/python3.14/site-packages/scikit_learn.libs/libgomp-a49a47f9.so.1.0.0"
+   ],
+   "wall_s": 112.4844592599984,
+   "mode": "subprocess",
+   "rows": 100000,
+   "cols": 60,
+   "seed": 1,
+   "epochs": 8,
+   "estimator": "realmlp",
+   "cycles": 1,
+   "driver_wall_s": 113.63936921799905
+  }
+ ]
+}
