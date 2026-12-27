@@ -26,7 +26,7 @@ from governor_mcp_kit.server import (
     control_plane_tools,
 )
 from governor_testkit.credentials import TokenClaims
-from governor_testkit.gateway import FakeGateway, FakeToolSession
+from governor_testkit.gateway import FakeGateway, FakeToolSession, JobProtocol
 
 TARGET = "kit"
 RUN = "run-1"
@@ -130,6 +130,10 @@ ENGINE_TOOLS = (
 )
 
 
+# Thread jobs run on real threads, so polls wait a little rather than only yielding.
+POLLING = JobProtocol(max_polls=2000, interval_seconds=0.005, sleep=asyncio.sleep)
+
+
 def gateway(kit: KitServer) -> FakeGateway:
     agent = Role(
         name="kit.agent",
@@ -144,7 +148,7 @@ def gateway(kit: KitServer) -> FakeGateway:
     policy = PolicyModel(
         roles={agent.name: agent, engine.name: engine}, catalog=kit.catalog(TARGET).names()
     )
-    fake = FakeGateway(policy, clock=lambda: NOW)
+    fake = FakeGateway(policy, clock=lambda: NOW, jobs=POLLING)
     fake.mount(TARGET, kit.server, run_id=RUN)
     return fake
 
@@ -437,7 +441,7 @@ def test_checkpoints_round_trip_with_their_hash_and_skip_the_new_runs_configurat
         assert saved.structured_content is not None
         name, digest = saved.structured_content["name"], saved.structured_content["sha256"]
         await second.ledger.put("_config_goal", "new goal")
-        fake = FakeGateway(gateway(first).policy, clock=lambda: NOW)
+        fake = FakeGateway(gateway(first).policy, clock=lambda: NOW, jobs=POLLING)
         fake.mount(TARGET, second.server, run_id=second_run)
         engine_claims = claims("kit.engine").model_copy(
             update={"run_id": second_run, "sub": f"{second_run}/engine"}
