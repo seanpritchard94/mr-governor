@@ -27,6 +27,8 @@ from typing import Final
 
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
+from governor_core.engine.progress import PLATEAU_CEILING
+from governor_core.engine.run import LOOP_GUARD
 from governor_core.engine_policy import (
     FinalizeContext,
     Halt,
@@ -39,7 +41,6 @@ from governor_core.engine_policy import (
     PreflightContext,
     PreflightResult,
     Proceed,
-    SubjectIdentity,
     VisitRecord,
 )
 from governor_core.engine_tools import EngineTools
@@ -76,6 +77,10 @@ __all__ = [
 _log = logging.getLogger(__name__)
 
 FE_BUDGET_MAX_CYCLES: Final = 5
+
+_BACKTRACK_CAP_HALTS: Final = frozenset({LOOP_GUARD, PLATEAU_CEILING})
+"""The termination reasons of a backtrack-cap halt (the engine reports a cap
+hit at a plateau as ``plateau_ceiling``), which get the last-chance blend."""
 """Visits of a scored phase before the past-peak redirect may fire while still improving."""
 
 DECLARED_TOOLS: Final = frozenset(
@@ -237,10 +242,9 @@ class DataScienceEnginePolicy:
         seeded = await tools.call(Tool.SEED_RUN_CONFIG, config.as_arguments())
         if seeded.is_error:
             return Halt(reason="seeding_failed", detail={"message": seeded.text[:500]})
-        scope = params.dataset_id or inspection.schema_hash or None
-        return Proceed(
-            goal=goal, subject=SubjectIdentity(fingerprint=inspection.fingerprint, scope=scope)
-        )
+        # The memory scope (``dataset_id``, else the schema hash) waits for
+        # Phase 4, which adds it to ``Proceed``.
+        return Proceed(goal=goal, fingerprint=inspection.fingerprint)
 
     # ----- phase start ------------------------------------------------------------
 
@@ -423,8 +427,8 @@ class DataScienceEnginePolicy:
         config = await run_config()
         if config is None:
             return trigger, False, []
-        progress = self._progress.measure(context.tool_events)
-        if progress is None or progress.metric != config.metric:
+        measured = self._progress.measure(context.tool_events)
+        if measured is None or measured[0] != config.metric:
             return trigger, False, []
         historic = parse(
             _HistoricBest, _as_object(await self._ledger(context.tools, "_historic_best_config"))
@@ -435,7 +439,7 @@ class DataScienceEnginePolicy:
             or historic.target_score is None
         ):
             return trigger, False, []
-        metric, visit_best = config.metric, progress.score
+        metric, visit_best = measured
         past_peak = is_past_peak(metric, visit_best, historic.target_score)
         forward = self._success_target(context.phase)
         if not past_peak or forward is None:
@@ -485,7 +489,7 @@ class DataScienceEnginePolicy:
     async def finalize(self, context: FinalizeContext) -> JsonObject:
         tools = context.tools
         config = await self._run_config(tools)
-        if context.backtrack_cap_reached and config is not None:
+        if context.termination_reason in _BACKTRACK_CAP_HALTS and config is not None:
             # The last-chance blend: the iteration archive would otherwise be
             # discarded unblended when the run never reached Tuning.
             await self._call(tools, Tool.RESTORE_UNRESAMPLED_SPLIT)

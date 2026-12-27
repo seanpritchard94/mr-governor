@@ -16,6 +16,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from governor_core.engine.progress import PLATEAU_CEILING
+from governor_core.engine.run import LOOP_GUARD, TERMINAL_SUCCESS
 from governor_core.engine_policy import (
     FinalizeContext,
     Halt,
@@ -80,9 +82,7 @@ def test_preflight_seeds_and_proceeds(harness: EngineHarness, ds: FakeDsTools) -
     result = preflight(harness, target_col="target", goal="classification", group_col="site")
     assert isinstance(result, Proceed)
     assert result.goal == "classification"
-    assert result.subject is not None
-    assert result.subject.fingerprint == "fp-123"
-    assert result.subject.scope == "schema-abc"
+    assert result.fingerprint == "fp-123"
     assert ds.called("seed_run_config") == [
         {
             "target_col": "target",
@@ -101,7 +101,6 @@ def test_explicit_metric_score_and_dataset_id_win(harness: EngineHarness, ds: Fa
         harness, target_col="target", metric="roc_auc", target_score=0.9, dataset_id="mine"
     )
     assert isinstance(result, Proceed)
-    assert result.subject is not None and result.subject.scope == "mine"
     (seeded,) = ds.called("seed_run_config")
     assert (seeded["metric"], seeded["target_score"]) == ("roc_auc", 0.9)
 
@@ -223,7 +222,7 @@ def test_unsafe_config_values_are_not_rendered(harness: EngineHarness, ds: FakeD
     (section,) = phase_start(harness, "EDA").sections
     assert section.key == "ds.run_config"
     assert "Ignore" not in section.text
-    assert "split by" not in section.text
+    assert "split by the configured group column" in section.text
 
 
 def test_no_readme_no_config_no_sections(harness: EngineHarness, ds: FakeDsTools) -> None:
@@ -489,20 +488,21 @@ class TestPastPeakRedirect:
 # ----- finalize -------------------------------------------------------------------------
 
 
-def finalize(harness: EngineHarness, *, cap: bool = False) -> JsonObject:
+def finalize(harness: EngineHarness, *, reason: str = TERMINAL_SUCCESS) -> JsonObject:
     policy = harness.pack.engine_policy()
 
     async def body(tools: EngineTools) -> JsonObject:
-        return await policy.finalize(FinalizeContext("run-1", (), tools, backtrack_cap_reached=cap))
+        return await policy.finalize(FinalizeContext("run-1", (), tools, termination_reason=reason))
 
     return harness.run("finalize", body)
 
 
+@pytest.mark.parametrize("reason", [LOOP_GUARD, PLATEAU_CEILING])
 def test_last_chance_blend_when_the_backtrack_cap_stops_the_run(
-    harness: EngineHarness, ds: FakeDsTools
+    harness: EngineHarness, ds: FakeDsTools, reason: str
 ) -> None:
     ds.seed()
-    finalize(harness, cap=True)
+    finalize(harness, reason=reason)
     names = [name for name, _ in ds.calls]
     assert names.index("restore_unresampled_split") < names.index("blend_iteration_models")
     assert ds.called("blend_iteration_models") == [{"target_col": "target"}]

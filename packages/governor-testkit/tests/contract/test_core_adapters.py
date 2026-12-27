@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
+from governor_core.engine.profile import EngineProfile
 from governor_core.engine_policy import NullEnginePolicy
 from governor_core.lifecycle import parse_lifecycle
 from governor_core.policy.catalog import ToolCatalog
@@ -192,6 +193,9 @@ class TestStubDomainPack(DomainPackContract):
             parse_lifecycle(CONTRACT_LIFECYCLE),
             policy=NullEnginePolicy(),
             goal_tools={"summary": {"work_tools": ("contract/fail",)}},
+            profile=EngineProfile(
+                tool_catalog=ToolCatalog(tools=()), prompts={"prompts/work.txt": "Do the work."}
+            ),
         )
 
     @pytest.fixture

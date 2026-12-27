@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from governor_core.progress import ProgressSignal
+from governor_core.engine.progress import Better, ProgressSignal
 from governor_core.types.json import JsonObject
 from governor_data_science.pack.outcome import (
     DsOutcome,
@@ -51,9 +51,11 @@ def test_progress_is_the_best_target_metric_score(make_event: MakeEvent) -> None
         ),
         make_event("get_stats", {"rows": 10}, n=5),
     ]
-    progress = signal.measure(events)
+    assert signal.measure(events) == ("rmse", 2.5)
+    progress = signal.score(events)
     assert progress is not None
-    assert (progress.metric, progress.score, progress.higher_is_better) == ("rmse", 2.5, False)
+    assert (progress.value, progress.better) == (2.5, Better.LOWER)
+    assert signal.stagnation.triggers == {"below_threshold"}
 
 
 def test_no_target_metric_no_progress(make_event: MakeEvent) -> None:

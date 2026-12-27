@@ -4,7 +4,8 @@ ds-tools (plan 1.2) serves every tool here, one container per run. Until its
 manifest exists, :data:`DS_TOOLS_CATALOG` is the pack's stand-in for it: the
 73 tools of GOVERNOR's ``_TOOL_TABLE`` (less ``restore_unresampled_split`` and
 ``archive_iteration_best_model``, which only the engine calls), the job-status
-tool, and the engine-only endpoints the engine policy calls. When 1.2 lands,
+tool, the engine-only endpoints the engine policy calls, and the MCP kit's
+control-plane tools the core calls. When 1.2 lands,
 a test there should compare its manifest with this catalog.
 """
 
@@ -12,11 +13,13 @@ from __future__ import annotations
 
 from typing import Final
 
+from governor_core.engine.profile import CANCEL_JOBS, LOAD_CHECKPOINT, SAVE_CHECKPOINT
 from governor_core.policy.catalog import CatalogTool, ToolCatalog
 from governor_core.policy.names import QualifiedTool
 
 __all__ = [
     "AGENT_TOOLS",
+    "CONTROL_PLANE_TOOLS",
     "DS_TOOLS_CATALOG",
     "ENGINE_ONLY_TOOLS",
     "TARGET",
@@ -82,6 +85,12 @@ ENGINE_ONLY_TOOLS: Final[frozenset[QualifiedTool]] = frozenset(
         Tool.RESTORE_UNRESAMPLED_SPLIT,
     }
 )
+
+CONTROL_PLANE_TOOLS: Final[frozenset[QualifiedTool]] = frozenset(
+    qualify(name) for name in (CANCEL_JOBS, SAVE_CHECKPOINT, LOAD_CHECKPOINT)
+)
+"""The MCP kit's engine-only tools that the core calls (``control_plane_tools``):
+ds-tools serves them as the run's only tool server and checkpoint target."""
 
 _AGENT_TOOL_NAMES = (
     # EDA
@@ -171,6 +180,9 @@ AGENT_TOOLS: Final[frozenset[QualifiedTool]] = frozenset(qualify(n) for n in _AG
 DS_TOOLS_CATALOG: Final = ToolCatalog(
     tools=(
         *(CatalogTool(name=t) for t in sorted(AGENT_TOOLS, key=str)),
-        *(CatalogTool(name=t, engine_only=True) for t in sorted(ENGINE_ONLY_TOOLS, key=str)),
+        *(
+            CatalogTool(name=t, engine_only=True)
+            for t in sorted(ENGINE_ONLY_TOOLS | CONTROL_PLANE_TOOLS, key=str)
+        ),
     )
 )

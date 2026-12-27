@@ -22,6 +22,7 @@ from typing import Any
 import pytest
 from mcp.server.mcpserver import MCPServer
 
+from governor_core.engine.profile import control_plane_tools
 from governor_core.engine_tools import DenialLedger, EngineTools, run_policy_hook
 from governor_core.events import Origin, ToolCalled
 from governor_core.lifecycle import EngineGrants, ResolvedLifecycle, resolve_lifecycle
@@ -187,9 +188,12 @@ def resolve(pack: DataSciencePack) -> ResolvedLifecycle:
     schema = pack.lifecycle()
     return resolve_lifecycle(
         schema,
-        catalog=pack.tool_catalog(),
+        catalog=pack.engine_profile().tool_catalog,
         goal_tools=pack.goal_tool_lists(schema),
-        engine=EngineGrants(declared=pack.engine_policy().declared_tools),
+        engine=EngineGrants(
+            control_plane=control_plane_tools(pack.engine_profile()),
+            declared=pack.engine_policy().declared_tools,
+        ),
     )
 
 

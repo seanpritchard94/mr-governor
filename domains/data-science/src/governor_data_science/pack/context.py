@@ -123,7 +123,12 @@ def run_config_sections(config: RunConfig) -> tuple[Section, ...]:
         return ()
     lines = [f"Workflow goal: {goal}."]
     metric = _name(config.metric)
-    group_col = _name(config.group_col)
+    # A configured group column whose name is not plain still groups the folds,
+    # so the note stays, without the name.
+    group = None
+    if config.group_col:
+        safe = _name(config.group_col)
+        group = f"`{safe}`" if safe else "the configured group column"
     if metric:
         lines.append(
             f"Target metric: {metric}. Optimize for this metric when tuning models and "
@@ -137,9 +142,9 @@ def run_config_sections(config: RunConfig) -> tuple[Section, ...]:
             "harder: more aggressive hyperparameter tuning, different feature engineering, "
             "stacking ensembles, etc."
         )
-    if group_col:
+    if group:
         lines.append(
-            f"Holdout and CV folds are split by `{group_col}`; the model is evaluated "
+            f"Holdout and CV folds are split by {group}; the model is evaluated "
             f"on UNSEEN groups, not unseen rows. Expect 1-3pp lower {metric or 'score'} than "
             "random-split CV would show; that's honest generalization, not a regression to "
             "chase."

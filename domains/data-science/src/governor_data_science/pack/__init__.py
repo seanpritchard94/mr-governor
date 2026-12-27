@@ -17,21 +17,40 @@ from importlib import resources
 
 from pydantic import BaseModel, ConfigDict
 
+from governor_core.engine.profile import EngineProfile
 from governor_core.engine_policy import EnginePolicy
 from governor_core.hooks import PhaseGate
 from governor_core.lifecycle import GoalToolLists, LifecycleSchema, parse_lifecycle
-from governor_core.policy.catalog import ToolCatalog
-from governor_core.progress import ProgressSignal
 from governor_core.registry import AdapterOptions, parse_options
 from governor_data_science.pack.config import DsDomainConfig
 from governor_data_science.pack.gates import RunawayFeGate, ScorecardGate
 from governor_data_science.pack.policy import DataScienceEnginePolicy
 from governor_data_science.pack.progress import DsProgressSignal
-from governor_data_science.pack.tools import DS_TOOLS_CATALOG
+from governor_data_science.pack.tools import DS_TOOLS_CATALOG, TARGET
 
-__all__ = ["DOMAIN", "DataSciencePack", "load"]
+__all__ = ["DOMAIN", "RESTORE_SKIP_KEYS", "DataSciencePack", "load"]
 
 DOMAIN = "data-science"
+
+RESTORE_SKIP_KEYS = frozenset(
+    {
+        # Set by the seeding tool for the new run (``RunConfig``).
+        "_config_target_col",
+        "_config_group_col",
+        "_config_goal",
+        "_config_target_metric",
+        "_config_target_metric_supported",
+        "_config_target_score",
+        "_config_report_metrics",
+        # Set by the start-up load and the launch options (plan 1.9).
+        "_config_readme",
+        "_config_results_dir",
+        "_config_auxiliary_datasets",
+    }
+)
+"""The ``_config_*`` keys a restore leaves alone, so the new run's configuration
+wins. Tool state under the same prefix (``_config_resampled``,
+``_config_augmented``, ``_config_log_transformed_cols``) comes back."""
 
 
 def _read(relative: str) -> str:
@@ -43,10 +62,25 @@ def _schema() -> LifecycleSchema:
     return parse_lifecycle(_read("lifecycle.yaml"))
 
 
+def _prompt_names(schema: LifecycleSchema, config: DsDomainConfig) -> set[str]:
+    names = {phase.prompt for phase in schema.phases}
+    for goal in config.goals.values():
+        names.update(goal.prompts.values())
+    return names
+
+
 class DataSciencePack:
     def __init__(self) -> None:
         self._schema = _schema()
         self._config = self._schema.domain_config_as(DsDomainConfig)
+        self._profile = EngineProfile(
+            tool_catalog=DS_TOOLS_CATALOG,
+            tool_servers=(TARGET,),
+            checkpoint_target=TARGET,
+            restore_skip_keys=RESTORE_SKIP_KEYS,
+            prompts={name: _read(name) for name in _prompt_names(self._schema, self._config)},
+            progress_signal=DsProgressSignal(),
+        )
 
     @property
     def name(self) -> str:
@@ -68,19 +102,21 @@ class DataSciencePack:
     def phase_gates(self) -> tuple[PhaseGate, ...]:
         return (RunawayFeGate(), ScorecardGate())
 
+    def engine_profile(self) -> EngineProfile:
+        return self._profile
+
     def prompt(self, phase: str, goal: str | None = None) -> str:
-        """The phase's prompt, or the goal's override for it (GOVERNOR's ``specialist_prompts``)."""
-        path = self._schema.get_phase(phase).prompt
+        """The phase's prompt, or the goal's override for it (GOVERNOR's ``specialist_prompts``).
+
+        The engine (1.4) reads only the phase's own prompt name from the
+        profile, so the forecasting overrides are served but not yet picked;
+        see the review queue (Phase 1.3).
+        """
+        name = self._schema.get_phase(phase).prompt
         goal_config = self._config.goals.get(goal) if goal else None
         if goal_config is not None:
-            path = goal_config.prompts.get(phase, path)
-        return _read(path)
-
-    def tool_catalog(self) -> ToolCatalog:
-        return DS_TOOLS_CATALOG
-
-    def progress_signal(self) -> ProgressSignal | None:
-        return DsProgressSignal()
+            name = goal_config.prompts.get(phase, name)
+        return self._profile.prompt_text(name)
 
 
 class _NoOptions(BaseModel):

@@ -1,0 +1,85 @@
+"""What the engine needs from a domain pack beyond the frozen ``EnginePolicy``.
+
+``DomainPack`` is not frozen (review queue, 0.4 item 2). The engine reads
+one more part from it, :meth:`DomainPack.engine_profile`, so a pack adds
+the engine's needs in one place instead of as many protocol members.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+
+from governor_core.engine.progress import ProgressSignal
+from governor_core.policy.catalog import ToolCatalog
+from governor_core.policy.names import TARGET_PATTERN, QualifiedTool
+
+__all__ = [
+    "CANCEL_JOBS",
+    "LOAD_CHECKPOINT",
+    "SAVE_CHECKPOINT",
+    "EngineProfile",
+    "control_plane_tools",
+]
+
+CANCEL_JOBS = "cancel_jobs"
+"""The MCP kit's engine-only tool that ends a visit on a tool server: it
+cancels the run's unfinished jobs and returns once they have stopped and the
+visit's in-flight calls have drained (plan 1.1, the visit fence)."""
+
+SAVE_CHECKPOINT = "save_checkpoint"
+LOAD_CHECKPOINT = "load_checkpoint"
+
+
+@dataclass(frozen=True, slots=True)
+class EngineProfile:
+    """The engine's view of a domain.
+
+    - ``tool_servers``: the per-run targets the engine launches, in order,
+      each through the ``ToolServerLauncher`` (ds-tools for data science).
+      Every one is built on the MCP kit, so each serves ``cancel_jobs``.
+    - ``tool_catalog``: every tool the domain's targets serve, with the
+      ``engine_only`` marks of the domain manifest.
+    - ``checkpoint_target``: the launched target whose ledger is
+      checkpointed (it serves ``save_checkpoint`` and ``load_checkpoint``),
+      or ``None`` for a domain that keeps no checkpoints.
+    - ``restore_skip_keys``: the ledger keys a restore must not bring back,
+      because the start-up load, the launch options and the seeding tool set
+      them for the new run (plan 1.4 and 1.9, review queue open finding 13).
+    - ``prompts``: prompt text by the name a phase's ``prompt`` gives.
+    - ``progress_signal``: the domain's fitness measure, if it has one.
+    """
+
+    tool_catalog: ToolCatalog
+    tool_servers: tuple[str, ...] = ()
+    checkpoint_target: str | None = None
+    restore_skip_keys: frozenset[str] = frozenset()
+    prompts: Mapping[str, str] = field(default_factory=dict)
+    progress_signal: ProgressSignal | None = None
+
+    def __post_init__(self) -> None:
+        for target in self.tool_servers:
+            if not TARGET_PATTERN.fullmatch(target):
+                raise ValueError(f"tool server {target!r} is not a valid target name")
+        if len(set(self.tool_servers)) != len(self.tool_servers):
+            raise ValueError(f"tool servers repeat: {list(self.tool_servers)}")
+        if self.checkpoint_target is not None and self.checkpoint_target not in self.tool_servers:
+            raise ValueError(
+                f"checkpoint target {self.checkpoint_target!r} is not one of the "
+                f"launched tool servers {list(self.tool_servers)}"
+            )
+
+    def prompt_text(self, name: str) -> str:
+        try:
+            return self.prompts[name]
+        except KeyError:
+            raise KeyError(f"the domain has no prompt named {name!r}") from None
+
+
+def control_plane_tools(profile: EngineProfile) -> frozenset[QualifiedTool]:
+    """The core's control-plane tools for ``profile``: pass them to ``EngineGrants``."""
+    tools = {QualifiedTool(target=t, tool=CANCEL_JOBS) for t in profile.tool_servers}
+    if profile.checkpoint_target is not None:
+        for tool in (SAVE_CHECKPOINT, LOAD_CHECKPOINT):
+            tools.add(QualifiedTool(target=profile.checkpoint_target, tool=tool))
+    return frozenset(tools)

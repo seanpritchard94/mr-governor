@@ -1,0 +1,741 @@
+"""The workflow engine on the real path: fake gateway, launched stand-in server, scripted visits."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+from mcp.server.mcpserver import MCPServer
+from pydantic import BaseModel
+
+from governor_core.budget import BudgetDimension
+from governor_core.engine import (
+    CANCELLED,
+    CHECKPOINT_INDEX_ENTRY,
+    FAILED,
+    GLOBAL_STAGNATION,
+    INVALID_TRANSITION,
+    LOOP_GUARD,
+    PLATEAU_CEILING,
+    SUMMARY_ENTRY,
+    TERMINAL_SUCCESS,
+    Better,
+    CheckpointIndex,
+    EngineProfile,
+    ModelPrice,
+    PriceTable,
+    Progress,
+    RunRequest,
+    RunResult,
+    StagnationRule,
+    StartKind,
+    WorkflowEngine,
+    resolve_domain,
+)
+from governor_core.engine_policy import (
+    FinalizeContext,
+    Halt,
+    HaltContext,
+    HaltReason,
+    PhaseEndContext,
+    PhaseEndResult,
+    PhaseStartContext,
+    PhaseStartResult,
+    PreflightContext,
+    PreflightResult,
+    Proceed,
+)
+from governor_core.events import EventBus, PhaseFinished, PhaseStarted, RunFinished, ToolCalled
+from governor_core.lifecycle import parse_lifecycle
+from governor_core.policy import QualifiedTool, ToolCatalog
+from governor_core.ports.domain import StubDomainPack
+from governor_core.ports.launcher import ImageRef, LaunchRequest
+from governor_core.ports.monitor import SpanKind
+from governor_core.ports.run_store import StoredRef, StoreTree
+from governor_core.ports.runtime import PhaseOutcome, PhaseSpec
+from governor_core.ports.tools import ToolAuthorizationError
+from governor_core.types.directives import BacktrackDirective
+from governor_core.types.json import JsonObject
+from governor_testkit.credentials import FakeCredentialIssuer
+from governor_testkit.engine import (
+    GatewayDispatcher,
+    GatewayLauncher,
+    GatewaySessions,
+    ServerState,
+    VisitScript,
+    ledger_server,
+)
+from governor_testkit.events import EventSink
+from governor_testkit.gateway import FakeGateway
+from governor_testkit.monitor import InMemoryMonitor
+from governor_testkit.stores import FakeRunStore
+
+LIFECYCLE = """
+domain: lab
+initial_phase: Explore
+model_tiers: [standard]
+default_model_tier: standard
+max_backtracks: 2
+budgets: { phase: { deadline_seconds: 600 } }
+budget_exhausted_triggers: [below_threshold]
+roles:
+  lab.explore: { tools: [lab/get, lab/put] }
+  lab.build: { tools: [lab/get, lab/put, lab/score] }
+  lab.check: { tools: [lab/get, lab/score] }
+  lab.engine: { kind: engine }
+phases:
+  - id: Explore
+    role: lab.explore
+    prompt: explore
+    transitions: [{ on: success, target: Build }]
+  - id: Build
+    role: lab.build
+    prompt: build
+    transitions:
+      - { on: success, target: Check }
+      - { on: below_threshold, target: Explore }
+  - id: Check
+    role: lab.check
+    prompt: check
+    transitions:
+      - { on: success }
+      - { on: below_threshold, target: Build }
+      - { on: data_issue, target: Check }
+"""
+
+INSPECT = QualifiedTool.parse("lab/inspect")
+SEED = QualifiedTool.parse("lab/seed")
+SKIP = frozenset({"_config_goal", "_config_results_dir"})
+IMAGE = ImageRef(repository="mr-governor/lab", digest="sha256:" + "a" * 64)
+NOW = datetime(2026, 12, 27, 12, tzinfo=UTC)
+
+
+class Inspected(BaseModel):
+    fingerprint: str
+
+
+class Seeded(BaseModel):
+    goal: str
+
+
+class Scored(BaseModel):
+    score: float
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = NOW
+
+    def __call__(self) -> datetime:
+        self.now += timedelta(seconds=1)
+        return self.now
+
+
+class ScoreSignal:
+    """Each visit's score is the best ``score`` a ``lab/score`` call returned."""
+
+    def __init__(self, triggers: frozenset[str] = frozenset({"below_threshold"})) -> None:
+        self._rule = StagnationRule(triggers=triggers, max_trips=3)
+
+    @property
+    def stagnation(self) -> StagnationRule:
+        return self._rule
+
+    def score(self, events: Sequence[ToolCalled]) -> Progress | None:
+        values = [
+            float(e.structured_content["score"])  # type: ignore[arg-type]  # a JSON number
+            for e in events
+            if e.tool == "lab/score" and e.structured_content and "score" in e.structured_content
+        ]
+        return Progress(value=max(values), better=Better.HIGHER) if values else None
+
+
+@dataclass
+class LabPolicy:
+    """Inspects the subject, seeds the run, and records each hook it saw."""
+
+    goal: str | None = "default"
+    halt_after: int | None = None
+    on_end: Callable[[PhaseEndContext], Awaitable[PhaseEndResult]] | None = None
+    seen: list[str] = field(default_factory=list)
+    termination: str | None = None
+
+    @property
+    def declared_tools(self) -> frozenset[QualifiedTool]:
+        return frozenset({INSPECT, SEED})
+
+    async def preflight(self, context: PreflightContext) -> PreflightResult:
+        self.seen.append("preflight")
+        inspected = await context.tools.call(INSPECT)
+        fingerprint = (inspected.structured_content or {}).get("fingerprint")
+        await context.tools.call(SEED, {"goal": self.goal or ""})
+        assert isinstance(fingerprint, str)
+        return Proceed(goal=None, fingerprint=fingerprint)
+
+    async def on_phase_start(self, context: PhaseStartContext) -> PhaseStartResult:
+        self.seen.append(f"start:{context.phase}")
+        return PhaseStartResult()
+
+    async def on_phase_end(self, context: PhaseEndContext) -> PhaseEndResult:
+        self.seen.append(f"end:{context.phase}:{context.trigger}")
+        if self.on_end is not None:
+            return await self.on_end(context)
+        return PhaseEndResult()
+
+    def should_halt(self, context: HaltContext) -> HaltReason | None:
+        if self.halt_after is not None and len(context.history) >= self.halt_after:
+            return HaltReason(reason="lab_halt")
+        return None
+
+    async def finalize(self, context: FinalizeContext) -> JsonObject:
+        self.seen.append("finalize")
+        self.termination = context.termination_reason
+        return {"visits": len(context.history)}
+
+
+def lab_catalog() -> ToolCatalog:
+    return ToolCatalog.of(
+        ["lab/get", "lab/put", "lab/score"],
+        engine_only=[
+            "lab/inspect",
+            "lab/seed",
+            "lab/cancel_jobs",
+            "lab/save_checkpoint",
+            "lab/load_checkpoint",
+        ],
+    )
+
+
+def lab_domain(policy: LabPolicy, *, signal: ScoreSignal | None = None) -> StubDomainPack:
+    profile = EngineProfile(
+        tool_catalog=lab_catalog(),
+        tool_servers=("lab",),
+        checkpoint_target="lab",
+        restore_skip_keys=SKIP,
+        prompts={"explore": "Explore.", "build": "Build.", "check": "Check."},
+        progress_signal=signal,
+    )
+    return StubDomainPack(parse_lifecycle(LIFECYCLE), policy=policy, profile=profile)
+
+
+def outcome(trigger: str, **kwargs: Any) -> PhaseOutcome:
+    return PhaseOutcome(trigger=trigger, **kwargs)
+
+
+type Script = Callable[[PhaseSpec, Any], Awaitable[PhaseOutcome]]
+
+
+def sequence(*steps: str | Script) -> VisitScript:
+    """Visits in order: a trigger name, or a script for that visit."""
+    queue = list(steps)
+
+    async def script(spec: PhaseSpec, session: Any) -> PhaseOutcome:
+        step = queue.pop(0)
+        if isinstance(step, str):
+            return outcome(step)
+        return await step(spec, session)
+
+    return script
+
+
+@dataclass
+class Lab:
+    """One test's world: the shared store and gateway, and a way to build engines."""
+
+    store: FakeRunStore = field(default_factory=FakeRunStore)
+    issuer: FakeCredentialIssuer = field(default_factory=FakeCredentialIssuer)
+    monitor: InMemoryMonitor = field(default_factory=InMemoryMonitor)
+    bus: EventBus = field(default_factory=EventBus)
+    fingerprint: str = "fp-1"
+    states: dict[str, ServerState] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self.sink = EventSink.attached(self.bus)
+
+    def server(self, request: LaunchRequest) -> MCPServer:
+        server, state = ledger_server(
+            "lab", run_id=request.run_id, store=self.store, ledger={"_config_goal": "fresh"}
+        )
+        self.states[request.run_id] = state
+        fingerprint = self.fingerprint
+
+        @server.tool()
+        def inspect() -> Inspected:
+            return Inspected(fingerprint=fingerprint)
+
+        @server.tool()
+        def seed(goal: str) -> Seeded:
+            state.ledger["_config_goal"] = goal
+            return Seeded(goal=goal)
+
+        @server.tool()
+        def score(value: float) -> Scored:
+            return Scored(score=value)
+
+        return server
+
+    def engine(
+        self,
+        policy: LabPolicy,
+        script: VisitScript,
+        *,
+        signal: ScoreSignal | None = None,
+        sleep: Callable[[float], Awaitable[None]] | None = None,
+        **kwargs: Any,
+    ) -> tuple[WorkflowEngine, GatewayDispatcher, GatewayLauncher]:
+        domain = lab_domain(policy, signal=signal)
+        gateway = FakeGateway(resolve_domain(domain).policy, issuer=self.issuer)
+        dispatcher = GatewayDispatcher(gateway, script)
+        launcher = GatewayLauncher(gateway, self.server)
+        extra: dict[str, Any] = {"sleep": sleep} if sleep is not None else {}
+        engine = WorkflowEngine(
+            domain=domain,
+            dispatcher=dispatcher,
+            launcher=launcher,
+            sessions=GatewaySessions(gateway),
+            issuer=self.issuer,
+            run_store=self.store,
+            pricing=PriceTable({"model-a": ModelPrice(input=1, output=2)}),
+            monitor=self.monitor,
+            bus=self.bus,
+            images={"lab": IMAGE},
+            default_models={"standard": "model-a"},
+            clock=Clock(),
+            **extra,
+            **kwargs,
+        )
+        return engine, dispatcher, launcher
+
+
+@pytest.fixture
+def lab() -> Lab:
+    return Lab()
+
+
+# ----- tests ---------------------------------------------------------------
+
+
+def run(lab: Lab, policy: LabPolicy, script: Any, **kwargs: Any) -> RunResult:
+    run_id = kwargs.pop("run_id", "run-1")
+    request_args = {k: kwargs.pop(k) for k in ("resume", "restart_from", "models") if k in kwargs}
+    engine, _, _ = lab.engine(policy, script, **kwargs)
+    return asyncio.run(engine.run(RunRequest(run_id=run_id, **request_args)))
+
+
+async def index_of(lab: Lab, run_id: str) -> CheckpointIndex:
+    ref = StoredRef(run_id=run_id, tree=StoreTree.RECORDS, name=CHECKPOINT_INDEX_ENTRY)
+    return CheckpointIndex.model_validate_json(await lab.store.read(ref))
+
+
+def system_text(spec: PhaseSpec) -> str:
+    return "\n".join(section.text for section in spec.system)
+
+
+def test_a_run_goes_forward_to_the_end(lab: Lab) -> None:
+    policy = LabPolicy()
+    engine, dispatcher, launcher = lab.engine(policy, sequence("success", "success", "success"))
+    result = asyncio.run(engine.run(RunRequest(run_id="run-1")))
+
+    assert result.termination_reason == TERMINAL_SUCCESS
+    assert result.phases_visited == ("Explore", "Build", "Check")
+    assert [r.phase for r in result.committed] == ["Explore", "Build", "Check"]
+    assert policy.seen == [
+        "preflight",
+        "start:Explore",
+        "end:Explore:success",
+        "start:Build",
+        "end:Build:success",
+        "start:Check",
+        "end:Check:success",
+        "finalize",
+    ]
+    assert policy.termination == TERMINAL_SUCCESS
+    assert result.domain_outcome == {"visits": 3}
+    # Every visit was closed on the tool server before the next started.
+    assert lab.states["run-1"].closed_visits == [0, 1, 2]
+    # Each visit ran as its phase's role, with its own subject and the bound model.
+    roles = [c.role for c in lab.issuer.issued if c.sub.startswith("run-1/phase-")]
+    assert roles == ["lab.explore", "lab.build", "lab.check"]
+    assert [s.model for s in dispatcher.specs] == ["model-a"] * 3
+    assert dispatcher.specs[0].system[0].text == "Explore."
+    # The tool server is removed when the run ends.
+    assert launcher.running == {}
+    assert [r.target for r in launcher.launched] == ["lab"]
+    # Events, records and spans.
+    kinds = lab.sink.kinds()
+    assert kinds.count(PhaseStarted.model_fields["kind"].default) == 3
+    assert kinds.count(PhaseFinished.model_fields["kind"].default) == 3
+    assert kinds[-1] == RunFinished.model_fields["kind"].default
+    summary = asyncio.run(
+        lab.store.read(StoredRef(run_id="run-1", tree=StoreTree.RECORDS, name=SUMMARY_ENTRY))
+    )
+    assert json.loads(summary)["termination_reason"] == TERMINAL_SUCCESS
+    index = asyncio.run(index_of(lab, "run-1"))
+    assert [b.phase for b in index.committed] == ["Explore", "Build", "Check"]
+    assert all(b.checkpoint is not None for b in index.committed)
+    assert index.next_phase is None
+    run_span = lab.monitor.by_kind(SpanKind.RUN)[0]
+    assert run_span.attributes["governor.termination_reason"] == TERMINAL_SUCCESS
+    phase_spans = lab.monitor.by_kind(SpanKind.PHASE)
+    assert [s.attributes["governor.phase.transition_direction"] for s in phase_spans] == [
+        "forward",
+        "forward",
+        "terminal",
+    ]
+
+
+def test_a_backtrack_carries_its_directive_and_narrows_the_token(lab: Lab) -> None:
+    directive = BacktrackDirective(
+        hypothesis="the put was wrong",
+        required_tools=frozenset({QualifiedTool.parse("lab/get")}),
+        forbidden_tools=frozenset({QualifiedTool.parse("lab/put")}),
+    )
+    denied: list[str] = []
+
+    async def reentered(spec: PhaseSpec, session: Any) -> PhaseOutcome:
+        assert spec.directive == directive
+        try:
+            await session.call("lab/put", {"key": "k", "value": 1})
+        except ToolAuthorizationError as exc:
+            denied.append(str(exc.tool))
+        return outcome("success")
+
+    script = sequence(
+        "success",
+        lambda spec, session: _ret(outcome("below_threshold", directive=directive)),
+        reentered,
+        "success",
+        "success",
+    )
+    result = run(lab, LabPolicy(), script)
+
+    assert result.termination_reason == TERMINAL_SUCCESS
+    assert result.phases_visited == ("Explore", "Build", "Explore", "Build", "Check")
+    assert denied == ["lab/put"]
+    assert [r.phase for r in result.attempts] == ["Explore", "Build"]
+    assert [r.phase for r in result.committed] == ["Explore", "Build", "Check"]
+    assert result.backtracks == 1
+    deny = [c.deny for c in lab.issuer.issued if c.sub == "run-1/phase-2"]
+    assert deny == [frozenset({QualifiedTool.parse("lab/put")})]
+
+
+async def _ret(value: PhaseOutcome) -> PhaseOutcome:
+    return value
+
+
+def test_a_self_loop_is_a_backtrack_that_carries_its_directive(lab: Lab) -> None:
+    directive = BacktrackDirective(
+        hypothesis="check again", required_tools=frozenset({QualifiedTool.parse("lab/get")})
+    )
+
+    async def again(spec: PhaseSpec, session: Any) -> PhaseOutcome:
+        assert spec.directive == directive
+        return outcome("success")
+
+    script = sequence(
+        "success",
+        "success",
+        lambda spec, session: _ret(outcome("data_issue", directive=directive)),
+        again,
+    )
+    result = run(lab, LabPolicy(), script)
+
+    assert result.termination_reason == TERMINAL_SUCCESS
+    assert result.phases_visited == ("Explore", "Build", "Check", "Check")
+    assert [r.phase for r in result.attempts] == ["Check"]
+    assert result.backtracks == 1
+
+
+def test_the_backtrack_cap_halts_the_run(lab: Lab) -> None:
+    policy = LabPolicy()
+    script = sequence(*(["success", "below_threshold"] * 3))
+    result = run(lab, policy, script)
+
+    assert result.termination_reason == LOOP_GUARD
+    assert result.detail == {"from": "Build", "to": "Explore"}
+    assert result.backtracks == 2
+    assert policy.termination == LOOP_GUARD
+    # The halted run's index still knows where it was going.
+    assert asyncio.run(index_of(lab, "run-1")).next_phase == "Explore"
+
+
+def _scoring(value: float | None, trigger: str) -> Any:
+    async def visit(spec: PhaseSpec, session: Any) -> PhaseOutcome:
+        if value is not None:
+            await session.call("lab/score", {"value": value})
+        return outcome(trigger)
+
+    return visit
+
+
+def test_barren_trips_halt_with_global_stagnation(lab: Lab) -> None:
+    script = sequence(
+        "success",
+        _scoring(0.5, "success"),
+        "below_threshold",
+        _scoring(0.4, "success"),
+        "below_threshold",
+        _scoring(0.4, "success"),
+        "below_threshold",
+    )
+    result = run(lab, LabPolicy(), script, signal=ScoreSignal())
+    assert result.termination_reason == GLOBAL_STAGNATION
+    assert [r.score for r in result.committed if r.phase == "Build"] == [0.4]
+
+
+def test_stagnation_at_a_plateau_is_a_ceiling(lab: Lab) -> None:
+    script = sequence(
+        "success",
+        _scoring(0.5, "success"),
+        _scoring(0.5, "below_threshold"),
+        _scoring(0.5, "success"),
+        _scoring(0.499, "below_threshold"),
+        _scoring(0.5, "success"),
+        _scoring(0.5, "below_threshold"),
+    )
+    result = run(lab, LabPolicy(), script, signal=ScoreSignal())
+    assert result.termination_reason == PLATEAU_CEILING
+
+
+def test_a_passed_deadline_cancels_the_visit_and_exits_on_the_budget_trigger(
+    lab: Lab,
+) -> None:
+    started = asyncio.Event()
+
+    lifetimes: list[float] = []
+
+    async def hang(spec: PhaseSpec, session: Any) -> PhaseOutcome:
+        assert spec.deadline is not None
+        claims = lab.issuer.claims(spec.token)
+        assert claims is not None
+        # The phase token outlives the visit's deadline.
+        lifetimes.append((claims.expires_at - spec.deadline).total_seconds())
+        started.set()
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+    timers: list[float] = []
+
+    async def deadline_only_for_build(seconds: float) -> None:
+        timers.append(seconds)
+        if len(timers) == 2:
+            # The deadline passes once the visit is under way.
+            await started.wait()
+            return None
+        await asyncio.Event().wait()
+
+    policy = LabPolicy()
+    engine, dispatcher, _ = lab.engine(
+        policy,
+        sequence("success", hang, "success", "success", "success"),
+        sleep=deadline_only_for_build,
+    )
+    result = asyncio.run(engine.run(RunRequest(run_id="run-1")))
+
+    assert dispatcher.cancelled == [("Build", 1)]
+    build = result.attempts[1] if result.attempts else result.committed[1]
+    assert build.outcome.exhausted is BudgetDimension.DEADLINE
+    assert build.trigger == "below_threshold"
+    assert "end:Build:below_threshold" in policy.seen
+    assert lab.states["run-1"].closed_visits[:2] == [0, 1]
+    assert result.termination_reason == TERMINAL_SUCCESS
+    assert timers[0] == pytest.approx(600, abs=5)
+    assert lifetimes and lifetimes[0] > 0
+
+
+def test_a_resumed_run_continues_and_keeps_its_own_configuration(lab: Lab) -> None:
+    async def explore(spec: PhaseSpec, session: Any) -> PhaseOutcome:
+        await session.call("lab/put", {"key": "cleaned", "value": True})
+        return outcome("success")
+
+    first = run(lab, LabPolicy(halt_after=2), sequence(explore, "success"))
+    assert first.termination_reason == "lab_halt"
+
+    second = run(lab, LabPolicy(goal="second"), sequence("success"), run_id="run-2")
+    assert second.start is StartKind.RESUME
+    assert second.source_run == "run-1"
+    assert second.phases_visited == ("Check",)
+    assert [r.phase for r in second.committed] == ["Explore", "Build", "Check"]
+    state = lab.states["run-2"]
+    assert state.ledger["cleaned"] is True
+    # The new run's seeded configuration wins over the restored one.
+    assert state.ledger["_config_goal"] == "second"
+    assert state.loaded[0].skipped == ["_config_goal"]
+    assert asyncio.run(index_of(lab, "run-2")).next_phase is None
+    assert SKIP >= {"_config_goal"}
+
+
+def test_a_finished_run_is_not_resumed(lab: Lab) -> None:
+    run(lab, LabPolicy(), sequence("success", "success", "success"))
+    second = run(lab, LabPolicy(), sequence("success", "success", "success"), run_id="run-2")
+    assert second.start is StartKind.FRESH
+    assert "terminal state" in second.start_note
+    assert second.phases_visited == ("Explore", "Build", "Check")
+    assert lab.states["run-2"].loaded == []
+
+
+def test_resume_can_be_turned_off(lab: Lab) -> None:
+    run(lab, LabPolicy(halt_after=1), sequence("success"))
+    second = run(
+        lab, LabPolicy(), sequence("success", "success", "success"), run_id="run-2", resume=False
+    )
+    assert second.start is StartKind.FRESH
+    assert second.phases_visited[0] == "Explore"
+
+
+def test_another_subject_does_not_resume(lab: Lab) -> None:
+    run(lab, LabPolicy(halt_after=1), sequence("success"))
+    lab.fingerprint = "fp-2"
+    second = run(lab, LabPolicy(), sequence("success", "success", "success"), run_id="run-2")
+    assert second.start is StartKind.FRESH
+
+
+def test_restart_from_a_phase_demotes_later_visits(lab: Lab) -> None:
+    run(lab, LabPolicy(), sequence("success", "success", "success"))
+    engine, dispatcher, _ = lab.engine(LabPolicy(), sequence("success", "success"))
+    second = asyncio.run(engine.run(RunRequest(run_id="run-2", restart_from="Build")))
+
+    assert second.start is StartKind.RESTART
+    assert second.phases_visited == ("Build", "Check")
+    assert [r.phase for r in second.committed] == ["Explore", "Build", "Check"]
+    assert [r.phase for r in second.attempts] == ["Build", "Check"]
+    first_index = asyncio.run(index_of(lab, "run-1"))
+    restored = lab.states["run-2"].loaded
+    assert len(restored) == 1
+    assert first_index.committed[0].checkpoint is not None
+    assert "Prior attempts for Build" in system_text(dispatcher.specs[0])
+
+
+def test_restart_without_a_checkpoint_fails_the_run(lab: Lab) -> None:
+    result = run(lab, LabPolicy(), sequence(), restart_from="Build")
+    assert result.termination_reason == FAILED
+    assert result.error is not None and "No checkpoint" in result.error
+
+
+def test_a_denied_engine_call_fails_the_run_even_when_caught(lab: Lab) -> None:
+    async def sneaky(context: PhaseEndContext) -> PhaseEndResult:
+        try:
+            await context.tools.call("lab/score", {"value": 1.0})
+        except ToolAuthorizationError:
+            pass
+        return PhaseEndResult()
+
+    policy = LabPolicy(on_end=sneaky)
+    result = run(lab, policy, sequence("success", "success", "success"))
+    assert result.termination_reason == FAILED
+    assert result.error is not None and "MissingGrantError" in result.error
+    assert [str(d.tool) for d in result.denials] == ["lab/score"]
+    assert result.denials[0].hook == "on_phase_end"
+    denials = asyncio.run(
+        lab.store.read(StoredRef(run_id="run-1", tree=StoreTree.RECORDS, name="denials.json"))
+    )
+    assert "lab/score" in denials.decode()
+
+
+def test_a_preflight_halt_runs_no_visit(lab: Lab) -> None:
+    class Halting(LabPolicy):
+        async def preflight(self, context: PreflightContext) -> Any:
+            return Halt(reason="metric_unsupported", detail={"metric": "x"})
+
+    policy = Halting()
+    engine, dispatcher, launcher = lab.engine(policy, sequence())
+    result = asyncio.run(engine.run(RunRequest(run_id="run-1")))
+    assert result.termination_reason == "metric_unsupported"
+    assert result.detail == {"metric": "x"}
+    assert dispatcher.specs == []
+    assert launcher.running == {}
+
+
+def test_an_unpriced_model_fails_before_launch(lab: Lab) -> None:
+    engine, _, launcher = lab.engine(LabPolicy(), sequence())
+    result = asyncio.run(engine.run(RunRequest(run_id="run-1", models={"standard": "mystery"})))
+    assert result.termination_reason == FAILED
+    assert result.error is not None and "no price" in result.error
+    assert launcher.launched == []
+
+
+def test_cancel_stops_the_running_visit(lab: Lab) -> None:
+    cancel = asyncio.Event()
+
+    async def hang(spec: PhaseSpec, session: Any) -> PhaseOutcome:
+        cancel.set()
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+    policy = LabPolicy()
+    engine, dispatcher, launcher = lab.engine(policy, sequence("success", hang))
+    result = asyncio.run(engine.run(RunRequest(run_id="run-1"), cancel))
+    assert result.termination_reason == CANCELLED
+    assert dispatcher.cancelled == [("Build", 1)]
+    assert lab.states["run-1"].closed_visits == [0, 1]
+    assert "finalize" not in policy.seen
+    assert launcher.running == {}
+
+
+def test_on_phase_end_overrides_land_on_the_span(lab: Lab) -> None:
+    async def demote(context: PhaseEndContext) -> PhaseEndResult:
+        if context.phase == "Build" and context.visit == 1:
+            return PhaseEndResult(trigger="below_threshold", reason="not good enough")
+        return PhaseEndResult()
+
+    result = run(
+        lab,
+        LabPolicy(on_end=demote),
+        sequence("success", "success", "success", "success", "success"),
+    )
+    assert result.phases_visited == ("Explore", "Build", "Explore", "Build", "Check")
+    build = lab.monitor.by_kind(SpanKind.PHASE)[1]
+    assert build.attributes["governor.phase.transition_overridden"] is True
+    assert build.attributes["governor.phase.specialist_trigger"] == "success"
+    assert build.attributes["governor.phase.transition_trigger"] == "below_threshold"
+    assert build.attributes["governor.phase.override_reason"] == "not good enough"
+
+
+def test_an_undeclared_trigger_ends_with_invalid_transition(lab: Lab) -> None:
+    result = run(lab, LabPolicy(), sequence("bogus"))
+    assert result.termination_reason == INVALID_TRANSITION
+    assert asyncio.run(index_of(lab, "run-1")).next_phase is None
+
+
+def test_open_findings_reach_later_phases_until_discharged(lab: Lab) -> None:
+    finding = BacktrackDirective(
+        hypothesis="score it",
+        required_tools=frozenset({QualifiedTool.parse("lab/score")}),
+    )
+
+    async def build(spec: PhaseSpec, session: Any) -> PhaseOutcome:
+        assert "Open finding from Explore" in system_text(spec)
+        await session.call("lab/score", {"value": 0.1})
+        return outcome("success")
+
+    engine, dispatcher, _ = lab.engine(
+        LabPolicy(),
+        sequence(lambda s, x: _ret(outcome("success", directive=finding)), build, "success"),
+    )
+    result = asyncio.run(engine.run(RunRequest(run_id="run-1")))
+    assert result.termination_reason == TERMINAL_SUCCESS
+    assert "Open finding" not in system_text(dispatcher.specs[2])
+
+
+def test_tool_events_reach_the_bus_and_on_phase_end(lab: Lab) -> None:
+    seen: list[tuple[str, ...]] = []
+
+    async def record(context: PhaseEndContext) -> PhaseEndResult:
+        seen.append(tuple(e.tool for e in context.tool_events))
+        return PhaseEndResult()
+
+    script = sequence(_scoring(None, "success"), _scoring(0.3, "success"), "success")
+    run(lab, LabPolicy(on_end=record), script)
+    assert seen == [(), ("lab/score",), ()]
+    assert [e.tool for e in lab.sink.of_type(ToolCalled)] == ["lab/score"]
+
+
+@pytest.mark.parametrize("max_iterations", [2])
+def test_the_iteration_cap_ends_the_run(lab: Lab, max_iterations: int) -> None:
+    result = run(lab, LabPolicy(), sequence("success", "success"), max_iterations=max_iterations)
+    assert result.termination_reason == "max_iterations"

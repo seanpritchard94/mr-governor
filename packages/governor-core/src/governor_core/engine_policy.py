@@ -65,7 +65,6 @@ __all__ = [
     "PreflightContext",
     "PreflightResult",
     "Proceed",
-    "SubjectIdentity",
     "VisitRecord",
     "resolve_phase_end",
 ]
@@ -92,25 +91,19 @@ class VisitRecord(FrozenModel):
 # ----- Results ------------------------------------------------------------------
 
 
-class SubjectIdentity(FrozenModel):
-    """What the run works on, as the domain identifies it.
-
-    ``fingerprint`` identifies the subject's content: it is recorded with each
-    checkpoint and selects one on resume. ``scope`` keys cross-run memory
-    (from Phase 4); a domain may let the run override it (the DS pack's
-    ``dataset_id``).
-    """
-
-    fingerprint: str = Field(min_length=1)
-    scope: str | None = Field(default=None, min_length=1)
-
-
 class Proceed(FrozenModel):
-    """Start the run. ``goal`` picks goal-dependent roles (``ResolvedLifecycle.phase_role``)."""
+    """Go on with the run.
+
+    ``goal`` is the run's goal (it picks goal-dependent roles) and
+    ``fingerprint`` the content fingerprint of its subject, which selects a
+    checkpoint on resume (plan 1.4). Both come from the domain's inspection
+    tools; a domain with neither leaves them ``None``, and then the run
+    neither resumes nor restarts.
+    """
 
     kind: Literal["proceed"] = "proceed"
     goal: str | None = None
-    subject: SubjectIdentity | None = None
+    fingerprint: str | None = Field(default=None, min_length=1)
 
 
 class Halt(FrozenModel):
@@ -212,8 +205,9 @@ class FinalizeContext:
     run_id: str
     history: tuple[VisitRecord, ...]
     tools: EngineTools
-    backtrack_cap_reached: bool = False
-    """The run stopped because a backtrack edge hit ``max_backtracks``."""
+    termination_reason: str = ""
+    """Why the run ended (``terminal_success``, ``loop_guard``, ...), so a
+    policy can act on a halt, such as a last blend before a backtrack-cap halt."""
 
 
 # ----- The interface --------------------------------------------------------------

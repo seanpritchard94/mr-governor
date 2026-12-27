@@ -13,8 +13,8 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from governor_core.engine.progress import Better, Progress, StagnationRule
 from governor_core.events import ToolCalled
-from governor_core.progress import Progress
 from governor_data_science.pack.metrics import best_of, is_lower_better
 from governor_data_science.pack.results import ScoreReport, parse
 
@@ -36,7 +36,23 @@ def score_reports(events: Sequence[ToolCalled]) -> list[ScoreReport]:
 
 
 class DsProgressSignal:
-    def measure(self, events: Sequence[ToolCalled]) -> Progress | None:
+    """GOVERNOR's stagnation rule: three ``below_threshold`` exits in a row without a new best."""
+
+    @property
+    def stagnation(self) -> StagnationRule:
+        return StagnationRule(triggers=frozenset({"below_threshold"}))
+
+    def score(self, events: Sequence[ToolCalled]) -> Progress | None:
+        measured = self.measure(events)
+        if measured is None:
+            return None
+        metric, value = measured
+        return Progress(
+            value=value, better=Better.LOWER if is_lower_better(metric) else Better.HIGHER
+        )
+
+    def measure(self, events: Sequence[ToolCalled]) -> tuple[str, float] | None:
+        """The visit's target metric and its best score on it, or ``None``."""
         values: list[float] = []
         metric: str | None = None
         for report in score_reports(events):
@@ -51,6 +67,4 @@ class DsProgressSignal:
         if metric is None:
             return None
         best = best_of(values, metric)
-        if best is None:
-            return None
-        return Progress(metric=metric, score=best, higher_is_better=not is_lower_better(metric))
+        return None if best is None else (metric, best)

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import pytest
 
+from governor_core.engine.profile import control_plane_tools
 from governor_core.lifecycle import (
     EngineGrants,
     ResolvedLifecycle,
@@ -29,9 +30,12 @@ def resolved(pack: DataSciencePack) -> ResolvedLifecycle:
     schema = pack.lifecycle()
     return resolve_lifecycle(
         schema,
-        catalog=pack.tool_catalog(),
+        catalog=pack.engine_profile().tool_catalog,
         goal_tools=pack.goal_tool_lists(schema),
-        engine=EngineGrants(declared=pack.engine_policy().declared_tools),
+        engine=EngineGrants(
+            control_plane=control_plane_tools(pack.engine_profile()),
+            declared=pack.engine_policy().declared_tools,
+        ),
     )
 
 
@@ -123,6 +127,16 @@ def test_budgets_and_exit_preference_match_governor(pack: DataSciencePack) -> No
     }
 
 
+def test_the_engine_profile(pack: DataSciencePack) -> None:
+    profile = pack.engine_profile()
+    assert profile.tool_servers == ("ds-tools",)
+    assert profile.checkpoint_target == "ds-tools"
+    assert "_config_target_col" in profile.restore_skip_keys
+    assert "_config_resampled" not in profile.restore_skip_keys
+    for phase in pack.lifecycle().phases:
+        assert profile.prompt_text(phase.prompt).strip()
+
+
 def test_forecasting_prompts_override_four_phases(pack: DataSciencePack) -> None:
     for phase in ("FeatureEngineering", "Modeling", "Tuning", "Evaluation"):
         assert pack.prompt(phase, "forecasting") != pack.prompt(phase, "classification")
@@ -130,8 +144,10 @@ def test_forecasting_prompts_override_four_phases(pack: DataSciencePack) -> None
 
 
 def test_catalog_covers_governors_tool_table(pack: DataSciencePack) -> None:
-    names = pack.tool_catalog().names()
+    names = pack.engine_profile().tool_catalog.names()
     # GOVERNOR's _TOOL_TABLE has 73 tools; with the job-status tool and the
-    # eight engine endpoints beyond the table, the catalog has 82.
-    assert len(names) == 82
-    assert qualify("restore_unresampled_split") in pack.tool_catalog().engine_only()
+    # eight engine endpoints beyond the table, the catalog has 82, plus the
+    # MCP kit's three control-plane tools.
+    assert len(names) == 85
+    assert qualify("cancel_jobs") in pack.engine_profile().tool_catalog.engine_only()
+    assert qualify("restore_unresampled_split") in pack.engine_profile().tool_catalog.engine_only()
