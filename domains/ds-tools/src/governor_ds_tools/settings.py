@@ -27,6 +27,8 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from governor_core.types.ids import RunId
+
 __all__ = ["ContainerSettings", "LaunchOptions", "LaunchSettings"]
 
 
@@ -65,7 +67,8 @@ class ContainerSettings(BaseSettings):
     # extra="ignore": the kit's own MRG_MCP_* variables share the prefix.
     model_config = SettingsConfigDict(env_prefix="MRG_", extra="ignore", frozen=True)
 
-    run_id: Annotated[str, Field(min_length=1)]
+    run_id: RunId
+    """Checked as the core checks every run id, before it names a directory."""
     target: Annotated[str, Field(min_length=1)]
     launch_options: LaunchOptions
     run_store_root: Path
