@@ -1,0 +1,26 @@
+[project]
+name = "governor-llm-anthropic"
+version = "0.1.0"
+description = "mr-governor ModelClient adapter for the Anthropic Messages protocol, through the LLM gateway."
+readme = "README.md"
+requires-python = ">=3.14"
+# Workspace dependencies also need an entry under [tool.uv.sources].
+dependencies = [
+    "governor-core",
+    "httpx2>=2.18.2,<3",
+    "pydantic>=2.14.4",
+]
+
+[project.entry-points."governor.model"]
+anthropic = "governor_llm_anthropic.loader:load"
+
+[dependency-groups]
+dev = ["governor-testkit"]
+
+[tool.uv.sources]
+governor-core = { workspace = true }
+governor-testkit = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"

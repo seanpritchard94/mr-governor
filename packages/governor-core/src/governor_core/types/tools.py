@@ -6,10 +6,18 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from governor_core.types.json import JsonObject
 
-__all__ = ["TOOL_NAME_PATTERN", "ToolCall", "ToolResult", "ToolSpec"]
+__all__ = ["REFUSAL_CODE_KEY", "TOOL_NAME_PATTERN", "ToolCall", "ToolResult", "ToolSpec"]
 
 TOOL_NAME_PATTERN = r"^[A-Za-z0-9_./-]{1,128}$"
 """Tool names as MCP allows them, plus ``/`` for qualified ``target/tool`` names."""
+
+REFUSAL_CODE_KEY = "refusal_code"
+"""The structured-content key under which a tool reports why it refused.
+
+A tool that declines to act (such as ``stack_models`` refusing a resampled
+split) returns a short code under this key, so gates and engine policy match
+on the code, never on message text (architecture 7.8, review queue 1.5).
+"""
 
 
 def _empty_object_schema() -> JsonObject:
@@ -58,3 +66,10 @@ class ToolResult(BaseModel):
     text: str = ""
     structured_content: JsonObject | None = None
     is_error: bool = False
+
+    @property
+    def refusal_code(self) -> str | None:
+        """The tool's refusal code (:data:`REFUSAL_CODE_KEY`), if it reported one."""
+        content = self.structured_content
+        code = content.get(REFUSAL_CODE_KEY) if content is not None else None
+        return code if isinstance(code, str) and code else None
