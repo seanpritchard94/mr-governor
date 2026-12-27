@@ -31,7 +31,7 @@ services:
       ds-tools: {condition: service_healthy}
 
   jwks:
-    image: python:3.12-slim
+    image: python:3.14-slim
     command: ["python", "-u", "/srv/jwks_server.py"]
     volumes:
       - ./jwks_server.py:/srv/jwks_server.py:ro

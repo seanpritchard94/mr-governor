@@ -10,7 +10,7 @@
           "http_status": 200,
           "headers": {
             "content-type": "text/event-stream",
-            "mcp-session-id": "24OS+HTOwSosrg1TDVDMLc28b+kvjTnfZucWwYs4GBKPLEIKaD213DLQM9zyqW3amCB9mnklVDXKKzQWFJv+mSMa5E7fniJDfBcji5WRy6w7pbmj2OxJBj1xF8NaPHz8eDuvMaTr602jD9KdTKUTfixf5l9E7F6gqR5vpUI9DaO35UO/2q2Bmow2tXTksmtDYHyA"
+            "mcp-session-id": "fO3dyDbmGOajgpCfU/zfVdLs8odyvUuu/ktxLIgju6njofyHKUCEjhMg7GejbuRotLj7DJmbt6nkLpYp1R7eBSU9nh67yvfHbczZwXeOKGVNRUzUR7r0a061GG3SC7dSmq6Ys+ql5ybS72Up30mWz6JC/zimer05UZ6EFAP8FjfLr/+ztZ+RGte3JFBqjjg5UrfT"
           },
           "body": {
             "jsonrpc": "2.0",
@@ -80,7 +80,7 @@
         }
       },
       "jwks_fetches_seen_by_jwks_server": [
-        "172.18.0.7 - - [27/Dec/2026 18:51:01] \"GET /jwks.json HTTP/1.1\" 200 -"
+        "172.18.0.7 - - [27/Dec/2026 19:06:41] \"GET /jwks.json HTTP/1.1\" 200 -"
       ]
     },
     "cel_claims_and_tool_names": {
@@ -297,8 +297,8 @@
       },
       "admin_put_policy": 200,
       "admin_put_targets": 200,
-      "registration_to_routable_seconds": 0.355,
-      "routable_after_last_put_seconds": 0.332,
+      "registration_to_routable_seconds": 0.274,
+      "routable_after_last_put_seconds": 0.251,
       "run_b_token_on_run_b": {
         "server": "ds-tools-run-b",
         "run_id": "run-b",
@@ -328,7 +328,7 @@
         },
         "body": {
           "jsonrpc": "2.0",
-          "id": 110,
+          "id": 109,
           "error": {
             "code": -32603,
             "message": "failed to send message"
@@ -426,7 +426,7 @@
         },
         "body": {
           "jsonrpc": "2.0",
-          "id": 124,
+          "id": 123,
           "result": {
             "content": [
               {
@@ -447,7 +447,7 @@
         },
         "body": {
           "jsonrpc": "2.0",
-          "id": 126,
+          "id": 125,
           "result": {
             "content": [
               {
@@ -526,7 +526,7 @@
           },
           "body": {
             "jsonrpc": "2.0",
-            "id": 148,
+            "id": 146,
             "error": {
               "code": -32602,
               "message": "unknown resource"
@@ -542,7 +542,7 @@
           },
           "body": {
             "jsonrpc": "2.0",
-            "id": 149,
+            "id": 147,
             "error": {
               "code": -32602,
               "message": "unknown resource"
@@ -556,7 +556,7 @@
           },
           "body": {
             "jsonrpc": "2.0",
-            "id": 150,
+            "id": 148,
             "error": {
               "code": -32603,
               "message": "failed to send message"
@@ -572,7 +572,7 @@
           },
           "body": {
             "jsonrpc": "2.0",
-            "id": 152,
+            "id": 150,
             "error": {
               "code": -32602,
               "message": "unknown resource"
@@ -588,7 +588,7 @@
           },
           "body": {
             "jsonrpc": "2.0",
-            "id": 153,
+            "id": 151,
             "result": {
               "content": [
                 {
@@ -629,17 +629,17 @@
       "question": "Access logs with JWT claims, streamable",
       "verdict": "yes",
       "summary": "Each MCP request logs one JSON line with the CEL fields we add (sub, jti, role, run_id, method, target/tool) and its status; the same record is exported over OTLP.",
-      "stdout_request_lines": 213,
+      "stdout_request_lines": 211,
       "stdout_tool_call_lines": 69,
       "stdout_sample": [
         {
           "level": "info",
-          "time": "2026-12-27T18:51:02.645184Z",
+          "time": "2026-12-27T19:06:42.948286Z",
           "scope": "request",
           "gateway": "default/default",
           "listener": "mcp",
           "route": "internal//runs/run-a/mcp",
-          "src.addr": "172.18.0.1:61252",
+          "src.addr": "172.18.0.1:56148",
           "http.method": "POST",
           "http.host": "127.0.0.1",
           "http.path": "/runs/run-a/mcp",
@@ -651,11 +651,11 @@
           "mcp.target": "ds-tools",
           "mcp.resource.type": "tool",
           "gen_ai.tool.name": "cast_dtype",
-          "mcp.session.id": "EJ4c4AFjNb+LxUDuXFpYrIH3iK9cM46QYSiiWP3E1MDvt2h9wAIRy7sNYKoyXeWh37nhwsoFA7vTbVGhC/mL5AjJf4weaPxbq/wCadBC0XTQIXcE5tNStYIe9L2ScJCP2qEcFq2HUcpdvf71rY5m3O92SpB4Q9960DkrXuY9cWso8ayZXfgaUHDGTfgOF2tPkxC4",
-          "duration": "2ms",
+          "mcp.session.id": "jB7XsZspC18aeMXBbHBJXx5zHH6AHtG0zSUvknnpMI1EywOKCAFLTywJ4Yw1NJseObG+Nui4w7X1fsnNKl4EJ1oNBsMznnbecv4UP6wCcQ75dDDAZ0M7i/tRCzmM5whPql6xTMRlwrD2q85Lr83xynqUQauMHMQwhmBSCAYA3kpjYlFdHRzeFm3ytqgtusQLmWdY",
+          "duration": "4ms",
           "agentgateway.user": "run-a/phase-107",
           "jwt_sub": "run-a/phase-107",
-          "jwt_jti": "4411d72c-7dc3-4e4a-8c46-1f993182f153",
+          "jwt_jti": "f9c02088-cde1-46c6-8873-89c7e422f449",
           "jwt_role": "ds.cleaning",
           "jwt_run_id": "run-a",
           "mcp_method": "tools/call",
@@ -663,12 +663,12 @@
         },
         {
           "level": "error",
-          "time": "2026-12-27T18:51:02.694367Z",
+          "time": "2026-12-27T19:06:42.997016Z",
           "scope": "request",
           "gateway": "default/default",
           "listener": "mcp",
           "route": "internal//runs/run-a/mcp",
-          "src.addr": "172.18.0.1:61268",
+          "src.addr": "172.18.0.1:56162",
           "http.method": "POST",
           "http.host": "127.0.0.1",
           "http.path": "/runs/run-a/mcp",
@@ -680,13 +680,13 @@
           "mcp.target": "ds-tools",
           "mcp.resource.type": "tool",
           "gen_ai.tool.name": "fit_model",
-          "mcp.session.id": "Uh6aKlD0rlIBcPJNPU7pPO51gnLHbdqZ5T9unMpd1Xf7kY426W4i5FML14ty8N/EGiNdfRIkT8fmWcfnmUSyWhxiXO9sokXFuHXfxWFPxmK3o+qhgXDuFceywQ6BOYnAJhOf1hoCey+Yink6+bzcfba5LWegRMpBPtakghIZ5DNE8QKR2l2E9JMLu85a+RoMDjmJ",
+          "mcp.session.id": "Rg1djq5GGo5J3NaugnCD8bO62jDoopB10Q+fRvXE7JV0GOyt23Da4JaIMMnXpP/X0AjnEbYxuJlkUaWhZF3Uys2MHTObzBBclKj5o7EEql0kx/tzZX1xtM6RZPNZ5IUCy5yjB++n9LnZfcqxtio9rWeA91s47DChwJiLT47z84hXFiMOCZVVzxG6mmdWtbdwnTn0",
           "error": "mcp: authorization denied for tool: ds-tools_fit_model",
           "reason": "Authorization",
           "duration": "0ms",
           "agentgateway.user": "run-a/phase-108",
           "jwt_sub": "run-a/phase-108",
-          "jwt_jti": "0512ccbe-93a9-4ee1-9843-22e2d372aa4b",
+          "jwt_jti": "472e8728-2ad5-4f4f-b066-8f8e9bc7b872",
           "jwt_role": "ds.cleaning",
           "jwt_run_id": "run-a",
           "mcp_method": "tools/call",
@@ -713,13 +713,13 @@
           "mcp.target": "ds-tools",
           "mcp.resource.type": "tool",
           "gen_ai.tool.name": "cast_dtype",
-          "mcp.session.id": "EJ4c4AFjNb+LxUDuXFpYrIH3iK9cM46QYSiiWP3E1MDvt2h9wAIRy7sNYKoyXeWh37nhwsoFA7vTbVGhC/mL5AjJf4weaPxbq/wCadBC0XTQIXcE5tNStYIe9L2ScJCP2qEcFq2HUcpdvf71rY5m3O92SpB4Q9960DkrXuY9cWso8ayZXfgaUHDGTfgOF2tPkxC4",
-          "duration": "2ms",
+          "mcp.session.id": "jB7XsZspC18aeMXBbHBJXx5zHH6AHtG0zSUvknnpMI1EywOKCAFLTywJ4Yw1NJseObG+Nui4w7X1fsnNKl4EJ1oNBsMznnbecv4UP6wCcQ75dDDAZ0M7i/tRCzmM5whPql6xTMRlwrD2q85Lr83xynqUQauMHMQwhmBSCAYA3kpjYlFdHRzeFm3ytqgtusQLmWdY",
+          "duration": "4ms",
           "agentgateway.user": "run-a/phase-107",
           "url.scheme": "http",
           "server.port": "3000",
           "jwt_sub": "run-a/phase-107",
-          "jwt_jti": "4411d72c-7dc3-4e4a-8c46-1f993182f153",
+          "jwt_jti": "f9c02088-cde1-46c6-8873-89c7e422f449",
           "jwt_role": "ds.cleaning",
           "jwt_run_id": "run-a",
           "mcp_method": "tools/call",
@@ -743,10 +743,10 @@
     "config_file_rename_watch": {
       "question": "Side finding: replacing the config file by rename",
       "verdict": "watch lost",
-      "summary": "Replacing the config file by rename twice (a rejected config, then a good one) loaded the good file, but broke the file watch: later in-place admin API writes triggered no reload.",
+      "summary": "Replacing the config file by rename (a rejected config, then a good one) broke the file watch (rename outcomes: ['Failed to reload config: invalid MCP tar', 'loaded']); later in-place admin API writes returned 200 and triggered no reload.",
       "rename_outcomes": [
         "Failed to reload config: invalid MCP target name \"memory_bad\": must match Gateway API SectionName pattern (lowercase letters, digits, '-' and '.'; '+' and '_' are reserved MCP delimiters)",
-        "no reload seen"
+        "loaded"
       ],
       "admin_put_status": [
         200,
@@ -756,8 +756,8 @@
       "last_config_log_lines": [
         "loaded config from File(\"/gateway/agentgateway.yaml\")",
         "loaded config from File(\"/gateway/agentgateway.yaml\")",
-        "loaded config from File(\"/gateway/agentgateway.yaml\")",
-        "Failed to reload config: invalid MCP target name \"memory_bad\": must match Gateway API Sect"
+        "Failed to reload config: invalid MCP target name \"memory_bad\": must match Gateway API Sect",
+        "loaded config from File(\"/gateway/agentgateway.yaml\")"
       ]
     }
   }

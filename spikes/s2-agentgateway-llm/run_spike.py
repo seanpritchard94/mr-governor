@@ -399,7 +399,9 @@ def check_catalog_file() -> Check:
         "cost_after_input_rate_1_to_10": after,
         "cost_after_restoring_the_file": restored,
         "reload_seen_after_seconds": round(seconds, 2),
-        "gateway_log": [ln.get("message") for ln in reload_lines],
+        "gateway_log": [
+            {k: v for k, v in ln.items() if k not in ("time", "scope")} for ln in reload_lines
+        ],
     }
 
 

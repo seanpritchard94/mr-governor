@@ -149,7 +149,11 @@ agentgateway v1.8.1 repository, under `crates/` except `schema/` and
   `ratelimit` (with Redis) and an engine-side service, which could share the
   `CallLog` tally. Its bound is one call per concurrent call in flight, and
   it fails open for an unpriced model, so 3.2's "every bound model is
-  priced" check matters for the budget too. Until then 2.1's refresh check
+  priced" check matters for the budget too. `remoteRateLimit.failureMode`
+  defaults to `failClosed` (HTTP 500 when the service fails), which makes
+  the service a hard dependency of every LLM and decisions call; 3.3
+  chooses the mode and runs the service highly available
+  (`schema/config.md`). Until then 2.1's refresh check
   on `CallLog` usage is the binding control, with the one-token-lifetime
   overspend bound.
 - **6.1** builds guard-service on the webhook contract and the `ExtMcp` gRPC

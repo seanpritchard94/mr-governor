@@ -456,10 +456,10 @@ def check_rename_watch() -> Check:
     ][-4:]
     return {
         "verdict": "watch lost" if seconds is None else "watch kept",
-        "summary": "Replacing the config file by rename twice (a rejected config, then a good one) "
+        "summary": "Replacing the config file by rename (a rejected config, then a good one) "
         + (
-            "loaded the good file, but broke the file watch: later in-place admin API writes "
-            "triggered no reload."
+            f"broke the file watch (rename outcomes: {[o[:40] for o in outcomes]}); later in-place "
+            "admin API writes returned 200 and triggered no reload."
             if seconds is None
             else "did not break the file watch."
         ),
@@ -565,7 +565,10 @@ def _register_run(run_id: str) -> dict[str, Any]:
     A 200 from the admin API only means the file was written; the file watcher reloads it later.
     """
     t0 = time.monotonic()
-    policy, targets = _admin_put_policy(run_id), _admin_put_targets(run_id)
+    policy = _admin_put_policy(run_id)
+    if policy != 200:  # never create the endpoint without its binding
+        raise RuntimeError(f"binding policy PUT for {run_id} failed: {policy}")
+    targets = _admin_put_targets(run_id)
     after_put = wait_for(
         lambda: session(token("ds.cleaning", run_id), run_id).initialize().status == 200
     )
