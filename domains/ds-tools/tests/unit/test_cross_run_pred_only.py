@@ -212,3 +212,24 @@ def test_exclude_dir_skips_current_run(prior_runs: Path) -> None:
     assert not any(n.startswith("run-a/") for n in all_names)
     # run-b is untouched by the exclusion.
     assert "run-b/fit_lgbm" in [n for n, _ in oof]
+
+
+def test_prior_runs_are_found_beside_the_current_run_on_the_run_store(
+    prior_runs: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In the container the results tree is on the run store, not under the
+    working directory (1.9): the scan looks beside the current run's directory."""
+    elsewhere = tmp_path / "workdir"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    oof, _pred, _pred_only = _load_prior_run_oofs(
+        ref_n_rows=100,
+        ref_hash="aaa",
+        is_cls=True,
+        current_names=[],
+        progress=_noop_progress,
+        ref_pred_n_rows=50,
+        ref_pred_hash="ppp",
+        exclude_dir=str(prior_runs / "run-current"),
+    )
+    assert "run-b/fit_lgbm" in [n for n, _ in oof]

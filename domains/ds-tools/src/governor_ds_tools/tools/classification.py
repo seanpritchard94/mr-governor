@@ -3214,7 +3214,10 @@ def _load_prior_run_oofs(
     import json as _json
     from pathlib import Path
 
-    results_dir = Path("results")
+    # Earlier runs' results directories are the current one's siblings: on
+    # the run store, results/<run> (mounted read-only for earlier runs, 1.9).
+    # GOVERNOR's results/ under the working directory is the fallback.
+    results_dir = Path(exclude_dir).parent if exclude_dir else Path("results")
     if not results_dir.is_dir():
         return [], [], []
 
