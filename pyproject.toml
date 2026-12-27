@@ -9,6 +9,8 @@
 required-version = ">=0.11.21"
 
 [tool.uv.workspace]
+# A new group here also needs entries in [tool.ruff] src, [tool.pytest]
+# testpaths and .dockerignore.
 members = ["packages/*", "adapters/*", "services/*", "domains/*", "apps/*"]
 # Spikes are standalone, throwaway projects with their own pyproject.toml.
 exclude = ["spikes/*"]
@@ -37,6 +39,10 @@ src = [
     "apps/*/src",
     "templates/*/src",
 ]
+# ruff's default exclude list skips directories named build, dist or venv at
+# any depth, which would hide a subpackage with one of those names. Local
+# environments and caches are gitignored, which ruff also respects.
+exclude = [".git", ".venv", "node_modules"]
 # Anchored to the root: a nested directory named spikes is still linted.
 extend-exclude = ["spikes/"]
 
@@ -95,6 +101,10 @@ testpaths = [
 # importlib mode lets every project have tests/unit/test_x.py without
 # clashing module names, and keeps test directories off sys.path.
 addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
+# pytest's default also skips directories named build, dist or venv at any
+# depth. Skip only hidden directories and caches; spikes/ and templates/ are
+# left out by collect_ignore in the root conftest.py.
+norecursedirs = [".*", "__pycache__", "*.egg-info"]
 xfail_strict = true
 markers = [
     "contract: a port contract suite (set automatically for tests under tests/contract/)",

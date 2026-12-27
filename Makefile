@@ -1,13 +1,18 @@
 # Thin wrappers over the workspace checks. CI's "Lint, types and tests" job
-# runs these targets; `make check` runs all of them. The templates are checked
-# only in CI (see docs/contributing.md).
+# runs these targets; `make check` runs all of them. The type checks and tests
+# of templates/ run only in CI (see docs/contributing.md).
 
 UV ?= uv
-# The projects that typecheck and images act on: every workspace member (from
-# [tool.uv.workspace] in pyproject.toml) unless PROJECTS is set.
-PROJECTS ?=
+# As in CI, fail instead of rewriting a stale uv.lock: update it on purpose
+# with `uv lock` or `uv sync`.
+export UV_LOCKED := 1
+# The projects that typecheck and images act on: every workspace member,
+# unless PROJECTS is given on the command line (`make typecheck PROJECTS=...`).
+# A PROJECTS variable in the environment is ignored.
+PROJECTS =
 LIST_PROJECTS = projects="$(PROJECTS)"; \
-	[ -n "$$projects" ] || projects=$$($(UV) run python scripts/workspace.py projects) || exit 1
+	[ -n "$$projects" ] || projects=$$($(UV) workspace list --paths) || exit 1; \
+	projects=$$(printf '%s\n' $$projects | sed "s|^$(CURDIR)/||")
 
 .DEFAULT_GOAL := check
 .PHONY: check sync lint ruff format-check imports contracts typecheck test test-unit test-contract fmt images
@@ -59,10 +64,11 @@ fmt:
 	$(UV) run ruff format .
 
 # Build every project's Dockerfile from the repository root, tagged
-# mr-governor/<directory>:dev.
+# mr-governor/<directory>:dev. --load keeps the image in the local store
+# whatever the buildx driver.
 images:
 	@set -e; $(LIST_PROJECTS); built=no; for project in $$projects; do \
 	  [ -f "$$project/Dockerfile" ] || continue; built=yes; \
 	  tag="mr-governor/$$(basename "$$project"):dev"; echo "docker build $$project -> $$tag"; \
-	  docker build -f "$$project/Dockerfile" -t "$$tag" .; \
+	  docker build --load -f "$$project/Dockerfile" -t "$$tag" .; \
 	done; [ "$$built" = yes ] || echo "No project Dockerfiles yet."

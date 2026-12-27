@@ -1,8 +1,12 @@
 # Service images build from the repository root (see templates/service/Dockerfile).
-# This is an allowlist: the context holds only what `uv sync` needs (the root
-# pyproject.toml, uv.lock, .python-version and the member projects), so local
-# environments, caches and secrets such as .env never reach the build.
+# This is an allowlist at the top level: the context holds only what `uv sync`
+# needs (the root pyproject.toml, uv.lock, .python-version and the member
+# projects), plus .gitignore, which hatchling reads so that wheels leave out
+# gitignored files. Inside the member projects it is a denylist, so an
+# untracked file that matches none of the patterns below still reaches the
+# build stage (though only the installed packages reach the final image).
 *
+!.gitignore
 !.python-version
 !pyproject.toml
 !uv.lock
@@ -12,7 +16,7 @@
 !domains/
 !apps/
 
-# Clutter inside the member projects.
+# Clutter and local secrets inside the member projects.
 **/.venv
 **/__pycache__
 **/*.py[cod]

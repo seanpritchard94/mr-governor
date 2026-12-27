@@ -6,12 +6,12 @@ Usage (from the repository root):
     uv run python scripts/workspace.py new service services/engine
     uv run python scripts/workspace.py contracts          # rewrite .importlinter
     uv run python scripts/workspace.py contracts --check  # fail if it is stale
-    uv run python scripts/workspace.py projects           # list the members
 
 The members come from `[tool.uv.workspace]` in the root pyproject.toml, and the
 import contracts (architecture section 9) are generated from them, so a new
-project is covered as soon as it exists. To add a contract, add it to
-`_contracts` below and run `make contracts`.
+project is covered as soon as it exists. Generating them also checks the rules
+every member must follow (see `_member_problems`). To add a contract, add it
+to `_contracts` below and run `make contracts`.
 """
 
 from __future__ import annotations
@@ -37,10 +37,12 @@ TESTKIT = "governor_testkit"
 LAYERED_GROUPS = ("adapters", "domains")
 PATH_PLACEHOLDER = "<group>/<name>"
 KEBAB = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
-# Local clutter that must never be copied out of a template.
-TEMPLATE_IGNORE = shutil.ignore_patterns(
-    "__pycache__", "*.py[cod]", ".DS_Store", ".*_cache", "*.egg-info"
-)
+# Local clutter that must never be copied out of a template (the templates
+# hold no dotfiles, so this also covers a stray .venv, caches and .DS_Store).
+TEMPLATE_IGNORE = shutil.ignore_patterns(".*", "__pycache__", "*.py[cod]", "*.egg-info")
+# Tool settings live only in the root pyproject.toml: ruff stops at the nearest
+# [tool.ruff] table, and pytest run inside a member would use the member's.
+ROOT_ONLY_TOOLS = ("ruff", "mypy", "pytest")
 
 
 @dataclass(frozen=True)
@@ -67,23 +69,55 @@ def groups() -> list[str]:
     return [pattern.split("/", 1)[0] for pattern in member_globs]
 
 
+def _requirement_name(requirement: str) -> str:
+    match = re.match(r"[A-Za-z0-9][A-Za-z0-9._-]*", requirement.strip())
+    return re.sub(r"[-_.]+", "-", match.group(0)).lower() if match else ""
+
+
+def _member_problems(path: str, project_dir: Path, pyproject: dict[str, Any]) -> list[str]:
+    """What is wrong with one member, so CI can say it before an image breaks."""
+    problems = []
+    dist = str(pyproject.get("project", {}).get("name", ""))
+    module = dist.replace("-", "_")
+    # hatchling ships only src/<distribution name>/: any other module or
+    # package under src/ would import in the editable venv, escape the import
+    # contracts and be missing from images.
+    src = project_dir / "src"
+    entries = sorted(
+        e.name
+        for e in (src.iterdir() if src.is_dir() else ())
+        if not e.name.startswith(".") and e.name != "__pycache__"
+    )
+    if entries != [module] or not (src / module / "__init__.py").is_file():
+        problems.append(f"src/ must hold exactly one package, {module}/, but holds {entries}")
+    tools = pyproject.get("tool", {})
+    for tool in ROOT_ONLY_TOOLS:
+        if tool in tools:
+            problems.append(f"[tool.{tool}] belongs in the root pyproject.toml only")
+    project = pyproject.get("project", {})
+    runtime = [*project.get("dependencies", [])]
+    for extra in project.get("optional-dependencies", {}).values():
+        runtime += extra
+    if module != TESTKIT and "governor-testkit" in map(_requirement_name, runtime):
+        problems.append("governor-testkit may only be a dev dependency (only tests import it)")
+    return [f"{path}: {problem}" for problem in problems]
+
+
 def members() -> list[Member]:
-    """Every workspace member, with the single top-level package in its src layout."""
+    """Every workspace member, with its single top-level package."""
     member_globs, exclude_globs = _workspace()
-    found = []
+    found, problems = [], []
     for pattern in member_globs:
-        for pyproject in sorted(ROOT.glob(f"{pattern}/pyproject.toml")):
-            path = pyproject.parent.relative_to(ROOT).as_posix()
+        for pyproject_file in sorted(ROOT.glob(f"{pattern}/pyproject.toml")):
+            path = pyproject_file.parent.relative_to(ROOT).as_posix()
             if any(fnmatch.fnmatch(path, ex) for ex in exclude_globs):
                 continue
-            modules = sorted(
-                p.parent.name for p in (pyproject.parent / "src").glob("*/__init__.py")
-            )
-            if len(modules) != 1:
-                # hatchling ships only src/<distribution name>/, so a second
-                # package would work in the editable venv and vanish from images.
-                sys.exit(f"{path}: expected exactly one package under src/, found {modules}")
-            found.append(Member(path.split("/", 1)[0], path, modules[0]))
+            pyproject = _load_toml(pyproject_file)
+            problems += _member_problems(path, pyproject_file.parent, pyproject)
+            module = str(pyproject.get("project", {}).get("name", "")).replace("-", "_")
+            found.append(Member(path.split("/", 1)[0], path, module))
+    if problems:
+        sys.exit("\n".join(problems))
     return found
 
 
@@ -226,13 +260,9 @@ def main(argv: list[str] | None = None) -> int:
     new.add_argument("--name", help="distribution name (default: governor-<name>)")
     contracts = sub.add_parser("contracts", help="regenerate .importlinter")
     contracts.add_argument("--check", action="store_true", help="fail instead of writing")
-    sub.add_parser("projects", help="print each workspace member's directory")
     args = parser.parse_args(argv)
     if args.command == "new":
         return cmd_new(args.kind, args.dest, args.name)
-    if args.command == "projects":
-        print("\n".join(member.path for member in members()))
-        return 0
     return cmd_contracts(args.check)
 
 

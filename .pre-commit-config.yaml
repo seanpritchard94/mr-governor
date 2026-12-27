@@ -1,7 +1,7 @@
 # Install the hooks once with `uv run pre-commit install`. ruff runs on each
 # commit; mypy and the import contracts check the whole workspace, so they run
-# on push. All three run from the workspace environment, so uv.lock pins their
-# versions and they match CI.
+# on every push, whatever it changed. All three run from the workspace
+# environment, so uv.lock pins their versions and they match CI.
 minimum_pre_commit_version: "4.4.0"
 default_install_hook_types: [pre-commit, pre-push]
 default_stages: [pre-commit]
@@ -35,12 +35,12 @@ repos:
         entry: make typecheck
         language: unsupported
         pass_filenames: false
-        types_or: [python, pyi, toml]
+        always_run: true
         stages: [pre-push]
       - id: import-contracts
         name: import contracts
         entry: make imports
         language: unsupported
         pass_filenames: false
-        types_or: [python, pyi, toml]
+        always_run: true
         stages: [pre-push]

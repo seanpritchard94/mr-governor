@@ -53,8 +53,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
+      # Created from the templates; workspace.py names the import packages
+      # governor_<directory> and `make images` tags mr-governor/<directory>:dev.
       ADAPTER: adapters/ci-template-adapter
+      ADAPTER_MODULE: governor_ci_template_adapter
       SERVICE: services/ci-template-service
+      SERVICE_MODULE: governor_ci_template_service
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,8 +68,9 @@ jobs:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
       # The templates are checked by using them: create an adapter and a
-      # service from them in this throwaway checkout, check both, then build
-      # every image (the template service's included) and check its health.
+      # service from them in this throwaway checkout, check both, build every
+      # image (the template service's included) and check its health, then
+      # check that each import contract breaks when its rule is broken.
       - name: Create projects from the templates
         env:
           # New members change uv.lock; the later steps check it is then current.
@@ -81,28 +86,27 @@ jobs:
           uv run ruff format --check "$ADAPTER" "$SERVICE"
           make typecheck PROJECTS="$ADAPTER $SERVICE"
           uv run pytest "$ADAPTER" "$SERVICE"
+      - name: Build project images
+        run: make images
+      - name: Check the service template image
+        run: scripts/check-image.sh "mr-governor/$(basename "$SERVICE"):dev"
+      # Last, because it leaves forbidden imports in the checkout.
       - name: Check that the import contracts catch violations
         run: |
           # Append a forbidden import to <file> and require lint-imports to
-          # report <contract> broken (a configuration error also exits 1, so
-          # the exit code alone proves nothing), then restore the file.
+          # report <contract> broken: a configuration error also exits 1, so
+          # the exit code alone proves nothing. Each import breaks a
+          # different contract.
           violate() { # <file> <import> <contract>
-            cp "$1" "$RUNNER_TEMP/original.py"
             echo "import $2  # noqa: F401" >> "$1"
             if ! uv run lint-imports --no-logo | grep --quiet --fixed-strings "$3 BROKEN"; then
               echo "::error::lint-imports did not report '$3' broken for $1 importing $2"
               exit 1
             fi
-            cp "$RUNNER_TEMP/original.py" "$1"
           }
-          violate packages/governor-core/src/governor_core/__init__.py governor_ci_template_adapter \
+          violate packages/governor-core/src/governor_core/__init__.py "$ADAPTER_MODULE" \
             "governor_core imports nothing else in the workspace"
-          violate "$ADAPTER/src/governor_ci_template_adapter/__init__.py" governor_ci_template_service \
+          violate "$ADAPTER/src/$ADAPTER_MODULE/__init__.py" "$SERVICE_MODULE" \
             "Adapters and domains import only governor_core and governor_mcp_kit"
-          violate "$SERVICE/src/governor_ci_template_service/__init__.py" governor_testkit \
+          violate "$SERVICE/src/$SERVICE_MODULE/__init__.py" governor_testkit \
             "Only tests import governor_testkit"
-          uv run lint-imports --no-logo
-      - name: Build project images
-        run: make images
-      - name: Check the service template image
-        run: scripts/check-image.sh mr-governor/ci-template-service:dev

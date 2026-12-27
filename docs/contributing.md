@@ -11,7 +11,7 @@ uv sync                        # every workspace member, plus the developer tool
 uv run pre-commit install      # optional: ruff on each commit, mypy and import-linter on push
 ```
 
-The workspace root is not a package, so `uv sync` installs every member in editable mode into one `.venv`.
+The workspace root is not a package, so `uv sync` installs every member in editable mode into one `.venv`. `uv sync` also updates `uv.lock` when a `pyproject.toml` changed. The `make` targets, like CI, refuse a stale `uv.lock` instead of rewriting it, so run `uv sync` (or `uv lock`) after changing dependencies.
 
 ## Running the checks
 
@@ -31,9 +31,9 @@ mypy runs once per project because test module names repeat across projects (eve
 CI (`.github/workflows/ci.yml`) runs on every pull request and on pushes to `main`, in two parallel jobs:
 
 - **Lint, types and tests:** ruff, ruff format, the import contracts, mypy, the unit tests and the contract suites.
-- **Templates and container images:** creates an adapter and a service from the templates in its throwaway checkout and checks them (lint, types, tests, import contracts), checks that each import contract breaks when its rule is broken, builds every project's Dockerfile, and checks the template service's image with `scripts/check-image.sh`.
+- **Templates and container images:** creates an adapter and a service from the templates in its throwaway checkout and checks them (lint, types, tests, import contracts), builds every project's Dockerfile, checks the template service's image with `scripts/check-image.sh`, and finally checks that each import contract breaks when its rule is broken.
 
-The templates are checked only by that CI job: `make check` does not cover `templates/`, which is not a workspace member. To try a template change locally, create a project from it as below and run `make check`, then delete the project.
+`make ruff` and `make format-check` lint `templates/` with everything else, but the templates are not workspace members, so only that CI job type-checks and tests them. To try a template change locally, create a project from it as below and run `make check`. Then delete the project and restore the files that creating it changed: `git checkout -- uv.lock .importlinter`.
 
 ## Adding a package
 
@@ -52,7 +52,11 @@ Inside the new project:
 - Declare workspace dependencies twice: in `[project] dependencies`, and as `{ workspace = true }` under `[tool.uv.sources]`. The template already depends on `governor-core`.
 - Put unit tests in `tests/unit/`. An adapter runs its port's contract suite from `governor-testkit` in `tests/contract/`; pytest marks those tests `contract` automatically, and CI runs them as their own step.
 - Keep the version in `pyproject.toml`. The package reads it back with `importlib.metadata`.
-- Keep one top-level package under `src/`, named after the distribution. hatchling ships only that one, so a second package would work in the editable environment and be missing from images; `scripts/workspace.py` rejects it.
+- Keep one top-level package under `src/`, named after the distribution, and nothing else there. hatchling ships only that one, so any other module or package would work in the editable environment, escape the import contracts and be missing from images.
+- Keep tool settings (`[tool.ruff]`, `[tool.mypy]`, `[tool.pytest]`) in the root `pyproject.toml` only. ruff stops at the nearest `[tool.ruff]` table, so a member's own table would silently replace the shared rules.
+- Depend on `governor-testkit` only from a dev dependency group, never from `[project] dependencies`.
+
+`make imports` (and so CI) rejects a project that breaks any of the last three rules.
 
 ## Adding a service
 
@@ -65,7 +69,7 @@ docker build -f services/engine/Dockerfile -t mr-governor/engine:dev .
 scripts/check-image.sh mr-governor/engine:dev
 ```
 
-The Dockerfile builds from the repository root (so uv can install workspace dependencies from `uv.lock`), installs only that service and its dependencies into a virtual environment, and copies that environment into a slim Python 3.12 image that runs as an unprivileged user (uid 10001). Its `HEALTHCHECK` expects `GET /healthz` on `$PORT` (8080 by default) to answer 2xx over HTTP, and ignores any proxy settings. The template's placeholder server does only that: replace it, keep the health endpoint, listen on all interfaces (many servers default to loopback), and override the `HEALTHCHECK` if the service serves only HTTPS. `scripts/check-image.sh` checks all of this, including that `/healthz` answers from outside the container on the published port. `.dockerignore` at the root is an allowlist: the build context holds only the root `pyproject.toml`, `uv.lock`, `.python-version` and the member projects, without virtual environments, caches or `.env` files.
+The Dockerfile builds from the repository root (so uv can install workspace dependencies from `uv.lock`), installs only that service and its dependencies into a virtual environment, and copies that environment into a slim Python 3.12 image that runs as an unprivileged user (uid 10001). Its `HEALTHCHECK` expects `GET /healthz` on `$PORT` (8080 by default) to answer 2xx over HTTP, and ignores any proxy settings. The template's placeholder server does only that: replace it, keep the health endpoint, listen on all interfaces (many servers default to loopback), and override the `HEALTHCHECK` if the service serves only HTTPS. `scripts/check-image.sh` checks a local image: it EXPOSEs `$PORT`, it becomes healthy with proxy variables pointing at a dead proxy, `/healthz` also answers from outside the container on the port published to the host's loopback, it does not run as root, and it exits cleanly on `SIGTERM`. `.dockerignore` at the root is an allowlist at the top level: the build context holds only the root `pyproject.toml`, `.gitignore` (hatchling reads it, so wheels leave out gitignored files), `uv.lock`, `.python-version` and the member projects. Inside the projects it leaves out virtual environments, caches and `.env` files, but any other untracked file still reaches the build stage, so keep secrets outside the repository.
 
 ## Import contracts
 
