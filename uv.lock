@@ -483,7 +483,9 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "governor-mcp-kit" },
     { name = "governor-monitor-phoenix" },
+    { name = "governor-runstore-fs" },
     { name = "governor-testkit" },
 ]
 
@@ -495,7 +497,9 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "governor-mcp-kit", editable = "packages/governor-mcp-kit" },
     { name = "governor-monitor-phoenix", editable = "adapters/monitor-phoenix" },
+    { name = "governor-runstore-fs", editable = "adapters/runstore-fs" },
     { name = "governor-testkit", editable = "packages/governor-testkit" },
 ]
 

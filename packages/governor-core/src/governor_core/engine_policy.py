@@ -35,7 +35,7 @@ This interface is frozen for 0.6, Phase 1 and Phase 7 (review queue, 0.4).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal, Protocol, Self, runtime_checkable
 
 from pydantic import AwareDatetime, Field, NonNegativeInt, model_validator
@@ -161,6 +161,8 @@ class HaltReason(FrozenModel):
 class PreflightContext:
     run_id: str
     tools: EngineTools
+    parameters: JsonObject = field(default_factory=dict)
+    """The domain's run parameters from the submit request; the policy validates them."""
 
 
 @dataclass(frozen=True, slots=True)

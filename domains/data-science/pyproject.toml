@@ -1,24 +1,39 @@
 [project]
 name = "governor-data-science"
 version = "0.1.0"
-description = "mr-governor data-science domain pack."
+description = "The data-science domain: its domain pack (lifecycle, prompts, gates, engine policy, outcome telemetry) and, from 1.2, the ds-tools MCP server."
 readme = "README.md"
 requires-python = ">=3.14"
 # Workspace dependencies also need an entry under [tool.uv.sources].
+# The pack needs only the core. ds-tools (1.2) brings its own dependencies,
+# best as an optional extra, so the engine and worker that load the pack do
+# not install the data-science stack.
 dependencies = [
     "governor-core",
     "pydantic>=2.14.4,<3",
 ]
 
+[project.entry-points."governor.domain"]
+data-science = "governor_data_science.pack:load"
+
 [dependency-groups]
 # The Phoenix adapter is here only so the contract tests can check the pack's
 # Phoenix eval definitions against the spans that adapter really exports
-# (review queue, 1.6). Pack code never imports it (import-linter).
-dev = ["governor-monitor-phoenix", "governor-testkit"]
+# (review queue, 1.6). The MCP kit and the file-system run store are here so a
+# contract test can restore a checkpoint with the pack's skip list (1.9). Pack
+# code never imports the adapters (import-linter).
+dev = [
+    "governor-mcp-kit",
+    "governor-monitor-phoenix",
+    "governor-runstore-fs",
+    "governor-testkit",
+]
 
 [tool.uv.sources]
 governor-core = { workspace = true }
+governor-mcp-kit = { workspace = true }
 governor-monitor-phoenix = { workspace = true }
+governor-runstore-fs = { workspace = true }
 governor-testkit = { workspace = true }
 
 [build-system]

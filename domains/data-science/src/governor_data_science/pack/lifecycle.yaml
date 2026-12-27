@@ -1,0 +1,266 @@
+# The data-science lifecycle (plan 1.3), ported from GOVERNOR's
+# governor_server/domains/data_science/lifecycle.yaml.
+#
+# Each phase names a role instead of listing allowed_tools. The three
+# goal-dependent phases name the goal's tool list ($goal.<list>), so the goal
+# lists in domain_config below stay the only copy; the core expands each into
+# one role per goal (ds.modeling.classification, ...). Tool names are
+# qualified: every tool here is served by the run's ds-tools container.
+domain: "data-science"
+initial_phase: "EDA"
+
+# GOVERNOR runs one model for every phase; the tier is bound per run.
+model_tiers: [standard]
+default_model_tier: standard
+
+# GOVERNOR's per-phase max_tool_calls default was 20.
+budgets:
+  phase: { tool_calls: 20 }
+max_backtracks: 3
+
+# GOVERNOR's _choose_stuck_exit_trigger: data_issue, then below_threshold,
+# then the first other non-success trigger, and success only for a phase
+# (EDA) that declares nothing else.
+budget_exhausted_triggers: [data_issue, below_threshold]
+
+# Every agent role holds get_job_status, so the session can poll the job
+# handles slow tools return (the testkit's job convention, until 1.1).
+roles:
+  ds.eda:
+    tools:
+      - ds-tools/list_datasets
+      - ds-tools/get_stats
+      - ds-tools/plot_corr
+      - ds-tools/detect_sentinels
+      - ds-tools/diagnose_train_test_split
+      - ds-tools/get_job_status
+  ds.cleaning:
+    tools:
+      - ds-tools/impute_nulls
+      - ds-tools/impute_knn
+      - ds-tools/replace_values
+      - ds-tools/winsorize_columns
+      - ds-tools/add_percentile_indicator
+      - ds-tools/add_missing_indicator
+      - ds-tools/drop_columns
+      - ds-tools/cast_dtype
+      - ds-tools/concat_train_test
+      - ds-tools/augment_with_external
+      - ds-tools/log_transform
+      - ds-tools/list_datasets
+      - ds-tools/merge_datasets
+      - ds-tools/aggregate_dataset
+      - ds-tools/get_stats
+      - ds-tools/detect_sentinels
+      - ds-tools/binarize_target
+      - ds-tools/get_job_status
+  ds.feature_engineering:
+    tools:
+      - ds-tools/one_hot_encode
+      - ds-tools/create_interaction_term
+      - ds-tools/create_formula_column
+      - ds-tools/add_polynomial_features
+      - ds-tools/add_binned_feature
+      - ds-tools/add_missing_indicator
+      - ds-tools/scale_features
+      - ds-tools/label_encode
+      - ds-tools/target_encode
+      - ds-tools/frequency_encode
+      - ds-tools/extract_date_features
+      - ds-tools/add_lag_features
+      - ds-tools/log_transform
+      - ds-tools/impute_nulls
+      - ds-tools/impute_knn
+      - ds-tools/replace_values
+      - ds-tools/drop_columns
+      - ds-tools/drop_low_importance_features
+      - ds-tools/get_stats
+      - ds-tools/feature_importance
+      - ds-tools/resample
+      - ds-tools/aggregate_dataset
+      - ds-tools/add_group_stats
+      - ds-tools/add_trend_features
+      - ds-tools/split_off_unlabelled
+      - ds-tools/build_augmented_split
+      - ds-tools/re_concat
+      - ds-tools/get_job_status
+  ds.modeling:
+    tools: ["$goal.modeling_tools", ds-tools/get_job_status]
+  ds.tuning:
+    tools: ["$goal.tuning_tools", ds-tools/get_job_status]
+  ds.evaluation:
+    tools: ["$goal.evaluation_tools", ds-tools/get_job_status]
+  # The engine policy's own tools (inspection, seeding, ledger reads and the
+  # between-phase actions) are added from its declared_tools.
+  ds.engine:
+    kind: engine
+
+phases:
+  - id: "EDA"
+    role: ds.eda
+    prompt: "prompts/eda.txt"
+    transitions:
+      - { "on": success, target: Cleaning }
+
+  - id: "Cleaning"
+    role: ds.cleaning
+    prompt: "prompts/cleaning.txt"
+    budgets: { tool_calls: 40 }
+    transitions:
+      - { "on": success, target: FeatureEngineering }
+      - { "on": data_issue, target: EDA }
+      # Another Cleaning pass (the wide-dataset guard's override). Its own
+      # trigger, so the pass is not a barren below_threshold trip for the
+      # engine's stagnation check.
+      - { "on": another_pass, target: Cleaning }
+
+  - id: "FeatureEngineering"
+    role: ds.feature_engineering
+    prompt: "prompts/feature_eng.txt"
+    budgets: { tool_calls: 30 }
+    transitions:
+      - { "on": success, target: Modeling }
+      - { "on": data_issue, target: Cleaning }
+
+  - id: "Modeling"
+    role: ds.modeling
+    prompt: "prompts/modeling.txt"
+    budgets: { tool_calls: 40 }
+    transitions:
+      - { "on": success, target: Tuning }
+      - { "on": data_issue, target: FeatureEngineering }
+      - { "on": below_threshold, target: FeatureEngineering }
+
+  - id: "Tuning"
+    role: ds.tuning
+    prompt: "prompts/tuning.txt"
+    budgets: { tool_calls: 60 }
+    transitions:
+      - { "on": success, target: Evaluation }
+      - { "on": data_issue, target: Modeling }
+      - { "on": below_threshold, target: FeatureEngineering }
+
+  - id: "Evaluation"
+    role: ds.evaluation
+    prompt: "prompts/evaluation.txt"
+    transitions:
+      - { "on": success, target: null }
+      - { "on": below_threshold, target: FeatureEngineering }
+
+# Opaque to the core; validated by governor_data_science.pack.config.DsDomainConfig.
+# This is GOVERNOR's GoalConfig per goal, with qualified tool names.
+domain_config:
+  goals:
+    classification:
+      default_metric: balanced_accuracy
+      default_target_score: 0.80
+      report_metrics: [balanced_accuracy, accuracy, f1_weighted]
+      # fit_realmlp and fit_tabm run their Lightning fits in a subprocess
+      # (GOVERNOR's realmlp_worker; spike S5 settles it for ds-tools).
+      modeling_tools:
+        - ds-tools/fit_xgboost
+        - ds-tools/fit_lightgbm
+        - ds-tools/fit_catboost
+        - ds-tools/fit_random_forest
+        - ds-tools/fit_decision_tree
+        - ds-tools/fit_histgb
+        - ds-tools/fit_knn
+        - ds-tools/fit_logistic_regression
+        - ds-tools/fit_mlp
+        - ds-tools/fit_realmlp
+        - ds-tools/fit_tabm
+        - ds-tools/calc_metrics
+        - ds-tools/feature_importance
+        - ds-tools/optimize_threshold
+      tuning_tools:
+        - ds-tools/fit_xgboost
+        - ds-tools/fit_lightgbm
+        - ds-tools/fit_catboost
+        - ds-tools/fit_random_forest
+        - ds-tools/fit_decision_tree
+        - ds-tools/fit_histgb
+        - ds-tools/fit_knn
+        - ds-tools/fit_logistic_regression
+        - ds-tools/fit_mlp
+        - ds-tools/fit_realmlp
+        - ds-tools/fit_tabm
+        - ds-tools/fit_seed_ensemble
+        - ds-tools/grid_search
+        - ds-tools/optuna_search
+        - ds-tools/blend_models
+        - ds-tools/stack_models
+        - ds-tools/blend_iteration_models
+        - ds-tools/hill_climb_ensemble
+        - ds-tools/logit_stack
+        - ds-tools/rank_average_ensembles
+        - ds-tools/diversity_report
+        - ds-tools/optimize_threshold
+        - ds-tools/train_final_model
+      evaluation_tools:
+        - ds-tools/cross_val
+        - ds-tools/calc_metrics
+        - ds-tools/eval_report
+        - ds-tools/generate_submission
+        - ds-tools/feature_importance
+        - ds-tools/optimize_threshold
+    regression:
+      default_metric: rmse
+      report_metrics: [rmse, r2, mae]
+      modeling_tools:
+        - ds-tools/fit_xgboost
+        - ds-tools/fit_lightgbm
+        - ds-tools/fit_catboost
+        - ds-tools/fit_random_forest
+        - ds-tools/fit_decision_tree
+        - ds-tools/fit_histgb
+        - ds-tools/fit_knn
+        - ds-tools/fit_linear_regression
+        - ds-tools/calc_metrics
+        - ds-tools/feature_importance
+      tuning_tools:
+        - ds-tools/fit_xgboost
+        - ds-tools/fit_lightgbm
+        - ds-tools/fit_catboost
+        - ds-tools/fit_random_forest
+        - ds-tools/fit_decision_tree
+        - ds-tools/fit_histgb
+        - ds-tools/fit_knn
+        - ds-tools/fit_linear_regression
+        - ds-tools/fit_seed_ensemble
+        - ds-tools/grid_search
+        - ds-tools/optuna_search
+        - ds-tools/blend_models
+        - ds-tools/stack_models
+        - ds-tools/blend_iteration_models
+        - ds-tools/hill_climb_ensemble
+        - ds-tools/logit_stack
+        - ds-tools/rank_average_ensembles
+        - ds-tools/diversity_report
+        - ds-tools/train_final_model
+      evaluation_tools:
+        - ds-tools/cross_val
+        - ds-tools/calc_metrics
+        - ds-tools/eval_report
+        - ds-tools/generate_submission
+        - ds-tools/feature_importance
+    forecasting:
+      default_metric: rmsle
+      report_metrics: [rmsle, rmse, mae, mape]
+      # Needs ds-tools' optional forecasting extra (prophet, pmdarima);
+      # preflight halts the run when the container lacks it.
+      requires_capability: forecasting
+      modeling_tools:
+        - ds-tools/fit_prophet
+        - ds-tools/fit_arima
+        - ds-tools/fit_xgboost_ts
+      tuning_tools:
+        - ds-tools/fit_xgboost_ts
+        - ds-tools/train_final_model
+      evaluation_tools:
+        - ds-tools/cross_val_ts
+        - ds-tools/calc_forecast_metrics
+      prompts:
+        FeatureEngineering: "prompts/feature_eng_forecasting.txt"
+        Modeling: "prompts/modeling_forecasting.txt"
+        Tuning: "prompts/tuning_forecasting.txt"
+        Evaluation: "prompts/evaluation_forecasting.txt"
