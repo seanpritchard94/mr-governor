@@ -31,10 +31,11 @@ from collections.abc import Iterable
 from enum import StrEnum
 from typing import ClassVar, Literal, Protocol, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, field_validator
+from pydantic import Field, NonNegativeInt, field_validator
 
 from governor_core.errors import ConfigurationError
 from governor_core.ports.model import ModelResponse
+from governor_core.types.base import FrozenModel
 from governor_core.types.directives import BacktrackDirective
 from governor_core.types.messages import Message, Section, Source
 from governor_core.types.tools import ToolCall, ToolResult
@@ -60,21 +61,17 @@ __all__ = [
 ]
 
 
-class _Frozen(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-
 # ----- Decisions ----------------------------------------------------------------
 
 
-class Continue(_Frozen):
+class Continue(FrozenModel):
     kind: Literal["continue"] = "continue"
 
 
 CONTINUE = Continue()
 
 
-class Inject(_Frozen):
+class Inject(FrozenModel):
     """Sections to add before the next model call.
 
     A gate writes its own words with :attr:`Source.GATE` and quotes any tool
@@ -94,7 +91,7 @@ class Inject(_Frozen):
         return sections
 
 
-class Exit(_Frozen):
+class Exit(FrozenModel):
     """End the visit now with ``trigger``. ``reason`` explains it on the phase span."""
 
     kind: Literal["exit"] = "exit"
@@ -109,7 +106,7 @@ type GateDecision = Continue | Inject | Exit
 # ----- What a gate sees -----------------------------------------------------------
 
 
-class GateContext(_Frozen):
+class GateContext(FrozenModel):
     """Where the visit is. ``tool_calls`` counts model-issued calls so far."""
 
     run_id: str
@@ -121,22 +118,22 @@ class GateContext(_Frozen):
     """The phase's declared transition triggers."""
 
 
-class BeforeModel(_Frozen):
+class BeforeModel(FrozenModel):
     context: GateContext
     messages: tuple[Message, ...]
 
 
-class AfterModel(_Frozen):
+class AfterModel(FrozenModel):
     context: GateContext
     response: ModelResponse
 
 
-class BeforeTool(_Frozen):
+class BeforeTool(FrozenModel):
     context: GateContext
     call: ToolCall
 
 
-class AfterTool(_Frozen):
+class AfterTool(FrozenModel):
     context: GateContext
     call: ToolCall
     result: ToolResult

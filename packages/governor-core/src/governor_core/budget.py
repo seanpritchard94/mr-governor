@@ -85,6 +85,7 @@ class BudgetLedger:
             deadline = clock() + timedelta(seconds=limits.deadline_seconds)
         self._deadline = deadline
         self._spent = Spend()
+        self._reserved = Spend()
 
     @property
     def limits(self) -> Budgets:
@@ -98,15 +99,40 @@ class BudgetLedger:
     def spent(self) -> Spend:
         return self._spent
 
+    @property
+    def reserved(self) -> Spend:
+        """Spend held by calls in flight (see :meth:`reserve`)."""
+        return self._reserved
+
     def charge(self, spend: Spend) -> None:
         self._spent = self._spent + spend
 
+    def reserve(self, spend: Spend) -> BudgetDimension | None:
+        """Hold ``spend`` for a call about to be made, unless a budget has run out.
+
+        Returns the exhausted dimension (and holds nothing) if the budget is
+        already spent counting earlier reservations, else ``None``. Pair every
+        successful reservation with :meth:`release`.
+        """
+        dimension = self.exhausted()
+        if dimension is None:
+            self._reserved = self._reserved + spend
+        return dimension
+
+    def release(self, spend: Spend) -> None:
+        r = self._reserved
+        self._reserved = Spend(
+            turns=r.turns - spend.turns,
+            tool_calls=r.tool_calls - spend.tool_calls,
+            cost_usd=r.cost_usd - spend.cost_usd,
+        )
+
     def exhausted(self) -> BudgetDimension | None:
-        """The first dimension that has run out, or ``None``.
+        """The first dimension that has run out, counting reservations, or ``None``.
 
         Checked in a fixed order: deadline, cost, tool calls, turns.
         """
-        limits, spent = self._limits, self._spent
+        limits, spent = self._limits, self._spent + self._reserved
         if self._deadline is not None and self._clock() >= self._deadline:
             return BudgetDimension.DEADLINE
         if limits.cost_usd is not None and spent.cost_usd >= Decimal(str(limits.cost_usd)):

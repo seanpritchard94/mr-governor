@@ -362,3 +362,12 @@ def test_stub_domain_pack_satisfies_the_port(example_schema: LifecycleSchema) ->
     assert isinstance(pack, DomainPack)
     assert pack.name == example_schema.domain
     assert pack.engine_policy().declared_tools == frozenset()
+
+
+def test_phase_spec_masks_its_token_except_on_the_wire() -> None:
+    spec = _spec(token=SecretStr("phase-token-123"))
+    assert "phase-token-123" not in spec.model_dump_json()
+    assert "phase-token-123" not in repr(spec)
+    wire = spec.to_wire()
+    assert '"token":"phase-token-123"' in wire
+    assert PhaseSpec.model_validate_json(wire).token.get_secret_value() == "phase-token-123"

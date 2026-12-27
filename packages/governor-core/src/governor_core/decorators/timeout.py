@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
-from governor_core.decorators.base import PortCall, Proceed
+from governor_core.decorators.base import CallNext, PortCall
 
 __all__ = ["PortTimeoutError", "Timeout"]
 
@@ -26,11 +26,12 @@ class Timeout:
             raise ValueError("a timeout must be positive")
         self.seconds = seconds
 
-    async def __call__(self, call: PortCall, proceed: Proceed) -> object:
+    async def __call__(self, call: PortCall, proceed: CallNext) -> object:
+        scope = asyncio.timeout(self.seconds)
         try:
-            async with asyncio.timeout(self.seconds):
+            async with scope:
                 return await proceed()
         except TimeoutError as exc:
-            if isinstance(exc, PortTimeoutError):
-                raise  # an inner decorator's timeout: keep its details
+            if not scope.expired():
+                raise  # the call's own TimeoutError (or an inner Timeout's): not ours
             raise PortTimeoutError(call, self.seconds) from exc

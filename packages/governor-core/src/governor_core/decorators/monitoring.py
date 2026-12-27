@@ -9,7 +9,7 @@ fails a call that would otherwise succeed.
 
 from __future__ import annotations
 
-from governor_core.decorators.base import PortCall, Proceed
+from governor_core.decorators.base import CallNext, PortCall
 from governor_core.ports.model import ModelRequest, ModelResponse
 from governor_core.ports.monitor import Monitor, SpanKind
 
@@ -21,7 +21,7 @@ class Monitoring:
         self._monitor = monitor
         self._kind = kind
 
-    async def __call__(self, call: PortCall, proceed: Proceed) -> object:
+    async def __call__(self, call: PortCall, proceed: CallNext) -> object:
         attributes = {"governor.port": call.port, "governor.method": call.method}
         with self._monitor.span(
             f"{call.port}.{call.method}", self._kind, attributes=attributes

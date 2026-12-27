@@ -13,10 +13,11 @@ from collections.abc import Mapping
 from enum import StrEnum
 from typing import Annotated, Literal, Protocol, Self, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
+from pydantic import Field, PositiveInt, model_validator
 
 from governor_core.fail_mode import FailMode
 from governor_core.registry import Port
+from governor_core.types.base import FrozenModel
 
 __all__ = [
     "DECISIONS_PORT",
@@ -41,11 +42,7 @@ class QuestionKind(StrEnum):
     """A position on ordered levels. Answered by a :class:`Distribution` over the levels."""
 
 
-class _Frozen(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-
-class Question(_Frozen):
+class Question(FrozenModel):
     """One typed question. ``options`` are the choices or the levels, in order."""
 
     name: str = Field(pattern=r"^[a-z][a-z0-9_.-]*$")
@@ -65,19 +62,19 @@ class Question(_Frozen):
         return self
 
 
-class DecisionInput(_Frozen):
+class DecisionInput(FrozenModel):
     """The content a question is asked about. Send an excerpt, not a whole transcript."""
 
     text: str
 
 
-class Probability(_Frozen):
+class Probability(FrozenModel):
     kind: Literal["probability"] = "probability"
     question: str
     p: float = Field(ge=0.0, le=1.0)
 
 
-class Distribution(_Frozen):
+class Distribution(FrozenModel):
     kind: Literal["distribution"] = "distribution"
     question: str
     probabilities: Mapping[str, Annotated[float, Field(ge=0.0, le=1.0)]]
@@ -89,7 +86,7 @@ class Distribution(_Frozen):
         return self
 
 
-class Refused(_Frozen):
+class Refused(FrozenModel):
     """The model declined, or the gateway could not translate the request (a 502)."""
 
     kind: Literal["refused"] = "refused"

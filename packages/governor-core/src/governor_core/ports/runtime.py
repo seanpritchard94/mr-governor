@@ -28,6 +28,8 @@ from pydantic import (
     HttpUrl,
     NonNegativeInt,
     SecretStr,
+    SerializationInfo,
+    field_serializer,
     model_validator,
 )
 
@@ -48,8 +50,13 @@ __all__ = [
     "PhaseOutcome",
     "PhaseSpec",
     "PhaseStats",
+    "REVEAL_SECRETS",
     "StubAgentRuntime",
 ]
+
+
+REVEAL_SECRETS = "reveal_secrets"
+"""Serialization context key that makes :class:`PhaseSpec` write its token in JSON."""
 
 
 class PhaseSpec(BaseModel):
@@ -81,6 +88,19 @@ class PhaseSpec(BaseModel):
     finish_tool: ToolSpec
     directive: BacktrackDirective | None = None
     span_context: dict[str, str] = Field(default_factory=dict)
+
+    @field_serializer("token", when_used="json")
+    def _token_for_the_wire(self, token: SecretStr, info: SerializationInfo) -> str:
+        # Masked unless the caller opts in, so a spec dumped to a log or a span
+        # never carries the token. Use to_wire() for the phase-run request.
+        context = info.context
+        if isinstance(context, dict) and context.get(REVEAL_SECRETS) is True:
+            return token.get_secret_value()
+        return str(token)
+
+    def to_wire(self) -> str:
+        """The spec as JSON for the phase-run request, token included."""
+        return self.model_dump_json(context={REVEAL_SECRETS: True})
 
     @model_validator(mode="after")
     def _deadline_set(self) -> Self:

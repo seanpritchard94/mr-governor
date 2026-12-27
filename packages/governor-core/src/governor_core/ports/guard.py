@@ -11,10 +11,11 @@ from collections.abc import Mapping
 from enum import StrEnum
 from typing import Annotated, Literal, Protocol, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field
 
 from governor_core.fail_mode import FailMode
 from governor_core.registry import Port
+from governor_core.types.base import FrozenModel
 
 __all__ = [
     "GUARD_PORT",
@@ -41,11 +42,7 @@ class GuardPoint(StrEnum):
     TOOL_SUPPLY_CHAIN = "g7"
 
 
-class _Frozen(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-
-class GuardInput(_Frozen):
+class GuardInput(FrozenModel):
     point: GuardPoint
     content: str
     sub: str | None = None
@@ -53,16 +50,16 @@ class GuardInput(_Frozen):
     metadata: Mapping[str, str] = Field(default_factory=dict)
 
 
-class Allow(_Frozen):
+class Allow(FrozenModel):
     kind: Literal["allow"] = "allow"
 
 
-class Redact(_Frozen):
+class Redact(FrozenModel):
     kind: Literal["redact"] = "redact"
     content: str
 
 
-class Block(_Frozen):
+class Block(FrozenModel):
     kind: Literal["block"] = "block"
     reason: str = Field(min_length=1)
 

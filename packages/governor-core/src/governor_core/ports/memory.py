@@ -15,10 +15,11 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt
+from pydantic import Field, PositiveInt
 
 from governor_core.fail_mode import FailMode
 from governor_core.registry import Port
+from governor_core.types.base import FrozenModel
 from governor_core.types.json import JsonObject
 
 __all__ = [
@@ -32,11 +33,7 @@ __all__ = [
 ]
 
 
-class _Frozen(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-
-class MemoryItem(_Frozen):
+class MemoryItem(FrozenModel):
     """One learned item, already redacted (G5). ``idempotency_key`` makes
     redelivery safe (``run_id/phase/seq``)."""
 
@@ -49,7 +46,7 @@ class MemoryItem(_Frozen):
     """The content hash of the dataset (or other input) the item came from."""
 
 
-class MemoryQuery(_Frozen):
+class MemoryQuery(FrozenModel):
     scope: str = Field(min_length=1)
     text: str
     kinds: frozenset[str] = frozenset()
@@ -57,7 +54,7 @@ class MemoryQuery(_Frozen):
     k: PositiveInt = 5
 
 
-class MemoryHit(_Frozen):
+class MemoryHit(FrozenModel):
     id: str
     item: MemoryItem
     score: float | None = None

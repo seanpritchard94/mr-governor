@@ -11,6 +11,8 @@ import pytest
 
 from governor_core.budget import BudgetDimension, BudgetExhaustedError, BudgetLedger, Spend
 from governor_core.decorators import (
+    MODEL_METER,
+    TOOL_CALL_METER,
     BreakerState,
     BudgetBreaker,
     CircuitBreaker,
@@ -19,8 +21,6 @@ from governor_core.decorators import (
     PortTimeoutError,
     Timeout,
     decorate,
-    model_meter,
-    tool_call_meter,
 )
 from governor_core.hooks import RuntimeCapability
 from governor_core.lifecycle import Budgets
@@ -273,7 +273,7 @@ def test_budget_breaker_refuses_once_tool_calls_are_spent() -> None:
     ledger = BudgetLedger(Budgets(tool_calls=2))
     inner = StubToolSession({"t/a": ToolResult()})
     session: ToolSession = decorate(
-        inner, BudgetBreaker(ledger, tool_call_meter), port="tool_session"
+        inner, BudgetBreaker(ledger, TOOL_CALL_METER), port="tool_session"
     )
     run(session.list_tools())
     for i in range(2):
@@ -288,7 +288,7 @@ def test_budget_breaker_charges_model_turns_and_cost() -> None:
     ledger = BudgetLedger(Budgets(cost_usd=0.05, turns=10))
     client = decorate(
         StubModelClient([_reply("0.03"), _reply("0.03"), _reply("0.03")]),
-        BudgetBreaker(ledger, model_meter),
+        BudgetBreaker(ledger, MODEL_METER),
         port="model",
     )
     run(client.complete(_request()))
@@ -303,7 +303,7 @@ def test_budget_breaker_does_not_charge_a_failed_call() -> None:
     ledger = BudgetLedger(Budgets(turns=1))
     inner = _Flaky()
     inner.fail_next = 1
-    client = decorate(inner, BudgetBreaker(ledger, model_meter), port="model")
+    client = decorate(inner, BudgetBreaker(ledger, MODEL_METER), port="model")
     with pytest.raises(ModelError):
         run(client.complete(_request()))
     run(client.complete(_request()))
@@ -327,11 +327,11 @@ def test_an_explicit_deadline_wins() -> None:
 def test_one_ledger_shared_by_model_and_tools() -> None:
     ledger = BudgetLedger(Budgets(turns=1, tool_calls=5))
     client = decorate(
-        StubModelClient([_reply(), _reply()]), BudgetBreaker(ledger, model_meter), port="model"
+        StubModelClient([_reply(), _reply()]), BudgetBreaker(ledger, MODEL_METER), port="model"
     )
     session = decorate(
         StubToolSession({"t/a": ToolResult()}),
-        BudgetBreaker(ledger, tool_call_meter),
+        BudgetBreaker(ledger, TOOL_CALL_METER),
         port="tool_session",
     )
     run(client.complete(_request()))
@@ -416,3 +416,55 @@ def test_a_decorated_runtime_keeps_its_capabilities_property() -> None:
     wrapped = decorate(runtime, Timeout(5), port="agent_runtime")
     assert isinstance(wrapped, AgentRuntime)
     assert wrapped.capabilities == {RuntimeCapability.INJECT}
+
+
+class _OwnTimeout:
+    async def complete(self, request: ModelRequest) -> ModelResponse:
+        raise TimeoutError("http read timeout")
+
+
+def test_timeout_keeps_the_calls_own_timeout_error() -> None:
+    client = decorate(_OwnTimeout(), Timeout(5), port="model")
+    with pytest.raises(TimeoutError) as raised:
+        run(client.complete(_request()))
+    assert not isinstance(raised.value, PortTimeoutError)
+
+
+def test_parallel_tool_calls_cannot_all_pass_one_budget_check() -> None:
+    ledger = BudgetLedger(Budgets(tool_calls=2))
+    started: list[str] = []
+    release = asyncio.Event()
+
+    class _Waiting:
+        async def call_tool(self, call: ToolCall) -> ToolResult:
+            started.append(call.id)
+            await release.wait()
+            return ToolResult()
+
+    session = decorate(_Waiting(), BudgetBreaker(ledger, TOOL_CALL_METER), port="tool_session")
+
+    async def scenario() -> list[object]:
+        tasks = [
+            asyncio.create_task(session.call_tool(ToolCall(id=str(i), name="t/a")))
+            for i in range(3)
+        ]
+        await asyncio.sleep(0)
+        release.set()
+        return await asyncio.gather(*tasks, return_exceptions=True)
+
+    results = run(scenario())
+    assert len(started) == 2
+    assert sum(isinstance(r, BudgetExhaustedError) for r in results) == 1
+    assert ledger.spent.tool_calls == 2
+    assert ledger.reserved == Spend()
+
+
+def test_a_failed_call_releases_its_reservation() -> None:
+    ledger = BudgetLedger(Budgets(tool_calls=1))
+    session = decorate(
+        StubToolSession({}), BudgetBreaker(ledger, TOOL_CALL_METER), port="tool_session"
+    )
+    with pytest.raises(ToolAuthorizationError):
+        run(session.call_tool(ToolCall(id="1", name="t/a")))
+    assert ledger.reserved == Spend()
+    assert ledger.exhausted() is None

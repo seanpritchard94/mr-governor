@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from functools import cache
 from typing import Protocol, cast
 
-__all__ = ["Interceptor", "PortCall", "Proceed", "decorate"]
+__all__ = ["Interceptor", "PortCall", "CallNext", "decorate"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,12 +35,12 @@ class PortCall:
     kwargs: Mapping[str, object] = field(default_factory=dict)
 
 
-type Proceed = Callable[[], Awaitable[object]]
+type CallNext = Callable[[], Awaitable[object]]
 """Makes the wrapped call (or the next interceptor's)."""
 
 
 class Interceptor(Protocol):
-    async def __call__(self, call: PortCall, proceed: Proceed) -> object:
+    async def __call__(self, call: PortCall, proceed: CallNext) -> object:
         """Return ``await proceed()``, possibly acting around it, or raise to refuse."""
         ...
 

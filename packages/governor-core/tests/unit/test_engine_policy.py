@@ -107,3 +107,12 @@ def test_a_directive_cannot_require_and_forbid_one_tool() -> None:
         BacktrackDirective(
             required_tools=frozenset({RESAMPLE}), forbidden_tools=frozenset({RESAMPLE})
         )
+
+
+def test_an_override_can_clear_the_directive() -> None:
+    own = BacktrackDirective(required_tools=frozenset({RESAMPLE}))
+    context = _end(PhaseOutcome(trigger="below_threshold", directive=own), "below_threshold")
+    end = resolve_phase_end(context, PhaseEndResult(trigger="success", clear_directive=True))
+    assert (end.trigger, end.directive, end.overridden) == ("success", None, True)
+    with pytest.raises(ValidationError):
+        PhaseEndResult(directive=own, clear_directive=True)

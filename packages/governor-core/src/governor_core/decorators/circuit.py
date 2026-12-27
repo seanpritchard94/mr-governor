@@ -17,7 +17,7 @@ from collections.abc import Callable
 from enum import StrEnum
 
 from governor_core.budget import BudgetExhaustedError
-from governor_core.decorators.base import PortCall, Proceed
+from governor_core.decorators.base import CallNext, PortCall
 from governor_core.ports.tools import ToolAuthorizationError
 
 __all__ = ["BreakerState", "CircuitBreaker", "CircuitOpenError", "counts_as_failure"]
@@ -74,7 +74,7 @@ class CircuitBreaker:
             return BreakerState.HALF_OPEN
         return BreakerState.OPEN
 
-    async def __call__(self, call: PortCall, proceed: Proceed) -> object:
+    async def __call__(self, call: PortCall, proceed: CallNext) -> object:
         state = self.state
         if state is BreakerState.OPEN or (state is BreakerState.HALF_OPEN and self._trial_running):
             raise CircuitOpenError(call)

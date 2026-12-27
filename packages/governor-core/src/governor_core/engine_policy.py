@@ -36,14 +36,15 @@ This interface is frozen for 0.6, Phase 1 and Phase 7 (review queue, 0.4).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal, Protocol, runtime_checkable
+from typing import Literal, Protocol, Self, runtime_checkable
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, NonNegativeInt
+from pydantic import AwareDatetime, Field, NonNegativeInt, model_validator
 
 from governor_core.engine_tools import EngineTools
 from governor_core.events import ToolCalled
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.runtime import PhaseOutcome
+from governor_core.types.base import FrozenModel
 from governor_core.types.directives import BacktrackDirective
 from governor_core.types.json import JsonObject
 from governor_core.types.messages import Section
@@ -69,11 +70,7 @@ __all__ = [
 ]
 
 
-class _Frozen(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-
-class VisitRecord(_Frozen):
+class VisitRecord(FrozenModel):
     """One finished phase visit, as the engine recorded it.
 
     ``trigger`` is the final trigger, after any override. ``score`` is the
@@ -94,11 +91,11 @@ class VisitRecord(_Frozen):
 # ----- Results ------------------------------------------------------------------
 
 
-class Proceed(_Frozen):
+class Proceed(FrozenModel):
     kind: Literal["proceed"] = "proceed"
 
 
-class Halt(_Frozen):
+class Halt(FrozenModel):
     """Stop the run before any paid call. ``reason`` is a short machine-readable code."""
 
     kind: Literal["halt"] = "halt"
@@ -109,7 +106,7 @@ class Halt(_Frozen):
 type PreflightResult = Proceed | Halt
 
 
-class PhaseStartResult(_Frozen):
+class PhaseStartResult(FrozenModel):
     """Sections to add to the visit's prompt.
 
     Text the policy writes from trusted inputs is :attr:`Source.INSTRUCTION`
@@ -120,19 +117,27 @@ class PhaseStartResult(_Frozen):
     sections: tuple[Section, ...] = ()
 
 
-class PhaseEndResult(_Frozen):
+class PhaseEndResult(FrozenModel):
     """Overrides for the visit's exit. ``None`` keeps the visit's own value.
 
     A directive override replaces the visit's directive: to add to it, return
-    a merged copy. ``reason`` explains the override on the phase span.
+    a merged copy; ``clear_directive`` drops it. ``reason`` explains the override on the phase span.
     """
 
     trigger: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]*$")
     directive: BacktrackDirective | None = None
+    clear_directive: bool = False
+    """Drop the visit's directive (for example when overriding to the forward trigger)."""
     reason: str = ""
 
+    @model_validator(mode="after")
+    def _one_directive_change(self) -> Self:
+        if self.clear_directive and self.directive is not None:
+            raise ValueError("an override either replaces the directive or clears it, not both")
+        return self
 
-class HaltReason(_Frozen):
+
+class HaltReason(FrozenModel):
     reason: str = Field(min_length=1)
     detail: JsonObject = Field(default_factory=dict)
 
@@ -267,6 +272,11 @@ def resolve_phase_end(context: PhaseEndContext, result: PhaseEndResult) -> Phase
             f"does not declare ({', '.join(context.triggers)})"
         )
     own_directive = context.outcome.directive
-    directive = result.directive if result.directive is not None else own_directive
+    if result.clear_directive:
+        directive = None
+    elif result.directive is not None:
+        directive = result.directive
+    else:
+        directive = own_directive
     overridden = trigger != context.trigger or directive != own_directive
     return PhaseEnd(trigger, directive, overridden, result.reason if overridden else "")
