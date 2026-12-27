@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator
 
 import httpx2
 import pytest
+from pydantic import HttpUrl, SecretStr
 
 from governor_core.engine import DispatchError, finish_tool_spec
 from governor_core.events import DomainEvent, Origin, ToolCalled
@@ -24,8 +25,8 @@ def _spec() -> PhaseSpec:
         phase="Build",
         visit=0,
         system=(Section(text="Build.", source=Source.INSTRUCTION),),
-        mcp_url="http://gateway.invalid/runs/run-1/mcp",
-        token="secret-token",
+        mcp_url=HttpUrl("http://gateway.invalid/runs/run-1/mcp"),
+        token=SecretStr("secret-token"),
         model_tier="standard",
         model="m1",
         triggers=("success",),
