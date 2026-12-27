@@ -25,16 +25,16 @@ The timer starts once the connection is open. When a call needs a new connection
 It prints one line per call and then a JSON summary:
 
 - `latency_ms`: percentiles over successful calls (p50, p90, p95 and max; p99 only with at least 100 calls, because below that it is just the maximum);
-- `latency_ms_all_calls`, when some calls failed: the same over every timed call, failures included (a call that timed out counts as its timeout, a lower bound). Set timeouts from this one, because refusals, upstream errors and timeouts take time too;
+- `latency_ms_all_calls`, when some calls failed: the same over every timed call that reached the endpoint, failures included (a call that timed out counts as its timeout, a lower bound). Set timeouts from this one, because refusals, upstream errors and timeouts take time too. A call that failed while connecting (refused, DNS, TLS) never reached the endpoint, has no latency, and shows only in `error_kinds`;
 - mean input tokens, as the provider counted them;
 - cost per call: reported by the provider where it does so (OpenRouter, AIMLAPI), and estimated from `S4_PRICE_PER_MTOK`;
 - `refused_calls` (a refusal answer inside a 200) and `unparsed_calls` (a JSON 200 whose answers could not be read);
-- `error_kinds`: failed calls counted by status plus the start of the error's message (its `type`, `code` and `message` where the body has them, else the raw body), so that different 502s count apart. A 200 whose body is not a JSON object counts here as an error;
+- `error_kinds`: failed calls counted by status plus the error's message (the body's `error`, `detail` or `message` field, with an error object's `type` and `code`; else the raw body), so that different 502s count apart. A 200 whose body is not a JSON object counts here as an error;
 - `warmup_error_kinds` and `warmup_unparsed_calls`, counted separately from the timed calls.
 
 Through agentgateway (the Decisions shape) a refused translation comes back as a 502, not as a refusal answer, so `refused_calls` stays 0 for that run: count the refusals in `error_kinds` instead, and confirm them from the bodies in the JSON file.
 
-`--probe-errors` adds one malformed request at the end, to capture the validation error shape. `--json-out FILE` writes every call, warmups included. It keeps the full body and headers (in order, repeats kept) of every error, the full body of every refused or unparsed 200, and the body of the first call as a sample of a normal answer, because the shape of an answer, a refusal or a 502 is one of the things the spike must record. The file is opened for writing (without truncating it) before any call is sent, so a bad path fails at once. The file holds the endpoint and model, never the key.
+`--probe-errors` adds one malformed request at the end, to capture the validation error shape. `--json-out FILE` writes every call, warmups included. It keeps the full body and headers (in order, repeats kept) of every error, the full body of every refused or unparsed 200, and the body of the first call as a sample of a normal answer, because the shape of an answer, a refusal or a 502 is one of the things the spike must record. The file is opened for writing (without truncating it) before any call is sent, so a bad path fails at once. The file holds the endpoint and model, never the key, but it does hold response headers, so it stays local: `.gitignore` here ignores `results-*.json`, and the `agentgateway` binary and `decisions.yaml` from the finishing steps.
 
 Before sending anything it prints the number of calls and a cost ceiling, and asks for confirmation. Without a terminal to ask on, it refuses to start unless `--yes` is given.
 
@@ -56,7 +56,7 @@ Values for each option in decision 0004:
 
 | Option | `S4_ENDPOINT` | `S4_MODEL` | `S4_SHAPE` | `S4_PRICE_PER_MTOK` |
 |--------|---------------|------------|------------|---------------------|
-| TypeSafe direct (recommended) | `https://api.typesafe.ai/v1/systemone` | default | default | `0.042` (`0.021` before 2027-01-01, Jev 1.16's introductory rate) |
+| TypeSafe direct (recommended) | `https://api.typesafe.ai/v1/systemone` | default | default | `0.042` |
 | TypeSafe, US-only processing | `https://api.us.typesafe.ai/v1/systemone` | default | default | `0.0462` (1.1x; `0.0231` before 2027-01-01) |
 | agentgateway with the `typesafe` preset | `http://localhost:4000/v1/decisions` (with `--no-auth`) | default | `decisions` | as for TypeSafe direct |
 | OpenRouter | `https://openrouter.ai/api/v1/systemone` | `typesafe/jev-1.16` | default | not needed: the response reports cost |
@@ -81,7 +81,7 @@ The `sleep` gives the fake time to start listening. The run exits 1, because of 
 
 ## Finishing the spike
 
-Decision 0004 lists the steps (create a TypeSafe account and key, run the script directly and through agentgateway, fill in the results). The cost estimate uses TypeSafe's standard rate, $0.042 per million tokens, by default; Jev 1.16 costs $0.021 until 2026-12-31, so for a run before 2027-01-01 put `S4_PRICE_PER_MTOK=0.021` in front of each command below.
+Decision 0004 lists the steps (create a TypeSafe account and key, run the script directly and through agentgateway, fill in the results). The cost estimate uses TypeSafe's standard rate, $0.042 per million input tokens (the default), which is the rate the record's cost figures use, even for a run made while Jev 1.16's introductory $0.021 lasts (until 2026-12-31).
 
 Export the key from your password manager (never commit it or paste it into chat), then run:
 

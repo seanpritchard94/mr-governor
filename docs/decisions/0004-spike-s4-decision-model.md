@@ -100,18 +100,18 @@ A human must do these steps; the subagent that wrote this record could not.
 2. **Create an API key** at console.typesafe.ai/keys and keep it in your password manager. Note the organization's limits at console.typesafe.ai/rate-limits.
 3. If guard inputs must not be retained, **request zero data retention** through TypeSafe's support form, or take the OpenRouter fallback.
 4. **Check the script** against the local fake server (no key, no cost), as the spike [README](../../spikes/s4-decision-model/README.md) shows. Run every command from `spikes/s4-decision-model`.
-5. **Run it against TypeSafe directly**, with the key exported as `S4_API_KEY`. The cost estimate assumes the standard $0.042 per million tokens; for this run and the next, if made before 2027-01-01, put `S4_PRICE_PER_MTOK=0.021` (Jev 1.16's introductory rate) in front of the command.
+5. **Run it against TypeSafe directly**, with the key exported as `S4_API_KEY`. The cost estimate uses the standard $0.042 per million input tokens (the default), the rate this record's cost figures use, even while the introductory rate lasts.
    `S4_ENDPOINT=https://api.typesafe.ai/v1/systemone S4_MODEL=jev-1.16.0 python3 latency.py -n 200 --probe-errors --json-out results-typesafe.json`
    Two hundred calls give a p99 with more than one sample behind it, and cost about $0.013 at the standard rate.
 6. **Run it through agentgateway**, using the release that S2 pins and the `decisions.yaml` configuration in the spike README, and stop the gateway afterwards:
    `S4_ENDPOINT=http://localhost:4000/v1/decisions S4_SHAPE=decisions S4_MODEL=jev-1.16.0 python3 latency.py --no-auth -n 200 --probe-errors --json-out results-agentgateway.json`
-7. **Fill in the results below**, check them against the decision, and change the status to Accepted (or revise the decision). Take timeouts from `latency_ms_all_calls` where it appears. Through agentgateway a refusal is a 502, so count refusals from `error_kinds` and confirm them from the bodies in the JSON file. **Copy each distinct error shape into "Error shapes seen" below**: the full body, plus any header that differs between a refusal and an upstream failure, for every distinct 502 and for the probe. 5.1 builds its 502 mapping from this record, not from the local JSON files, which hold response headers and should not be committed.
+7. **Fill in the results below**, check them against the decision, and change the status to Accepted (or revise the decision). Take timeouts from `latency_ms_all_calls` where it appears. Through agentgateway a refusal is a 502, so count refusals from `error_kinds` and confirm them from the bodies in the JSON file. **Copy each distinct error shape into "Error shapes seen" below**: the full body, plus any header that differs between a refusal and an upstream failure, for every distinct 502 and for the probe. 5.1 builds its 502 mapping from this record, not from the local JSON files, which hold response headers and stay uncommitted (the spike's `.gitignore` covers them).
 
 ## Results
 
 To be filled in from the runs above.
 
-| Run | p50 | p95 | p99 | Mean input tokens | Cost per call (reported, estimated) | Refusals (agentgateway: refusal 502s) | Errors by kind | Model that answered |
+| Run | p50 | p95 | p99 | Mean input tokens | Cost per call (reported; estimated at $0.042/M) | Refusals (agentgateway: refusal 502s) | Errors by kind | Model that answered |
 |-----|-----|-----|-----|-------------------|-------------------------------------|----------|------------------|---------------------|
 | TypeSafe direct | | | | | | | | |
 | Through agentgateway | | | | | | | | |

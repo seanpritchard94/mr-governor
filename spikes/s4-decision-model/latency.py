@@ -173,6 +173,26 @@ def reported_cost(payload: dict[str, Any]) -> float | None:
     return None
 
 
+class CallError(Exception):
+    """A call that got no HTTP response.
+
+    elapsed_ms is the time from sending to the failure, or None when the call
+    failed while connecting and so never reached the endpoint.
+    """
+
+    def __init__(
+        self,
+        cause: BaseException,
+        elapsed_ms: float | None,
+        connect_ms: float | None,
+        retried: bool,
+    ) -> None:
+        super().__init__(f"{type(cause).__name__}: {cause}")
+        self.elapsed_ms = elapsed_ms
+        self.connect_ms = connect_ms
+        self.retried = retried
+
+
 @dataclass
 class Response:
     status: int
@@ -189,7 +209,7 @@ class CallResult:
     variant: str
     timed: bool
     status: int | None
-    elapsed_ms: float
+    elapsed_ms: float | None  # None when the call failed while connecting
     connect_ms: float | None = None
     retried: bool = False
     model: str | None = None
@@ -263,11 +283,13 @@ class Client:
             conn = self._connection()
             reused = conn.sock is not None
             connect_ms: float | None = None
+            connecting = not reused
             start = time.perf_counter()
             try:
-                if not reused:
+                if connecting:
                     conn.connect()
                     connect_ms = (time.perf_counter() - start) * 1000
+                    connecting = False
                     start = time.perf_counter()
                 conn.request("POST", self._path, body=data, headers=self._headers)
                 response = conn.getresponse()
@@ -284,7 +306,8 @@ class Client:
                 )
                 if stale:
                     continue
-                raise
+                elapsed = None if connecting else failed_after_ms
+                raise CallError(exc, elapsed, connect_ms, attempt == 2) from exc
             elapsed_ms = (time.perf_counter() - start) * 1000
             return Response(
                 response.status,
@@ -300,13 +323,19 @@ class Client:
 def run_call(
     client: Client, index: int, variant: str, timed: bool, data: bytes, keep_body: bool = False
 ) -> CallResult:
-    start = time.perf_counter()
     try:
         response = client.post(data)
-    except (OSError, http.client.HTTPException) as exc:
-        elapsed_ms = (time.perf_counter() - start) * 1000
-        error = f"{type(exc).__name__}: {exc}"
-        return CallResult(index, variant, timed, None, elapsed_ms, error=error)
+    except CallError as failed:
+        return CallResult(
+            index,
+            variant,
+            timed,
+            None,
+            failed.elapsed_ms,
+            failed.connect_ms,
+            failed.retried,
+            error=str(failed),
+        )
     result = CallResult(
         index,
         variant,
@@ -324,7 +353,7 @@ def run_call(
         with contextlib.suppress(json.JSONDecodeError):
             payload = json.loads(text)
         if not isinstance(payload, dict):
-            result.error = f"200 body is not a JSON object: {text}"
+            result.error = f"not a JSON object: {text}"
     if result.error is not None:
         result.error_headers = response.headers
         return result
@@ -349,10 +378,10 @@ def percentile(values: list[float], pct: float) -> float:
 
 
 def _error_kind(r: CallResult) -> str:
-    """Status plus the start of the error's message, so different 502s count apart.
+    """Status plus the error's message, so different 502s count apart.
 
-    The message is error.type, error.code and error.message where the body has
-    them, else detail or message, else the raw body.
+    The message is the first non-empty field of error, detail and message (a
+    dict gives its message, type and code), else the raw body.
     """
     if r.status is None:
         return f"transport: {(r.error or '').split(':')[0]}"
@@ -363,16 +392,15 @@ def _error_kind(r: CallResult) -> str:
         body = None
     message = ""
     if isinstance(body, dict):
-        err = body.get("error")
-        if isinstance(err, dict):
-            message = ": ".join(str(err[k]) for k in ("type", "code", "message") if err.get(k))
-        elif err:
-            message = err if isinstance(err, str) else json.dumps(err)
-        for key in ("detail", "message"):
-            if not message and body.get(key):
-                value = body[key]
+        for key in ("error", "detail", "message"):
+            value = body.get(key)
+            if isinstance(value, dict):
+                parts = [str(value[k]) for k in ("message", "type", "code") if value.get(k)]
+                value = ": ".join(parts) or json.dumps(value)
+            if value:
                 message = value if isinstance(value, str) else json.dumps(value)
-    return f"{r.status} {_one_line(message or text)[:60]}".strip()
+                break
+    return f"{r.status} {_one_line(message or text)[:PRINT_LIMIT]}".strip()
 
 
 def _latency_stats(values: list[float]) -> dict[str, float]:
@@ -407,12 +435,16 @@ def summarize(results: list[CallResult], price_per_mtok: float) -> dict[str, Any
         "models_seen": sorted({r.model for r in ok if r.model}),
     }
     if ok:
-        summary["latency_ms"] = _latency_stats([r.elapsed_ms for r in ok])
-    if len(ok) != len(timed):
-        # Every timed call, failures included (a timed-out call counts as its
-        # timeout, a lower bound): the figure to set a timeout from, since
-        # refusals, upstream errors and timeouts all take time.
-        summary["latency_ms_all_calls"] = _latency_stats([r.elapsed_ms for r in timed])
+        summary["latency_ms"] = _latency_stats(
+            [r.elapsed_ms for r in ok if r.elapsed_ms is not None]
+        )
+    sent = [r.elapsed_ms for r in timed if r.elapsed_ms is not None]
+    if sent and len(ok) != len(timed):
+        # Every timed call that reached the endpoint, failures included (a
+        # timed-out call counts as its timeout, a lower bound): the figure to
+        # set a timeout from, since refusals, upstream errors and timeouts all
+        # take time. A call that failed while connecting has no latency.
+        summary["latency_ms_all_calls"] = _latency_stats(sent)
     if tokens:
         mean_tokens = statistics.fmean(tokens)
         summary["mean_input_tokens"] = round(mean_tokens, 1)
@@ -523,13 +555,17 @@ def main(argv: list[str]) -> int:
         return 2
     if args.json_out:
         # Check now, not after the paid calls: the JSON file is the only full
-        # record. Append mode tests the real write without truncating anything.
+        # record. Append mode tests the real write without truncating anything,
+        # and a file this check creates is removed, so a cancelled run leaves none.
+        existed = os.path.lexists(args.json_out)
         try:
             with open(args.json_out, "a", encoding="utf-8"):
                 pass
         except OSError as exc:
             print(f"Cannot write --json-out {args.json_out!r}: {exc.strerror}", file=sys.stderr)
             return 2
+        if not existed:
+            os.remove(args.json_out)
     states = {
         "clean": build_state(args.input_tokens, injected=False),
         "injected": build_state(args.input_tokens, injected=True),
@@ -565,7 +601,10 @@ def main(argv: list[str]) -> int:
             results.append(result)
             status = result.status if result.status is not None else "ERR"
             line = f"{'call' if timed else 'warmup'} {i:3d} {variant:8s} {status}"
-            line += f" {result.elapsed_ms:8.1f} ms"
+            if result.elapsed_ms is None:
+                line += "  failed while connecting"
+            else:
+                line += f" {result.elapsed_ms:8.1f} ms"
             if result.connect_ms is not None:
                 line += f" (+{result.connect_ms:.1f} ms connect)"
             if result.retried:
