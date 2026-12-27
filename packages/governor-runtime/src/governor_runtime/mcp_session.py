@@ -124,6 +124,10 @@ class McpToolSession:
                     listing = await self._client.list_tools(cursor=cursor)
                 except MCPError as exc:
                     self._raise_for(exc, None)
+                except (httpx2.HTTPError, OSError) as exc:
+                    raise ToolSessionError(
+                        f"tools/list: the gateway connection failed: {exc}"
+                    ) from exc
                 for tool in listing.tools:
                     name = from_wire_name(tool.name)
                     if name is None:
@@ -163,6 +167,8 @@ class McpToolSession:
             raw = await self._client.call_tool(to_wire_name(tool), dict(arguments))
         except MCPError as exc:
             self._raise_for(exc, tool)
+        except (httpx2.HTTPError, OSError) as exc:
+            raise ToolSessionError(f"{tool}: the gateway connection failed: {exc}") from exc
         return _to_result(raw)
 
     async def _poll(self, tool: QualifiedTool, job_id: str) -> ToolResult:

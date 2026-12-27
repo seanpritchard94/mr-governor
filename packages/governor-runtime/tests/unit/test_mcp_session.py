@@ -6,6 +6,7 @@ import itertools
 from collections.abc import Iterator
 from datetime import timedelta
 
+import httpx2
 import pytest
 from mcp.server.mcpserver import MCPServer
 from pydantic import BaseModel, ConfigDict, HttpUrl, SecretStr
@@ -197,4 +198,24 @@ def test_errors_the_caller_raises_inside_the_session_pass_through(
             raise TimeoutError("the caller's own timeout")
 
     with pytest.raises(TimeoutError, match="the caller's own timeout"):
+        asyncio.run(go())
+
+
+def test_a_dropped_connection_during_a_call_is_a_session_error(
+    served: tuple[str, FakeCredentialIssuer], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base, issuer = served
+    token = _token(issuer)
+
+    async def go() -> None:
+        async with open_mcp_session(f"{base}/runs/{RUN}/mcp", token, jobs=NO_WAIT) as session:
+            client = session._client  # the SDK client under the session
+
+            async def dropped(*args: object, **kwargs: object) -> object:
+                raise httpx2.ReadError("connection dropped")
+
+            monkeypatch.setattr(client, "call_tool", dropped)
+            await session.call_tool(ToolCall(id="c1", name=str(STACK)))
+
+    with pytest.raises(ToolSessionError, match="connection failed"):
         asyncio.run(go())
