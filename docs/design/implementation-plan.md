@@ -128,7 +128,7 @@ If S1 shows that CEL cannot express the role policy, stop and revisit section 7.
 - The `PhaseHooks` and `PhaseGate` interface. Check it against spike S3 before freezing it.
 - The `EnginePolicy` interface (declared tools, `preflight`, `on_phase_start`, `on_phase_end` with trigger and directive overrides, `should_halt`, `finalize`), based on `ClientPolicy` in GOVERNOR's `designs/domain-split.md`. `on_phase_end` runs before the engine closes the phase span.
 - Decorators that wrap any port: timeout, circuit breaker, budget breaker and monitoring.
-- The engine-side tool facade, which raises a typed authorization error on a 403, so the engine fails the run on a missing grant whatever an `EnginePolicy` hook does with it.
+- The engine-side tool facade, which raises a typed authorization error on a 403 and records the denial on the run. The engine checks for a recorded denial after each hook returns, so a missing grant fails the run whatever an `EnginePolicy` hook does with the error.
 
 **0.5 Lifecycle and policy model** (M)
 - The core lifecycle schema: phases, transitions, backtracking with a backtrack cap, roles (including expansion of goal tool lists), model tiers, budgets and deadlines, one order of preference for the trigger of a budget-exhausted exit, and an opaque `domain_config` block. `GoalConfig` is not ported into the core.
@@ -173,18 +173,18 @@ If S1 shows that CEL cannot express the role policy, stop and revisit section 7.
 **1.1 MCP kit** (M)
 - Scaffolding for streamable-HTTP MCP servers: TLS, a health endpoint for the container's health check, and in-process serving for tests through the MCP SDK's in-memory transport.
 - The state ledger (from `governor_server/state/`), the job manager for slow tools (from `jobs.py`), the input sanitizer (from `security/sanitizer.py`), schema helpers and a `RunStore` client for tool servers.
-- The job manager marks its job-status tools for every server built on the kit, validates the forwarded token as memory-service does, and ties each job to the `sub` that started it, so another `sub` can neither poll nor list it.
+- The job manager marks its job-status tools for every server built on the kit. Jobs belong to the server's run. An engine-only tool cancels the run's unfinished jobs, and each stops at its next progress report or at the job timeout.
 
 **1.2 ds-tools server** (L)
 - Every MCP tool in GOVERNOR's `server.py` becomes a native MCP tool: the 73 tools in `_TOOL_TABLE`, plus the job, ledger, config, dataset and checkpoint endpoints. The `call_tool` dispatcher and `list_phase_tools` are not ported.
 - Port the tool modules, `schemas.py` and their unit tests. Tools in `_SLOW_TOOLS` become job tools.
 - Tools whose results DS gates react to (shape changes, refusals such as resample) return MCP structured content, such as a shape or a refusal code, so gates read fields rather than message text.
 - RealMLP and TabM fits run inside or outside a subprocess, as spike S5 decided.
-- The container loads the dataset at start from its launch options (1.9), as `main()` does today.
+- The container loads the dataset at start from its launch options (1.9), as `main()` does today, including the README and auxiliary datasets that `_preload_dir` finds.
 - Engine-only tools, marked `engine_only` in the manifest:
   - inspection over the loaded dataset: header, target profile, content fingerprint (the ported `CSVFingerprinter`), schema hash (`compute_dataset_id`), the metrics ds-tools can compute (`is_supported_target_metric`), and optional capabilities such as the forecasting extra;
   - a seeding tool that writes the run's configuration (1.9);
-  - a read of the refusal codes recorded in the ledger, for the budget-exhausted directive.
+  - a read of the refusal codes recorded after a given sequence number (1.3). Tools that refuse, such as `stack_models` after a resample, record their code in the ledger with a sequence number as well as returning it.
 - The engine therefore never reads the dataset itself, and the identity and metric code exists only in ds-tools.
 - One container image, with one instance per run, started by the launcher (1.9).
 
@@ -192,22 +192,22 @@ If S1 shows that CEL cannot express the role policy, stop and revisit section 7.
 - **`lifecycle.yaml` in the new schema.** Roles come from today's per-phase `allowed_tools`. Goal-dependent phases name the goal's tool list (`$goal.modeling_tools`) instead of copying it, so `GoalConfig` in `domain_config` stays the only copy of those lists, and the loader expands them into one role per goal. `report_metrics` moves into `domain_config` too. The lifecycle declares the order of preference for a budget-exhausted exit, from GOVERNOR's `_choose_stuck_exit_trigger`: `data_issue`, then `below_threshold`, then the first other non-success trigger, and `success` only for a phase such as EDA that declares nothing else.
 - **Prompts**, from `governor_client/domains/data_science/prompts/`.
 - **Context providers:** the README block and the data-size guidance. The README is presented as data with its source labelled, not as GOVERNOR's "authoritative guidance" (problem P5).
-- **Phase gates:** the FE column cap, the past-peak redirect and the `resample` refusal augmentation, reading the structured results from 1.2. GOVERNOR's tests that pin both ends of these messages become tests across the pack and ds-tools.
+- **Phase gates:** the FE column cap and the past-peak redirect, reading the structured results from 1.2. GOVERNOR's tests that pin both ends of these messages become tests across the pack and ds-tools.
 - **Engine policy:**
-  - `preflight`, from `runner.py` and the start of `WorkflowEngine.run()`: target validation, goal inference, the metric-unsupported halt and the forecasting-dependency check. It calls ds-tools' inspection tools (1.2) and returns the run configuration to seed, or a halt.
-  - `on_phase_end` builds the backtrack directive for a budget-exhausted exit from the refusal codes in the ledger (GOVERNOR's `_synthetic_backtrack_directive`).
+  - `preflight`, from `runner.py` and the start of `WorkflowEngine.run()`: target validation, goal inference, the metric-unsupported halt and the forecasting-dependency check. It calls ds-tools' inspection tools (1.2), then either halts the run or calls the seeding tool with the run's configuration.
+  - `on_phase_end` adds the `resample` refusal rule (GOVERNOR's `_synthetic_backtrack_directive`) to the directive of every visit that ends in a backtrack, whichever gate or budget ended it, from the refusal codes recorded during that visit. GOVERNOR's `test_directive_l1_augment.py` covers each exit path.
   - The between-phase actions now inline in `WorkflowEngine.run()`: the early-backtrack directive, the wide-dataset override, iteration keying and archive, the resample undo before Tuning, the last-chance blend on a backtrack-cap halt, and the final metric refresh.
-  - The policy declares every tool it calls, inspection and seeding included, and the engine role is built from that list. A 403 raises through the engine's tool facade (0.4), so it is a run error.
+  - The policy declares every tool it calls, inspection and seeding included, and the engine role is built from that list. The ported actions stop swallowing errors from their tool calls, and the engine's tool facade (0.4) records every 403 on the run, so a denial fails the run even if a hook catches it.
 - **Progress signal:** metric direction and the historic-best ledger key. This replaces the metric names hard-coded in `specialist.py`, `engine.py` and `runner.py`.
 - **Outcome and report builder:** `best_config`, `target_metric_ever_computed`, plus the summary, narrative, leak detection and target detection now in `runner.py`.
 - **Subject identities:** the content fingerprint, computed in ds-tools (1.2), keys checkpoints and resume. The schema hash (`compute_dataset_id` in GOVERNOR's `designs/cross-run-memory.md`), also from ds-tools, keys memory scope from Phase 4. As in that design, each item also records the dataset's content hash, and `--dataset-id` overrides the scope when a column is renamed or added.
 
 **1.4 Engine service** (L)
 - Port `WorkflowEngine` from `engine.py`: the state machine, backtracking, directives and the backtrack cap (GOVERNOR's `LoopGuard.record_backtrack`). Stagnation and plateau detection now use the domain's progress signal. The engine calls the domain's engine policy at each hook.
-- The run start, in order: price the models, launch ds-tools, run `preflight`, seed the run's configuration, restore a checkpoint when resuming, then start the first phase. The restore never restores the `_config_*` keys, so the new configuration wins and the restored ledger replaces the freshly loaded dataset.
-- When a visit's deadline passes or its budget is spent with no `PhaseOutcome`, the engine cancels the worker's phase run and closes the visit with the budget-exhausted trigger.
-- Checkpoints and resume, keyed by the domain's content fingerprint and stored through the `RunStore` port.
-- A run API over HTTPS: submit, status, cancel and an event stream.
+- The run start, in order: price the models, launch ds-tools, run `preflight` (which seeds the run's configuration), restore a checkpoint when resuming or restarting, then start the first phase. The restore skips exactly the keys that the start-up load and the seeding tool set (1.9), so the new configuration wins. State that tools keep under the same `_config_` prefix (`_config_resampled`, `_config_augmented`, `_config_log_transformed_cols`) comes back with the restored ledger.
+- When a visit's deadline passes or its budget is spent with no `PhaseOutcome`, the engine cancels the worker's phase run and closes the visit with the budget-exhausted trigger. Whenever a visit ends, the engine cancels the run's unfinished jobs (1.1).
+- Checkpoints, resume and restart from a named phase (GOVERNOR's `--restart-from`, where `CheckpointManager.split_at_phase` demotes later phases to attempt history), stored through the `RunStore` port. A resume or restart loads the latest complete checkpoint with the dataset's content fingerprint.
+- A run API over HTTPS: submit (optionally resuming, or restarting from a phase), status, cancel and an event stream.
 - The audit log and run records become event subscribers (from `security/audit.py`). They replace the specialist's 16 direct audit calls. In Phase 2, gateway access logs become the source for tool calls (2.4), and for model calls once 3.3 lands.
 
 **1.5 Reference runtime and agent-worker** (L)
@@ -215,7 +215,7 @@ If S1 shows that CEL cannot express the role policy, stop and revisit section 7.
 - Port the generic gates into `governor-core`: silence, consecutive errors and invalid triggers. The per-phase tool-call limit becomes the budget breaker over `PhaseSpec`'s budgets, so there is one counter, not two. When a budget runs out, the breaker ends the visit and reports the exhaustion. The engine then picks the trigger and builds the directive (1.4).
 - The agent-worker service: `POST /phase-runs`, `DELETE /phase-runs/{id}` to cancel, server-sent events and a `PhaseOutcome` at the end. `PhaseSpec` carries the visit's deadline, so the worker can stop itself first.
 - An `llm-anthropic` adapter (from `anthropic_client.py`), pointed at the gateway's LLM listener.
-- A `ToolSession` over streamable HTTP to the gateway's MCP listener. Like GOVERNOR's `MCPClient`, it polls job handles from slow tools itself, so polling costs no model turns. Job-status calls don't count against the tool-call budget. The MCP kit ties each job to the `sub` that started it (1.1).
+- A `ToolSession` over streamable HTTP to the gateway's MCP listener. Like GOVERNOR's `MCPClient`, it polls job handles from slow tools itself, so polling costs no model turns. Job-status calls don't count against the tool-call budget.
 
 **1.6 Phoenix** (S)
 - The `monitor-phoenix` adapter and its tests, ported from `monitoring/phoenix.py`.
@@ -231,7 +231,7 @@ If S1 shows that CEL cannot express the role policy, stop and revisit section 7.
 - `infra/certs`: a local development CA and a certificate for each service.
 - `infra/agentgateway`: a pass-through configuration that multiplexes the run's ds-tools, plus an LLM listener that holds the provider key.
 - `infra/compose`: the full stack from one `docker compose up`, with health checks and start order. It also provides the engine's access to the Docker Engine API (for the launcher) and the `RunStore` volume.
-- `apps/mrg-cli`: submit a run, follow its events and fetch its results. This replaces the `governor` command in `runner.py`.
+- `apps/mrg-cli`: submit a run (with `--resume` or `--restart-from`), follow its events and fetch its results. This replaces the `governor` command in `runner.py`.
 
 **1.8 Parity suite** (M)
 - Port the e2e harness as a `ScriptedRuntime`, an `AgentRuntime` that replays canned tool calls through a `ToolSession`.
@@ -244,19 +244,21 @@ If S1 shows that CEL cannot express the role policy, stop and revisit section 7.
 
 **1.9 Run launcher and run store** (M)
 - A `launcher-docker` adapter for `ToolServerLauncher`. It does four things:
-  1. Starts the run's ds-tools container with its launch options: the dataset location (a file, or a directory with `--train-file` and `--ignore-files`), the job timeout, and the run's `RunStore` mounts.
+  1. Starts the run's ds-tools container from the image digest pinned in the domain manifest, with its launch options: the dataset location (a file, or a directory with `--train-file` and `--ignore-files`), the job timeout, and the run's `RunStore` mounts.
   2. Waits for the container's health check, through the Docker Engine API. The image sets a short health start interval.
   3. Registers the container with the gateway under the run's id, as spike S1 decided.
   4. Removes the container when the run ends.
-- The seeding tool (1.2) sets every `_config_*` ledger key that GOVERNOR's `server.py` `main()` sets from its command line:
+- The seeding tool (1.2) sets the `_config_*` ledger keys that GOVERNOR's `server.py` `main()` sets from its command line:
   - target and group columns, goal, metric and whether it is supported, and target score;
-  - report metrics, README, auxiliary datasets and results location.
+  - report metrics and results location.
 
-  A contract test compares the launch options and the seeded keys with GOVERNOR's `main()` arguments, so leak guards, group-aware cross-validation, the metric-unsupported halt and the README block keep working.
-- A `runstore-fs` adapter on a shared volume, in GOVERNOR's layout:
-  - `results/<run>/` holds the run records (written by the engine), out-of-fold predictions, holdout ids and deliverables such as `submission.csv`;
-  - `checkpoints/<fingerprint>/` holds checkpoints shared across runs, so a resume finds them and `test_resume.py` passes unchanged.
-- ds-tools mounts its run's artifact directory and its fingerprint's checkpoint tree read-write, earlier runs' `results/` read-only, and no run records. Cross-run stacking keeps its `results/*/oofs/` scan, which excludes the current run. Tools that take an output path, such as `generate_submission`, resolve it inside the run's artifact directory and reject anything else.
+  README and auxiliary datasets come from the start-up load (1.2), as in `_preload_dir`. A contract test compares the launch options and the keys that the load and the seeding tool set with what GOVERNOR's `main()` sets, and the resume restore (1.4) skips exactly this list, so leak guards, group-aware cross-validation, the metric-unsupported halt and the README block keep working.
+- A `runstore-fs` adapter on a shared volume, with three trees, each split by run:
+  - `runs/<run>/` holds the run records: audit log, phase records, attempt history, summary and narrative. Only the engine writes them.
+  - `results/<run>/` holds artifacts: out-of-fold predictions, holdout ids and deliverables such as `submission.csv`.
+  - `checkpoints/<run>/` holds the run's checkpoints. Each records its content fingerprint and is written under a temporary name, then renamed when complete.
+- ds-tools mounts its own run's `results/` and `checkpoints/` directories read-write, earlier runs' read-only, and never `runs/`, so concurrent runs never write each other's files. Cross-run stacking keeps its `results/*/oofs/` scan, which excludes the current run. Tools write files through the kit's `RunStore` client by name, never by path, so an agent-chosen `output_path` such as `generate_submission`'s cannot leave the run's directory.
+- This departs from GOVERNOR's layout, which keeps run records in `results/<run>/` and shares `checkpoints/<fingerprint>/` across runs. The ported `test_resume.py` and restart scenarios assert the new layout, with a decision record (section 2).
 
 **1.10 Minimal example domain** (S)
 - A two-phase `example` pack:
@@ -280,7 +282,7 @@ If S1 shows that CEL cannot express the role policy, stop and revisit section 7.
 - One token per phase visit, with the claims in section 7.1 (`role`, `deny`, `mem_scope`, `run_id` and audiences) and a lifetime measured in minutes.
 - A refresh endpoint that renews tokens only for the active phase visit, only before the visit's deadline, and only within its budget. The budget check reads the running tally per `sub` that the `CallLog` (2.4) keeps, so a refresh makes no extra call to the gateway, and job-status calls are not counted. Tool-call counts are there from Phase 2. Token and cost usage join once 3.3 makes the LLM listener verify the token, and until then the deadline and the worker's breaker bound model spend.
 - An engine token per run, with the run's `run_id` and `mem_scope`, for control-plane tools, memory recall and memory writes.
-- A catalog token with the `catalog` role, which lives for seconds, is held only by the engine and is used only to list tools (6.6). It carries the `run_id` of any per-run instance it lists.
+- A catalog token with the `catalog` role, which lives for seconds, is held only by the engine and is used only to list tools (6.6).
 
 **2.2 Policy compiler** (M)
 - A `gateway-agentgateway` adapter that compiles roles into CEL rules, in the schema that spike S1 confirmed. It covers:
@@ -444,13 +446,13 @@ If S1 shows that CEL cannot express the role policy, stop and revisit section 7.
 - Hosts the `GuardChain`.
 - Implements agentgateway's guardrail webhook (request and response) and the MCP guardrail hook, using the contracts that spike S2 confirmed.
 - Caches each guard's verdict under the guard point, that guard's version and calibration record, and the content hash. Each item is therefore screened once per guard point however many turns repeat it. Recalibrating a guard retires only its own verdicts, and mode applies when a verdict is acted on, so promotion re-screens nothing.
-- Treats as instructions only text that matches the domain pack's pinned static prompt sections (6.6). Every other span, in any block, is screened as untrusted. Labels from the worker are hints only.
+- Takes provenance from the engine. For each visit, the engine registers the hash of every section it puts in the `PhaseSpec`, labelled instruction or data, and each section travels as its own system block. Registered instruction sections, and assistant turns whose hash G3 recorded, pass on a hash lookup. Data sections, tool results and unregistered system text are screened as untrusted. Text the worker writes itself, such as gate messages, is not screened at G1. Labels from the worker are hints only.
 - Gives each request a total latency budget as well as one per guard.
 - Fails closed.
 
 **6.2 Deterministic guards and Presidio** (M)
 - Regex rules, allowlists and size limits.
-- `guard-presidio` (from 4.1) for PII (G2, G5, G6).
+- `guard-presidio` (from 4.1) for PII at G2 and G6. G5's redaction stays in memory-service (4.1).
 
 **6.3 Classifier and judge** (M)
 - A decision-model guard for injection and secret disclosure (G1, G3), using questions and calibration from Phase 5. It receives each new item, not the whole transcript.
@@ -468,10 +470,9 @@ If S1 shows that CEL cannot express the role policy, stop and revisit section 7.
 - G6 runs as each domain's output guard in the engine, before reports and artifacts are written.
 
 **6.6 Pinned tool catalog (G7)** (M, needs only Phase 2)
-- `mrg catalog approve` asks the engine for a listing. The engine starts one instance of each per-run image, lists every target's tool names, descriptions and schemas through the gateway with the catalog token (2.1), and removes the instances. The CLI writes the snapshot with hashes and image digests. It is the only writer.
+- `mrg catalog approve` lists each per-run image offline, by running the image with a list-tools entrypoint that the MCP kit gains here, and records the image's digest. It asks the engine to list every other target through the gateway with the catalog token (2.1). It writes the snapshot of tool names, descriptions and schemas with hashes and digests, and it is the only writer.
 - `mrg policy compile` stays offline. It fails if a role names a tool that is not in the catalog.
-- Engine preflight checks that each first-party target runs its approved image digest, and compares every third-party target's tools with the snapshot. At the start of each phase visit the engine compares the third-party targets again.
-- The domain pack's static prompt sections are pinned by hash in the same way, for G1's provenance rule (6.1).
+- The launcher starts per-run targets only from their approved digest. Engine preflight compares every other target's tools with the snapshot, memory-service included. At the start of each phase visit the engine compares the third-party targets again.
 - If spike S2 showed that the MCP guardrail hook sees `tools/list` responses, guard-service compares every response instead.
 
 **6.7 Risky tool calls (G4)** (S)
@@ -541,7 +542,7 @@ If S1 shows that CEL cannot express the role policy, stop and revisit section 7.
 | Contract | Every adapter honours its port | Every pull request |
 | Component | One service in its container, with fakes for its neighbours | Every pull request |
 | Parity | GOVERNOR's 12 scripted scenarios, plus the ones 1.8 adds | In-process against the fake gateway on every pull request (from Phase 1); through the compose stack on merge to `main` and nightly |
-| Policy | The compiled gateway configuration allows and denies exactly what each role's policy says | In one agentgateway container on every pull request (from 2.2) |
+| Policy | The compiled gateway configuration allows and denies exactly what each role's policy says | In one agentgateway container, on pull requests that change policy inputs and on every merge (from 2.2) |
 | Security | Negative authorization tests (from Phase 2) and the red-team guard set (from Phase 6) | Against the fake gateway and stub or local classifiers on every pull request; against the real gateway and decision model on merge and nightly |
 | Live smoke | One run on a real model for each domain | On demand and nightly, from Phase 2 |
 
