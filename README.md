@@ -18,6 +18,7 @@ Shipped so far (each line dated):
 - 2026-12-27: subphase 0.1, the `uv` workspace, its checks and CI, with skeleton `governor-core` and `governor-testkit` packages.
 - 2026-12-27: subphase 0.6, the testkit: a contract suite for every port (passing against the null and stub adapters), the fake gateway, a scripted LLM and fakes for the other ports.
 - 2026-12-27: spikes S3 and S5, Pydantic AI against the port, and RealMLP on Linux with child-process costs.
+- 2026-12-27: subphase 1.3, the data-science domain pack: lifecycle, prompts, gates, engine policy, progress signal and outcome, against a stand-in ds-tools catalog.
 
 Decision records are in [`docs/decisions/`](docs/decisions/). Start with the [reference architecture](docs/design/reference-architecture.md), then read the [implementation plan](docs/design/implementation-plan.md).
 
