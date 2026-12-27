@@ -38,9 +38,7 @@ class LedgerRefMarker:
 
 _MARKER = LedgerRefMarker()
 
-type LedgerRef = Annotated[
-    str, _MARKER, Field(min_length=1, json_schema_extra={"x-ledger-ref": True})
-]
+LedgerRef = Annotated[str, _MARKER, Field(min_length=1, json_schema_extra={"x-ledger-ref": True})]
 """A tool argument that names an existing ledger key (an object reference)."""
 
 

@@ -205,9 +205,15 @@ class McpToolSession:
                 done = status.result
                 if done is None:
                     return ToolResult()
-                return ToolResult(text=done.text, structured_content=done.structured_content)
-            if status.status is JobState.FAILED:
-                return ToolResult(text=status.error or f"job {job_id} failed", is_error=True)
+                return ToolResult(
+                    text=done.text,
+                    structured_content=done.structured_content,
+                    is_error=done.is_error,
+                )
+            if status.status in (JobState.FAILED, JobState.CANCELLED):
+                return ToolResult(
+                    text=status.error or f"job {job_id} {status.status.value}", is_error=True
+                )
         return ToolResult(
             text=f"job {job_id} ({tool}) did not finish within {jobs.max_wait_seconds:.0f} s",
             is_error=True,

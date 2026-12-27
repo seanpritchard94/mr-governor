@@ -300,4 +300,9 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    # Run the copy imported under the module's real name, so the classes the
+    # parent pickled (governor_mcp_kit.child.ChildTask) are the ones checked
+    # here, not this __main__ module's duplicates.
+    from governor_mcp_kit.child import main as _main
+
+    raise SystemExit(_main())

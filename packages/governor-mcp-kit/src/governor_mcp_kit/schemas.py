@@ -22,6 +22,7 @@ from typing import Annotated, Any, Self
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 from governor_core.types.json import JsonObject, JsonValue
+from governor_core.types.tools import REFUSAL_CODE_KEY
 from governor_mcp_kit.protocol import ErrorCode, JobResult
 
 __all__ = [
@@ -56,10 +57,10 @@ def coerce_json_object(value: Any) -> Any:
         return value
 
 
-type JsonDict = Annotated[dict[str, object] | None, BeforeValidator(coerce_json_object)]
+JsonDict = Annotated[dict[str, object] | None, BeforeValidator(coerce_json_object)]
 """An optional dict argument that also accepts a JSON string of the dict."""
 
-type JsonListDict = Annotated[dict[str, list[object]] | None, BeforeValidator(coerce_json_object)]
+JsonListDict = Annotated[dict[str, list[object]] | None, BeforeValidator(coerce_json_object)]
 """An optional dict-of-lists argument (a parameter grid) that also accepts a JSON string."""
 
 
@@ -84,8 +85,9 @@ class ToolOutput(BaseModel):
 
     @classmethod
     def error(cls, message: str, code: str, **data: JsonValue) -> ToolOutput:
-        """An error result with ``code`` in its structured content."""
-        return cls(message=message, data={"code": code, **data}, is_error=True)
+        """An error result with ``code`` as its ``refusal_code`` (the core's key, which gates and
+        ``ToolCalled`` events read)."""
+        return cls(message=message, data={REFUSAL_CODE_KEY: code, **data}, is_error=True)
 
     def structured(self) -> JsonObject:
         return {"message": self.message, **self.data}
@@ -94,7 +96,9 @@ class ToolOutput(BaseModel):
 class ToolFailure(Exception):
     """An expected failure: the tool refuses or cannot proceed. Becomes an error result."""
 
-    def __init__(self, message: str, *, code: str = ErrorCode.TOOL_ERROR, **data: JsonValue) -> None:
+    def __init__(
+        self, message: str, *, code: str = ErrorCode.TOOL_ERROR, **data: JsonValue
+    ) -> None:
         self.message = message
         self.code = code
         self.data = data

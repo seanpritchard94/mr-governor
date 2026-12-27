@@ -1,0 +1,396 @@
+"""A kit server through the real MCP path: the testkit's fake gateway, every message through JSON."""
+
+import asyncio
+import itertools
+from collections.abc import AsyncIterator, Coroutine
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+from mcp import Client
+from pydantic import Field
+
+from governor_core.lifecycle import EngineGrants
+from governor_core.policy import PolicyModel, QualifiedTool, Role, RoleKind
+from governor_core.types.tools import ToolCall, ToolResult
+from governor_mcp_kit import child_probe
+from governor_mcp_kit.jobs import JobManager
+from governor_mcp_kit.protocol import JobMode, ToolMarks, marks_of
+from governor_mcp_kit.sanitizer import LedgerRef
+from governor_mcp_kit.schemas import ToolFailure, ToolOutput, ToolParams
+from governor_mcp_kit.server import (
+    KitServer,
+    ToolContext,
+    catalog_from_listing,
+    control_plane_tools,
+)
+from governor_testkit.credentials import TokenClaims
+from governor_testkit.gateway import FakeGateway, FakeToolSession
+
+TARGET = "kit"
+RUN = "run-1"
+NOW = datetime(2026, 12, 27, 12, 0, tzinfo=UTC)
+Q = QualifiedTool.parse
+
+
+def run[T](coroutine: Coroutine[Any, Any, T]) -> T:
+    return asyncio.run(coroutine)
+
+
+class WriteParams(ToolParams):
+    keys: list[str] = Field(default_factory=list)
+    fail_after: int | None = None
+
+
+class RefParams(ToolParams):
+    dataset: LedgerRef
+
+
+class StackParams(ToolParams):
+    pass
+
+
+class WaitParams(ToolParams):
+    seconds: float = 0.0
+
+
+def build(**kwargs: Any) -> KitServer:
+    ids = itertools.count(1)
+    kit = KitServer(
+        TARGET,
+        jobs=JobManager(rss=None, new_id=lambda: f"job-{next(ids)}"),
+        **kwargs,
+    )
+
+    @kit.tool(params=WriteParams, description="Write each key; optionally fail part way.")
+    async def write(ctx: ToolContext, params: WriteParams) -> ToolOutput:
+        for i, key in enumerate(params.keys):
+            if params.fail_after is not None and i >= params.fail_after:
+                raise RuntimeError("half way")
+            await ctx.ledger.put(key, i)
+        return ToolOutput(message="written", data={"keys": list[Any](params.keys)})
+
+    @kit.tool(params=RefParams, description="Read a dataset.")
+    async def inspect(ctx: ToolContext, params: RefParams) -> ToolOutput:
+        return ToolOutput(message=str(await ctx.ledger.get(params.dataset)))
+
+    @kit.tool(params=WaitParams, description="Wait, then write 'waited'.")
+    async def wait(ctx: ToolContext, params: WaitParams) -> ToolOutput:
+        await asyncio.sleep(params.seconds)
+        await ctx.ledger.put("waited", True)
+        return ToolOutput(message="waited")
+
+    @kit.job_tool(params=StackParams, description="Refuse, as stack_models does after a resample.")
+    async def stack_models(ctx: ToolContext, params: StackParams) -> ToolOutput:
+        ctx.progress("checking the split")
+        raise ToolFailure("refused: the training split was resampled", code="resampled_split")
+
+    @kit.job_tool(params=WriteParams, description="Write keys in a thread job.")
+    async def resample(ctx: ToolContext, params: WriteParams) -> ToolOutput:
+        for i, key in enumerate(params.keys):
+            await ctx.ledger.put(key, i)
+        return ToolOutput(message="resampled")
+
+    kit.child_tool(
+        child_probe.sleep,
+        name="fit_slow",
+        params=child_probe.ProbeParams,
+        reads=lambda p: p.keys,
+        description="A long fit, in a child process.",
+    )
+
+    @kit.engine_tool(params=WriteParams, description="Seed configuration keys.")
+    async def seed(ctx: ToolContext, params: WriteParams) -> ToolOutput:
+        for key in params.keys:
+            await ctx.ledger.put(key, "seeded")
+        return ToolOutput(message="seeded")
+
+    return kit
+
+
+AGENT_TOOLS = (
+    "write",
+    "inspect",
+    "wait",
+    "stack_models",
+    "resample",
+    "fit_slow",
+    "get_job_status",
+    "list_jobs",
+    "get_ledger_summary",
+)
+ENGINE_TOOLS = ("seed", "open_visit", "close_visit", "get_ledger_summary")
+
+
+def gateway(kit: KitServer) -> FakeGateway:
+    agent = Role(
+        name="kit.agent",
+        kind=RoleKind.AGENT,
+        tools=frozenset(Q(f"{TARGET}/{t}") for t in AGENT_TOOLS),
+    )
+    engine = Role(
+        name="kit.engine",
+        kind=RoleKind.ENGINE,
+        tools=frozenset(Q(f"{TARGET}/{t}") for t in ENGINE_TOOLS),
+    )
+    policy = PolicyModel(
+        roles={agent.name: agent, engine.name: engine}, catalog=kit.catalog(TARGET).names()
+    )
+    fake = FakeGateway(policy, clock=lambda: NOW)
+    fake.mount(TARGET, kit.server, run_id=RUN)
+    return fake
+
+
+def claims(role: str, visit: int = 0) -> TokenClaims:
+    return TokenClaims(
+        sub=f"{RUN}/phase-{visit}",
+        jti=f"jti-{role}-{visit}",
+        run_id=RUN,
+        role=role,
+        expires_at=NOW + timedelta(minutes=5),
+    )
+
+
+@asynccontextmanager
+async def sessions(kit: KitServer) -> AsyncIterator[tuple[FakeToolSession, FakeToolSession]]:
+    fake = gateway(kit)
+    async with (
+        fake.session(claims("kit.agent")) as agent,
+        fake.session(claims("kit.engine")) as engine,
+    ):
+        yield agent, engine
+
+
+async def call(session: FakeToolSession, tool: str, **arguments: Any) -> ToolResult:
+    return await session.call_tool(ToolCall(id="c", name=f"{TARGET}/{tool}", arguments=arguments))
+
+
+def code(result: ToolResult) -> str | None:
+    return result.refusal_code
+
+
+# ----- listing and marks ------------------------------------------------------------
+
+
+def test_the_listing_marks_job_status_jobs_and_engine_only_tools() -> None:
+    async def body() -> dict[str, ToolMarks]:
+        async with Client(build().server) as client:
+            listing = await client.list_tools()
+        return {tool.name: marks_of(tool.meta) for tool in listing.tools}
+
+    marks = run(body())
+    assert marks["get_job_status"] == ToolMarks(job_status=True, fenced=False)
+    assert marks["resample"].job is JobMode.THREAD
+    assert marks["fit_slow"].job is JobMode.CHILD
+    assert marks["seed"].engine_only and not marks["seed"].fenced
+    assert marks["open_visit"].engine_only and marks["close_visit"].engine_only
+    assert marks["write"] == ToolMarks()
+
+
+def test_the_catalog_feeds_the_policy_model_and_refuses_engine_tools_in_agent_roles() -> None:
+    kit = build()
+    catalog = kit.catalog(TARGET)
+    assert catalog.engine_only() == {Q("kit/seed"), Q("kit/open_visit"), Q("kit/close_visit")}
+    assert control_plane_tools(TARGET) == {Q("kit/open_visit"), Q("kit/close_visit")}
+    assert catalog_from_listing(TARGET, kit.listing()) == catalog
+    grants = EngineGrants(control_plane=control_plane_tools(TARGET))
+    assert grants.control_plane <= catalog.engine_only()
+
+
+def test_standard_tool_names_are_reserved() -> None:
+    kit = build()
+    with pytest.raises(ValueError, match="standard tool"):
+
+        @kit.tool(params=StackParams, description="x", name="get_job_status")
+        async def clash(ctx: ToolContext, params: StackParams) -> ToolOutput:
+            return ToolOutput(message="x")
+
+
+def test_the_input_schema_is_the_parameter_model() -> None:
+    schema = next(t for t in build().listing() if t.name == "write").input_schema
+    assert schema["additionalProperties"] is False
+    assert set(schema["properties"]) == {"keys", "fail_after"}
+
+
+# ----- calls ------------------------------------------------------------------------------
+
+
+def test_bad_arguments_and_refs_are_error_results_the_model_can_correct() -> None:
+    kit = build()
+
+    async def body() -> tuple[ToolResult, ToolResult, ToolResult]:
+        async with sessions(kit) as (agent, engine):
+            await call(engine, "open_visit", visit=f"{RUN}/phase-0")
+            return (
+                await call(agent, "write", keys="not a list"),
+                await call(agent, "write", typo=1),
+                await call(agent, "inspect", dataset="datset"),
+            )
+
+    wrong_type, unknown, bad_ref = run(body())
+    assert wrong_type.is_error and code(wrong_type) == "invalid_params"
+    assert unknown.is_error and code(unknown) == "invalid_params"
+    assert bad_ref.is_error and code(bad_ref) == "invalid_object_ref"
+
+
+def test_an_inline_call_commits_all_its_writes_or_none() -> None:
+    kit = build()
+
+    async def body() -> tuple[ToolResult, list[str], ToolResult, list[str]]:
+        async with sessions(kit) as (agent, engine):
+            await call(engine, "open_visit", visit="v0")
+            failed = await call(agent, "write", keys=["a", "b", "c"], fail_after=2)
+            after_failure = await kit.ledger.list_keys()
+            done = await call(agent, "write", keys=["a", "b"])
+            return failed, after_failure, done, await kit.ledger.list_keys()
+
+    failed, after_failure, done, keys = run(body())
+    assert failed.is_error and code(failed) == "tool_error"
+    assert after_failure == []
+    assert done.structured_content == {"message": "written", "keys": ["a", "b"]}
+    assert keys == ["a", "b"]
+
+
+def test_a_job_refusal_code_survives_polling() -> None:
+    """Open finding 12, through the session's own polling."""
+    kit = build()
+
+    async def body() -> ToolResult:
+        async with sessions(kit) as (agent, engine):
+            await call(engine, "open_visit", visit="v0")
+            return await call(agent, "stack_models")
+
+    result = run(body())
+    assert result.is_error
+    assert result.refusal_code == "resampled_split"
+    assert result.text == "refused: the training split was resampled"
+
+
+def test_a_thread_job_commits_through_polling() -> None:
+    kit = build()
+
+    async def body() -> tuple[ToolResult, list[str]]:
+        async with sessions(kit) as (agent, engine):
+            await call(engine, "open_visit", visit="v0")
+            result = await call(agent, "resample", keys=["train", "_config_resampled"])
+            return result, await kit.ledger.list_keys()
+
+    result, keys = run(body())
+    assert not result.is_error and result.text == "resampled"
+    assert keys == ["train", "_config_resampled"]
+
+
+def test_job_status_polls_are_logged_as_job_status_calls() -> None:
+    kit = build()
+    fake = gateway(kit)
+
+    async def body() -> None:
+        async with fake.session(claims("kit.engine")) as engine:
+            await call(engine, "open_visit", visit="v0")
+        async with fake.session(claims("kit.agent")) as agent:
+            await call(agent, "resample", keys=["x"])
+
+    run(body())
+    polls = [r for r in fake.call_log.all if r.tool == Q("kit/get_job_status")]
+    assert polls and all(r.job_status for r in polls)
+
+
+# ----- the visit fence (open finding 10) ----------------------------------------------
+
+
+def test_fenced_tools_are_refused_until_a_visit_opens_and_after_it_closes() -> None:
+    kit = build()
+
+    async def body() -> list[ToolResult]:
+        async with sessions(kit) as (agent, engine):
+            before = await call(agent, "write", keys=["a"])
+            job_before = await call(agent, "resample", keys=["a"])
+            seeded = await call(engine, "seed", keys=["_config_goal"])
+            summary = await call(agent, "get_ledger_summary")
+            await call(engine, "open_visit", visit="v0")
+            during = await call(agent, "write", keys=["a"])
+            await call(engine, "close_visit")
+            after = await call(agent, "write", keys=["b"])
+            return [before, job_before, seeded, summary, during, after]
+
+    before, job_before, seeded, summary, during, after = run(body())
+    assert code(before) == "visit_closed" and code(job_before) == "visit_closed"
+    assert not seeded.is_error, "engine-only tools are not fenced"
+    assert "_config_goal" in summary.text
+    assert not during.is_error
+    assert code(after) == "visit_closed"
+    assert run(kit.ledger.list_keys()) == ["_config_goal", "a"]
+
+
+def test_open_visit_refuses_a_second_visit_while_one_is_open() -> None:
+    kit = build()
+
+    async def body() -> tuple[ToolResult, ToolResult]:
+        async with sessions(kit) as (_agent, engine):
+            await call(engine, "open_visit", visit="v0")
+            again = await call(engine, "open_visit", visit="v0")
+            other = await call(engine, "open_visit", visit="v1")
+            return again, other
+
+    again, other = run(body())
+    assert not again.is_error
+    assert code(other) == "visit_open"
+
+
+def test_close_visit_cancels_jobs_drains_inline_calls_and_then_returns() -> None:
+    kit = build(drain_timeout=5.0)
+
+    async def body() -> tuple[ToolResult, ToolResult, list[str]]:
+        async with sessions(kit) as (agent, engine):
+            await call(engine, "open_visit", visit="v0")
+            # A child job (a long fit) and a slow inline call, both in flight.
+            handle = await agent._call(  # the raw handle, without the session's polling
+                Q("kit/fit_slow"), {"seconds": 30, "keys": []}, job_status=False
+            )
+            assert handle.structured_content == {"job_id": "job-1"}
+            inline = asyncio.create_task(call(agent, "wait", seconds=0.3))
+            job = kit.jobs.get("job-1")
+            assert job is not None
+            while job.pid is None:
+                await asyncio.sleep(0.02)
+            closed = await call(engine, "close_visit")
+            # It returned only after the inline call finished and the child was killed.
+            assert inline.done()
+            return closed, await inline, await kit.ledger.list_keys()
+
+    closed, inline, keys = run(body())
+    assert closed.structured_content is not None
+    assert closed.structured_content["cancelled_jobs"] == ["job-1"]
+    assert closed.structured_content["drained_calls"] == 1
+    assert closed.structured_content["abandoned_calls"] == 0
+    assert not inline.is_error
+    assert keys == ["waited"]
+
+
+def test_a_call_still_running_at_the_drain_timeout_has_its_writes_dropped() -> None:
+    kit = build(drain_timeout=0.05)
+
+    async def body() -> tuple[ToolResult, ToolResult, list[str]]:
+        async with sessions(kit) as (agent, engine):
+            await call(engine, "open_visit", visit="v0")
+            inline = asyncio.create_task(call(agent, "wait", seconds=0.5))
+            await asyncio.sleep(0.05)
+            closed = await call(engine, "close_visit")
+            return closed, await inline, await kit.ledger.list_keys()
+
+    closed, inline, keys = run(body())
+    assert closed.structured_content is not None
+    assert closed.structured_content["abandoned_calls"] == 1
+    assert code(inline) == "write_after_close"
+    assert keys == []
+
+
+def test_unknown_job_ids_are_failed_statuses() -> None:
+    async def body() -> ToolResult:
+        async with sessions(build()) as (agent, _engine):
+            return await call(agent, "get_job_status", job_id="job-404")
+
+    result = run(body())
+    assert result.structured_content is not None
+    assert result.structured_content["status"] == "failed"

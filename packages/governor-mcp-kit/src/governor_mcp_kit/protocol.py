@@ -76,7 +76,7 @@ STANDARD_TOOLS: tuple[str, ...] = (
 
 
 class ErrorCode(StrEnum):
-    """The ``code`` in an error result's structured content, for the kit's own refusals."""
+    """The kit's own refusal codes, sent as an error result's ``refusal_code``."""
 
     INVALID_PARAMS = "invalid_params"
     INVALID_OBJECT_REF = "invalid_object_ref"

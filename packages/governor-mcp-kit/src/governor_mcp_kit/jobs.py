@@ -138,7 +138,7 @@ class Job:
     _task: asyncio.Task[None] | None = field(default=None, repr=False)
 
     def progress(self, message: str) -> None:
-        if not self.handle.is_open and not self.state.finished:
+        if not self.handle.is_open:
             raise JobCancelledError(f"job {self.id} ({self.tool_name}) was stopped")
         self.progress_text = message
         logger.info("[%s] %s (job %s)", self.tool_name, message, self.id)
