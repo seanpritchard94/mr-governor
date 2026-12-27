@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from dataclasses import dataclass, field, replace
@@ -40,6 +41,7 @@ from governor_core.budget import BudgetDimension, utc_now
 from governor_core.engine.backtrack import BacktrackCap, BacktrackLimitError
 from governor_core.engine.checkpoints import (
     CHECKPOINT_INDEX_ENTRY,
+    CHECKPOINT_NAME_PATTERN,
     Boundary,
     CheckpointIndex,
     CheckpointRef,
@@ -367,8 +369,12 @@ class WorkflowEngine:
         except Exception:
             # The result still reaches the caller and the bus; the records are lost.
             _log.exception("Could not write the records of run %s", request.run_id)
-        # Its final index is durable now, so older runs' copies of what it committed can go.
-        await self._prune_checkpoints(state, across_runs=True)
+        try:
+            # Its final index is durable now, so older runs' copies of what it committed can go.
+            await self._prune_checkpoints(state, across_runs=True)
+        except Exception:
+            # Pruning only frees disk; the run's result stands.
+            _log.exception("Could not prune after run %s", request.run_id)
         self._bus.publish(
             RunFinished(
                 run_id=request.run_id,
@@ -937,6 +943,12 @@ class WorkflowEngine:
                 )
             except ValidationError:
                 _log.warning("save_checkpoint returned no name and hash: %s", content)
+            else:
+                if not re.fullmatch(CHECKPOINT_NAME_PATTERN, latest.name):
+                    _log.warning(
+                        "Checkpoint %s is not named by checkpoint_name, so it is never pruned",
+                        latest.name,
+                    )
         if state.committed and state.committed[-1].record is record:
             state.committed[-1] = state.committed[-1].model_copy(update={"checkpoint": latest})
         index = CheckpointIndex(
@@ -987,12 +999,18 @@ class WorkflowEngine:
                     rewritten.model_dump_json(indent=2).encode(),
                 )
                 state.others[rewritten.run_id] = rewritten
-            for owner, name in plan.deletes:
+        except RunStoreError:
+            _log.warning("Could not prune the checkpoints of run %s", run_id, exc_info=True)
+            return
+        # Every index is rewritten, so each delete is on its own: one that fails
+        # (a file a tool server swapped) leaves that file, never the rest.
+        for owner, name in plan.deletes:
+            try:
                 await self._store.delete(
                     StoredRef(run_id=owner, tree=StoreTree.CHECKPOINTS, name=name)
                 )
-        except RunStoreError, ValueError:
-            _log.warning("Could not prune the checkpoints of run %s", run_id, exc_info=True)
+            except RunStoreError:
+                _log.warning("Could not delete checkpoint %s/%s", owner, name, exc_info=True)
 
     async def _remove_targets(self, state: _RunState) -> None:
         for target in reversed(state.launched):

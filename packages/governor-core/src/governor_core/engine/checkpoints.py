@@ -61,11 +61,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
-from pydantic import AwareDatetime, Field, NonNegativeInt, field_validator
+from pydantic import AwareDatetime, Field, NonNegativeInt
 
 from governor_core.engine_policy import VisitRecord
 from governor_core.lifecycle.schema import LifecycleSchema
-from governor_core.ports.run_store import ENTRY_NAME_PATTERN, StoredRef, StoreTree
+from governor_core.ports.run_store import EntryName
 from governor_core.types.base import FrozenModel
 from governor_core.types.ids import RunId
 
@@ -106,15 +106,8 @@ class CheckpointRef(FrozenModel):
     """A checkpoint ds-tools wrote: the run whose tree holds it, its name and hash."""
 
     run_id: RunId
-    name: str = Field(pattern=ENTRY_NAME_PATTERN, max_length=512)
+    name: EntryName
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-
-    @field_validator("name")
-    @classmethod
-    def _a_store_name(cls, name: str) -> str:
-        # The same check as StoredRef's, so every reference can be read or deleted.
-        StoredRef(run_id="x", tree=StoreTree.CHECKPOINTS, name=name)
-        return name
 
 
 class Boundary(FrozenModel):

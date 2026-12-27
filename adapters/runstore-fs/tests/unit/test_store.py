@@ -81,10 +81,13 @@ def test_a_symbolic_link_cannot_lead_out_of_the_run(tmp_path: Path) -> None:
     with pytest.raises(RunStoreError, match="outside"):
         asyncio.run(store.write(_ref("escape/summary.json", tree=StoreTree.ARTIFACTS), b"x"))
     with pytest.raises(RunStoreError, match="outside"):
-        asyncio.run(store.delete(_ref("file", tree=StoreTree.ARTIFACTS)))
+        asyncio.run(store.read(_ref("file", tree=StoreTree.ARTIFACTS)))
     with pytest.raises(RunStoreError, match="outside"):
         asyncio.run(store.delete(_ref("escape/summary.json", tree=StoreTree.ARTIFACTS)))
     assert asyncio.run(store.list("run-a", StoreTree.ARTIFACTS)) == ()
+    # Deleting an entry that is a link removes the link, never its target.
+    asyncio.run(store.delete(_ref("file", tree=StoreTree.ARTIFACTS)))
+    assert not (run_dir / "file").is_symlink()
     assert (tmp_path / "runs/run-a/summary.json").read_bytes() == b"engine only"
 
 
@@ -179,3 +182,69 @@ def test_a_directory_swapped_for_a_link_after_listing_is_not_followed(tmp_path: 
     with pytest.raises(RunStoreError, match="outside"):
         asyncio.run(store.read(listed[0]))
     assert (tmp_path / "runs/run-b/summary.json").read_bytes() == b"other"
+
+
+def _open_descriptors() -> int:
+    return len(os.listdir("/dev/fd"))
+
+
+def test_no_operation_leaves_a_descriptor_open(tmp_path: Path) -> None:
+    store = FsRunStore(tmp_path)
+    asyncio.run(store.write(_ref("a/b/c.pkl"), b"."))
+    (tmp_path / "checkpoints/run-a/link").symlink_to(tmp_path)
+
+    async def churn() -> None:
+        for _ in range(20):
+            await store.write(_ref("a/b/c.pkl"), b".")
+            await store.read(_ref("a/b/c.pkl"))
+            await store.list("run-a", StoreTree.CHECKPOINTS)
+            await store.runs(StoreTree.CHECKPOINTS)
+            await store.delete(_ref("a/missing"))  # a missing entry
+            await store.delete(_ref("a"))  # a directory name
+            for ref in (_ref("a"), _ref("missing"), _ref("link")):
+                with pytest.raises(RunStoreError):
+                    await store.read(ref)
+            await store.delete(_ref("a/b/c.pkl"))
+
+    before = _open_descriptors()
+    asyncio.run(churn())
+    assert _open_descriptors() == before
+
+
+def test_a_fifo_is_not_an_entry_and_never_blocks_a_read(tmp_path: Path) -> None:
+    store = FsRunStore(tmp_path)
+    asyncio.run(store.write(_ref("x.pkl"), b"."))
+    os.mkfifo(tmp_path / "checkpoints/run-a/pipe.pkl")
+
+    async def go() -> None:
+        with pytest.raises(EntryNotFoundError):
+            await asyncio.wait_for(store.read(_ref("pipe.pkl")), 5)
+
+    asyncio.run(go())
+    assert [r.name for r in asyncio.run(store.list("run-a", StoreTree.CHECKPOINTS))] == ["x.pkl"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any directory")
+def test_an_unreadable_run_directory_is_skipped_by_runs(tmp_path: Path) -> None:
+    store = FsRunStore(tmp_path)
+    for run_id in ("run-a", "run-b"):
+        asyncio.run(store.write(_ref("x", run_id=run_id, tree=StoreTree.RECORDS), b"."))
+    locked = tmp_path / "runs/run-b"
+    locked.chmod(0)
+    try:
+        assert asyncio.run(store.runs(StoreTree.RECORDS)) == ("run-a",)
+    finally:
+        locked.chmod(0o755)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes any directory")
+def test_an_os_error_on_the_way_is_a_run_store_error(tmp_path: Path) -> None:
+    store = FsRunStore(tmp_path)
+    asyncio.run(store.write(_ref("x"), b"."))
+    run_dir = tmp_path / "checkpoints/run-a"
+    run_dir.chmod(0o500)
+    try:
+        with pytest.raises(RunStoreError, match="could not create"):
+            asyncio.run(store.write(_ref("newdir/f"), b"."))
+    finally:
+        run_dir.chmod(0o755)

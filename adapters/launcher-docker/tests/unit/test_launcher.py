@@ -300,3 +300,14 @@ def test_a_launch_cancelled_mid_create_does_not_leave_the_container_behind(
         world.launch()
     assert world.docker.containers == {}
     assert world.docker.removed == ["mrg-ds-tools-run-1"]
+
+
+def test_a_cancelled_create_never_removes_another_launchs_container(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    world.launch()
+    world.docker.cancel_create = True
+    with pytest.raises(asyncio.CancelledError):
+        world.launch()  # the daemon would answer 409: the name is the first launch's
+    assert world.docker.by_name("mrg-ds-tools-run-1") is not None
+    assert world.docker.removed == []
+    assert world.gateway.deleted == []

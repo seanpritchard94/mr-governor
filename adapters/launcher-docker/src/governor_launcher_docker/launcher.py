@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import logging
+import secrets
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
@@ -40,6 +41,7 @@ __all__ = [
     "ENV_RUN_ID",
     "ENV_RUN_STORE_ROOT",
     "ENV_TARGET",
+    "LABEL_LAUNCH",
     "LABEL_RUN_ID",
     "LABEL_TARGET",
     "DockerLauncher",
@@ -62,6 +64,8 @@ RESERVED_ENV = frozenset({ENV_RUN_ID, ENV_TARGET, ENV_LAUNCH_OPTIONS, ENV_RUN_ST
 
 LABEL_RUN_ID = "dev.mr-governor.run-id"
 LABEL_TARGET = "dev.mr-governor.target"
+LABEL_LAUNCH = "dev.mr-governor.launch"
+"""A nonce per launch, so a failed create removes only the container it made."""
 
 _SHARED_TREES = ("results", "checkpoints")
 """The run store's tool trees (``runs/`` is the engine's alone and never mounted)."""
@@ -102,17 +106,17 @@ class DockerLauncher:
         name = container_name(request.target, request.run_id)
         image = await self._approved_image_or_fail(request.image)
         self._make_run_dirs(request.run_id)
-        spec = self._container_spec(request, image)
+        nonce = secrets.token_hex(8)
+        spec = self._container_spec(request, image, nonce)
         try:
             await self._docker.create_container(name, spec)
-        except DockerError as exc:
-            if exc.status != 409:
-                # The daemon may have made it before the reply was lost; 409 is another's name.
-                await self._undo(request.run_id, request.target, name)
-            raise LaunchError(f"could not create {name}: {exc}") from exc
-        except BaseException:
-            # Cancelled mid-create: the daemon may have made it already.
-            await self._undo(request.run_id, request.target, name)
+        except BaseException as exc:
+            # The reply was lost, or the launch cancelled mid-create: the daemon may
+            # have made the container. Remove it only if this launch made it (a 409
+            # means the name belongs to another launch).
+            await self._undo_create(name, nonce)
+            if isinstance(exc, DockerError):
+                raise LaunchError(f"could not create {name}: {exc}") from exc
             raise
         try:
             await self._docker.start_container(name)
@@ -155,7 +159,7 @@ class DockerLauncher:
                 f"could not create run {run_id}'s run-store directories: {exc}"
             ) from exc
 
-    def _container_spec(self, request: LaunchRequest, image_id: str) -> JsonObject:
+    def _container_spec(self, request: LaunchRequest, image_id: str, nonce: str) -> JsonObject:
         options = self._options
         store = options.run_store
         mounts: list[MountSpec] = [*options.mounts]
@@ -184,7 +188,11 @@ class DockerLauncher:
         return {
             "Image": image_id,
             "Env": list[JsonValue](f"{k}={v}" for k, v in sorted(env.items())),
-            "Labels": {LABEL_RUN_ID: request.run_id, LABEL_TARGET: request.target},
+            "Labels": {
+                LABEL_RUN_ID: request.run_id,
+                LABEL_TARGET: request.target,
+                LABEL_LAUNCH: nonce,
+            },
             "HostConfig": {
                 "Mounts": list[JsonValue](_mount_body(m) for m in mounts),
                 "NetworkMode": options.network,
@@ -220,6 +228,17 @@ class DockerLauncher:
                     f"{name} was not healthy after {self._options.health_timeout_seconds:g}s"
                 )
             await self._sleep(self._options.poll_interval_seconds)
+
+    async def _undo_create(self, name: str, nonce: str) -> None:
+        """Remove ``name`` if this launch's create made it; nothing is registered yet."""
+        try:
+            info = await self._docker.inspect_container(name)
+            if info is not None and (info.config.labels or {}).get(LABEL_LAUNCH) == nonce:
+                await self._docker.remove_container(
+                    name, stop_timeout=self._options.stop_timeout_seconds
+                )
+        except Exception:
+            _log.exception("Could not clean up %s after a failed create", name)
 
     async def _undo(self, run_id: str, target: str, name: str) -> None:
         try:

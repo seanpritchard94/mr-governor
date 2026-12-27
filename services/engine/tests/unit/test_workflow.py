@@ -783,6 +783,23 @@ def test_an_unreadable_index_stops_pruning_across_runs_but_not_the_run(lab: Lab)
     assert len(checkpoint_files(lab, "run-1")) == 3
 
 
+def test_one_failed_delete_does_not_stop_the_others(lab: Lab) -> None:
+    class OneStuckFile(FakeRunStore):
+        async def delete(self, ref: StoredRef) -> None:
+            if ref.run_id == "run-1" and ref.name.startswith("phase_0_"):
+                raise RunStoreError("a tool server swapped this file")
+            await super().delete(ref)
+
+    lab.store = OneStuckFile()
+    run(lab, LabPolicy(), sequence("success", "success", "success"))
+    second = run(
+        lab, LabPolicy(), sequence("success", "success", "success"), run_id="run-2", resume=False
+    )
+    assert second.error is None
+    # run-1's Explore file could not go; its Build and Check still did.
+    assert [n.split("/")[0] for n in checkpoint_files(lab, "run-1")] == ["phase_0_Explore"]
+
+
 def test_a_denied_engine_call_fails_the_run_even_when_caught(lab: Lab) -> None:
     async def sneaky(context: PhaseEndContext) -> PhaseEndResult:
         try:

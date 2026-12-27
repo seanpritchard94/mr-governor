@@ -56,10 +56,15 @@ class ContainerState(_Vendor):
     health: HealthState | None = Field(default=None, alias="Health")
 
 
+class ContainerConfig(_Vendor):
+    labels: dict[str, str] | None = Field(default=None, alias="Labels")
+
+
 class ContainerInfo(_Vendor):
     id: str = Field(alias="Id")
     name: str = Field(alias="Name")
     state: ContainerState = Field(alias="State")
+    config: ContainerConfig = Field(default_factory=ContainerConfig, alias="Config")
 
 
 @runtime_checkable

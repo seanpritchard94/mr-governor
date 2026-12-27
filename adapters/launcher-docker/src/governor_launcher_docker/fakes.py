@@ -85,6 +85,8 @@ class FakeDocker:
         if parts[1] == "create" and request.method == "POST":
             name = request.url.params["name"]
             if self.by_name(name) is not None:
+                if self.cancel_create:
+                    raise asyncio.CancelledError  # cancelled before the 409 came back
                 return httpx2.Response(409, json={"message": f"name {name} in use"})
             spec = json.loads(request.content)
             if spec["Image"] not in self.images:
@@ -135,7 +137,12 @@ class FakeDocker:
             state["ExitCode"] = 3
         if container.health is not None and self.outcome != "none":
             state["Health"] = {"Status": container.health, "FailingStreak": 0, "Log": []}
-        return {"Id": container.id, "Name": "/" + container.name, "State": state}
+        return {
+            "Id": container.id,
+            "Name": "/" + container.name,
+            "State": state,
+            "Config": {"Labels": container.spec.get("Labels") or {}},
+        }
 
 
 @dataclass

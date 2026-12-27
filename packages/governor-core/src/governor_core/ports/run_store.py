@@ -16,9 +16,9 @@ reads, such as a report builder, cannot write.
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Protocol, runtime_checkable
+from typing import Annotated, Protocol, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from governor_core.fail_mode import FailMode
 from governor_core.registry import Port
@@ -26,6 +26,7 @@ from governor_core.types.ids import RunId
 
 __all__ = [
     "ENTRY_NAME_PATTERN",
+    "EntryName",
     "RUN_STORE_PORT",
     "EntryNotFoundError",
     "InMemoryRunStore",
@@ -41,6 +42,18 @@ ENTRY_NAME_PATTERN = r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$"
 segments are refused separately."""
 
 
+def _no_dot_segments(name: str) -> str:
+    if any(segment in (".", "..") for segment in name.split("/")):
+        raise ValueError(f"entry name {name!r} has a '.' or '..' segment")
+    return name
+
+
+type EntryName = Annotated[
+    str, Field(pattern=ENTRY_NAME_PATTERN, max_length=512), AfterValidator(_no_dot_segments)
+]
+"""An entry's name: plain segments joined by ``/``, none of them ``.`` or ``..``."""
+
+
 class StoreTree(StrEnum):
     RECORDS = "records"
     ARTIFACTS = "artifacts"
@@ -54,14 +67,7 @@ class StoredRef(BaseModel):
 
     run_id: RunId
     tree: StoreTree
-    name: str = Field(pattern=ENTRY_NAME_PATTERN, max_length=512)
-
-    @field_validator("name")
-    @classmethod
-    def _no_dot_segments(cls, name: str) -> str:
-        if any(segment in (".", "..") for segment in name.split("/")):
-            raise ValueError(f"entry name {name!r} has a '.' or '..' segment")
-        return name
+    name: EntryName
 
     def __str__(self) -> str:
         return f"{self.tree.value}/{self.run_id}/{self.name}"
