@@ -9,10 +9,13 @@ marks the span failed and the error propagates unchanged. A
 ``ModelClient.complete`` call is also recorded with
 :meth:`Span.record_model_call`, so evaluators see the request and response.
 Monitors never raise into the caller, so this decorator never fails a call
-that would otherwise succeed.
+that would otherwise succeed. ``attributes`` go on every span it opens, such
+as the run, phase and visit a worker's tool calls belong to.
 """
 
 from __future__ import annotations
+
+from collections.abc import Mapping
 
 from governor_core.decorators.base import CallNext, PortCall
 from governor_core.ports.model import ModelRequest, ModelResponse
@@ -25,15 +28,23 @@ __all__ = ["Monitoring"]
 
 
 class Monitoring:
-    def __init__(self, monitor: Monitor, kind: SpanKind) -> None:
+    def __init__(
+        self,
+        monitor: Monitor,
+        kind: SpanKind,
+        *,
+        attributes: Mapping[str, JsonValue] | None = None,
+    ) -> None:
         self._monitor = monitor
         self._kind = kind
+        self._attributes = dict(attributes or {})
 
     async def __call__(self, call: PortCall, proceed: CallNext) -> object:
         # The port methods take one subject (a ToolCall or a ModelRequest),
         # positionally or by its parameter name.
         first = call.args[0] if call.args else call.kwargs.get("call", call.kwargs.get("request"))
         attributes: dict[str, JsonValue] = {
+            **self._attributes,
             "governor.port": call.port,
             "governor.method": call.method,
         }

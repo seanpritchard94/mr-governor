@@ -53,6 +53,10 @@ class EngineProfile:
       because the start-up load, the launch options and the seeding tool set
       them for the new run (plan 1.4 and 1.9, review queue open finding 13).
     - ``prompts``: prompt text by the name a phase's ``prompt`` gives.
+    - ``goal_prompts``: per goal, the phases whose prompt the goal replaces,
+      mapped to the replacement's name in ``prompts`` (GOVERNOR's
+      ``specialist_prompts``, such as the forecasting goal's). A phase or goal
+      not listed keeps the phase's own prompt.
     - ``progress_signal``: the domain's fitness measure, if it has one.
     """
 
@@ -61,6 +65,7 @@ class EngineProfile:
     checkpoint_target: str | None = None
     restore_skip_keys: frozenset[str] = frozenset()
     prompts: Mapping[str, str] = field(default_factory=dict)
+    goal_prompts: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     progress_signal: ProgressSignal | None = None
 
     def __post_init__(self) -> None:
@@ -74,12 +79,25 @@ class EngineProfile:
                 f"checkpoint target {self.checkpoint_target!r} is not one of the "
                 f"launched tool servers {list(self.tool_servers)}"
             )
+        for goal, overrides in self.goal_prompts.items():
+            missing = sorted(name for name in overrides.values() if name not in self.prompts)
+            if missing:
+                raise ValueError(f"goal {goal!r} overrides prompts with unknown names {missing}")
 
     def prompt_text(self, name: str) -> str:
         try:
             return self.prompts[name]
         except KeyError:
             raise KeyError(f"the domain has no prompt named {name!r}") from None
+
+    def phase_prompt_name(self, phase: str, default: str, goal: str | None = None) -> str:
+        """The prompt name a visit to ``phase`` uses: the goal's override, else ``default``.
+
+        ``default`` is the phase's own ``prompt`` from the lifecycle.
+        """
+        if goal is None:
+            return default
+        return self.goal_prompts.get(goal, {}).get(phase, default)
 
 
 def control_plane_tools(profile: EngineProfile) -> frozenset[QualifiedTool]:

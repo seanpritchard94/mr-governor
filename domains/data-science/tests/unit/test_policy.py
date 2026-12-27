@@ -11,6 +11,7 @@ policy's hooks.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -500,11 +501,20 @@ class TestPastPeakRedirect:
 # ----- finalize -------------------------------------------------------------------------
 
 
-def finalize(harness: EngineHarness, *, reason: str = TERMINAL_SUCCESS) -> JsonObject:
+def finalize(
+    harness: EngineHarness,
+    *,
+    reason: str = TERMINAL_SUCCESS,
+    events: Sequence[ToolCalled] = (),
+) -> JsonObject:
     policy = harness.pack.engine_policy()
 
     async def body(tools: EngineTools) -> JsonObject:
-        return await policy.finalize(FinalizeContext("run-1", (), tools, termination_reason=reason))
+        return await policy.finalize(
+            FinalizeContext(
+                "run-1", (), tools, termination_reason=reason, tool_events=tuple(events)
+            )
+        )
 
     return harness.run("finalize", body)
 
@@ -572,6 +582,26 @@ def test_stale_best_model_is_neither_refreshed_nor_lifted(
     assert ds.called("calc_metrics") == []
     assert outcome["metrics"] == {"balanced_accuracy": 0.81}
     assert outcome["best_model_stale_reason"] == "FE after fit"
+
+
+def test_best_seen_metrics_fill_what_the_ledger_lacks(
+    harness: EngineHarness, ds: FakeDsTools, make_event: MakeEvent
+) -> None:
+    # Modeling ended below_threshold and Evaluation never ran: the ledger has
+    # only accuracy, and the best scores seen across visits (pruned ones too)
+    # fill the rest, best by each metric's direction (GOVERNOR's best-seen).
+    ds.seed()
+    ds.ledger["metrics"] = {"accuracy": 0.7}
+    events = [
+        make_event(
+            "fit_xgboost", {"metrics": {"balanced_accuracy": 0.6, "rmse": 2.0, "accuracy": 0.9}}
+        ),
+        make_event("fit_lightgbm", {"metrics": {"balanced_accuracy": 0.75, "rmse": 1.5}}),
+        make_event("fit_catboost", {"metrics": {"balanced_accuracy": 0.99}}, is_error=True),
+        make_event("calc_metrics", {"metrics": {"balanced_accuracy": float("nan")}}),
+    ]
+    outcome = finalize(harness, events=events)
+    assert outcome["metrics"] == {"accuracy": 0.7, "balanced_accuracy": 0.75, "rmse": 1.5}
 
 
 # ----- a missing grant fails the run ---------------------------------------------------
