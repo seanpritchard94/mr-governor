@@ -75,7 +75,10 @@ mapping=$(docker port "$name" "$port/tcp" | head -n 1)
 curl --fail --silent --show-error --max-time 5 --noproxy '*' --insecure \
   "https://127.0.0.1:${mapping##*:}/healthz" >/dev/null ||
   fail "$image is healthy inside the container but GET /healthz does not answer over HTTPS"
-docker logs "$name" 2>&1 | grep --quiet --extended-regexp "Loaded [0-9]+ ledger entries from /data" ||
+# Read the logs whole first: grep -q exits at the first match, and under
+# pipefail the writer's SIGPIPE would fail the check.
+logs=$(docker logs "$name" 2>&1)
+grep --quiet --extended-regexp "Loaded [0-9]+ ledger entries from /data" <<<"$logs" ||
   fail "$image did not load the mounted dataset"
 
 stray=$(find "$work/runstore" -mindepth 1 -not -path "$work/runstore/results*" -not -path "$work/runstore/checkpoints*")
