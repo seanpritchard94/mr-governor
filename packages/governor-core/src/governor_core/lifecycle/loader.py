@@ -69,6 +69,7 @@ class EngineGrants(BaseModel):
 
 
 _BOOL_TAG = "tag:yaml.org,2002:bool"
+_TIMESTAMP_TAG = "tag:yaml.org,2002:timestamp"
 
 
 class _LifecycleLoader(yaml.SafeLoader):
@@ -80,10 +81,14 @@ class _LifecycleLoader(yaml.SafeLoader):
     - Only `true` and `false` (any case) are booleans, as in YAML 1.2. PyYAML
       follows YAML 1.1, where `on`, `off`, `yes` and `no` are booleans too, so
       an unquoted transition key `on:` would become `True`.
+    - Dates and times stay strings, as in YAML 1.2's core schema, so
+      `domain_config` holds only JSON values and the domain's model parses them.
     """
 
     yaml_implicit_resolvers = {
-        first: [(tag, regexp) for tag, regexp in resolvers if tag != _BOOL_TAG]
+        first: [
+            (tag, regexp) for tag, regexp in resolvers if tag not in (_BOOL_TAG, _TIMESTAMP_TAG)
+        ]
         for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
     }
 

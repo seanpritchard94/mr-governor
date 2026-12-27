@@ -283,3 +283,8 @@ def test_rejects_a_success_trigger_no_phase_declares() -> None:
 def test_rejects_a_budget_exhausted_trigger_no_phase_declares() -> None:
     with pytest.raises(ValidationError, match=r"no phase declares: \['data_isue'\]"):
         LifecycleSchema.model_validate(_raw(budget_exhausted_triggers=["data_isue"]))
+
+
+def test_yaml_dates_stay_strings() -> None:
+    schema = parse_lifecycle(SAMPLE_YAML + "domain_config: { cutoff: 2026-01-01 }\n")
+    assert dict(schema.domain_config) == {"cutoff": "2026-01-01"}
