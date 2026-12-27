@@ -70,4 +70,4 @@ Findings that change other subphases. Each is also logged in the review queue.
 - **Version churn.** Pydantic AI went from 2.0 (June 2026) to 2.84 (December 2026), and MCP SDK 2.x speaks a newer protocol (`server/discover`, protocol 2026-07-28). Pin exact versions in the adapter, and let its contract suite (7.3) gate every upgrade.
 - **Not adopted, worth knowing (1.1).** Pydantic AI supports MCP task-augmented execution (SEP-1686, `prefer_tasks`), which could one day replace the kit's own job handles for runtimes that support it.
 
-The spike's adapter (`adapter.py`, about 450 lines) follows the frozen hook semantics, but uses the sketch's types: a starting point for 7.1, not code to port as is.
+The spike's adapter (`adapter.py`, about 480 lines) follows the frozen hook semantics, but uses the sketch's types: a starting point for 7.1, not code to port as is.
