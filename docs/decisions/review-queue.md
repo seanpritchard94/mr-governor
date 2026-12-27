@@ -52,3 +52,15 @@ Review round 6, the last round, ran on commit `30d77ea` (https://github.com/sean
 13. **Results location and the restore skip list** (plan 1.4, 1.9). `_config_results_dir` now comes from the launch options, but the skip list covers only keys from the start-up load and seeding, so an older run's value could be restored. Include launch-option keys in the skip list. Settle in 1.9.
 14. **Checkpoint naming within a run** (plan 1.9, plausible). Overwriting in place, as GOVERNOR does, keeps one checkpoint per lifecycle position, but a crash mid-write destroys the committed copy. Writing under a new name per visit avoids that, but needs a rule to delete the superseded file. Choose one, and have `save_checkpoint` return the hash it computed while writing. Settle in 1.9.
 
+
+## Spikes S3 and S5 (phase0-spikes-s3-s5)
+
+Spike S3 tested Pydantic AI 2.84 against the port ([0003](0003-spike-s3-pydantic-ai.md)). Spike S5 re-tested GOVERNOR's RealMLP crash on Linux and measured child-process costs ([0005](0005-spike-s5-realmlp-linux.md)). These decisions and findings change other subphases:
+
+1. **`PhaseHooks` can be frozen as designed** (0.4). Every hook point and `PhaseSpec` field maps onto Pydantic AI. The record fixes three meanings: `Inject` from `before_tool` refuses the call and returns the message as its result; the finish tool gets `before_tool` but never `after_tool`; `Exit` is cooperative, so the deadline and job cancellation stay the binding stops.
+2. **Structured content should carry the tool's message** (1.1, 1.2, plausible). Pydantic AI shows the model an MCP result's structured content instead of its text, while the reference runtime shows the text. If the kit puts the human-readable message in structured content too, both runtimes show the model the same thing.
+3. **Gateway denials must be JSON-RPC errors, or be caught at the HTTP layer** (S1, 0.4, 1.5). MCP SDK 2.4 turns any other 403 body into a generic `-32603` error with no status, so the typed authorization error in the engine's facade cannot be raised from it. S1 should record agentgateway's denial body; the spike shows an HTTP response hook that works either way.
+4. **Runtimes write text the engine cannot register** (6.1, 6.3). Pydantic AI adds its own model-facing notes and retry prompts, some in system-role turns mid-conversation. G1 would screen them as untrusted. Registration needs a way for an adapter to declare its fixed templates. This adds to open findings 2 and 3 above.
+5. **MCP trace context is in `params._meta`, not a header** (3.4, S2). The Anthropic SDK sends `traceparent` itself; the MCP client does not. Adapters add the header with an `httpx2` request hook, and `Monitor` (1.6) must instrument `httpx2` as well as `httpx`.
+6. **The worker image sets `PYDANTIC_AI_NO_VERSION_CHECK=1`** (7.1). Otherwise Pydantic AI calls `info.pydantic.dev` daily, which the worker's egress rules forbid.
+7. **Usage convention** (0.3). Pydantic AI counts cache reads and writes inside `input_tokens`. The canonical usage type should state its convention.
