@@ -237,6 +237,16 @@ class LifecycleSchema(_Frozen):
                 f"{self.success_trigger!r}: it is the last resort"
             )
             raise ValueError(msg)
+        declared = {t for p in self.phases for t in p.triggers}
+        if self.success_trigger not in declared:
+            # Otherwise the chooser would count the real forward trigger as a
+            # non-success one, and a budget-exhausted visit could exit on it.
+            msg = f"no phase declares the success trigger {self.success_trigger!r}"
+            raise ValueError(msg)
+        undeclared = [t for t in order if t not in declared]
+        if undeclared:
+            msg = f"budget_exhausted_triggers names triggers no phase declares: {undeclared}"
+            raise ValueError(msg)
 
     # ----- queries ------------------------------------------------------------
 

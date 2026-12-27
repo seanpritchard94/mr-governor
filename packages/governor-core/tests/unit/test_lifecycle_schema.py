@@ -273,3 +273,13 @@ def test_yaml_booleans_are_only_true_and_false() -> None:
 def test_rejects_unhashable_yaml_keys() -> None:
     with pytest.raises(ConstructorError, match="unhashable key"):
         parse_lifecycle(SAMPLE_YAML + "domain_config: { ? [a, b] : 1 }\n")
+
+
+def test_rejects_a_success_trigger_no_phase_declares() -> None:
+    with pytest.raises(ValidationError, match="no phase declares the success trigger 'done'"):
+        LifecycleSchema.model_validate(_raw(success_trigger="done"))
+
+
+def test_rejects_a_budget_exhausted_trigger_no_phase_declares() -> None:
+    with pytest.raises(ValidationError, match=r"no phase declares: \['data_isue'\]"):
+        LifecycleSchema.model_validate(_raw(budget_exhausted_triggers=["data_isue"]))
