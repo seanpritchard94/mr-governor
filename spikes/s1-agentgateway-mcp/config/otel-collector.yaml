@@ -1,0 +1,14 @@
+# OTLP collector for spike S1: receives agentgateway's access logs (and traces)
+# over OTLP and writes them as JSON lines, standing in for a CallLog consumer.
+receivers:
+  otlp:
+    protocols:
+      grpc: {endpoint: 0.0.0.0:4317}
+      http: {endpoint: 0.0.0.0:4318}
+exporters:
+  file/logs: {path: /out/otlp-logs.jsonl}
+  file/traces: {path: /out/otlp-traces.jsonl}
+service:
+  pipelines:
+    logs: {receivers: [otlp], exporters: [file/logs]}
+    traces: {receivers: [otlp], exporters: [file/traces]}

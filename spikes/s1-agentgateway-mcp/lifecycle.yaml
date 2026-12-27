@@ -1,0 +1,25 @@
+# Toy lifecycle for spike S1 (throwaway). Not the core schema: just enough
+# roles to exercise the gateway. compile_policy.py turns it into
+# config/agentgateway.yaml, the way the 2.2 policy compiler will.
+targets:
+  ds-tools:
+    per_run: true
+    tools: [list_datasets, get_stats, cast_dtype, resample, fit_model, get_job_status, save_checkpoint, seed_run_config]
+  memory:
+    forward_token: true
+    tools: [recall_memory, remember]
+
+# Job-status tools are never counted against a tool-call budget (arch 7.1).
+job_status_tools: [ds-tools/get_job_status]
+
+roles:
+  ds.cleaning:
+    tools: [ds-tools/list_datasets, ds-tools/get_stats, ds-tools/cast_dtype, ds-tools/get_job_status, memory/recall_memory]
+    tool_call_budget: 3
+  ds.modeling.classification:
+    tools: [ds-tools/list_datasets, ds-tools/resample, ds-tools/fit_model, ds-tools/get_job_status, memory/recall_memory]
+    tool_call_budget: 5
+  ds.engine:  # no tool_call_budget: engine calls are not counted
+    tools: [ds-tools/list_datasets, ds-tools/save_checkpoint, ds-tools/seed_run_config, memory/recall_memory, memory/remember]
+  catalog:
+    kind: catalog
