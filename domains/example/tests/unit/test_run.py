@@ -20,6 +20,7 @@ import pytest
 from mcp.server import Server
 
 from governor_core.engine import (
+    LOOP_GUARD,
     TERMINAL_SUCCESS,
     ModelPrice,
     PriceTable,
@@ -258,12 +259,14 @@ def test_preflight_halts_a_run_with_no_facts(world: World) -> None:
 
 def test_repeated_low_scores_end_at_the_backtrack_cap(world: World) -> None:
     # max_backtracks is 2: the third Write -> Collect backtrack is refused.
-    script = [*collect(0)]
-    for _ in range(3):
-        script += [*write(HALF_DRAFT), *collect(0)]
-    result, _ = world.run(script)
+    script = [*collect(0), *write(HALF_DRAFT)]
+    for _ in range(2):
+        script += [*collect(0), *write(HALF_DRAFT)]
+    result, model = world.run(script)
 
-    assert result.termination_reason not in (TERMINAL_SUCCESS, "failed")
+    model.assert_exhausted()
+    assert result.termination_reason == LOOP_GUARD
+    assert result.detail == {"from": "Write", "to": "Collect"}
     assert result.backtracks == 2
     assert result.domain_outcome["reached_target"] is False
 

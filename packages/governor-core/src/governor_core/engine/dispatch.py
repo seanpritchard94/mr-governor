@@ -93,7 +93,8 @@ class InProcessDispatcher:
     """Runs visits on an in-process ``AgentRuntime``, with the given gates.
 
     An event tap ahead of the gates reports each tool call, as the worker's
-    event stream does, including the call whose result makes a gate exit. Cancelling the dispatch cancels the runtime's task.
+    event stream does, including the call whose result makes a gate exit.
+    Cancelling the dispatch cancels the runtime's task.
     """
 
     def __init__(

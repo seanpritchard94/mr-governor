@@ -15,7 +15,9 @@
   tool and the visits' scores.
 
 The policy keeps no state between hooks, so one instance serves any number
-of runs.
+of runs. That is why ``on_phase_start`` asks ``inspect`` for the topic on
+every visit rather than keeping what ``preflight`` read: one cheap engine
+call per visit, instead of per-run state that would need clearing.
 """
 
 from __future__ import annotations
