@@ -3,9 +3,12 @@
 
 [importlinter]
 root_packages =
+    governor_agent_worker
     governor_core
     governor_data_science
+    governor_llm_anthropic
     governor_monitor_phoenix
+    governor_runtime
     governor_testkit
 
 [importlinter:contract:core-is-independent]
@@ -25,8 +28,12 @@ name = Adapters and domains import only governor_core and governor_mcp_kit
 type = forbidden
 source_modules =
     governor_data_science
+    governor_llm_anthropic
     governor_monitor_phoenix
 forbidden_modules =
+    governor_agent_worker
     governor_data_science
+    governor_llm_anthropic
     governor_monitor_phoenix
+    governor_runtime
     governor_testkit

@@ -88,9 +88,12 @@ class ToolCalled(_VisitEvent):
     """A tool call finished during a visit.
 
     Carries the call's outcome and structured content (for gates and engine
-    policy). Its arguments and text appear only as short previews, for the
-    phase span's tool log, which Phoenix judges read (span contract, plan
-    1.6); nothing may steer on them.
+    policy). ``refusal_code`` is the result's
+    :data:`~governor_core.types.tools.REFUSAL_CODE_KEY`, lifted out so
+    ``on_phase_end`` can match on it; it is kept for a job's result too. Its
+    arguments and text appear only as short previews, for the phase span's
+    tool log, which Phoenix judges read (span contract, plan 1.6); nothing
+    may steer on them.
     """
 
     kind: Literal["tool_called"] = "tool_called"
@@ -98,6 +101,7 @@ class ToolCalled(_VisitEvent):
     tool: str = Field(pattern=TOOL_NAME_PATTERN)
     is_error: bool = False
     structured_content: JsonObject | None = None
+    refusal_code: str | None = None
     arguments_preview: str = ""
     """The call's arguments as JSON, clipped to :data:`PREVIEW_CHARS` (model-written)."""
     result_preview: str = ""
