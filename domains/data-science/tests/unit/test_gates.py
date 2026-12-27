@@ -97,6 +97,14 @@ def test_exactly_the_cap_continues() -> None:
     assert isinstance(visit.result("one_hot_encode", shape(1000, 66, before=(1000, 16))), Continue)
 
 
+def test_a_change_without_its_previous_shape_sets_no_baseline() -> None:
+    visit = Visit("FeatureEngineering")
+    # The first change's growth is unknown, so it cannot become the baseline.
+    assert isinstance(visit.result("add_polynomial_features", shape(1000, 400)), Continue)
+    decision = visit.result("one_hot_encode", shape(1000, 460, before=(1000, 400)))
+    assert isinstance(decision, Exit)
+
+
 def test_secondary_frames_are_ignored() -> None:
     visit = Visit("FeatureEngineering")
     visit.result("one_hot_encode", shape(1000, 20, before=(1000, 16)))

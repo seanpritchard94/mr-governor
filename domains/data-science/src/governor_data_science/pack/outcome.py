@@ -23,7 +23,7 @@ from typing import Final
 from pydantic import BaseModel, ConfigDict, JsonValue
 
 from governor_core.types.json import JsonObject
-from governor_data_science.pack.metrics import is_lower_better
+from governor_data_science.pack.metrics import better, is_lower_better
 from governor_data_science.pack.progress import FINAL_MODEL
 from governor_data_science.pack.results import ScoreReport
 from governor_data_science.pack.runconfig import RunConfig
@@ -92,9 +92,7 @@ class DsOutcome(BaseModel):
         ):
             score = float(best_model_score)
             current = numbers.get(best_model_metric)
-            if current is None or (
-                score < current if is_lower_better(best_model_metric) else score > current
-            ):
+            if current is None or better(score, current, best_model_metric):
                 numbers[best_model_metric] = score
         return cls(
             metrics=numbers,
@@ -124,9 +122,7 @@ def select_best_for_summary(
     live_score, historic_score = live.get("target_score"), historic.get("target_score")
     if not isinstance(live_score, int | float) or not isinstance(historic_score, int | float):
         return live, None
-    historic_wins = (
-        historic_score < live_score if is_lower_better(metric) else historic_score > live_score
-    )
+    historic_wins = better(float(historic_score), float(live_score), metric)
     return (historic, live) if historic_wins else (live, None)
 
 

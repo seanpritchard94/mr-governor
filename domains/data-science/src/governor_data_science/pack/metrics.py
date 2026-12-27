@@ -10,8 +10,24 @@ from typing import Final
 
 __all__ = ["LOWER_IS_BETTER_TOKENS", "better", "best_of", "is_lower_better"]
 
-LOWER_IS_BETTER_TOKENS: Final = ("mae", "mse", "rmse", "loss", "error", "deviance")
-"""A metric whose name holds one of these is lower-is-better; every other metric is higher-is-better."""
+LOWER_IS_BETTER_TOKENS: Final = (
+    "mae",
+    "mse",
+    "rmse",
+    "msle",
+    "mape",
+    "mase",
+    "wape",
+    "loss",
+    "error",
+    "deviance",
+)
+"""A metric whose name holds one of these is lower-is-better; every other metric is higher-is-better.
+
+GOVERNOR's list stopped at ``deviance``, so ``rmsle`` (forecasting's default
+metric) and ``mape`` counted as higher-is-better. ``msle`` covers ``rmsle``,
+and ``mape`` covers ``smape``.
+"""
 
 
 def is_lower_better(metric: str) -> bool:

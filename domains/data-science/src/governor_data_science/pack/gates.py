@@ -85,8 +85,11 @@ class RunawayFeGate(BaseGate):
         if change is None or not change.primary:
             return CONTINUE
         if self._baseline is None:
-            before = change.previous_shape or change.shape
-            self._baseline = (before.rows, before.cols)
+            if change.previous_shape is None:
+                # Without the shape before the change, the columns it added are
+                # unknown; taking the new shape as the baseline would hide them.
+                return CONTINUE
+            self._baseline = (change.previous_shape.rows, change.previous_shape.cols)
         rows, cols = self._baseline
         # Only a frame with the baseline's row count is the primary one
         # (GOVERNOR's guard against a secondary table's shape).

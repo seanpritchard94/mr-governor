@@ -108,9 +108,22 @@ def readme_sections(text: str | None, path: str | None) -> tuple[Section, ...]:
     return intro, Section(text=text, source=Source.README, key="ds.readme")
 
 
+def _name(value: str | None) -> str | None:
+    """A name fit for INSTRUCTION text, or ``None``.
+
+    The values come back from ds-tools' ``get_config``, a tool result, so
+    anything that is not a plain identifier is left out rather than rendered.
+    """
+    return value if value is not None and _SAFE_NAME.fullmatch(value) else None
+
+
 def run_config_sections(config: RunConfig) -> tuple[Section, ...]:
-    lines = [f"Workflow goal: {config.goal}."]
-    metric = config.metric
+    goal = _name(config.goal)
+    if goal is None:
+        return ()
+    lines = [f"Workflow goal: {goal}."]
+    metric = _name(config.metric)
+    group_col = _name(config.group_col)
     if metric:
         lines.append(
             f"Target metric: {metric}. Optimize for this metric when tuning models and "
@@ -124,9 +137,9 @@ def run_config_sections(config: RunConfig) -> tuple[Section, ...]:
             "harder: more aggressive hyperparameter tuning, different feature engineering, "
             "stacking ensembles, etc."
         )
-    if config.group_col:
+    if group_col:
         lines.append(
-            f"Holdout and CV folds are split by `{config.group_col}`; the model is evaluated "
+            f"Holdout and CV folds are split by `{group_col}`; the model is evaluated "
             f"on UNSEEN groups, not unseen rows. Expect 1-3pp lower {metric or 'score'} than "
             "random-split CV would show; that's honest generalization, not a regression to "
             "chase."

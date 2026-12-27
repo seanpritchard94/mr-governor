@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 __all__ = [
     "HALT_BAD_PARAMETERS",
+    "HALT_GROUP_NOT_FOUND",
     "HALT_INSPECTION_FAILED",
     "HALT_METRIC_UNSUPPORTED",
     "HALT_MISSING_CAPABILITY",
@@ -43,6 +44,7 @@ HALT_BAD_PARAMETERS: Final = "bad_parameters"
 HALT_UNKNOWN_GOAL: Final = "unknown_goal"
 HALT_INSPECTION_FAILED: Final = "inspection_failed"
 HALT_TARGET_NOT_FOUND: Final = "target_not_found"
+HALT_GROUP_NOT_FOUND: Final = "group_not_found"
 HALT_MISSING_CAPABILITY: Final = "missing_capability"
 HALT_METRIC_UNSUPPORTED: Final = "metric_unsupported"
 """GOVERNOR's ``termination_reason`` for the same halt."""
@@ -67,7 +69,7 @@ class DatasetInspection(_Result):
     target: TargetProfile | None = None
     """``None`` when the column is missing, empty or unreadable."""
     fingerprint: str = Field(min_length=1)
-    schema_hash: str | None = None
+    schema_hash: str | None = Field(default=None, min_length=1)
 
 
 class MetricCheck(_Result):

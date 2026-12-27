@@ -22,7 +22,7 @@ so ``should_halt`` adds nothing.
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Final
 
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
@@ -58,11 +58,12 @@ from governor_data_science.pack.context import (
 )
 from governor_data_science.pack.directives import apply_resample_rule
 from governor_data_science.pack.gates import SCORED_PHASES
-from governor_data_science.pack.metrics import better, is_lower_better
+from governor_data_science.pack.metrics import better
 from governor_data_science.pack.outcome import DsOutcome
 from governor_data_science.pack.progress import DsProgressSignal
 from governor_data_science.pack.results import DatasetListing, parse
 from governor_data_science.pack.runconfig import RunConfig
+from governor_data_science.pack.scorecard import is_past_peak
 from governor_data_science.pack.tools import Tool
 
 __all__ = [
@@ -187,6 +188,11 @@ class DataScienceEnginePolicy:
         )
         if inspection is None:
             return Halt(reason=pf.HALT_INSPECTION_FAILED, detail={"message": result.text[:500]})
+        if params.group_col is not None and params.group_col not in inspection.columns:
+            return Halt(
+                reason=pf.HALT_GROUP_NOT_FOUND,
+                detail={"group_col": params.group_col, "columns": list(inspection.columns)},
+            )
         if params.target_col not in inspection.columns:
             return Halt(
                 reason=pf.HALT_TARGET_NOT_FOUND,
@@ -231,7 +237,7 @@ class DataScienceEnginePolicy:
         seeded = await tools.call(Tool.SEED_RUN_CONFIG, config.as_arguments())
         if seeded.is_error:
             return Halt(reason="seeding_failed", detail={"message": seeded.text[:500]})
-        scope = params.dataset_id or inspection.schema_hash
+        scope = params.dataset_id or inspection.schema_hash or None
         return Proceed(
             goal=goal, subject=SubjectIdentity(fingerprint=inspection.fingerprint, scope=scope)
         )
@@ -276,7 +282,13 @@ class DataScienceEnginePolicy:
         directive = context.outcome.directive
         clear = False
         reasons: list[str] = []
-        config = await self._run_config(tools)
+        cached: list[RunConfig | None] = []
+
+        async def config() -> RunConfig | None:
+            # Read once, and only by the checks that get far enough to need it.
+            if not cached:
+                cached.append(await self._run_config(tools))
+            return cached[0]
 
         trigger, directive, reason = await self._early_backtrack(
             context, config, trigger, directive
@@ -311,7 +323,7 @@ class DataScienceEnginePolicy:
     async def _early_backtrack(
         self,
         context: PhaseEndContext,
-        config: RunConfig | None,
+        run_config: Callable[[], Awaitable[RunConfig | None]],
         trigger: str,
         directive: BacktrackDirective | None,
     ) -> tuple[str, BacktrackDirective | None, list[str]]:
@@ -322,12 +334,10 @@ class DataScienceEnginePolicy:
         run with ``invalid_transition`` instead).
         """
         called_eval = any(e.tool in _EVAL_TOOLS for e in context.tool_events)
-        if (
-            not called_eval
-            or config is None
-            or trigger == "data_issue"
-            or "data_issue" not in context.triggers
-        ):
+        if not called_eval or trigger == "data_issue" or "data_issue" not in context.triggers:
+            return trigger, directive, []
+        config = await run_config()
+        if config is None:
             return trigger, directive, []
         if await self._ledger(context.tools, "_target_metric_ever_computed") is True:
             return trigger, directive, []
@@ -356,24 +366,24 @@ class DataScienceEnginePolicy:
     ) -> tuple[str, BacktrackDirective | None, list[str]]:
         """Cleaning that leaves more columns than rows gets another pass.
 
-        GOVERNOR overrode to ``below_threshold``, which its Cleaning phase does
-        not declare; here it is ``below_threshold`` if declared, else the
-        lifecycle's preferred non-success trigger (``data_issue``).
+        GOVERNOR overrode to ``below_threshold``, which its Cleaning phase did
+        not declare, so the run ended with ``invalid_transition``. The pack's
+        Cleaning declares ``below_threshold`` back to itself, the pass GOVERNOR
+        meant, and the guard does nothing in a lifecycle without that edge:
+        the directive needs ``drop_columns``, which only Cleaning's role holds
+        among the phases before it.
         """
-        if context.phase != CLEANING or trigger != self._schema.success_trigger:
+        if (
+            context.phase != CLEANING
+            or trigger != self._schema.success_trigger
+            or "below_threshold" not in context.triggers
+        ):
             return trigger, directive, []
         result = await self._call(context.tools, Tool.LIST_DATASETS)
         listing = parse(DatasetListing, result.structured_content) if result else None
         for ds in listing.datasets if listing else ():
             if ds.name.startswith("_") or ds.cols <= ds.rows:
                 continue
-            backtrack = (
-                "below_threshold"
-                if "below_threshold" in context.triggers
-                else self._schema.budget_exhausted_trigger(context.phase)
-            )
-            if backtrack == self._schema.success_trigger:
-                return trigger, directive, []
             wide = BacktrackDirective(
                 hypothesis=(
                     f"Cleaning left a dataset with {ds.cols} columns vs {ds.rows} rows; the "
@@ -387,11 +397,14 @@ class DataScienceEnginePolicy:
                     "count is below row count."
                 ),
             )
-            return backtrack, wide, [f"wide dataset: {ds.cols} cols > {ds.rows} rows"]
+            return "below_threshold", wide, [f"wide dataset: {ds.cols} cols > {ds.rows} rows"]
         return trigger, directive, []
 
     async def _past_peak_redirect(
-        self, context: PhaseEndContext, config: RunConfig | None, trigger: str
+        self,
+        context: PhaseEndContext,
+        run_config: Callable[[], Awaitable[RunConfig | None]],
+        trigger: str,
     ) -> tuple[str, bool, list[str]]:
         """Turn the scorecard's past-peak exit into a forward step, unless FE is still paying off.
 
@@ -405,8 +418,10 @@ class DataScienceEnginePolicy:
             context.outcome.exited_by != "ds.scorecard"
             or trigger != "below_threshold"
             or context.phase not in SCORED_PHASES
-            or config is None
         ):
+            return trigger, False, []
+        config = await run_config()
+        if config is None:
             return trigger, False, []
         progress = self._progress.measure(context.tool_events)
         if progress is None or progress.metric != config.metric:
@@ -421,11 +436,7 @@ class DataScienceEnginePolicy:
         ):
             return trigger, False, []
         metric, visit_best = config.metric, progress.score
-        past_peak = (
-            visit_best > historic.target_score
-            if is_lower_better(metric)
-            else visit_best < historic.target_score
-        )
+        past_peak = is_past_peak(metric, visit_best, historic.target_score)
         forward = self._success_target(context.phase)
         if not past_peak or forward is None:
             return trigger, False, []
@@ -484,9 +495,15 @@ class DataScienceEnginePolicy:
         stale_reason = stale if isinstance(stale, str) and stale else None
         best_model = await self._ledger(tools, "best_model")
         if best_model and stale_reason is None and config is not None:
-            # One consistent evaluation of best_model for every reported metric.
+            # One consistent evaluation of best_model for every reported metric,
+            # against the column it was trained on. GOVERNOR scanned the fits'
+            # arguments for it (_detect_target_col_from_phases), because Cleaning
+            # can derive a new target (binarize_target); here ds-tools records it
+            # with best_model, and the configured column is the fallback.
+            trained = await self._ledger(tools, "_best_model_target_col")
+            target_col = trained if isinstance(trained, str) and trained else config.target_col
             await self._call(
-                tools, Tool.CALC_METRICS, {"model": "best_model", "target_col": config.target_col}
+                tools, Tool.CALC_METRICS, {"model": "best_model", "target_col": target_col}
             )
 
         metrics = await self._ledger(tools, "metrics")

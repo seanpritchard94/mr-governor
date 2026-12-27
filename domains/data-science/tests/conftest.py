@@ -45,7 +45,8 @@ class FakeDsTools:
     """The engine-side ds-tools endpoints, answering from :attr:`ledger`."""
 
     ledger: dict[str, JsonValue] = field(default_factory=dict)
-    columns: list[str] = field(default_factory=lambda: ["id", "age", "target"])
+    columns: list[str] = field(default_factory=lambda: ["id", "age", "site", "target"])
+    schema_hash: str = "schema-abc"
     target_profile: Json | None = field(
         default_factory=lambda: {"numeric": True, "n_rows": 1000, "n_unique": 2}
     )
@@ -76,7 +77,7 @@ class FakeDsTools:
                 "columns": ds.columns,
                 "target": target,
                 "fingerprint": "fp-123",
-                "schema_hash": "schema-abc",
+                "schema_hash": ds.schema_hash,
             }
 
         @server.tool()
