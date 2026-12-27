@@ -80,7 +80,7 @@ flowchart LR
 
 - **5.1, the `decisions-api` adapter:**
   - It speaks only the OpenAI Decisions shape, to agentgateway, and never SystemOne.
-  - **A 502 needs its body read.** Architecture section 7.3 (Caveats) and plan 5.1 both count agentgateway's 502 on a refused translation as `Refused`, but a 502 also means an upstream failure. Proposal: a refusal goes down the fallback chain (the LLM judge, then the use's fail mode, as section 7.3 and plan 5.2 say) without counting against the circuit breaker, and an upstream failure counts. This changes that caveat and plan 5.1. Both are left as written until the keyed run captures the 502 body (and headers) that tell the two apart, which agentgateway does not document.
+  - **A 502 needs its body read.** Architecture section 7.3 (Caveats) and plan 5.1 both count agentgateway's 502 on a refused translation as `Refused`, but a 502 also means an upstream failure. Proposal: a refusal becomes `Refused` and gets the action on refusal that the use's `DecisionPolicy` sets (section 7.3, plan 5.4), which may escalate to the LLM judge or apply the fail mode, without counting against the circuit breaker. An upstream failure counts against the breaker and goes down the fallback chain for failures (section 7.3, plan 5.2). This changes that caveat and plan 5.1. Both are left as written until the keyed run captures the 502 body (and headers) that tell the two apart, which agentgateway does not document.
   - **A refusal fails the whole request through the translation**, so every question in it loses its answer. Put questions in one request only if they share a fail mode (G1 and G3 both fail closed, so they can).
   - Record the `model` field of each response on the `DECISION` span. TypeSafe returns the model that answered, which can differ from the name sent.
   - **Timeouts.** Provisional: 1 s per call on guard paths (the worst figure above is a 542 ms p95), to be replaced by the measured p99 plus margin. Because the published figures come from smaller inputs, do not adopt it before this record is accepted.
@@ -90,7 +90,7 @@ flowchart LR
 - **6.3, classifier guards:** guard inputs are well inside Jev's default mode. Section 7.3's rule to send the relevant excerpt rather than a whole transcript stands, because inputs beyond the default limits need the long-context header and run slower and less accurately.
 - **Cost:** at 2,000 tokens a call, a million guard calls cost about $84 at TypeSafe's standard rate. Any budget concern is the LLM judge in the fallback chain, not Jev.
 - **Accounts:** one TypeSafe organization, with its key held by agentgateway only (section 7.4), never by a worker.
-- **This record gates Phase 5, not Phase 0.** Merging it settles S4's choice of provider for Phase 0's exit. Its open measurements (latency on guard-sized inputs, the refusal and 502 shapes) must be filled in, and the record accepted, before 5.1 freezes its timeouts or its 502 mapping.
+- **What this record does not settle.** It merges provisional. Its open measurements (latency on guard-sized inputs, the refusal and 502 shapes) could still change the decision, for example to the OpenRouter fallback. Whether Phase 0 may exit with S4 provisional is a call for the user (review queue). Either way, the record must be accepted before 5.1 freezes its timeouts or its 502 mapping.
 
 ## To finish
 
@@ -100,18 +100,18 @@ A human must do these steps; the subagent that wrote this record could not.
 2. **Create an API key** at console.typesafe.ai/keys and keep it in your password manager. Note the organization's limits at console.typesafe.ai/rate-limits.
 3. If guard inputs must not be retained, **request zero data retention** through TypeSafe's support form, or take the OpenRouter fallback.
 4. **Check the script** against the local fake server (no key, no cost), as the spike [README](../../spikes/s4-decision-model/README.md) shows. Run every command from `spikes/s4-decision-model`.
-5. **Run it against TypeSafe directly**, with the key exported as `S4_API_KEY` (the model defaults to `jev-1.16.0`; set `S4_PRICE_PER_MTOK=0.021` instead if you run before 2027-01-01, Jev 1.16's introductory rate):
-   `S4_ENDPOINT=https://api.typesafe.ai/v1/systemone S4_PRICE_PER_MTOK=0.042 python3 latency.py -n 200 --probe-errors --json-out results-typesafe.json`
+5. **Run it against TypeSafe directly**, with the key exported as `S4_API_KEY`. In this run and the next, set `S4_PRICE_PER_MTOK` to TypeSafe's rate on the day: `0.021` for `jev-1.16.0` until 2026-12-31, `0.042` from 2027-01-01.
+   `S4_ENDPOINT=https://api.typesafe.ai/v1/systemone S4_MODEL=jev-1.16.0 S4_PRICE_PER_MTOK=0.042 python3 latency.py -n 200 --probe-errors --json-out results-typesafe.json`
    Two hundred calls give a p99 with more than one sample behind it, and cost about $0.013 at the standard rate.
-6. **Run it through agentgateway**, using the release that S2 pins and the `decisions.yaml` configuration in the spike README:
-   `S4_ENDPOINT=http://localhost:4000/v1/decisions S4_SHAPE=decisions S4_PRICE_PER_MTOK=0.042 python3 latency.py --no-auth -n 200 --probe-errors --json-out results-agentgateway.json`
-7. **Fill in the results below**, check them against the decision, and change the status to Accepted (or revise the decision). In particular, record the body and headers of any 502, and of the error probe, from the agentgateway run's JSON file: 5.1 needs them to tell a refusal from an upstream failure.
+6. **Run it through agentgateway**, using the release that S2 pins and the `decisions.yaml` configuration in the spike README, and stop the gateway afterwards:
+   `S4_ENDPOINT=http://localhost:4000/v1/decisions S4_SHAPE=decisions S4_MODEL=jev-1.16.0 S4_PRICE_PER_MTOK=0.042 python3 latency.py --no-auth -n 200 --probe-errors --json-out results-agentgateway.json`
+7. **Fill in the results below**, check them against the decision, and change the status to Accepted (or revise the decision). Take timeouts from `latency_ms_all_responses` where it appears. Through agentgateway a refusal is a 502, so count refusals from `error_kinds` and confirm them from the bodies and headers in the JSON file: 5.1 needs those to tell a refusal from an upstream failure. Record the probe's error body too.
 
 ## Results
 
 To be filled in from the runs above.
 
-| Run | p50 | p95 | p99 | Mean input tokens | Cost per call (reported, estimated) | Refusals | Errors by status | Model that answered |
+| Run | p50 | p95 | p99 | Mean input tokens | Cost per call (reported, estimated) | Refusals (agentgateway: refusal 502s) | Errors by kind | Model that answered |
 |-----|-----|-----|-----|-------------------|-------------------------------------|----------|------------------|---------------------|
 | TypeSafe direct | | | | | | | | |
 | Through agentgateway | | | | | | | | |

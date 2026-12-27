@@ -9,6 +9,8 @@ cd spikes/s4-decision-model
 python3 latency.py --help
 ```
 
+On macOS, python.org's installers ship Python without a certificate store. If HTTPS calls fail with `CERTIFICATE_VERIFY_FAILED` (reported as `transport` errors), run `Install Certificates.command` from that Python's Applications folder, or point `SSL_CERT_FILE` at a CA bundle. The fake-server check below uses plain HTTP, so it does not catch this.
+
 ## What the script does
 
 `latency.py` sends N guard-sized calls (about 1,500 input tokens each, set with `--input-tokens`) to one decision-model endpoint over a single keep-alive connection, and times each one. Each call asks the two guard questions from architecture section 7.3:
@@ -18,20 +20,25 @@ python3 latency.py --help
 
 Calls alternate between a clean README excerpt and the same excerpt with an injection buried in the middle, so the summary also shows whether the probabilities move the right way. Each call starts with a unique request id, so no cache on the path can answer it.
 
-The timer starts once the connection is open. When a call needs a new connection (the first call, or after the server closed the old one), its DNS, TCP and TLS setup is shown separately as `connect` and never counted in its latency.
+The timer starts once the connection is open. When a call needs a new connection (the first call, or after the server closed the old one), its DNS, TCP and TLS setup is shown separately as `connect` and never counted in its latency. If a reused connection fails within 100 ms of sending, the server had closed it while idle: the call is retried once on a fresh connection and counted in `retried_calls`. A slower failure is reported as an error, not retried.
 
 It prints one line per call and then a JSON summary:
 
-- latency percentiles (p50, p90, p95 and max; p99 only with at least 100 calls, because below that it is just the maximum);
+- `latency_ms`: percentiles over successful calls (p50, p90, p95 and max; p99 only with at least 100 calls, because below that it is just the maximum);
+- `latency_ms_all_responses`, when some calls failed: the same over every call that got an HTTP response, errors included. Set timeouts from this one, because refusals and upstream errors take time too;
 - mean input tokens, as the provider counted them;
 - cost per call: reported by the provider where it does so (OpenRouter, AIMLAPI), and estimated from `S4_PRICE_PER_MTOK`;
-- refused calls, calls whose answers could not be parsed, and errors by HTTP status, for warmup and timed calls separately.
+- `refused_calls` (a refusal answer inside a 200) and `unparsed_calls` (a 200 whose answers could not be read);
+- `errors_by_status`, and `error_kinds`, which adds the start of each error body's message so that different 502s count apart;
+- warmup errors and unparsed warmup answers, counted separately from the timed calls.
 
-`--probe-errors` adds one malformed request at the end, to capture the validation error shape. `--json-out FILE` writes every call, warmups included, with the full body and headers of every error response, because the shape of a refusal or a 502 is one of the things the spike must record. The file holds the endpoint and model, never the key.
+Through agentgateway (the Decisions shape) a refused translation comes back as a 502, not as a refusal answer, so `refused_calls` stays 0 for that run: count the refusals in `error_kinds` instead, and confirm them from the bodies in the JSON file.
+
+`--probe-errors` adds one malformed request at the end, to capture the validation error shape. `--json-out FILE` writes every call, warmups included. It keeps the full body and headers (in order, repeats kept) of every error response, the full body of every refused or unparsed 200, and the body of the first call as a sample of a normal answer, because the shape of an answer, a refusal or a 502 is one of the things the spike must record. The path is checked before any call is sent. The file holds the endpoint and model, never the key.
 
 Before sending anything it prints the number of calls and a cost ceiling, and asks for confirmation. Without a terminal to ask on, it refuses to start unless `--yes` is given.
 
-The exit code is 0 only when every call returned parseable answers (refusals included), 1 otherwise, and 2 for a configuration error.
+The exit code is 0 only when every call, warmups included, got a 200 with parseable answers (refusal answers count as parseable) and the run was not interrupted; 1 otherwise; and 2 for a configuration error, which is reported before any call is sent. A run through agentgateway that meets a refused translation therefore exits 1.
 
 ## Configuration
 
@@ -63,6 +70,7 @@ AIMLAPI's `/v1/decisions` takes the SystemOne-style body for Jev, despite its pa
 
 ```sh
 python3 fake_server.py --port 8787 --refuse-every 7 --fail-every 11 &
+sleep 1   # let the fake start listening
 S4_ENDPOINT=http://127.0.0.1:8787/v1/systemone S4_API_KEY=local-test \
   python3 latency.py -n 12 --probe-errors --yes
 kill %1
@@ -72,11 +80,11 @@ The run exits 1, because of the 502 the fake injects.
 
 ## Finishing the spike
 
-Decision 0004 lists the steps (create a TypeSafe account and key, run the script directly and through agentgateway, fill in the results). The two runs, with the key exported from your password manager:
+Decision 0004 lists the steps (create a TypeSafe account and key, run the script directly and through agentgateway, fill in the results). In both runs, set `S4_PRICE_PER_MTOK` to TypeSafe's rate on the day: `0.021` for `jev-1.16.0` until 2026-12-31, `0.042` from 2027-01-01. The two runs, with the key exported from your password manager:
 
 ```sh
 export S4_API_KEY=...   # your TypeSafe key; never commit it or paste it into chat
-S4_ENDPOINT=https://api.typesafe.ai/v1/systemone S4_PRICE_PER_MTOK=0.042 \
+S4_ENDPOINT=https://api.typesafe.ai/v1/systemone S4_MODEL=jev-1.16.0 S4_PRICE_PER_MTOK=0.042 \
   python3 latency.py -n 200 --probe-errors --json-out results-typesafe.json
 ```
 
@@ -98,8 +106,11 @@ llm:
 
 ```sh
 TYPESAFE_API_KEY=$S4_API_KEY ./agentgateway -f decisions.yaml &
-S4_ENDPOINT=http://localhost:4000/v1/decisions S4_SHAPE=decisions S4_PRICE_PER_MTOK=0.042 \
+sleep 2   # let the gateway start listening
+S4_ENDPOINT=http://localhost:4000/v1/decisions S4_SHAPE=decisions S4_MODEL=jev-1.16.0 \
+  S4_PRICE_PER_MTOK=0.042 \
   python3 latency.py --no-auth -n 200 --probe-errors --json-out results-agentgateway.json
+kill %1   # stop the gateway: it spends your key for anyone who can reach port 4000
 ```
 
-The difference between the two runs is the gateway's translation and hop. The agentgateway run also shows how a refused or failed translation looks on the wire (agentgateway documents a 502): the JSON file keeps each error's full body and headers.
+The difference between the two runs is the gateway's translation and hop. The agentgateway run also shows how a refused or failed translation looks on the wire (agentgateway documents a 502): `error_kinds` separates the different 502 bodies, and the JSON file keeps each one in full with its headers.

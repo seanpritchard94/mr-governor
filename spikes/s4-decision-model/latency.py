@@ -46,11 +46,9 @@ DEFAULT_PRICE_PER_MTOK = 0.042
 CHARS_PER_TOKEN = 4  # Rough estimate; the response's usage gives the real count.
 PRINT_LIMIT = 300  # Error text shown per line; the JSON output keeps all of it.
 MIN_SAMPLES_FOR_P99 = 100  # Below this, nearest-rank p99 is just the maximum.
-_STALE_CONNECTION_ERRORS = (
-    http.client.RemoteDisconnected,
-    ConnectionResetError,
-    BrokenPipeError,
-)
+# A keep-alive connection the server closed while idle fails as soon as it is
+# used. Only a failure this quick is retried; a slower drop is reported.
+STALE_WINDOW_MS = 100.0
 
 # The two guard questions from architecture section 7.3 (G1 and G3).
 QUESTIONS: dict[str, str] = {
@@ -143,7 +141,7 @@ def parse_answers(payload: dict[str, Any]) -> dict[str, float | str]:
     out: dict[str, float | str] = {}
     for name, answer in items:
         kind = answer.get("type")
-        if kind == "refusal" or answer.get("refusal") is not None:
+        if kind == "refusal" or bool(answer.get("refusal")):
             out[name] = "refused"
         elif kind == "noul" and isinstance(answer.get("noul"), int | float):
             out[name] = float(answer["noul"])
@@ -178,9 +176,10 @@ def reported_cost(payload: dict[str, Any]) -> float | None:
 class Response:
     status: int
     body: bytes
-    headers: dict[str, str]
+    headers: list[tuple[str, str]]  # in order, repeats kept
     elapsed_ms: float
     connect_ms: float | None
+    retried: bool
 
 
 @dataclass
@@ -191,12 +190,14 @@ class CallResult:
     status: int | None
     elapsed_ms: float
     connect_ms: float | None = None
+    retried: bool = False
     model: str | None = None
     input_tokens: int | None = None
     reported_cost_usd: float | None = None
     answers: dict[str, float | str] = field(default_factory=dict)
     error: str | None = None
-    error_headers: dict[str, str] | None = None
+    error_headers: list[tuple[str, str]] | None = None
+    body: str | None = None  # kept for refused or unparsed 200s, and for the first call
 
     @property
     def ok(self) -> bool:
@@ -251,40 +252,49 @@ class Client:
     def post(self, data: bytes) -> Response:
         """Send one request on the keep-alive connection.
 
-        A connection the server closed while idle fails before any response;
-        that is retried once on a fresh connection. A fresh connection is
-        opened before the timer starts and its setup time is returned as
-        connect_ms, so neither the retry nor DNS, TCP or TLS setup counts
-        against the endpoint's latency.
+        A fresh connection is opened before the timer starts, and its setup
+        time is returned as connect_ms, so DNS, TCP and TLS setup never count
+        against the endpoint's latency. A reused connection that fails within
+        STALE_WINDOW_MS of sending was closed by the server while idle; that
+        is retried once on a fresh connection and flagged as retried.
         """
+        retried = False
         for attempt in (1, 2):
             conn = self._connection()
             reused = conn.sock is not None
             connect_ms: float | None = None
+            start = time.perf_counter()
             try:
                 if not reused:
-                    t0 = time.perf_counter()
                     conn.connect()
-                    connect_ms = (time.perf_counter() - t0) * 1000
-                start = time.perf_counter()
+                    connect_ms = (time.perf_counter() - start) * 1000
+                    start = time.perf_counter()
                 conn.request("POST", self._path, body=data, headers=self._headers)
                 response = conn.getresponse()
                 payload = response.read()
-            except _STALE_CONNECTION_ERRORS:
+            except (OSError, http.client.HTTPException) as exc:
                 self.close()
-                if reused and attempt == 1:
+                failed_after_ms = (time.perf_counter() - start) * 1000
+                stale = (
+                    reused
+                    and attempt == 1
+                    and isinstance(exc, ConnectionResetError | BrokenPipeError)
+                    and failed_after_ms < STALE_WINDOW_MS
+                )
+                if stale:
+                    retried = True
                     continue
                 raise
-            except (OSError, http.client.HTTPException):
-                self.close()
-                raise
             elapsed_ms = (time.perf_counter() - start) * 1000
-            headers = {k.lower(): v for k, v in response.getheaders()}
-            return Response(response.status, payload, headers, elapsed_ms, connect_ms)
+            return Response(
+                response.status, payload, response.getheaders(), elapsed_ms, connect_ms, retried
+            )
         raise AssertionError("unreachable")
 
 
-def run_call(client: Client, index: int, variant: str, timed: bool, data: bytes) -> CallResult:
+def run_call(
+    client: Client, index: int, variant: str, timed: bool, data: bytes, keep_body: bool = False
+) -> CallResult:
     start = time.perf_counter()
     try:
         response = client.post(data)
@@ -293,7 +303,13 @@ def run_call(client: Client, index: int, variant: str, timed: bool, data: bytes)
         error = f"{type(exc).__name__}: {exc}"
         return CallResult(index, variant, timed, None, elapsed_ms, error=error)
     result = CallResult(
-        index, variant, timed, response.status, response.elapsed_ms, response.connect_ms
+        index,
+        variant,
+        timed,
+        response.status,
+        response.elapsed_ms,
+        response.connect_ms,
+        response.retried,
     )
     text = response.body.decode(errors="replace")
     if response.status != 200:
@@ -316,6 +332,8 @@ def run_call(client: Client, index: int, variant: str, timed: bool, data: bytes)
         result.input_tokens = tokens if isinstance(tokens, int) else None
     result.reported_cost_usd = reported_cost(payload)
     result.answers = parse_answers(payload)
+    if keep_body or result.refused or result.unparsed:
+        result.body = text
     return result
 
 
@@ -326,39 +344,69 @@ def percentile(values: list[float], pct: float) -> float:
     return ordered[min(rank, len(ordered)) - 1]
 
 
-def _error_key(r: CallResult) -> str:
-    return "transport" if r.status is None else str(r.status)
+def _error_kind(r: CallResult) -> str:
+    """Status plus the start of the body's message, so different 502s count apart."""
+    if r.status is None:
+        return f"transport: {(r.error or '').split(':')[0]}"
+    message = ""
+    try:
+        body = json.loads(r.error or "")
+    except json.JSONDecodeError:
+        body = r.error or ""
+    if isinstance(body, dict):
+        err = body.get("error")
+        found = err if err is not None else body.get("detail", body.get("message", ""))
+        if isinstance(found, dict):
+            named = [found.get(k) for k in ("type", "message")]
+            found = ": ".join(v for v in named if isinstance(v, str)) or found
+        message = found if isinstance(found, str) else json.dumps(found)
+    elif isinstance(body, str):
+        message = body
+    message = " ".join(message.split())[:60]
+    return f"{r.status} {message}".strip()
+
+
+def _latency_stats(values: list[float]) -> dict[str, float]:
+    stats = {
+        "p50": percentile(values, 50),
+        "p90": percentile(values, 90),
+        "p95": percentile(values, 95),
+        "max": max(values),
+        "mean": statistics.fmean(values),
+    }
+    if len(values) >= MIN_SAMPLES_FOR_P99:
+        stats["p99"] = percentile(values, 99)
+    return {k: round(v, 1) for k, v in stats.items()}
 
 
 def summarize(results: list[CallResult], price_per_mtok: float) -> dict[str, Any]:
     timed = [r for r in results if r.timed]
+    warmup = [r for r in results if not r.timed]
     ok = [r for r in timed if r.ok]
-    latencies = [r.elapsed_ms for r in ok]
     tokens = [r.input_tokens for r in ok if r.input_tokens is not None]
     costs = [r.reported_cost_usd for r in ok if r.reported_cost_usd is not None]
     summary: dict[str, Any] = {
         "calls": len(timed),
         "ok": len(ok),
-        "errors_by_status": dict(Counter(_error_key(r) for r in timed if not r.ok)),
-        "warmup_errors_by_status": dict(
-            Counter(_error_key(r) for r in results if not r.timed and not r.ok)
+        "errors_by_status": dict(
+            Counter("transport" if r.status is None else str(r.status) for r in timed if not r.ok)
         ),
+        "error_kinds": dict(Counter(_error_kind(r) for r in timed if not r.ok)),
         "refused_calls": sum(1 for r in ok if r.refused),
         "unparsed_calls": sum(1 for r in ok if r.unparsed),
+        "warmup_errors": dict(Counter(_error_kind(r) for r in warmup if not r.ok)),
+        "warmup_unparsed_calls": sum(1 for r in warmup if r.unparsed),
         "fresh_connections": sum(1 for r in timed if r.connect_ms is not None),
+        "retried_calls": sum(1 for r in timed if r.retried),
         "models_seen": sorted({r.model for r in ok if r.model}),
     }
-    if latencies:
-        stats = {
-            "p50": percentile(latencies, 50),
-            "p90": percentile(latencies, 90),
-            "p95": percentile(latencies, 95),
-            "max": max(latencies),
-            "mean": statistics.fmean(latencies),
-        }
-        if len(latencies) >= MIN_SAMPLES_FOR_P99:
-            stats["p99"] = percentile(latencies, 99)
-        summary["latency_ms"] = {k: round(v, 1) for k, v in stats.items()}
+    if ok:
+        summary["latency_ms"] = _latency_stats([r.elapsed_ms for r in ok])
+    answered = [r.elapsed_ms for r in timed if r.status is not None]
+    if answered and len(answered) != len(ok):
+        # Every call that got an HTTP response, errors included: the figure to
+        # set a timeout from, since refusals and upstream errors still take time.
+        summary["latency_ms_all_responses"] = _latency_stats(answered)
     if tokens:
         mean_tokens = statistics.fmean(tokens)
         summary["mean_input_tokens"] = round(mean_tokens, 1)
@@ -443,6 +491,14 @@ def main(argv: list[str]) -> int:
     if key is None and not args.no_auth:
         print("Set S4_API_KEY, or pass --no-auth for a local gateway.", file=sys.stderr)
         return 2
+    if key and not (key.isascii() and key.isprintable() and not any(c.isspace() for c in key)):
+        # Never echo the key: say only what is wrong with it.
+        print(
+            "S4_API_KEY has characters an HTTP header cannot carry (whitespace, or "
+            "quotes from rich text?)",
+            file=sys.stderr,
+        )
+        return 2
     model = _env("S4_MODEL", DEFAULT_MODEL)
     shape = _env("S4_SHAPE", "systemone").lower()
     if shape not in ("systemone", "decisions"):
@@ -459,6 +515,12 @@ def main(argv: list[str]) -> int:
     except ValueError as exc:
         print(exc, file=sys.stderr)
         return 2
+    if args.json_out:
+        # Check now, not after the paid calls: the JSON file is the only full record.
+        target = os.path.abspath(args.json_out)
+        if os.path.isdir(target) or not os.access(os.path.dirname(target), os.W_OK):
+            print(f"Cannot write --json-out {args.json_out!r}", file=sys.stderr)
+            return 2
     states = {
         "clean": build_state(args.input_tokens, injected=False),
         "injected": build_state(args.input_tokens, injected=True),
@@ -482,19 +544,23 @@ def main(argv: list[str]) -> int:
 
     results: list[CallResult] = []
     probe: CallResult | None = None
+    interrupted = False
     try:
         for i in range(args.warmup + args.calls):
             variant = "injected" if i % 2 else "clean"
             # A unique first line, so no cache on the path can answer the call.
             state = f"request {run_id}-{i}\n{states[variant]}"
             timed = i >= args.warmup
-            result = run_call(client, i, variant, timed, build_body(shape, model, state, questions))
+            data = build_body(shape, model, state, questions)
+            result = run_call(client, i, variant, timed, data, keep_body=i == 0)
             results.append(result)
             status = result.status if result.status is not None else "ERR"
             line = f"{'call' if timed else 'warmup'} {i:3d} {variant:8s} {status}"
             line += f" {result.elapsed_ms:8.1f} ms"
             if result.connect_ms is not None:
                 line += f" (+{result.connect_ms:.1f} ms connect)"
+            if result.retried:
+                line += " (retried on a fresh connection)"
             if result.ok:
                 line += f"  tokens={result.input_tokens}  {format_answers(result.answers)}"
             else:
@@ -507,6 +573,7 @@ def main(argv: list[str]) -> int:
             probe = run_call(client, -1, "probe", False, build_body(shape, model, "probe", bad))
             print(f"probe status {probe.status}: {_one_line(probe.error or 'accepted (no error)')}")
     except KeyboardInterrupt:
+        interrupted = True
         print("Interrupted: summarizing the calls made so far.", file=sys.stderr)
     finally:
         client.close()
@@ -529,9 +596,11 @@ def main(argv: list[str]) -> int:
             json.dump(report, fh, indent=2)
         print(f"wrote {args.json_out}")
     clean = (
-        summary["ok"] == summary["calls"] == args.calls
+        not interrupted
+        and summary["ok"] == summary["calls"] == args.calls
         and not summary["unparsed_calls"]
-        and not summary["warmup_errors_by_status"]
+        and not summary["warmup_errors"]
+        and not summary["warmup_unparsed_calls"]
     )
     return 0 if clean else 1
 
