@@ -1,0 +1,136 @@
+{
+ "meta": {
+  "platform": "Linux-7.0.14-linuxkit-aarch64-with-glibc2.41",
+  "machine": "aarch64",
+  "python": "3.13.18",
+  "cpus": 10
+ },
+ "results": [
+  {
+   "rc": 0,
+   "status": "ok",
+   "fit_s": 0.7825205830013147,
+   "predict_s": 0.026767083996674046,
+   "auc": 0.7626262626262627,
+   "torch_threads": 10,
+   "openmp": [
+    "/usr/lib/aarch64-linux-gnu/libgomp.so.1.0.0",
+    "/usr/local/lib/python3.13/site-packages/scikit_learn.libs/libgomp-a49a47f9.so.1.0.0"
+   ],
+   "wall_s": 11.843226587996469,
+   "mode": "inproc",
+   "rows": 600,
+   "cols": 60,
+   "seed": 0,
+   "epochs": 8,
+   "estimator": "realmlp",
+   "cycles": 1,
+   "driver_wall_s": 12.880555297000683
+  },
+  {
+   "rc": 0,
+   "status": "ok",
+   "fit_s": 0.6191707909893012,
+   "predict_s": 0.02883029200893361,
+   "auc": 0.8351434140907825,
+   "torch_threads": 10,
+   "openmp": [
+    "/usr/lib/aarch64-linux-gnu/libgomp.so.1.0.0",
+    "/usr/local/lib/python3.13/site-packages/scikit_learn.libs/libgomp-a49a47f9.so.1.0.0"
+   ],
+   "wall_s": 11.149756172002526,
+   "mode": "inproc",
+   "rows": 600,
+   "cols": 60,
+   "seed": 1,
+   "epochs": 8,
+   "estimator": "realmlp",
+   "cycles": 1,
+   "driver_wall_s": 12.060616714006756
+  },
+  {
+   "rc": 0,
+   "status": "ok",
+   "fit_s": 0.3923921660025371,
+   "predict_s": 0.010327416996005923,
+   "auc": 0.9637276785714286,
+   "torch_threads": 10,
+   "openmp": [
+    "/usr/lib/aarch64-linux-gnu/libgomp.so.1.0.0",
+    "/usr/local/lib/python3.13/site-packages/scikit_learn.libs/libgomp-a49a47f9.so.1.0.0"
+   ],
+   "wall_s": 9.564492880002945,
+   "mode": "inproc",
+   "rows": 600,
+   "cols": 60,
+   "seed": 2,
+   "epochs": 8,
+   "estimator": "realmlp",
+   "cycles": 1,
+   "driver_wall_s": 10.378529795998475
+  },
+  {
+   "rc": 0,
+   "status": "ok",
+   "fit_s": 15.491688506997889,
+   "predict_s": 0.06768641700909939,
+   "auc": 0.996560486241945,
+   "torch_threads": 10,
+   "openmp": [
+    "/usr/lib/aarch64-linux-gnu/libgomp.so.1.0.0",
+    "/usr/local/lib/python3.13/site-packages/scikit_learn.libs/libgomp-a49a47f9.so.1.0.0"
+   ],
+   "wall_s": 23.70570417799172,
+   "mode": "inproc",
+   "rows": 20000,
+   "cols": 60,
+   "seed": 0,
+   "epochs": 8,
+   "estimator": "realmlp",
+   "cycles": 1,
+   "driver_wall_s": 24.535397469997406
+  },
+  {
+   "rc": 0,
+   "status": "ok",
+   "fit_s": 15.394030591007322,
+   "predict_s": 0.06639562499185558,
+   "auc": 0.9970074839158825,
+   "torch_threads": 10,
+   "openmp": [
+    "/usr/lib/aarch64-linux-gnu/libgomp.so.1.0.0",
+    "/usr/local/lib/python3.13/site-packages/scikit_learn.libs/libgomp-a49a47f9.so.1.0.0"
+   ],
+   "wall_s": 23.25828126000124,
+   "mode": "inproc",
+   "rows": 20000,
+   "cols": 60,
+   "seed": 1,
+   "epochs": 8,
+   "estimator": "realmlp",
+   "cycles": 1,
+   "driver_wall_s": 24.052350801997818
+  },
+  {
+   "rc": 0,
+   "status": "ok",
+   "fit_s": 15.716969549001078,
+   "predict_s": 0.07002637500409037,
+   "auc": 0.9949489658793307,
+   "torch_threads": 10,
+   "openmp": [
+    "/usr/lib/aarch64-linux-gnu/libgomp.so.1.0.0",
+    "/usr/local/lib/python3.13/site-packages/scikit_learn.libs/libgomp-a49a47f9.so.1.0.0"
+   ],
+   "wall_s": 23.545083676988725,
+   "mode": "inproc",
+   "rows": 20000,
+   "cols": 60,
+   "seed": 2,
+   "epochs": 8,
+   "estimator": "realmlp",
+   "cycles": 1,
+   "driver_wall_s": 24.395209844005876
+  }
+ ]
+}
