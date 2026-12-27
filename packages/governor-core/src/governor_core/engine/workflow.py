@@ -14,8 +14,9 @@ Ported from GOVERNOR's ``WorkflowEngine.run`` and the start of
 5. run phase visits until the lifecycle ends or a halt.
 
 Each visit: ``on_phase_start``, mint the visit's token, dispatch the
-:class:`PhaseSpec` to the worker (cancelling it when the deadline passes),
-close the visit on every tool server (``cancel_jobs``), ``on_phase_end``,
+open the visit on every tool server (``open_visit``, the visit fence),
+dispatch the :class:`PhaseSpec` to the worker (cancelling it when the
+deadline passes), close the visit on every tool server (``cancel_jobs``), ``on_phase_end``,
 close the phase span, then the state machine: open findings, stagnation,
 the transition, the backtrack cap and pruning, the checkpoint commit and
 ``should_halt``. ``finalize`` builds the domain's outcome. Every policy hook
@@ -51,6 +52,7 @@ from governor_core.engine.pricing import ModelPricing, bind_models
 from governor_core.engine.profile import (
     CANCEL_JOBS,
     LOAD_CHECKPOINT,
+    OPEN_VISIT,
     SAVE_CHECKPOINT,
     EngineProfile,
     control_plane_tools,
@@ -608,10 +610,11 @@ class WorkflowEngine:
             *attempt_sections(phase, state.attempts),
             *start.sections,
         )
+        sub = f"{run_id}/phase-{visit}"
         token = await self._issuer.mint(
             TokenRequest(
                 run_id=run_id,
-                sub=f"{run_id}/phase-{visit}",
+                sub=sub,
                 role=self._resolved.phase_role(phase, state.goal),
                 deny=inbound.forbidden_tools if inbound is not None else frozenset(),
                 audience=AUDIENCE,
@@ -665,6 +668,7 @@ class WorkflowEngine:
                 events.append(event)
                 self._bus.publish(event)
 
+            await self._open_visit(state, tools, visit, sub)
             outcome = await self._dispatch(spec, on_event, deadline, cancel)
             await self._close_visit(state, tools, visit)
             if outcome is None:
@@ -758,6 +762,16 @@ class WorkflowEngine:
             return None
         _log.warning("Phase %s visit %d passed its deadline", spec.phase, spec.visit)
         return PhaseOutcome(exhausted=BudgetDimension.DEADLINE)
+
+    async def _open_visit(self, state: _RunState, tools: EngineTools, visit: int, sub: str) -> None:
+        """Open the visit fence on every tool server, so the visit's calls are accepted."""
+        for target in self._profile.tool_servers:
+            result = await tools.call(
+                QualifiedTool(target=target, tool=OPEN_VISIT), {"visit": visit, "sub": sub}
+            )
+            if result.is_error:
+                raise RuntimeError(f"{target} could not open visit {visit}: {result.text[:300]}")
+        ensure_no_denials(state.ledger, after=OPEN_VISIT)
 
     async def _close_visit(self, state: _RunState, tools: EngineTools, visit: int) -> None:
         """The visit fence's engine side: every tool server cancels the run's jobs and drains."""

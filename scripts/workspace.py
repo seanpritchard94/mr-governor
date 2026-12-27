@@ -200,6 +200,21 @@ def _contracts(all_modules: list[str], layered: list[str]) -> list[tuple[str, st
             ["type = forbidden", f"source_modules = {CORE}", "forbidden_modules = *"],
         )
     ]
+    if MCP_KIT in all_modules:
+        others = [m for m in all_modules if m not in (CORE, MCP_KIT)]
+        if others:
+            contracts.append(
+                (
+                    "mcp-kit-imports-only-core",
+                    f"{MCP_KIT} imports only {CORE} from the workspace",
+                    [
+                        "type = forbidden",
+                        f"source_modules = {MCP_KIT}",
+                        "forbidden_modules =",
+                        *(f"    {m}" for m in others),
+                    ],
+                )
+            )
     if TESTKIT in all_modules:
         contracts.append(
             (

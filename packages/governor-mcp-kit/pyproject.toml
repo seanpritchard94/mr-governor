@@ -1,0 +1,32 @@
+[project]
+name = "governor-mcp-kit"
+version = "0.1.0"
+description = "mr-governor MCP kit: build domain MCP servers (HTTPS transport, state ledger, jobs, visit fence, schemas)."
+readme = "README.md"
+requires-python = ">=3.14"
+# Workspace dependencies also need an entry under [tool.uv.sources].
+# The kit imports only governor-core from the workspace (import-linter).
+dependencies = [
+    "governor-core",
+    "mcp>=2.4.1,<3",
+    "psutil>=7.0",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16",
+    "starlette>=1.0",
+    "uvicorn>=0.58",
+]
+
+[dependency-groups]
+dev = [
+    "governor-testkit",
+    "trustme>=1.2",
+    "types-psutil>=7.0",
+]
+
+[tool.uv.sources]
+governor-core = { workspace = true }
+governor-testkit = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"

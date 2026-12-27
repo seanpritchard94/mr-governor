@@ -288,7 +288,9 @@ def test_control_plane_tools_follow_the_profile() -> None:
     catalog = ToolCatalog(tools=())
     profile = EngineProfile(tool_catalog=catalog, tool_servers=("a", "b"), checkpoint_target="a")
     assert {str(t) for t in control_plane_tools(profile)} == {
+        "a/open_visit",
         "a/cancel_jobs",
+        "b/open_visit",
         "b/cancel_jobs",
         "a/save_checkpoint",
         "a/load_checkpoint",

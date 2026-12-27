@@ -1,30 +1,33 @@
-"""The job-handle convention a session polls (architecture 7.1, "Long-running jobs").
+"""How the runtime's session polls job handles (architecture 7.1, "Long-running jobs").
 
-A slow tool answers with a *job handle*: structured content holding only a
-``job_id``. The session then calls the same target's job-status tool with
-that id until the job is complete or failed, and returns the job's result
-as if the tool had answered directly. Polling costs no model turn and is
-never counted against the tool-call budget.
-
-This is the same wire shape as the testkit's fake gateway
-(``governor_testkit.gateway.jobs``), with GOVERNOR's adaptive poll
-intervals. A finished job carries the tool's structured content, not only
-its text, so a refusal code survives a job (review queue, open finding 12).
-The MCP kit (plan 1.1) owns the convention; this is the smallest stand-in
-until it lands, and must follow it (review queue, 1.5).
+The convention (job handles, job statuses and the job-status tool's name)
+belongs to the MCP kit (:mod:`governor_mcp_kit.protocol`, plan 1.1); this
+module re-exports its models and adds :class:`JobPolling`, with GOVERNOR's
+adaptive poll intervals. A slow tool answers with structured content of
+exactly ``{"job_id": ...}``; the session calls the same target's job-status
+tool until the job is no longer pending or running, and returns the finished
+job's result (text, structured content and error flag, so a refusal code
+survives a job, open finding 12) as if the tool had answered directly. A
+``failed`` or ``cancelled`` job becomes an error result. Polling costs no
+model turn and is never counted against the tool-call budget.
 """
 
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from enum import StrEnum
 
 import anyio
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import ValidationError
 
-from governor_core.types.json import JsonObject
 from governor_core.types.tools import ToolResult
+from governor_mcp_kit.protocol import (
+    JOB_STATUS_TOOL,
+    JobHandle,
+    JobResult,
+    JobState,
+    JobStatus,
+)
 
 __all__ = [
     "DEFAULT_POLL_INTERVALS",
@@ -36,45 +39,8 @@ __all__ = [
     "JobStatus",
 ]
 
-JOB_STATUS_TOOL = "get_job_status"
-"""The job-status tool's bare name on every target built on the MCP kit."""
-
 DEFAULT_POLL_INTERVALS: tuple[float, ...] = (2, 2, 5, 5, 10, 10, 15, 15, 30)
 """GOVERNOR's ``_POLL_INTERVALS``: ramp from 2 s, then poll every 30 s."""
-
-
-class JobState(StrEnum):
-    PENDING = "pending"
-    RUNNING = "running"
-    COMPLETE = "complete"
-    FAILED = "failed"
-
-
-class JobHandle(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    job_id: str = Field(min_length=1)
-
-
-class JobResult(BaseModel):
-    """A finished job's result: what the tool would have returned inline."""
-
-    # Read from a tool server, which may add fields: ignore them.
-    model_config = ConfigDict(extra="ignore", frozen=True)
-
-    text: str = ""
-    structured_content: JsonObject | None = None
-
-
-class JobStatus(BaseModel):
-    """What the job-status tool returns as its structured content."""
-
-    model_config = ConfigDict(extra="ignore", frozen=True)
-
-    status: JobState
-    result: JobResult | None = None
-    error: str | None = None
-    progress: str | None = None
 
 
 async def _sleep(seconds: float) -> None:
