@@ -1,0 +1,23 @@
+[project]
+name = "governor-runstore-fs"
+version = "0.1.0"
+description = "mr-governor RunStore adapter: run records, artifacts and checkpoints on a shared volume."
+readme = "README.md"
+requires-python = ">=3.14"
+# Workspace dependencies also need an entry under [tool.uv.sources].
+dependencies = ["governor-core", "pydantic>=2.14.4,<3"]
+
+[project.entry-points."governor.run_store"]
+fs = "governor_runstore_fs.loader:load"
+
+[dependency-groups]
+dev = ["governor-testkit", "governor-mcp-kit"]
+
+[tool.uv.sources]
+governor-core = { workspace = true }
+governor-testkit = { workspace = true }
+governor-mcp-kit = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"

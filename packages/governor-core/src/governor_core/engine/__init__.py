@@ -10,9 +10,11 @@ from governor_core.engine.checkpoints import (
     Boundary,
     CheckpointIndex,
     CheckpointRef,
+    PrunePlan,
     RestartError,
     StartKind,
     StartPoint,
+    plan_prune,
     plan_start,
 )
 from governor_core.engine.dispatch import (
@@ -112,6 +114,7 @@ __all__ = [
     "StagnationTracker",
     "StartKind",
     "StartPoint",
+    "PrunePlan",
     "ToolSessionFactory",
     "UnpricedModelError",
     "WorkflowEngine",
@@ -119,6 +122,7 @@ __all__ = [
     "control_plane_tools",
     "finish_tool_spec",
     "is_plateau_at_ceiling",
+    "plan_prune",
     "plan_start",
     "resolve_domain",
     "resolve_transition",

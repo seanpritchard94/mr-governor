@@ -26,8 +26,10 @@ class EngineSettings(GovernorSettings):
 
     ``domain`` selects the domain pack (from the ``governor.domain`` entry
     points); without one the engine serves its health check only. The
-    other selections default to the in-tree stubs until their adapters land
-    (``runstore-fs`` and ``launcher-docker`` in 1.9, ``identity-local`` in 2.1).
+    other selections default to the in-tree stubs, so a bare engine needs no
+    Docker daemon or volume. The compose stack (1.7) selects ``fs`` for the
+    run store and ``docker`` for the launcher (both installed with the engine,
+    from 1.9); ``identity-local`` replaces the stub issuer in 2.1.
     Tool sessions default to MCP streamable HTTP (``governor-runtime``).
     """
 

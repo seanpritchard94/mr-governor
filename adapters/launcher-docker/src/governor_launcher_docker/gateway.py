@@ -1,0 +1,182 @@
+"""Registering a run's tool server with agentgateway (decision record 0001).
+
+Each run gets its own MCP endpoint, ``/runs/<run_id>/mcp``, added through
+the gateway's admin config API and removed when the run ends. The admin
+API's HTTP 200 means only that the configuration file was written; the
+gateway reloads it later. So :meth:`AgentgatewayRegistrar.register` polls
+``initialize`` on the run's endpoint until it answers 200 before the
+launcher hands the endpoint out, and fails the launch on a timeout.
+
+Phase 1's gateway is a pass-through with no token checks (plan, Phase 1
+refinements), so the run's endpoint has no binding policy yet and the probe
+sends no token. 2.3 adds the binding rule (``jwt.run_id == "<run_id>"``,
+written before the targets) and probes with a token for the run and for
+another run, as the record describes.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from typing import Protocol, runtime_checkable
+from urllib.parse import quote
+
+import httpx2
+from pydantic import HttpUrl
+
+from governor_core.types.json import JsonObject
+
+__all__ = [
+    "INITIALIZE",
+    "AgentgatewayRegistrar",
+    "GatewayError",
+    "GatewayRegistrar",
+    "run_endpoint_path",
+]
+
+type Clock = Callable[[], float]
+type Sleep = Callable[[float], Awaitable[None]]
+
+INITIALIZE: JsonObject = {
+    "jsonrpc": "2.0",
+    "id": "mrg-launcher-ready",
+    "method": "initialize",
+    "params": {
+        "protocolVersion": "2025-06-18",
+        "capabilities": {},
+        "clientInfo": {"name": "mrg-launcher", "version": "1"},
+    },
+}
+"""The readiness probe: an MCP ``initialize`` request, which needs no tool."""
+
+
+class GatewayError(Exception):
+    """The gateway refused a registration, or the run never became routable."""
+
+
+def run_endpoint_path(run_id: str) -> str:
+    return f"/runs/{run_id}/mcp"
+
+
+@runtime_checkable
+class GatewayRegistrar(Protocol):
+    async def register(self, run_id: str, target: str, upstream: str) -> HttpUrl:
+        """Route ``target`` on the run's endpoint to ``upstream``; the endpoint, once it serves."""
+        ...
+
+    async def deregister(self, run_id: str, target: str) -> None:
+        """Remove ``target`` from the run's endpoint. Removing it twice is not an error."""
+        ...
+
+    async def aclose(self) -> None: ...
+
+
+class AgentgatewayRegistrar:
+    """agentgateway v1.8's admin config API (``/api/config/resources``)."""
+
+    def __init__(
+        self,
+        *,
+        admin_url: HttpUrl,
+        mcp_url: HttpUrl,
+        target_policies: JsonObject | None = None,
+        ready_timeout: float = 30.0,
+        poll_interval: float = 0.2,
+        clock: Clock,
+        sleep: Sleep,
+        verify: str | bool = True,
+        admin_transport: httpx2.AsyncBaseTransport | None = None,
+        mcp_transport: httpx2.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._admin = httpx2.AsyncClient(
+            base_url=str(admin_url).rstrip("/"),
+            transport=admin_transport,
+            timeout=10.0,
+            trust_env=False,
+        )
+        self._mcp = httpx2.AsyncClient(
+            base_url=str(mcp_url).rstrip("/"),
+            transport=mcp_transport,
+            timeout=10.0,
+            verify=verify,
+            trust_env=False,
+        )
+        self._mcp_url = str(mcp_url).rstrip("/")
+        self._policies = dict(target_policies or {})
+        self._ready_timeout = ready_timeout
+        self._poll = poll_interval
+        self._clock = clock
+        self._sleep = sleep
+
+    async def aclose(self) -> None:
+        await self._admin.aclose()
+        await self._mcp.aclose()
+
+    def endpoint(self, run_id: str) -> HttpUrl:
+        return HttpUrl(f"{self._mcp_url}{run_endpoint_path(run_id)}")
+
+    async def register(self, run_id: str, target: str, upstream: str) -> HttpUrl:
+        value: JsonObject = {
+            "name": target,
+            "mcp": {"host": upstream},
+            "endpoint": run_endpoint_path(run_id),
+        }
+        if self._policies:
+            value["policies"] = self._policies
+        try:
+            response = await self._admin.put(
+                "/api/config/resources/mcp.target", json={"resources": [{"value": value}]}
+            )
+        except httpx2.HTTPError as exc:
+            raise GatewayError(f"registering {target} for run {run_id}: {exc}") from exc
+        if response.status_code != 200:
+            raise GatewayError(
+                f"the gateway refused {target} for run {run_id}: "
+                f"HTTP {response.status_code} {response.text[:300]}"
+            )
+        await self._wait_until_routable(run_id)
+        return self.endpoint(run_id)
+
+    async def _wait_until_routable(self, run_id: str) -> None:
+        deadline = self._clock() + self._ready_timeout
+        last = "no answer"
+        while True:
+            status = await self._probe(run_id)
+            if status == 200:
+                return
+            last = f"HTTP {status}" if status is not None else "no answer"
+            if self._clock() >= deadline:
+                raise GatewayError(
+                    f"run {run_id}'s endpoint was not routable after "
+                    f"{self._ready_timeout:g}s (last probe: {last})"
+                )
+            await self._sleep(self._poll)
+
+    async def _probe(self, run_id: str) -> int | None:
+        path = run_endpoint_path(run_id)
+        try:
+            response = await self._mcp.post(
+                path,
+                json=INITIALIZE,
+                headers={"accept": "application/json, text/event-stream"},
+            )
+        except httpx2.HTTPError:
+            return None
+        session = response.headers.get("mcp-session-id")
+        if session:
+            try:
+                await self._mcp.delete(path, headers={"mcp-session-id": session})
+            except httpx2.HTTPError:
+                pass  # the probe's session expires on its own
+        return response.status_code
+
+    async def deregister(self, run_id: str, target: str) -> None:
+        resource = quote(f"{run_endpoint_path(run_id)}:{target}", safe="")
+        try:
+            response = await self._admin.delete(f"/api/config/resources/mcp.target/{resource}")
+        except httpx2.HTTPError as exc:
+            raise GatewayError(f"removing {target} for run {run_id}: {exc}") from exc
+        if response.status_code not in (200, 204, 404):
+            raise GatewayError(
+                f"the gateway refused to remove {target} for run {run_id}: "
+                f"HTTP {response.status_code} {response.text[:300]}"
+            )

@@ -31,6 +31,7 @@ from governor_core.engine import (
     control_plane_tools,
     finish_tool_spec,
     is_plateau_at_ceiling,
+    plan_prune,
     plan_start,
     resolve_transition,
     transition_direction,
@@ -107,6 +108,58 @@ def _index(
         next_phase=next_phase,
         updated_at=T0 + timedelta(minutes=minutes),
     )
+
+
+# ----- checkpoint pruning (plan 1.9, review queue open finding 14) -----------------
+
+
+def test_pruning_deletes_the_runs_unreferenced_checkpoints() -> None:
+    current = _index("run-2", ["A", "B"], next_phase="C")
+    plan = plan_prune(current, ["0_A", "1_B", "2_C", "stray"], [], frozenset())
+    assert plan.deletes == (("run-2", "2_C"), ("run-2", "stray"))
+    assert plan.rewrites == ()
+
+
+def test_pruning_takes_a_finished_runs_checkpoint_for_the_phases_this_run_committed() -> None:
+    old = _index("run-1", ["A", "B", "C"], next_phase=None, minutes=1)
+    current = _index("run-2", ["A"], next_phase="B", minutes=5)
+    plan = plan_prune(current, ["0_A"], [old], frozenset({"run-1"}))
+    assert plan.deletes == (("run-1", "0_A"),)
+    (rewritten,) = plan.rewrites
+    assert rewritten.committed[0].checkpoint is None
+    assert rewritten.committed[1].checkpoint == old.committed[1].checkpoint
+    assert rewritten.latest == old.latest
+    assert rewritten.updated_at == old.updated_at, "pruning never makes an index look newer"
+
+
+def test_pruning_spares_unfinished_runs_other_subjects_and_inherited_phases() -> None:
+    unfinished = _index("run-1", ["A", "B"], next_phase="C")
+    other_subject = _index("run-3", ["A"], next_phase="B", fingerprint="fp-2")
+    other_goal = _index("run-4", ["A"], next_phase="B", goal="regression")
+    inherited = _index("run-5", ["A"], next_phase="B")
+    # run-2 inherited run-5's A boundary (a resume): it committed no phase itself.
+    current = CheckpointIndex(
+        run_id="run-2",
+        fingerprint="fp",
+        committed=inherited.committed,
+        latest=_ref("1_B", "run-2"),
+        next_phase="C",
+        updated_at=T0,
+    )
+    finished = frozenset({"run-3", "run-4", "run-5"})
+    plan = plan_prune(
+        current, ["1_B"], [unfinished, other_subject, other_goal, inherited], finished
+    )
+    assert plan == type(plan)()
+
+
+def test_pruning_never_takes_what_an_unfinished_run_still_names() -> None:
+    shared = _index("run-1", ["A"], next_phase=None)
+    # run-3 resumed from run-1, has not ended, and still names run-1's A.
+    resumed = shared.model_copy(update={"run_id": "run-3", "next_phase": "B"})
+    current = _index("run-2", ["A"], next_phase="B")
+    plan = plan_prune(current, ["0_A"], [shared, resumed], frozenset({"run-1"}))
+    assert plan.deletes == ()
 
 
 # ----- backtrack cap (ported from GOVERNOR's test_loop_guard.py) -------------------

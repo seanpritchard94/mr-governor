@@ -98,7 +98,19 @@ class RunStoreReader(Protocol):
 @runtime_checkable
 class RunStore(RunStoreReader, Protocol):
     async def write(self, ref: StoredRef, data: bytes) -> None:
-        """Store ``data`` under ``ref``, replacing any earlier entry."""
+        """Store ``data`` under ``ref``, replacing any earlier entry.
+
+        A reader sees either the earlier entry or the whole new one, never
+        part of it, so a crash mid-write cannot destroy what was there.
+        """
+        ...
+
+    async def delete(self, ref: StoredRef) -> None:
+        """Remove the entry ``ref``. Deleting a missing entry is not an error.
+
+        Only the engine deletes, to prune checkpoints it no longer needs
+        (plan 1.9).
+        """
         ...
 
 
@@ -110,6 +122,9 @@ class InMemoryRunStore:
 
     async def write(self, ref: StoredRef, data: bytes) -> None:
         self._entries[ref] = bytes(data)
+
+    async def delete(self, ref: StoredRef) -> None:
+        self._entries.pop(ref, None)
 
     async def read(self, ref: StoredRef) -> bytes:
         try:

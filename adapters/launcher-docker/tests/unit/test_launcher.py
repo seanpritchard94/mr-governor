@@ -1,0 +1,263 @@
+"""``DockerLauncher`` on its real HTTP path, against the fakes of the Docker and gateway APIs."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from governor_core.ports.launcher import ImageRef, LaunchedTarget, LaunchError, LaunchRequest
+from governor_core.registry import AdapterOptionsError
+from governor_core.types.json import JsonObject
+from governor_launcher_docker import DockerLauncher, container_name
+from governor_launcher_docker.fakes import FakeAgentgateway, FakeDocker, FakeTime, build_launcher
+from governor_launcher_docker.launcher import (
+    ENV_LAUNCH_OPTIONS,
+    ENV_RUN_ID,
+    ENV_RUN_STORE_ROOT,
+    LABEL_RUN_ID,
+)
+from governor_launcher_docker.loader import load
+
+REPO = "mr-governor/ds-tools"
+IMAGE_ID = "sha256:" + "1" * 64
+REPO_DIGEST = "sha256:" + "2" * 64
+OPTIONS: JsonObject = {"dataset": "/data/titanic", "train_file": "train.csv", "job_timeout": 600}
+
+
+def request(run_id: str = "run-1", digest: str = IMAGE_ID) -> LaunchRequest:
+    return LaunchRequest(
+        run_id=run_id,
+        target="ds-tools",
+        image=ImageRef(repository=REPO, digest=digest),
+        options=OPTIONS,
+    )
+
+
+class World:
+    def __init__(self, tmp_path: Path, **overrides: Any) -> None:
+        self.docker = FakeDocker()
+        self.docker.add_image(REPO, IMAGE_ID, REPO_DIGEST)
+        self.gateway = FakeAgentgateway()
+        self.time = FakeTime()
+        self.root = tmp_path / "runstore"
+        self.launcher: DockerLauncher = build_launcher(
+            self.docker,
+            self.gateway,
+            run_store_root=str(self.root),
+            time=self.time,
+            **overrides,
+        )
+
+    def launch(self, req: LaunchRequest | None = None) -> LaunchedTarget:
+        return asyncio.run(self.launcher.launch(req or request()))
+
+
+def env_of(spec: dict[str, Any]) -> dict[str, str]:
+    return dict(item.split("=", 1) for item in spec["Env"])
+
+
+def test_launch_starts_registers_and_returns_the_runs_gateway_endpoint(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    launched = world.launch()
+
+    assert str(launched.endpoint) == "https://agentgateway:8443/runs/run-1/mcp"
+    assert launched.handle == container_name("ds-tools", "run-1") == "mrg-ds-tools-run-1"
+    container = world.docker.by_name("mrg-ds-tools-run-1")
+    assert container is not None and container.status == "running"
+    # Pinned by content: the local image id, never a tag.
+    assert container.spec["Image"] == IMAGE_ID
+    assert container.spec["Labels"][LABEL_RUN_ID] == "run-1"
+    assert container.spec["HostConfig"]["NetworkMode"] == "mrg"
+    assert container.spec["NetworkingConfig"]["EndpointsConfig"]["mrg"]["Aliases"] == [
+        "ds-tools-run-1"
+    ]
+    env = env_of(container.spec)
+    assert env[ENV_RUN_ID] == "run-1"
+    assert json.loads(env[ENV_LAUNCH_OPTIONS]) == OPTIONS
+    assert env[ENV_RUN_STORE_ROOT] == "/runstore"
+    assert env["MRG_MCP_TLS_CERT_FILE"] == "/certs/tls.crt"
+    target = world.gateway.targets["/runs/run-1/mcp:ds-tools"]
+    assert target["mcp"] == {"host": "https://ds-tools-run-1:8443/mcp"}
+    # It waited for the health check, then for the gateway's reload.
+    assert world.time.slept
+
+
+def test_the_run_store_mounts_isolate_runs(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    world.launch()
+    container = world.docker.by_name("mrg-ds-tools-run-1")
+    assert container is not None
+    mounts = {m["Target"]: m for m in container.spec["HostConfig"]["Mounts"]}
+    assert mounts["/data"]["ReadOnly"] is True
+    for tree in ("results", "checkpoints"):
+        shared = mounts[f"/runstore/{tree}"]
+        own = mounts[f"/runstore/{tree}/run-1"]
+        assert shared["ReadOnly"] is True and shared["VolumeOptions"] == {"Subpath": tree}
+        assert own["ReadOnly"] is False and own["VolumeOptions"] == {"Subpath": f"{tree}/run-1"}
+        # The launcher made the run's own directory, so the subpath exists.
+        assert (world.root / tree / "run-1").is_dir()
+    assert not any("runs" in m.get("VolumeOptions", {}).get("Subpath", "") for m in mounts.values())
+    assert "/runstore/runs" not in mounts
+
+
+def test_an_image_is_found_by_its_repo_digest_and_started_by_id(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    world.launch(request(digest=REPO_DIGEST))
+    container = world.docker.by_name("mrg-ds-tools-run-1")
+    assert container is not None and container.spec["Image"] == IMAGE_ID
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        ImageRef(repository=REPO, digest="sha256:" + "9" * 64),
+        ImageRef(repository="someone/else", digest=IMAGE_ID),
+    ],
+    ids=["unknown digest", "another repository"],
+)
+def test_an_image_the_daemon_does_not_hold_is_refused_without_a_pull(
+    tmp_path: Path, image: ImageRef
+) -> None:
+    world = World(tmp_path)
+    req = request().model_copy(update={"image": image})
+    with pytest.raises(LaunchError, match="never pulls"):
+        world.launch(req)
+    assert world.docker.containers == {}
+    assert not any("pull" in path or "create" in path for _, path in world.docker.requests)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "message"),
+    [
+        ("unhealthy", "unhealthy"),
+        ("exited", "stopped while starting"),
+        ("none", "no HEALTHCHECK"),
+    ],
+)
+def test_a_container_that_never_turns_healthy_is_removed(
+    tmp_path: Path, outcome: str, message: str
+) -> None:
+    world = World(tmp_path)
+    world.docker.outcome = outcome
+    with pytest.raises(LaunchError, match=message):
+        world.launch()
+    assert world.docker.containers == {}
+    assert world.docker.removed == ["mrg-ds-tools-run-1"]
+    assert world.gateway.targets == {}
+
+
+def test_the_health_wait_times_out(tmp_path: Path) -> None:
+    world = World(tmp_path, health_timeout_seconds=3, poll_interval_seconds=1)
+    world.docker.healthy_after = 1000
+    with pytest.raises(LaunchError, match="not healthy after 3s"):
+        world.launch()
+    assert world.docker.containers == {}
+
+
+def test_a_registration_the_gateway_refuses_removes_the_container(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    world.gateway.refuse_puts = True
+    with pytest.raises(LaunchError, match="refused"):
+        world.launch()
+    assert world.docker.containers == {}
+
+
+def test_an_endpoint_that_never_becomes_routable_fails_the_launch(tmp_path: Path) -> None:
+    world = World(
+        tmp_path,
+        gateway={
+            "admin_url": "http://agentgateway:15000",
+            "mcp_url": "https://agentgateway:8443",
+            "ready_timeout_seconds": 2,
+        },
+    )
+    world.gateway.routable_after = 10_000
+    with pytest.raises(LaunchError, match="not routable after 2s"):
+        world.launch()
+    assert world.docker.containers == {}
+    assert world.gateway.targets == {}, "the target was deregistered again"
+
+
+def test_a_name_in_use_is_not_removed(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    world.launch()
+    with pytest.raises(LaunchError, match="in use"):
+        world.launch()
+    assert world.docker.by_name("mrg-ds-tools-run-1") is not None
+
+
+def test_remove_deregisters_first_then_removes_and_is_idempotent(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    launched = world.launch()
+    asyncio.run(world.launcher.remove(launched))
+    asyncio.run(world.launcher.remove(launched))
+    assert world.gateway.targets == {}
+    assert world.gateway.deleted == ["/runs/run-1/mcp:ds-tools"] * 2
+    assert world.docker.removed == ["mrg-ds-tools-run-1"]
+    stop = ("POST", "/containers/mrg-ds-tools-run-1/stop")
+    assert stop in world.docker.requests
+
+
+def test_concurrent_runs_get_their_own_containers_and_endpoints(tmp_path: Path) -> None:
+    world = World(tmp_path)
+
+    async def both() -> tuple[LaunchedTarget, LaunchedTarget]:
+        return await asyncio.gather(
+            world.launcher.launch(request("run-a")), world.launcher.launch(request("run-b"))
+        )
+
+    a, b = asyncio.run(both())
+    assert a.endpoint != b.endpoint and a.handle != b.handle
+    for run_id in ("run-a", "run-b"):
+        container = world.docker.by_name(f"mrg-ds-tools-{run_id}")
+        assert container is not None
+        own = [
+            m["Target"] for m in container.spec["HostConfig"]["Mounts"] if m["ReadOnly"] is False
+        ]
+        assert own == [f"/runstore/results/{run_id}", f"/runstore/checkpoints/{run_id}"]
+
+
+def test_the_launchers_own_variables_cannot_be_overridden(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="MRG_RUN_ID"):
+        World(tmp_path, env={"MRG_RUN_ID": "other"})
+
+
+def test_target_policies_are_copied_into_the_registration(tmp_path: Path) -> None:
+    policies = {"backendTLS": {"root": "/certs/ca.pem"}}
+    world = World(
+        tmp_path,
+        gateway={
+            "admin_url": "http://agentgateway:15000",
+            "mcp_url": "https://agentgateway:8443",
+            "target_policies": policies,
+        },
+    )
+    world.launch()
+    assert world.gateway.targets["/runs/run-1/mcp:ds-tools"]["policies"] == policies
+
+
+def test_the_loader_validates_its_options(tmp_path: Path) -> None:
+    with pytest.raises(AdapterOptionsError):
+        load({"network": "mrg"})
+    with pytest.raises(AdapterOptionsError):
+        load(
+            {
+                "network": "mrg",
+                "run_store": {"volume": "v", "local_root": str(tmp_path)},
+                "gateway": {"admin_url": "http://a:1", "mcp_url": "https://a:2"},
+                "host_template": "{target}-{nope}",
+            }
+        )
+    launcher = load(
+        {
+            "network": "mrg",
+            "run_store": {"volume": "v", "local_root": str(tmp_path)},
+            "gateway": {"admin_url": "http://a:1", "mcp_url": "https://a:2"},
+        }
+    )
+    assert isinstance(launcher, DockerLauncher)
+    asyncio.run(launcher.aclose())
