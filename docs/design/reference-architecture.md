@@ -2,13 +2,15 @@
 
 **Status:** Approved 2026-12-27 · **Audience:** principal engineer · **Date:** 2026-12-27
 
+This is the target design, not a record of what is built. Build status is in the [README](../../README.md), and decisions taken since approval are in [`docs/decisions/`](../decisions/).
+
 ## 1. Summary
 
 mr-governor turns GOVERNOR (a phase-gated, tool-constrained agent workflow engine) into a reference architecture for agentic programs. The next capabilities are an MCP gateway, cross-run memory, an LLM gateway, decision models, a pluggable agent harness and guardrails. The design rests on these decisions:
 
 1. **The gateway is the only enforcement point for tool access.** Each phase visit gets its own short-lived signed token, and that token carries a **role**. agentgateway authorizes every MCP call by role, with policy compiled from `lifecycle.yaml`. The agent worker is untrusted: no security control depends on code running there.
 2. **Decision models are a first-class, pluggable capability.** Models that return typed, probabilistic answers instead of text (TypeSafe's Jev and others on the OpenAI Decisions API, routed through agentgateway) handle the many small judgements an agentic program makes: guard classification, transition checks, memory triage and model routing. Which model answers is a configuration binding, and each use owns its thresholds.
-3. **Every process runs in its own container, and every hop is HTTP(S).** There is no stdio between processes. The engine (control plane) and the agent worker (data plane) are separate containers, so the worker never holds a signing key or a third-party credential.
+3. **Every service runs in its own container, and every hop between containers is HTTP(S).** Stdio never crosses a container boundary. The engine (control plane) and the agent worker (data plane) are separate containers, so the worker never holds a signing key or a third-party credential.
 4. **Ports and adapters everywhere.** The core defines small interfaces (ports). Each vendor is an adapter in its own package, found through Python entry points. The existing `Monitor` strategy in GOVERNOR is the template.
 5. **Thin harness, thick platform.** Tool access, guardrails, model routing, memory and telemetry live in the gateways and services, which keeps the agent loop small enough to swap. Pydantic AI is the first third-party harness to try.
 
@@ -477,7 +479,7 @@ A **domain pack** is a package that provides:
 
 ## 9. Deployment and repository layout
 
-**Containers.** `engine`, `agent-worker`, `agentgateway`, `ds-tools` (one per run), `memory-service`, `guard-service`, the memory backend (Mem0 or Zep with their own stores), and `phoenix`. Each process gets its own container. Communication between them uses HTTP(S) or gRPC over TLS, never stdio. The engine's tool-server launcher starts each run's `ds-tools` container. In compose it uses the Docker Engine API, so the engine is the only container with access to the container runtime. In compose, TLS certificates come from a local development CA (step-ca or mkcert); mTLS between the gateway and its upstreams is an option.
+**Containers.** `engine`, `agent-worker`, `agentgateway`, `ds-tools` (one per run), `memory-service`, `guard-service`, the memory backend (Mem0 or Zep with their own stores), and `phoenix`. Each service gets its own container. Communication between containers uses HTTP(S) or gRPC over TLS, never stdio. A child process inside one container, such as a killable job process, is allowed. The engine's tool-server launcher starts each run's `ds-tools` container. In compose it uses the Docker Engine API, so the engine is the only container with access to the container runtime. In compose, TLS certificates come from a local development CA (step-ca or mkcert); mTLS between the gateway and its upstreams is an option.
 
 **Monorepo.** This is a `uv` workspace. Each directory is an independently versioned project with its own dependencies, tests and, where it runs as a service, its own Dockerfile.
 
@@ -508,6 +510,7 @@ mr-governor/
     agentgateway/  phoenix/  mem0/  zep/  certs/  compose/
   apps/
     mrg-cli/                # submits runs to the engine API
+  spikes/                   # throwaway Phase 0 spikes, outside the workspace
   docs/design/
 ```
 

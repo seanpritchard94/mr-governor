@@ -10,6 +10,13 @@ The "Mr." is a hat tip to Mel Brooks and the *Spaceballs* scene where Dark Helme
 
 ## Status
 
-The design is approved and Phase 0 is under way. The `uv` workspace, its checks and CI exist (subphase 0.1), with skeleton `governor-core` and `governor-testkit` packages. Start with the [reference architecture](docs/design/reference-architecture.md), then read the [implementation plan](docs/design/implementation-plan.md).
+Shipped so far (each line dated):
+
+- 2026-12-27: the reference architecture and implementation plan (approved).
+- 2026-12-27: spike S4, decision model access (provisional until run with a key).
+- 2026-12-27: spikes S1 and S2, agentgateway MCP and LLM.
+- 2026-12-27: subphase 0.1, the `uv` workspace, its checks and CI, with skeleton `governor-core` and `governor-testkit` packages.
+
+Decision records are in [`docs/decisions/`](docs/decisions/). Start with the [reference architecture](docs/design/reference-architecture.md), then read the [implementation plan](docs/design/implementation-plan.md).
 
 To work on the code, see [contributing](docs/contributing.md): `uv sync --all-packages`, then `make build`.
