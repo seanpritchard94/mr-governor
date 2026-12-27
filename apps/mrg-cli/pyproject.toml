@@ -1,0 +1,29 @@
+[project]
+name = "governor-mrg-cli"
+version = "0.1.0"
+description = "mrg: submit a run to the mr-governor engine, follow its events and fetch its results."
+readme = "README.md"
+requires-python = ">=3.14"
+# Workspace dependencies also need an entry under [tool.uv.sources].
+dependencies = [
+    "governor-core",
+    "httpx2>=2.18.2",
+    "pydantic>=2.14.4,<3",
+    "pydantic-settings>=2.16",
+]
+
+[project.scripts]
+mrg = "governor_mrg_cli.cli:main"
+
+[dependency-groups]
+# The unit tests drive the CLI against the engine's real run API in process.
+dev = ["governor-engine", "governor-testkit"]
+
+[tool.uv.sources]
+governor-core = { workspace = true }
+governor-engine = { workspace = true }
+governor-testkit = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"

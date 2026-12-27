@@ -1,0 +1,137 @@
+{
+ "turns": [
+  {
+   "calls": [
+    {
+     "name": "ds-tools/get_stats",
+     "arguments": {
+      "dataset": "dataset"
+     }
+    }
+   ]
+  },
+  {
+   "calls": [
+    {
+     "name": "signal_transition",
+     "arguments": {
+      "trigger": "success",
+      "reasoning": "Four features, a binary target, no missing values."
+     }
+    }
+   ]
+  },
+  {
+   "calls": [
+    {
+     "name": "ds-tools/detect_sentinels",
+     "arguments": {
+      "dataset": "dataset"
+     }
+    }
+   ]
+  },
+  {
+   "calls": [
+    {
+     "name": "signal_transition",
+     "arguments": {
+      "trigger": "success",
+      "reasoning": "Nothing to clean."
+     }
+    }
+   ]
+  },
+  {
+   "calls": [
+    {
+     "name": "ds-tools/one_hot_encode",
+     "arguments": {
+      "dataset": "dataset",
+      "columns": [
+       "region"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "calls": [
+    {
+     "name": "signal_transition",
+     "arguments": {
+      "trigger": "success",
+      "reasoning": "Region encoded."
+     }
+    }
+   ]
+  },
+  {
+   "calls": [
+    {
+     "name": "ds-tools/fit_logistic_regression",
+     "arguments": {
+      "dataset": "dataset",
+      "target_col": "churned"
+     }
+    }
+   ]
+  },
+  {
+   "calls": [
+    {
+     "name": "signal_transition",
+     "arguments": {
+      "trigger": "success",
+      "reasoning": "A baseline is fitted."
+     }
+    }
+   ]
+  },
+  {
+   "calls": [
+    {
+     "name": "ds-tools/grid_search",
+     "arguments": {
+      "dataset": "dataset",
+      "target_col": "churned",
+      "model_type": "logistic_regression"
+     }
+    }
+   ]
+  },
+  {
+   "calls": [
+    {
+     "name": "signal_transition",
+     "arguments": {
+      "trigger": "success",
+      "reasoning": "Tuned."
+     }
+    }
+   ]
+  },
+  {
+   "calls": [
+    {
+     "name": "ds-tools/calc_metrics",
+     "arguments": {
+      "model": "model_logistic_regression",
+      "target_col": "churned"
+     }
+    }
+   ]
+  },
+  {
+   "calls": [
+    {
+     "name": "signal_transition",
+     "arguments": {
+      "trigger": "success",
+      "reasoning": "Evaluated."
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -15,9 +15,12 @@ phases by sending each visit's `PhaseSpec` to the agent-worker.
 | `GET /runs/{run_id}` | Status, and the `RunResult` once finished |
 | `DELETE /runs/{run_id}` | Cancel. `202`; the run ends with `cancelled` |
 | `GET /runs/{run_id}/events` | Server-sent events, one per domain event, from the start of the run |
+| `GET /runs/{run_id}/files/{tree}` | The entry names in the run's `records` or `artifacts` tree, read from the run store (for `mrg results`) |
+| `GET /runs/{run_id}/files/{tree}/{name}` | One entry's bytes. Checkpoints are never served |
 
 Phase 1 runs one run at a time. The API is served over HTTPS when
-`GOVERNOR_TLS` names a certificate and key.
+`GOVERNOR_TLS` names a certificate and key. It does not authenticate its
+callers yet: in compose it is published only on the host's loopback.
 
 ## Configuration
 
@@ -26,7 +29,8 @@ Phase 1 runs one run at a time. The API is served over HTTPS when
 `GOVERNOR_RUN_STORE`, `GOVERNOR_LAUNCHER`, `GOVERNOR_CREDENTIAL_ISSUER`,
 `GOVERNOR_TOOL_SESSIONS` and `GOVERNOR_MONITOR`. Until their adapters land
 the defaults are the in-tree stand-ins: an in-memory run store, the stub
-launcher and issuer. Tool sessions use MCP streamable HTTP
+launcher and issuer; the compose stack (`infra/compose`) selects `fs`, `docker` and
+`phoenix`, and the image ships both in-tree domain packs. Tool sessions use MCP streamable HTTP
 (`governor-runtime`'s adapter; option `ca_file` for a private CA). `GOVERNOR_WORKER_URL` is the agent-worker's phase-run API and
 `GOVERNOR_GATEWAY_MCP_URL` the gateway's MCP endpoint. `GOVERNOR_IMAGES`
 maps each tool server to its image, `GOVERNOR_MODELS` binds tiers to model

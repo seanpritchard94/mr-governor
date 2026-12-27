@@ -21,7 +21,7 @@ flowchart LR
 | Engine policy | `policy.py` | `preflight` halts with `no_facts` or seeds the target score and returns the fingerprint; `on_phase_start` adds the target (instruction) and the topic (quoted tool output); `on_phase_end` turns a `success` under the target into `below_threshold`; `finalize` builds `domain_outcome`. |
 | Outcome telemetry | `telemetry.py` | `ExampleOutcomeTelemetry`: the outcome's score, target and notes as `governor.example.*` run-span attributes. |
 | Pack | `pack.py` | `ExamplePack` and the entry point `governor.domain` = `example`. The engine profile launches `notes`, checkpoints it and skips `_config_target_score` on restore. |
-| Container | `Dockerfile`, `server.py` | `python -m governor_example.server`: HTTPS on `MRG_MCP_PORT` (8443), the kit's health probe, launch options from `MRG_EXAMPLE_RUN_ID`, `MRG_EXAMPLE_TOPIC` and `MRG_EXAMPLE_FACTS`. |
+| Container | `Dockerfile`, `server.py` | `python -m governor_example.server`: HTTPS on `MRG_MCP_PORT` (8443), the kit's health probe, the launcher's `MRG_RUN_ID`, `MRG_TARGET`, `MRG_LAUNCH_OPTIONS` (`topic` and `facts`) and `MRG_RUN_STORE_ROOT` (checkpoints through `runstore-fs`), as ds-tools reads them. |
 
 Launch options (`RunRequest.launch_options`): `{"topic": "...", "facts": ["...", ...]}`.
 

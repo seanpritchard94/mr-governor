@@ -1,0 +1,204 @@
+# The mr-governor compose stack (plan 1.7): engine, agent-worker, agentgateway
+# (pass-through in Phase 1), Phoenix and a mock LLM provider, with each run's
+# tool server started by the engine's Docker launcher. Every hop between
+# containers is HTTPS, verified against the development CA that the init
+# service makes (infra/certs).
+#
+# Bring it up with `make stack-up` (README.md): it builds the images, then
+# passes the tool-server images' ids to the engine, which starts only those
+# images (review queue, 1.9 item 5). `docker compose up` on its own needs
+# MRG_DS_TOOLS_IMAGE and MRG_NOTES_IMAGE set to those ids.
+#
+# MRG_DOMAIN picks the domain pack the engine and worker serve: example (the
+# default) or data-science. One stack serves one domain.
+name: mrg
+
+include:
+  # Phoenix as infra/phoenix defines it (1.6), with its certificate from the
+  # stack's certs volume instead of a host directory.
+  - path:
+      - ../phoenix/compose.yaml
+      - phoenix.override.yaml
+
+x-certs: &ca-cert
+  type: volume
+  source: certs
+  target: /certs/ca
+  read_only: true
+  volume:
+    subpath: ca
+
+x-after-init: &after-init
+  init:
+    condition: service_completed_successfully
+
+services:
+  # One shot, as root, before everything else: certificates, run-store and
+  # dataset volumes, and the gateway's configuration (init.sh).
+  init:
+    image: python:3.14-slim-trixie@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0
+    user: "0:0"
+    entrypoint: ["/bin/sh", "/seed/compose/init.sh"]
+    network_mode: none
+    volumes:
+      - ./init.sh:/seed/compose/init.sh:ro
+      - ../certs:/seed/certs:ro
+      - ../agentgateway:/seed/agentgateway:ro
+      - ./datasets:/seed/datasets:ro
+      - ../certs/out:/host-ca
+      - certs:/certs
+      - runstore:/runstore
+      - datasets:/datasets
+      - gateway-config:/gateway
+    restart: "no"
+
+  # Anthropic's Messages API, answered from a script (governor_testkit).
+  mock-llm:
+    build:
+      context: ../..
+      dockerfile: infra/mock-llm/Dockerfile
+    image: mr-governor/mock-llm:dev
+    environment:
+      MRG_MOCK_LLM_API_KEY: ${MRG_PROVIDER_KEY:-mock-provider-key}
+      MRG_MOCK_LLM_TLS_CERT_FILE: /certs/self/tls.crt
+      MRG_MOCK_LLM_TLS_KEY_FILE: /certs/self/tls.key
+    volumes:
+      - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: mock-llm}}
+    # The control API, for the compose-layer tests: the host's loopback only.
+    ports:
+      - "127.0.0.1:${MRG_MOCK_LLM_CONTROL_PORT:-18080}:8080"
+    networks: [provider]
+    depends_on: *after-init
+
+  agentgateway:
+    build:
+      context: ../agentgateway
+    image: mr-governor/agentgateway:dev
+    environment:
+      # The provider key lives here and nowhere else. A dummy for the mock;
+      # a live run (2.6) sets a real one.
+      ANTHROPIC_API_KEY: ${MRG_PROVIDER_KEY:-mock-provider-key}
+    volumes:
+      # Writable: run registrations are admin API writes to this file.
+      - gateway-config:/gateway
+      - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: agentgateway}}
+      - *ca-cert
+    networks: [control, tools, provider]
+    depends_on:
+      <<: *after-init
+      mock-llm:
+        condition: service_healthy
+
+  agent-worker:
+    build:
+      context: ../..
+      dockerfile: services/agent-worker/Dockerfile
+    image: mr-governor/agent-worker:dev
+    environment:
+      GOVERNOR_PORT: "8443"
+      GOVERNOR_TLS__CERTFILE: /certs/self/tls.crt
+      GOVERNOR_TLS__KEYFILE: /certs/self/tls.key
+      GOVERNOR_GATEWAY_CA_BUNDLE: /certs/ca/ca.crt
+      GOVERNOR_MODEL: '{"adapter": "anthropic", "options": {"base_url": "https://agentgateway:4443", "ca_bundle": "/certs/ca/ca.crt"}}'
+      GOVERNOR_DOMAIN: '{"adapter": "${MRG_DOMAIN:-example}"}'
+      GOVERNOR_MONITOR: '{"adapter": "phoenix", "options": {"endpoint": "https://phoenix:6006/v1/traces", "ca_file": "/certs/ca/ca.crt"}}'
+    volumes:
+      - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: agent-worker}}
+      - *ca-cert
+    # The worker reaches the gateway and Phoenix only (2.5 enforces the rest).
+    networks: [control, telemetry]
+    depends_on:
+      <<: *after-init
+      agentgateway:
+        condition: service_healthy
+      phoenix:
+        condition: service_healthy
+
+  engine:
+    build:
+      context: ../..
+      dockerfile: services/engine/Dockerfile
+    image: mr-governor/engine:dev
+    # The launcher's Docker Engine API socket belongs to this group (0 on
+    # Docker Desktop; `make stack-up` reads it from the socket).
+    group_add:
+      - "${MRG_DOCKER_GID:-0}"
+    environment:
+      GOVERNOR_PORT: "8443"
+      GOVERNOR_TLS: '{"certfile": "/certs/self/tls.crt", "keyfile": "/certs/self/tls.key", "ca_file": "/certs/ca/ca.crt"}'
+      GOVERNOR_WORKER_URL: https://agent-worker:8443
+      GOVERNOR_DOMAIN: '{"adapter": "${MRG_DOMAIN:-example}"}'
+      GOVERNOR_RUN_STORE: '{"adapter": "fs", "options": {"root": "/runstore"}}'
+      GOVERNOR_TOOL_SESSIONS: '{"adapter": "mcp", "options": {"ca_file": "/certs/ca/ca.crt"}}'
+      GOVERNOR_MONITOR: '{"adapter": "phoenix", "options": {"endpoint": "https://phoenix:6006/v1/traces", "ca_file": "/certs/ca/ca.crt"}}'
+      # The only images the launcher starts: the ids of the images just built.
+      GOVERNOR_IMAGES: >-
+        {"ds-tools": {"repository": "mr-governor/ds-tools", "digest": "${MRG_DS_TOOLS_IMAGE:?run make stack-up, or set MRG_DS_TOOLS_IMAGE to the ds-tools image id}"},
+         "notes": {"repository": "mr-governor/example", "digest": "${MRG_NOTES_IMAGE:?run make stack-up, or set MRG_NOTES_IMAGE to the example image id}"}}
+      GOVERNOR_MODELS: '{"standard": "${MRG_MODEL:-claude-haiku-4-5}"}'
+      GOVERNOR_PRICES: '{"claude-haiku-4-5": {"input": 1.0, "output": 5.0}}'
+      GOVERNOR_LAUNCHER: >-
+        {"adapter": "docker", "options": {
+          "network": "mrg-tools",
+          "env": {"MRG_MCP_TLS_CERT_FILE": "/certs/self/tls.crt", "MRG_MCP_TLS_KEY_FILE": "/certs/self/tls.key"},
+          "mounts": [
+            {"source": "mrg-certs", "subpath": "tool-server", "target": "/certs/self"},
+            {"source": "mrg-datasets", "target": "/datasets"}],
+          "run_store": {"volume": "mrg-runstore", "local_root": "/runstore"},
+          "gateway": {
+            "admin_url": "http://agentgateway:15000",
+            "mcp_url": "https://agentgateway:3443",
+            "ca_file": "/certs/ca/ca.crt",
+            "target_policies": {"backendTLS": {"root": "/certs/ca/ca.crt", "hostname": "tool-server.mrg.internal"}}}}}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - runstore:/runstore
+      - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: engine}}
+      - *ca-cert
+    # The run API, for mrg-cli: the host's loopback only.
+    ports:
+      - "127.0.0.1:${MRG_ENGINE_PORT:-8443}:8443"
+    networks: [control, telemetry]
+    depends_on:
+      <<: *after-init
+      agent-worker:
+        condition: service_healthy
+      agentgateway:
+        condition: service_healthy
+      phoenix:
+        condition: service_healthy
+
+  # The tool-server images. The engine's launcher starts one container per
+  # run from them; compose only builds them (`--profile tools build`).
+  ds-tools-image:
+    profiles: [tools]
+    build:
+      context: ../..
+      dockerfile: domains/ds-tools/Dockerfile
+    image: mr-governor/ds-tools:dev
+  notes-image:
+    profiles: [tools]
+    build:
+      context: ../..
+      dockerfile: domains/example/Dockerfile
+    image: mr-governor/example:dev
+
+networks:
+  # The engine, the worker and the gateway (and the gateway's admin API).
+  control:
+  # The gateway and the launched tool servers. Named, because the launcher
+  # attaches each run's container to it by name.
+  tools:
+    name: mrg-tools
+  # The gateway and the LLM provider.
+  provider:
+
+volumes:
+  # Named, because the launcher mounts them into launched containers by name.
+  certs:
+    name: mrg-certs
+  runstore:
+    name: mrg-runstore
+  datasets:
+    name: mrg-datasets
+  gateway-config:
