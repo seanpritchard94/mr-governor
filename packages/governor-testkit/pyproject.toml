@@ -1,0 +1,14 @@
+[project]
+name = "governor-testkit"
+version = "0.1.0"
+description = "mr-governor testkit: contract suites for every port, scripted LLM and fake gateway."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["governor-core"]
+
+[tool.uv.sources]
+governor-core = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"

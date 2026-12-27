@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Keep in step with [tool.uv] required-version and the Dockerfile template.
+  UV_VERSION: "0.11.21"
+  # Fail instead of rewriting uv.lock when it is out of date.
+  UV_LOCKED: "1"
+
+jobs:
+  checks:
+    name: Lint, types and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: Install the workspace
+        run: uv sync
+      - name: Ruff lint
+        run: uv run ruff check --output-format=github .
+      - name: Ruff format
+        run: make format-check
+      - name: Import contracts
+        run: make imports
+      - name: mypy (strict)
+        run: make typecheck
+      - name: Unit tests
+        run: make test-unit
+      - name: Contract suites
+        run: make test-contract
+
+  images:
+    name: Templates and container images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: Build project images
+        run: make images
+      # The templates are checked by using them: create an adapter and a
+      # service from them in this throwaway checkout, run every check over
+      # the result, then build the service image and check its health.
+      - name: Create projects from the templates
+        env:
+          # New members change uv.lock; the next step checks it is then current.
+          UV_LOCKED: "0"
+        run: |
+          uv run python scripts/workspace.py new package adapters/ci-template-adapter
+          uv run python scripts/workspace.py new service services/ci-template-service
+          uv sync
+      - name: Check the created projects
+        run: make check
+      - name: Build and check the service template image
+        run: |
+          docker build -f services/ci-template-service/Dockerfile -t mr-governor/ci-template-service:ci .
+          scripts/check-image.sh mr-governor/ci-template-service:ci

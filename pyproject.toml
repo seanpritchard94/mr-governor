@@ -1,0 +1,96 @@
+# Workspace root. This file is not a package: it holds the uv workspace, the
+# shared developer tools and their configuration. Each member under the globs
+# below is its own project with its own pyproject.toml, so adding a package
+# never needs an edit here. See docs/contributing.md.
+
+[tool.uv]
+# CI, the Dockerfile template and this floor move together (see
+# docs/contributing.md, "Upgrading tools").
+required-version = ">=0.11.21"
+
+[tool.uv.workspace]
+members = ["packages/*", "adapters/*", "services/*", "domains/*", "apps/*"]
+# Spikes are standalone, throwaway projects with their own pyproject.toml.
+exclude = ["spikes/*"]
+
+[dependency-groups]
+dev = [
+    "import-linter==2.18",
+    "mypy==2.5.0",
+    "pre-commit==4.7.0",
+    "pytest==9.2.0",
+    "ruff==0.17.8",
+]
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+# First-party detection for isort across every member's src layout. The
+# templates are listed too, so they sort the same way before and after
+# instantiation.
+src = [
+    "packages/*/src",
+    "adapters/*/src",
+    "services/*/src",
+    "domains/*/src",
+    "apps/*/src",
+    "templates/*/src",
+]
+extend-exclude = ["spikes"]
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort
+    "N",   # pep8-naming
+    "UP",  # pyupgrade
+    "B",   # flake8-bugbear
+    "SIM", # flake8-simplify
+    "TC",  # flake8-type-checking
+    "RUF", # ruff-specific rules
+    "S",   # flake8-bandit
+    "PT",  # flake8-pytest-style
+]
+ignore = ["E501"] # line length is the formatter's job
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S101"]
+"conftest.py" = ["S101"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+# ---------------------------------------------------------------- mypy
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
+# Run it with `make typecheck`, which checks each project (source and tests)
+# in its own mypy run, then the workspace scripts. One run over everything
+# would fail: test module names repeat across projects, and mypy needs module
+# names to be unique within a run.
+exclude = ["^spikes/", "^templates/"]
+
+# ---------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+minversion = "9.0"
+testpaths = [
+    "packages/*/tests",
+    "adapters/*/tests",
+    "services/*/tests",
+    "domains/*/tests",
+    "apps/*/tests",
+]
+# importlib mode lets every project have tests/unit/test_x.py without
+# clashing module names, and keeps test directories off sys.path.
+addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
+norecursedirs = [".*", "spikes", "templates", "build", "dist", "*.egg-info"]
+xfail_strict = true
+markers = [
+    "contract: a port contract suite (set automatically for tests under tests/contract/)",
+]
