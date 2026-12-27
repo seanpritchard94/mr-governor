@@ -9,6 +9,8 @@ dependencies = [
     "governor-mcp-kit",
     "mcp>=2.4.1,<3",
     "pytest>=9.2.0",
+    "starlette>=1.11",
+    "uvicorn>=0.58",
 ]
 
 [tool.uv.sources]

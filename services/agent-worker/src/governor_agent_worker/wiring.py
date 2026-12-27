@@ -1,0 +1,123 @@
+"""The worker's composition root: the only module that names concrete adapters.
+
+For each visit the worker builds a fresh gate chain, the core's generic
+gates then the domain pack's (architecture 7.7), and a reference runtime
+whose session opens on the visit's gateway URL with the visit's token. At
+startup it refuses a runtime that cannot honour the gates
+(``check_runtime_supports``), before any paid call.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
+
+from starlette.applications import Starlette
+
+from governor_agent_worker.app import PhaseRunService, UnknownPhaseError, create_app
+from governor_agent_worker.settings import AgentWorkerSettings
+from governor_core.composition import Resolver
+from governor_core.events import EventBus
+from governor_core.gates import generic_gates
+from governor_core.hooks import PhaseHooks, check_runtime_supports
+from governor_core.lifecycle.triggers import choose_budget_exhausted_trigger
+from governor_core.ports.domain import DOMAIN_PORT, DomainPack
+from governor_core.ports.model import MODEL_PORT, ModelClient
+from governor_core.ports.runtime import AgentRuntime, PhaseSpec
+from governor_core.ports.tools import ToolSession
+from governor_core.registry import Registry
+from governor_runtime.mcp_session import open_mcp_session
+from governor_runtime.runtime import REFERENCE_CAPABILITIES, ReferenceRuntime
+
+__all__ = ["VisitWiring", "build_app", "wire"]
+
+
+class VisitWiring:
+    """Builds each visit's gates and runtime from the worker's ports."""
+
+    def __init__(
+        self,
+        model: ModelClient,
+        domain: DomainPack | None,
+        *,
+        open_session: Callable[[PhaseSpec], AbstractAsyncContextManager[ToolSession]],
+        success_trigger: str = "success",
+        max_tokens: int = 4096,
+    ) -> None:
+        self._model = model
+        self._domain = domain
+        self._open_session = open_session
+        self._lifecycle = domain.lifecycle() if domain is not None else None
+        self._success = (
+            self._lifecycle.success_trigger if self._lifecycle is not None else success_trigger
+        )
+        self._max_tokens = max_tokens
+
+    def stuck_trigger(self, spec: PhaseSpec) -> str:
+        """The trigger a stuck visit exits with: the phase's budget-exhausted trigger."""
+        lifecycle = self._lifecycle
+        if lifecycle is None:
+            return choose_budget_exhausted_trigger(
+                spec.triggers, preference=(), success_trigger=self._success
+            )
+        try:
+            return lifecycle.budget_exhausted_trigger(spec.phase)
+        except KeyError:
+            raise UnknownPhaseError(
+                f"phase {spec.phase!r} is not in the {lifecycle.domain!r} lifecycle"
+            ) from None
+
+    def hooks(self, spec: PhaseSpec) -> PhaseHooks:
+        domain_gates = self._domain.phase_gates() if self._domain is not None else ()
+        return PhaseHooks(
+            (
+                *generic_gates(self.stuck_trigger(spec), finish_tool=spec.finish_tool.name),
+                *domain_gates,
+            )
+        )
+
+    def runtime(self, bus: EventBus) -> AgentRuntime:
+        return ReferenceRuntime(
+            self._model,
+            self._open_session,
+            bus,
+            success_trigger=self._success,
+            max_tokens=self._max_tokens,
+        )
+
+    def check(self) -> None:
+        """Refuse to start if the runtime cannot honour the gates (architecture 7.7)."""
+        domain_gates = self._domain.phase_gates() if self._domain is not None else ()
+        check_runtime_supports(
+            REFERENCE_CAPABILITIES, PhaseHooks((*generic_gates(self._success), *domain_gates))
+        )
+
+
+def build_app(wiring: VisitWiring, *, keep: int = 100) -> Starlette:
+    wiring.check()
+    return create_app(PhaseRunService(wiring.runtime, wiring.hooks, keep=keep))
+
+
+def wire(
+    settings: AgentWorkerSettings, adapters: Resolver
+) -> tuple[Starlette, AgentWorkerSettings]:
+    """The composition root's ``wire`` function (``governor_core.composition.compose``).
+
+    Returns the app and the settings it was built from, so the entrypoint
+    serves with the same, once-read configuration.
+    """
+    model = adapters.resolve(Registry(MODEL_PORT), settings.model)
+    domain = adapters.resolve(Registry(DOMAIN_PORT), settings.domain) if settings.domain else None
+    verify: str | bool = settings.gateway_ca_bundle or True
+
+    def open_session(spec: PhaseSpec) -> AbstractAsyncContextManager[ToolSession]:
+        return open_mcp_session(str(spec.mcp_url), spec.token, verify=verify)
+
+    wiring = VisitWiring(
+        model,
+        domain,
+        open_session=open_session,
+        success_trigger=settings.success_trigger,
+        max_tokens=settings.max_tokens,
+    )
+    return build_app(wiring, keep=settings.finished_runs_kept), settings
