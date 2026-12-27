@@ -2,6 +2,8 @@
 
 **Status:** Draft · **Implements:** the [reference architecture](reference-architecture.md) (approved 2026-12-27) · **Date:** 2026-12-27
 
+This is a plan, not a status report. What has shipped is in the [README](../../README.md) and the pull requests, and decisions taken while building are in [`docs/decisions/`](../decisions/).
+
 ## 1. How to read this plan
 
 The work is split into nine phases. Each is numbered to match a milestone in section 10 of the architecture (Phase 0 is M0, Phase 1 is M1, and so on). Each phase is split into subphases.
@@ -104,6 +106,7 @@ The critical path is 0, 1, 2, 3.3, 5, 6, 8. With two or more engineers:
 - Templates for a package (pyproject, src layout, tests) and for a service Dockerfile (slim base, non-root user, health check).
 - import-linter contracts from section 9 of the architecture. The core imports nothing else in the workspace. Adapters and domains import only the core and the MCP kit.
 - GitHub Actions for lint, type checks, unit tests, contract suites, import-linter and container builds.
+- `spikes/` is excluded from the workspace and from every check above. Each spike is a standalone project (CLAUDE.md).
 
 **0.2 Spikes** (M, time-boxed, run alongside 0.3 to 0.6). Each spike ends in a decision record.
 
