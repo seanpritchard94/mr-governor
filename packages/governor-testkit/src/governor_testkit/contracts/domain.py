@@ -19,6 +19,7 @@ from governor_core.lifecycle import EngineGrants, resolve_lifecycle
 from governor_core.policy.catalog import ToolCatalog
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.domain import DomainPack
+from governor_core.telemetry import OutcomeTelemetry
 
 __all__ = ["DomainPackContract"]
 
@@ -63,6 +64,7 @@ class DomainPackContract:
 
     def test_parts_satisfy_their_protocols(self, domain_pack: DomainPack) -> None:
         assert isinstance(domain_pack.engine_policy(), EnginePolicy)
+        assert isinstance(domain_pack.outcome_telemetry(), OutcomeTelemetry)
         gates = domain_pack.phase_gates()
         assert all(isinstance(gate, PhaseGate) for gate in gates)
         names = [gate.name for gate in gates]

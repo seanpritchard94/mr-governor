@@ -58,6 +58,9 @@ select = [
 ignore = ["E501"] # line length is the formatter's job
 
 [tool.ruff.format]
+# Phoenix code evaluators are kept exactly as they are stored in Phoenix, so a
+# diff against the live copy stays clean. They are still linted.
+exclude = ["domains/*/evals/phoenix/code/"]
 quote-style = "double"
 indent-style = "space"
 
@@ -77,7 +80,9 @@ enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
 explicit_package_bases = true
 # Spikes are standalone projects with their own environments; the templates
 # are checked through the projects CI creates from them.
-exclude = ["^spikes/", "^templates/"]
+# Phoenix code evaluators run in Phoenix's untyped sandbox and are kept as
+# stored there; their contract tests run them against real spans.
+exclude = ["^spikes/", "^templates/", "^domains/[^/]+/evals/phoenix/code/"]
 
 [tool.pydantic-mypy]
 init_forbid_extra = true

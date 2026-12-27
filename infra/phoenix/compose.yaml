@@ -1,0 +1,46 @@
+# Phoenix for the compose stack (plan 1.6). infra/compose (plan 1.7) includes
+# this file. TLS is on: the certificate and key come from the local
+# development CA in infra/certs (1.7), mounted read-only, and every client
+# verifies them against that CA (CLAUDE.md, Security and Audit).
+#
+# Run it on its own with a certificate directory of your own:
+#   PHOENIX_CERTS_DIR=/path/to/certs docker compose -f infra/phoenix/compose.yaml up --build
+# The directory must hold phoenix.crt and phoenix.key.
+
+services:
+  phoenix:
+    build:
+      context: .
+    image: mr-governor/phoenix:dev
+    environment:
+      # Phoenix turns authentication on for any non-loopback host. It is off
+      # here because the agent worker exports spans too, and a Phoenix API
+      # key would be a third-party credential in the worker (CLAUDE.md,
+      # Security and Audit). Spans are telemetry, not the audit record. The
+      # port is reachable only from the telemetry network below and the
+      # host's loopback, so a container that is not on that network (an MCP
+      # tool server) cannot read, forge or change traces and evaluators.
+      # Turning auth on needs a collector that holds the key (review queue,
+      # 1.6).
+      PHOENIX_ENABLE_AUTH: "false"
+      PHOENIX_TLS_ENABLED: "true"
+      PHOENIX_TLS_CERT_FILE: /certs/phoenix.crt
+      PHOENIX_TLS_KEY_FILE: /certs/phoenix.key
+    volumes:
+      - phoenix-data:/data
+      - ${PHOENIX_CERTS_DIR:-../certs/out/phoenix}:/certs:ro
+    # The UI, the REST API and OTLP over HTTP share port 6006. Only the
+    # host's loopback can reach it; services use https://phoenix:6006.
+    ports:
+      - "127.0.0.1:${PHOENIX_HOST_PORT:-6006}:6006"
+    # Only the services that export spans (the engine, the worker, the
+    # tools gateway) join this network; tool servers must not (1.7).
+    networks:
+      - telemetry
+    restart: unless-stopped
+
+networks:
+  telemetry:
+
+volumes:
+  phoenix-data:

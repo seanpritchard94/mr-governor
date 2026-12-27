@@ -8,6 +8,7 @@ root_packages =
     governor_data_science
     governor_engine
     governor_llm_anthropic
+    governor_monitor_phoenix
     governor_runtime
     governor_testkit
 
@@ -29,10 +30,12 @@ type = forbidden
 source_modules =
     governor_data_science
     governor_llm_anthropic
+    governor_monitor_phoenix
 forbidden_modules =
     governor_agent_worker
     governor_data_science
     governor_engine
     governor_llm_anthropic
+    governor_monitor_phoenix
     governor_runtime
     governor_testkit

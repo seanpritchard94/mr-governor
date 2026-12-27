@@ -26,6 +26,7 @@ from governor_core.lifecycle.loader import GoalToolLists
 from governor_core.lifecycle.schema import LifecycleSchema
 from governor_core.policy.catalog import ToolCatalog
 from governor_core.registry import Port
+from governor_core.telemetry import NoOutcomeTelemetry, OutcomeTelemetry
 
 __all__ = ["DOMAIN_PORT", "DomainPack", "StubDomainPack"]
 
@@ -55,6 +56,10 @@ class DomainPack(Protocol):
         """What the engine launches, checkpoints and prompts with (plan 1.4)."""
         ...
 
+    def outcome_telemetry(self) -> OutcomeTelemetry:
+        """The run-span attributes mapped from the domain's outcome (plan 1.6)."""
+        ...
+
 
 class StubDomainPack:
     """A domain pack assembled from given parts. ``phase_gates`` returns copies of the given gates."""
@@ -67,12 +72,14 @@ class StubDomainPack:
         gates: Iterable[PhaseGate] = (),
         goal_tools: GoalToolLists | None = None,
         profile: EngineProfile | None = None,
+        telemetry: OutcomeTelemetry | None = None,
     ) -> None:
         self._schema = schema
         self._policy = policy or NullEnginePolicy()
         self._gates = tuple(gates)
         self._goal_tools = goal_tools or {}
         self._profile = profile or EngineProfile(tool_catalog=ToolCatalog(tools=()))
+        self._telemetry = telemetry or NoOutcomeTelemetry()
 
     @property
     def name(self) -> str:
@@ -92,6 +99,9 @@ class StubDomainPack:
 
     def engine_profile(self) -> EngineProfile:
         return self._profile
+
+    def outcome_telemetry(self) -> OutcomeTelemetry:
+        return self._telemetry
 
 
 DOMAIN_PORT = Port[DomainPack](name="domain", fail_mode=FailMode.CLOSED)

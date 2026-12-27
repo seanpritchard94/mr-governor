@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, NonNegativeInt
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, NonNegativeInt, field_validator
 
 from governor_core.fail_mode import FailMode
 from governor_core.types.cost import Cost
@@ -29,6 +29,7 @@ from governor_core.types.json import JsonObject
 from governor_core.types.tools import TOOL_NAME_PATTERN
 
 __all__ = [
+    "PREVIEW_CHARS",
     "AnyEvent",
     "DomainEvent",
     "EventBus",
@@ -39,9 +40,18 @@ __all__ = [
     "RunFinished",
     "Subscription",
     "ToolCalled",
+    "preview",
 ]
 
 _log = logging.getLogger(__name__)
+
+PREVIEW_CHARS = 300
+"""How much of a tool call's arguments and result a :class:`ToolCalled` keeps."""
+
+
+def preview(text: str) -> str:
+    """``text`` clipped to :data:`PREVIEW_CHARS`, with ``...`` when it was cut."""
+    return text if len(text) <= PREVIEW_CHARS else text[:PREVIEW_CHARS] + "..."
 
 
 class Origin(StrEnum):
@@ -78,9 +88,12 @@ class ToolCalled(_VisitEvent):
     """A tool call finished during a visit.
 
     Carries the call's outcome and structured content (for gates and engine
-    policy), not its arguments or text. ``refusal_code`` is the result's
+    policy). ``refusal_code`` is the result's
     :data:`~governor_core.types.tools.REFUSAL_CODE_KEY`, lifted out so
-    ``on_phase_end`` can match on it; it is kept for a job's result too.
+    ``on_phase_end`` can match on it; it is kept for a job's result too. Its
+    arguments and text appear only as short previews, for the phase span's
+    tool log, which Phoenix judges read (span contract, plan 1.6); nothing
+    may steer on them.
     """
 
     kind: Literal["tool_called"] = "tool_called"
@@ -89,6 +102,17 @@ class ToolCalled(_VisitEvent):
     is_error: bool = False
     structured_content: JsonObject | None = None
     refusal_code: str | None = None
+    arguments_preview: str = ""
+    """The call's arguments as JSON, clipped to :data:`PREVIEW_CHARS` (model-written)."""
+    result_preview: str = ""
+    """The start of the result's text, clipped to :data:`PREVIEW_CHARS` (tool output)."""
+
+    @field_validator("arguments_preview", "result_preview", mode="after")
+    @classmethod
+    def _clip_preview(cls, value: str) -> str:
+        # Clipped here rather than rejected, so a producer cannot lose the
+        # event by passing a long value.
+        return preview(value)
 
 
 class PhaseFinished(_VisitEvent):

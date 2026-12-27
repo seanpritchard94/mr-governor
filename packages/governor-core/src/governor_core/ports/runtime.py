@@ -117,6 +117,9 @@ class PhaseStats(BaseModel):
     turns: NonNegativeInt = 0
     tool_calls: NonNegativeInt = 0
     tool_errors: NonNegativeInt = 0
+    invalid_triggers: NonNegativeInt = 0
+    """Finish-tool calls rejected for naming a trigger the phase does not declare
+    (the phase span's ``governor.phase.invalid_trigger_count``)."""
 
 
 class PhaseOutcome(BaseModel):

@@ -1,4 +1,4 @@
-"""TODO: one line on what this project does."""
+"""mr-governor data-science domain pack."""
 
 from importlib.metadata import version
 

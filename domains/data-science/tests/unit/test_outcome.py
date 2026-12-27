@@ -187,3 +187,24 @@ def test_forecasting_metrics_are_lower_is_better() -> None:
         assert is_lower_better(metric), metric
     for metric in ("roc_auc", "balanced_accuracy", "r2", "f1_weighted"):
         assert not is_lower_better(metric), metric
+
+
+def test_the_outcome_feeds_the_run_span_mapping() -> None:
+    from governor_data_science.pack import DataSciencePack
+    from governor_data_science.telemetry import RunAttr
+
+    outcome = DsOutcome(
+        metrics={"balanced_accuracy": 0.84},
+        target_score=0.8,
+        configured_target_metric="balanced_accuracy",
+        target_metric_ever_computed=True,
+        best_model_stale_reason="FE after fit",
+    ).model_dump(mode="json")
+    attrs = DataSciencePack().outcome_telemetry().run_span_attributes(outcome)
+    assert attrs == {
+        RunAttr.TARGET_SCORE: 0.8,
+        RunAttr.CONFIGURED_TARGET_METRIC: "balanced_accuracy",
+        RunAttr.TARGET_METRIC_EVER_COMPUTED: True,
+        RunAttr.BEST_MODEL_STALE_REASON: "FE after fit",
+        "governor.metric.balanced_accuracy": 0.84,
+    }

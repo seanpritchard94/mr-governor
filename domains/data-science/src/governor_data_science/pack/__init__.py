@@ -22,11 +22,13 @@ from governor_core.engine_policy import EnginePolicy
 from governor_core.hooks import PhaseGate
 from governor_core.lifecycle import GoalToolLists, LifecycleSchema, parse_lifecycle
 from governor_core.registry import AdapterOptions, parse_options
+from governor_core.telemetry import OutcomeTelemetry
 from governor_data_science.pack.config import DsDomainConfig
 from governor_data_science.pack.gates import RunawayFeGate, ScorecardGate
 from governor_data_science.pack.policy import DataScienceEnginePolicy
 from governor_data_science.pack.progress import DsProgressSignal
 from governor_data_science.pack.tools import DS_TOOLS_CATALOG, TARGET
+from governor_data_science.telemetry import DsOutcomeTelemetry
 
 __all__ = ["DOMAIN", "RESTORE_SKIP_KEYS", "DataSciencePack", "load"]
 
@@ -104,6 +106,9 @@ class DataSciencePack:
 
     def engine_profile(self) -> EngineProfile:
         return self._profile
+
+    def outcome_telemetry(self) -> OutcomeTelemetry:
+        return DsOutcomeTelemetry()
 
     def prompt(self, phase: str, goal: str | None = None) -> str:
         """The phase's prompt, or the goal's override for it (GOVERNOR's ``specialist_prompts``).
