@@ -1,0 +1,61 @@
+# Spike S1 stack (throwaway). run_spike.py brings it up, runs the checks and
+# tears it down. The gateway image is pinned by digest.
+name: spike-s1
+
+x-stub: &stub
+  build: ./stub
+  image: spike-s1-stub:local
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')"]
+    interval: 2s
+    retries: 15
+
+services:
+  agentgateway:
+    # v1.8.1, the latest release on 2026-12-27.
+    image: cr.agentgateway.dev/agentgateway:v1.8.1@sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695
+    command: ["-f", "/gateway/agentgateway.yaml"]
+    environment:
+      # Trust the spike's dev CA for the HTTPS JWKS fetch (agentgateway uses the system trust store).
+      SSL_CERT_FILE: /certs/ca.pem
+    volumes:
+      # A writable copy of config/agentgateway.yaml, so the admin API can edit it.
+      - ./.gen/gateway:/gateway
+      - ./.gen/certs:/certs:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:15000:15000"
+    depends_on:
+      jwks: {condition: service_started}
+      otel-collector: {condition: service_started}
+      ds-tools-run-a: {condition: service_healthy}
+      ds-tools-run-b: {condition: service_healthy}
+      memory: {condition: service_healthy}
+
+  # Stands in for the engine's JWKS endpoint, over HTTPS with a throwaway CA.
+  jwks:
+    image: python:3.14-slim
+    command: ["python", "-u", "/srv/jwks_server.py"]
+    volumes:
+      - ./jwks_server.py:/srv/jwks_server.py:ro
+      - ./.gen/jwks:/jwks:ro
+      - ./.gen/certs:/certs:ro
+
+  # Two runs' ds-tools containers, named <target>-<run_id> as the launcher would.
+  ds-tools-run-a:
+    <<: *stub
+    environment: {SERVER_NAME: ds-tools-run-a, RUN_ID: run-a, TOOLSET: ds-tools}
+  ds-tools-run-b:
+    <<: *stub
+    environment: {SERVER_NAME: ds-tools-run-b, RUN_ID: run-b, TOOLSET: ds-tools}
+  memory:
+    <<: *stub
+    environment: {SERVER_NAME: memory, TOOLSET: memory}
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.142.0
+    command: ["--config=/etc/otel/config.yaml"]
+    user: "0:0"
+    volumes:
+      - ./config/otel-collector.yaml:/etc/otel/config.yaml:ro
+      - ./.gen/otel:/out

@@ -117,6 +117,8 @@ The critical path is 0, 1, 2, 3.3, 5, 6, 8. With two or more engineers:
 
 If S1 shows that CEL cannot express the role policy, stop and revisit section 7.1 of the architecture before Phase 2. This is the plan's largest single risk.
 
+S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decision records are `docs/decisions/0001-spike-s1-agentgateway-mcp.md` and `0002-spike-s2-agentgateway-llm.md`, and the changes they imply for later subphases are in the review queue under "Spikes S1 and S2".
+
 **0.3 Core kernel** (M)
 - A generic `Registry[T]` with entry-point groups and lazy loaders, generalized from GOVERNOR's `register_monitor`. An unknown adapter name is a startup error. When a known adapter fails to start, a fail-open port falls back to its null object and a fail-closed port stops the run.
 - Typed configuration (pydantic-settings), plus a helper for building each service's composition root.
@@ -128,7 +130,7 @@ If S1 shows that CEL cannot express the role policy, stop and revisit section 7.
 - The `PhaseHooks` and `PhaseGate` interface. Check it against spike S3 before freezing it.
 - The `EnginePolicy` interface (declared tools, `preflight`, `on_phase_start`, `on_phase_end` with trigger and directive overrides, `should_halt`, `finalize`), based on `ClientPolicy` in GOVERNOR's `designs/domain-split.md`. `on_phase_end` runs before the engine closes the phase span.
 - Decorators that wrap any port: timeout, circuit breaker, budget breaker and monitoring.
-- The engine-side tool facade, which raises a typed authorization error on a 403 and records the denial on the run. The engine checks for a recorded denial after each hook returns, so a missing grant fails the run whatever an `EnginePolicy` hook does with the error.
+- The engine-side tool facade, which raises a typed authorization error on a gateway denial (for agentgateway, JSON-RPC `-32602 "unknown resource"` or the run binding's HTTP 403, decision record 0001) and records the denial on the run. The engine checks for a recorded denial after each hook returns, so a missing grant fails the run whatever an `EnginePolicy` hook does with the error.
 
 **0.5 Lifecycle and policy model** (M)
 - The core lifecycle schema: phases, transitions, backtracking with a backtrack cap, roles (including expansion of goal tool lists), model tiers, budgets and deadlines, one order of preference for the trigger of a budget-exhausted exit, and an opaque `domain_config` block. `GoalConfig` is not ported into the core.
@@ -141,6 +143,7 @@ If S1 shows that CEL cannot express the role policy, stop and revisit section 7.
   - an agent role that no phase uses;
   - an engine role assigned to a phase;
   - an agent role that holds a tool the domain manifest marks `engine_only`.
+- Built in `governor_core.lifecycle` and `governor_core.policy`. The domain validates `domain_config` with its own model and passes its goals' tool lists to `resolve_lifecycle`, which expands goal roles, builds engine roles and checks every role against the tool catalog (review queue, "Phase 0.5").
 
 **0.6 Testkit** (M)
 - A contract suite for each port, parameterized over adapters.

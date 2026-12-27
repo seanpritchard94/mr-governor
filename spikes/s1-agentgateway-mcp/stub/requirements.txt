@@ -1,0 +1,3 @@
+# Stub MCP target image for spike S1 (throwaway). Pinned for reruns.
+mcp==2.4.1
+uvicorn==0.58.0

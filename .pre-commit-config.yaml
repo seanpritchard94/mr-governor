@@ -1,0 +1,46 @@
+# Install the hooks once with `uv run pre-commit install`. ruff runs on each
+# commit; mypy and the import contracts check the whole workspace, so they run
+# on every push, whatever it changed. All three run from the workspace
+# environment, so uv.lock pins their versions and they match CI.
+minimum_pre_commit_version: "4.4.0"
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit]
+exclude: ^spikes/
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # frozen: v6.0.0
+    hooks:
+      - id: check-added-large-files
+      - id: check-merge-conflict
+      - id: check-toml
+      - id: check-yaml
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --frozen ruff check --fix --force-exclude
+        language: unsupported
+        types_or: [python, pyi]
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --frozen ruff format --force-exclude
+        language: unsupported
+        types_or: [python, pyi]
+      - id: mypy
+        name: mypy (strict)
+        entry: make typecheck
+        language: unsupported
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+      - id: import-contracts
+        name: import contracts
+        entry: make imports
+        language: unsupported
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
