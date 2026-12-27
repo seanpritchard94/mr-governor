@@ -106,12 +106,12 @@ sequenceDiagram
   L->>A: PUT mcp.policy "/runs/run-b/mcp:authorization" (require jwt.run_id == "run-b")
   L->>A: PUT mcp.target ds-tools and memory at /runs/run-b/mcp
   Note over A,G: each PUT is validated and written to the config file, then the file watcher reloads it
-  L->>G: poll POST /runs/run-b/mcp until it answers 401, not 404 (about 0.35 s)
+  L->>G: poll initialize with a run-b token until it returns 200 (under 0.4 s)
   W->>G: POST /runs/run-b/mcp (run-b phase token)
   G-->>W: served by ds-tools-run-b
   W->>G: POST /runs/run-b/mcp (run-a token)
   G-->>W: 403 authorization failed
-  L->>A: DELETE the two targets and the policy at run end
+  L->>A: DELETE the two targets, then the policy, at run end
   G-->>W: 404 route not found
 ```
 
@@ -128,7 +128,7 @@ agentgateway v1.8.1 (`crates/agentgateway/src/`).
 | `tools/list` filtering | **Yes.** Each role lists exactly its own tools, for example `ds.cleaning` sees `ds-tools_cast_dtype, ds-tools_get_job_status, ds-tools_get_stats, ds-tools_list_datasets, memory_recall_memory`. | `cel_claims_and_tool_names.matrix.*.tools_list`. |
 | Can a rule allow listing a tool without allowing calls (the `catalog` role)? | **Yes.** `mcp.methodName` tells `tools/list` from `tools/call`. The rule `jwt.role == "catalog" && mcp.methodName == "tools/list"` lists all ten tools and refuses all ten calls. | `catalog_list_without_call`. Upstream test `test_mcp_authorization_method_name_distinguishes_list_from_call` (`mcp/rbac.rs`). |
 | Tool-name prefix format when targets are multiplexed | **`<target>_<tool>`, with an underscore**, not `target/tool` as section 7.2 says. With `prefixMode: always` names are prefixed even when an endpoint has one target, so adding a target never renames tools. Unprefixed or slash names are not found (HTTP 500, `-32603 failed to send message`). Target names may hold only lowercase letters, digits, `-` and `.`; `_` and `+` are reserved, and a config with `memory_store` is rejected at load. | `prefix_format` (including the rejected name's error). `types/agent.rs` `validate_mcp_target_name`. |
-| How is a per-run target registered (admin API or naming convention)? | **Admin API, as a per-run endpoint.** `PUT /api/config/resources/mcp.policy/{id}` and `PUT /api/config/resources/mcp.target` add `/runs/<run_id>/mcp`; the run was routable 0.35 s after the first PUT (0.33 s after the last); `DELETE` removes it (then HTTP 404 `route not found`). The policy goes first, so the endpoint never exists without its binding. No naming convention exists: a `dynamic` backend whose host is built from `jwt.run_id` loads but every request fails with HTTP 500 `no backends available` (log: `invalid backend type`), because MCP targets accept only static backends; and two `ds-tools` targets with `condition: jwt.run_id == ...` are rejected at load (`duplicate mcp target name "ds-tools"`). The admin API has no authentication. In file mode (the default) it validates the change and writes the config file, and its HTTP 200 means only that: the reload comes later from the file watcher, so the 200 does not mean the run is routable (when the watch was lost, PUTs still returned 200 and the run never became routable). An invalid change is refused and the old config keeps serving. | `per_run_target` (`admin_put_*`, `registration_to_routable_seconds`, `routable_after_last_put_seconds`, `after_deregistration`, `rejected_dynamic_backend`, `rejected_conditional_targets`), `config_file_rename_watch` (`admin_put_status`, `run_b_routable_after_seconds: null`). `types/agent.rs` (`TryFrom<Backend> for SimpleBackend`); admin routes and `write_validated_config` in `ui.rs`; reloads in `state_manager.rs`. Variant configs: `config/variants/`. |
+| How is a per-run target registered (admin API or naming convention)? | **Admin API, as a per-run endpoint.** `PUT /api/config/resources/mcp.policy/{id}` and `PUT /api/config/resources/mcp.target` add `/runs/<run_id>/mcp`; the run was routable under 0.4 s after the first PUT (0.38 s in the recorded run); `DELETE` removes it (then HTTP 404 `route not found`). The policy goes first, so the endpoint never exists without its binding; removal goes the other way (targets, then the policy), as the driver does, because an endpoint that still has targets but no binding policy would serve any run's token. No naming convention exists: a `dynamic` backend whose host is built from `jwt.run_id` loads but every request fails with HTTP 500 `no backends available` (log: `invalid backend type`), because MCP targets accept only static backends; and two `ds-tools` targets with `condition: jwt.run_id == ...` are rejected at load (`duplicate mcp target name "ds-tools"`). The admin API has no authentication. In file mode (the default) it validates the change and writes the config file, and its HTTP 200 means only that: the reload comes later from the file watcher, so the 200 does not mean the run is routable (when the watch was lost, PUTs still returned 200 and the run never became routable). An invalid change is refused and the old config keeps serving. | `per_run_target` (`admin_put_*`, `registration_to_routable_seconds`, `routable_after_last_put_seconds`, `after_deregistration`, `rejected_dynamic_backend`, `rejected_conditional_targets`), `config_file_rename_watch` (`admin_put_status`, `run_b_routable_after_seconds: null`). `types/agent.rs` (`TryFrom<Backend> for SimpleBackend`); admin routes and `write_validated_config` in `ui.rs`; reloads in `state_manager.rs`. Variant configs: `config/variants/`. |
 | Routed by the token's `run_id`, and required by a rule to match it | **Yes, by path plus a rule.** A run-a token on `/runs/run-a/mcp` is served by `ds-tools-run-a`; a run-b token there gets HTTP 403 `authorization failed` on every request, `initialize` included, and the reverse holds for run-b. The shared `/mcp` endpoint has no ds-tools at all. | `per_run_target` (`run_a_token_on_run_a.server`, `run_b_token_on_run_a`, `run_a_token_on_run_b`, `shared_endpoint_tools`). |
 | Tool-call limits keyed by `jwt.sub` | **Yes, with caveats.** One `localRateLimit` conditional entry per budgeted role, keyed by `jwt.sub`, never refilling within a visit (8760 h), skipping job-status tools. Three counted calls pass, the fourth is refused; job-status calls never count; a refreshed token (same `sub`, new `jti`) stays limited; another `sub` is unaffected. Caveats: **every configuration reload resets the buckets** (registering another run restored the count to full); denied calls are charged; buckets are per gateway instance, at most 65,536 per rule with the least used dropped; at most 64 conditional entries. | `tool_call_limits_by_sub` (`counted_calls`, `call_over_budget`, `refreshed_token_same_sub`, `denied_call_then_allowed_call`, `reload_reset`). `http/localratelimit.rs` (`MAX_BUCKETS`), `types/local.rs` (`validate_local_conditional_policies`). |
 | Access logs that carry JWT claims and can be streamed | **Yes.** One JSON line per MCP request on stdout with `jwt.sub`, `mcp.method.name`, `mcp.target`, `gen_ai.tool.name`, status, and on a denial `error` and `reason: Authorization`. `accessLog.add` adds CEL fields (here `jwt_sub`, `jwt_jti`, `jwt_role`, `jwt_run_id`, `mcp_method`, `mcp_tool`). `accessLog.otlp` exports the same record as an OTLP log, which the spike's collector wrote to a file. | `access_log`, `results/access-log-sample.jsonl` (an allowed and a denied call). |
@@ -143,11 +143,12 @@ Two further findings, not asked for:
   token itself). The memory stub received the bearer token and the ds-tools
   stub did not (`token_forwarding`).
 - **Config file handling.** On first start without `SESSION_KEY` the gateway
-  generates a session key and writes it into its own config file, so the
-  config must be writable or `SESSION_KEY` set. Replacing the config file by
-  rename twice (a rejected config, then a good one) left the gateway on
-  stale config, ignoring later admin API writes until restart; in-place
-  writes did not. Seen on a Docker Desktop for macOS bind mount and not
+  generates a session key and writes it into its own config file (the
+  file must be writable anyway, see Consequences). Replacing the config
+  file by rename twice (a rejected config, then a good one) loaded the good
+  file, but broke the file watch: later in-place admin API writes returned
+  200 and triggered no reload (a restart was not tried). In-place writes
+  alone never broke it. Seen on a Docker Desktop for macOS bind mount and not
   investigated further (`config_file_rename_watch`).
 
 ## Consequences
@@ -168,8 +169,11 @@ Two further findings, not asked for:
 - **The launcher talks to the admin API** (1.9), which must listen only on
   a network that only the engine can reach (2.5), since it has no
   authentication. A 200 from the admin API is not readiness: the launcher
-  polls the run's endpoint until it answers 401 rather than 404 before it
-  hands the URL to the worker, and fails the launch on a timeout. Nothing
+  polls `initialize` on the run's endpoint with a token for that run until
+  it returns 200 before it hands the URL to the worker, and fails the
+  launch on a timeout. A 401 is no readiness signal: the policy PUT alone
+  creates the endpoint, which then authenticates but has no targets. At
+  run end it deletes the targets before the binding policy. Nothing
   replaces the config file by rename.
 - **The gateway budget is advisory.** 2.1's refresh check against `CallLog`
   is the binding control, with the overspend bound the plan already names. A

@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 import httpx
+import jwt
 
 import compile_policy
 import mcp_http
@@ -261,7 +262,10 @@ def check_run_routing() -> Check:
         and out["run_a_token_on_run_b"]["http_status"] == 403
         and out["after_deregistration"]["http_status"] == 404
         and out["rejected_dynamic_backend"]["result"] == "accepted at load, fails per request"
+        and "invalid backend type" in (out["rejected_dynamic_backend"]["gateway_log_error"] or "")
         and out["rejected_conditional_targets"]["result"] == "config rejected at load"
+        and 'duplicate mcp target name "ds-tools"'
+        in out["rejected_conditional_targets"]["gateway_log"]
     )
     return {
         "verdict": "yes, by per-run endpoint" if ok else "no",
@@ -385,7 +389,8 @@ def check_denial_wire() -> Check:
     error = denial["body"].get("error", {}) if isinstance(denial["body"], dict) else {}
     budget = _rl_from_wire(cases["over_tool_call_budget"])
     expected = (
-        denial["http_status"] == 400
+        same
+        and denial["http_status"] == 400
         and error == {"code": -32602, "message": "unknown resource"}
         and cases["deny_listed_tool"]["body"]["error"] == error
         and cases["wrong_run_endpoint"]["http_status"] == 403
@@ -393,6 +398,8 @@ def check_denial_wire() -> Check:
         and cases["expired_token"]["http_status"] == 401
         and cases["over_tool_call_budget"]["http_status"] == 200
         and budget["is_error"] is True
+        and cases["unknown_target_prefix"]["http_status"] == 500
+        and cases["unknown_target_prefix"]["body"]["error"]["code"] == -32603
     )
     return {
         "verdict": "no HTTP 403 for role denials" if expected else "wire format differs, see cases",
@@ -451,7 +458,8 @@ def check_rename_watch() -> Check:
         "verdict": "watch lost" if seconds is None else "watch kept",
         "summary": "Replacing the config file by rename twice (a rejected config, then a good one) "
         + (
-            "left the gateway on stale config: later admin API writes were not loaded either."
+            "loaded the good file, but broke the file watch: later in-place admin API writes "
+            "triggered no reload."
             if seconds is None
             else "did not break the file watch."
         ),
@@ -648,19 +656,26 @@ def _try_variant(name: str) -> dict[str, Any]:
         outcome = apply_config((HERE / "config" / "variants" / name).read_text())
         if outcome != "loaded":
             return {"result": "config rejected at load", "gateway_log": outcome}
-        reply = session(token("ds.cleaning", "run-a"), path="/mcp").initialize()
-        time.sleep(0.3)  # let the request's access log line flush
-        errors = [
-            ln.get("error")
-            for ln in gateway_log_lines()
-            if ln.get("scope") == "request" and ln.get("http.path") == "/mcp" and ln.get("error")
-        ]
+        tok = token("ds.cleaning", "run-a")
+        reply = session(tok, path="/mcp").initialize()
+        sub = jwt.decode(tok, options={"verify_signature": False})["sub"]
+        errors: list[str] = []
+
+        def logged() -> bool:
+            errors[:] = [
+                ln.get("error") or ""
+                for ln in gateway_log_lines()
+                if ln.get("scope") == "request" and ln.get("jwt_sub") == sub
+            ]
+            return bool(errors)
+
+        wait_for(logged, timeout=5, step=0.2)
         return {
             "result": "accepted at load, fails per request"
             if reply.status >= 500
             else "accepted at load, serves",
             "initialize": reply.wire(),
-            "gateway_log_error": errors[-1] if errors else None,
+            "gateway_log_error": errors[-1] or None,
         }
     finally:
         apply_config(good)

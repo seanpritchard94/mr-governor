@@ -48,7 +48,8 @@ uv run python -c 'import tokens, pathlib; print(tokens.mint(pathlib.Path(".gen")
 
 - The gateway writes a generated `config.session.key` into its config file on
   first start, so it runs from a writable copy in `.gen/gateway/`, never from
-  `config/`. In production set `SESSION_KEY` instead.
+  `config/`. In production set `SESSION_KEY` as well, but keep the file
+  writable: every admin API registration writes it.
 - The admin API (port 15000) has no authentication. The compose file binds it
   to 127.0.0.1.
 - agentgateway trusts the system roots for the JWKS fetch; the compose file

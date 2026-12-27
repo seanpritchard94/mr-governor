@@ -452,9 +452,20 @@ def check_tracing() -> Check:
     s = mcp_http.Session(MCP, token("ds.cleaning"), extra_headers={"traceparent": mcp_tp})
     s.initialize()
     stub = mcp_http.tool_payload(s.call("get_stats", {"column": "age"})) or {}
-    # The gateway batches span export, so wait until both traces have arrived.
+    # The gateway batches span export, so wait until the spans this check cites have arrived.
+    want = {
+        trace_id: {"POST /v1/chat/completions", "Guardrail"},
+        mcp_trace: {"tools/call", "Guardrail"},
+    }
+
+    def exported() -> bool:
+        names: dict[str, set[str]] = {}
+        for sp in _spans():
+            names.setdefault(sp["trace_id"], set()).add(sp["name"])
+        return all(need <= names.get(tid, set()) for tid, need in want.items())
+
     with contextlib.suppress(TimeoutError):
-        wait_for(lambda: {trace_id, mcp_trace} <= {sp["trace_id"] for sp in _spans()}, timeout=20)
+        wait_for(exported, timeout=20, step=0.5)
     spans = _spans()
     llm_spans = [sp for sp in spans if sp["trace_id"] == trace_id]
     mcp_spans = [sp for sp in spans if sp["trace_id"] == mcp_trace]
@@ -467,8 +478,7 @@ def check_tracing() -> Check:
         and bool(webhook_tps)
         and all(carries(h, trace_id) for h in webhook_tps)
         and carries(stub.get("traceparent"), mcp_trace)
-        and bool(llm_spans)
-        and bool(mcp_spans)
+        and exported()
     )
     return {
         "verdict": "yes" if ok else "no",
@@ -537,7 +547,13 @@ def _otlp_lines(name: str) -> list[dict[str, Any]]:
     path = GEN / "otel" / name
     if not path.exists():
         return []
-    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    out = []
+    for line in path.read_text().splitlines():
+        try:
+            out.append(json.loads(line))
+        except json.JSONDecodeError:  # the collector may be mid-write on the last line
+            continue
+    return out
 
 
 def _attrs(items: list[dict[str, Any]]) -> dict[str, Any]:

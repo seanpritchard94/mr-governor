@@ -10,7 +10,7 @@
           "http_status": 200,
           "headers": {
             "content-type": "text/event-stream",
-            "mcp-session-id": "tDufnsUSOoXUI7Z6r7AIKRTk7lZEGKqXn4FSHVV2Q3B49YEEiC3fh3rPQDOSwwIjy/6GO1UfVHFx+oXVKBh9SFzhzt8NBvfRLAGCAYu9DvYjoDuvKWMFC5ve4jQc+WDDni9YvT2eklquv4r9tSzraH1zpOCCljkpRzhEQtJy4J8iVLRu7L1mk4WA6d4wRotopKvA"
+            "mcp-session-id": "mbehjbkkgkJ/AGaicSfttvZaJTYTkCQdp4NCVXPxaL2hbhm1kQUYr/SPapPn7zrgqu4Jj25JkmiLn3OyvZDNqm8nI58rBQltkmCXp86GEMySTZlET5suaRijAZuGSr3N63GPJnaVIdpwxTn68jwY9qXccCkHBr1U0xGgbJ1ueKP46CSKIDTR1Ad6CHBCeXwgv6uc"
           },
           "body": {
             "jsonrpc": "2.0",
@@ -80,7 +80,7 @@
         }
       },
       "jwks_fetches_seen_by_jwks_server": [
-        "172.18.0.7 - - [27/Dec/2026 18:34:58] \"GET /jwks.json HTTP/1.1\" 200 -"
+        "172.18.0.7 - - [27/Dec/2026 18:48:59] \"GET /jwks.json HTTP/1.1\" 200 -"
       ]
     },
     "cel_claims_and_tool_names": {
@@ -297,8 +297,8 @@
       },
       "admin_put_policy": 200,
       "admin_put_targets": 200,
-      "registration_to_routable_seconds": 0.349,
-      "routable_after_last_put_seconds": 0.331,
+      "registration_to_routable_seconds": 0.38,
+      "routable_after_last_put_seconds": 0.359,
       "run_b_token_on_run_b": {
         "server": "ds-tools-run-b",
         "run_id": "run-b",
@@ -426,7 +426,7 @@
         },
         "body": {
           "jsonrpc": "2.0",
-          "id": 125,
+          "id": 124,
           "result": {
             "content": [
               {
@@ -447,7 +447,7 @@
         },
         "body": {
           "jsonrpc": "2.0",
-          "id": 127,
+          "id": 126,
           "result": {
             "content": [
               {
@@ -526,7 +526,7 @@
           },
           "body": {
             "jsonrpc": "2.0",
-            "id": 149,
+            "id": 148,
             "error": {
               "code": -32602,
               "message": "unknown resource"
@@ -542,7 +542,7 @@
           },
           "body": {
             "jsonrpc": "2.0",
-            "id": 150,
+            "id": 149,
             "error": {
               "code": -32602,
               "message": "unknown resource"
@@ -556,7 +556,7 @@
           },
           "body": {
             "jsonrpc": "2.0",
-            "id": 151,
+            "id": 150,
             "error": {
               "code": -32603,
               "message": "failed to send message"
@@ -572,7 +572,7 @@
           },
           "body": {
             "jsonrpc": "2.0",
-            "id": 153,
+            "id": 152,
             "error": {
               "code": -32602,
               "message": "unknown resource"
@@ -588,7 +588,7 @@
           },
           "body": {
             "jsonrpc": "2.0",
-            "id": 154,
+            "id": 153,
             "result": {
               "content": [
                 {
@@ -629,17 +629,17 @@
       "question": "Access logs with JWT claims, streamable",
       "verdict": "yes",
       "summary": "Each MCP request logs one JSON line with the CEL fields we add (sub, jti, role, run_id, method, target/tool) and its status; the same record is exported over OTLP.",
-      "stdout_request_lines": 215,
+      "stdout_request_lines": 213,
       "stdout_tool_call_lines": 69,
       "stdout_sample": [
         {
           "level": "info",
-          "time": "2026-12-27T18:34:59.120740Z",
+          "time": "2026-12-27T18:49:00.616851Z",
           "scope": "request",
           "gateway": "default/default",
           "listener": "mcp",
           "route": "internal//runs/run-a/mcp",
-          "src.addr": "172.18.0.1:62606",
+          "src.addr": "172.18.0.1:57890",
           "http.method": "POST",
           "http.host": "127.0.0.1",
           "http.path": "/runs/run-a/mcp",
@@ -651,11 +651,11 @@
           "mcp.target": "ds-tools",
           "mcp.resource.type": "tool",
           "gen_ai.tool.name": "cast_dtype",
-          "mcp.session.id": "oLifSsajpOEbiiQLbpVUAY3KMWH0yo+2rZRddkuIK8I5gZIRxlzwhOUDq8CBHksWGB2TTGCkBSiTK2YBJg0KXsjrJ19+d65jVKHI1W00ZvYq1g2/zvk3U8Zv/saybzdA0FJHB/MQBjaRNmbWgyV2BaSNfnAZnAV+nXFYQPJ4SERTJBmRUAymVuZbXH3CJHNQ1EJQ",
-          "duration": "1ms",
+          "mcp.session.id": "5VIVkE9qIyxzHo/zWrgkRl+OVzVl27zjymIxzDwnC9yFUQAxrLtn0HgarHNheDPW7MUziBOtXZjlIWzR2/mFsL27Q3z/Nz3Be/FfGFEMTg9xXs80TEpQtzRMRSs6vuOyKkS0QMNaQjAZHMuZFYZuHiit3sFKros+2HmMW5JpTZR5TnQEtjfuNTu5J8q0L6dISDCw",
+          "duration": "5ms",
           "agentgateway.user": "run-a/phase-107",
           "jwt_sub": "run-a/phase-107",
-          "jwt_jti": "0003cc5a-90a0-493a-88c8-d3160c820b37",
+          "jwt_jti": "5ebd7111-ee4c-45d0-aa6e-9a50f54dcacd",
           "jwt_role": "ds.cleaning",
           "jwt_run_id": "run-a",
           "mcp_method": "tools/call",
@@ -663,12 +663,12 @@
         },
         {
           "level": "error",
-          "time": "2026-12-27T18:34:59.167340Z",
+          "time": "2026-12-27T18:49:00.665772Z",
           "scope": "request",
           "gateway": "default/default",
           "listener": "mcp",
           "route": "internal//runs/run-a/mcp",
-          "src.addr": "172.18.0.1:62610",
+          "src.addr": "172.18.0.1:57902",
           "http.method": "POST",
           "http.host": "127.0.0.1",
           "http.path": "/runs/run-a/mcp",
@@ -680,13 +680,13 @@
           "mcp.target": "ds-tools",
           "mcp.resource.type": "tool",
           "gen_ai.tool.name": "fit_model",
-          "mcp.session.id": "OiM6JHsJGUyiW2tfsM8isSt+tKuHq0lNa4KtyLn0zcMufRUlNJ4QD/68Jm06buKgDsH5Zt9Mm4b4rVudJAjQII7P6AYeTLB9KutbD3Ds9p/6XG9wg8AkK7oMHQ0FWGlxXBvNvOi7K3rwJyzFJhlV7C9DDGKea6j463db55SFKs7VClCGcnUUbOZy6eZgyqeZ5sV0",
+          "mcp.session.id": "1w41aztJxe+uRxqRxEkxRgZqd0p5YoJncw8WOJ/ISU9OdVSsT5boBYMdzpdMAkzE/FsWWbaWPDzs8t2vutqQRh18fI1xBf9ZvHtuFx7RhWyqLj07dNwbxDnHPgcnbiJEeqC1CPf973z+PdoKm6mdRBV3p3wecx9VivH5LKPsSwsAcie+mzbm4DVYqgVVbmamlRAH",
           "error": "mcp: authorization denied for tool: ds-tools_fit_model",
           "reason": "Authorization",
           "duration": "0ms",
           "agentgateway.user": "run-a/phase-108",
           "jwt_sub": "run-a/phase-108",
-          "jwt_jti": "afda27eb-2d3e-419b-89b2-3945880907a1",
+          "jwt_jti": "14f61231-9ef9-48ed-955f-e24fca737cd3",
           "jwt_role": "ds.cleaning",
           "jwt_run_id": "run-a",
           "mcp_method": "tools/call",
@@ -713,13 +713,13 @@
           "mcp.target": "ds-tools",
           "mcp.resource.type": "tool",
           "gen_ai.tool.name": "cast_dtype",
-          "mcp.session.id": "oLifSsajpOEbiiQLbpVUAY3KMWH0yo+2rZRddkuIK8I5gZIRxlzwhOUDq8CBHksWGB2TTGCkBSiTK2YBJg0KXsjrJ19+d65jVKHI1W00ZvYq1g2/zvk3U8Zv/saybzdA0FJHB/MQBjaRNmbWgyV2BaSNfnAZnAV+nXFYQPJ4SERTJBmRUAymVuZbXH3CJHNQ1EJQ",
-          "duration": "1ms",
+          "mcp.session.id": "5VIVkE9qIyxzHo/zWrgkRl+OVzVl27zjymIxzDwnC9yFUQAxrLtn0HgarHNheDPW7MUziBOtXZjlIWzR2/mFsL27Q3z/Nz3Be/FfGFEMTg9xXs80TEpQtzRMRSs6vuOyKkS0QMNaQjAZHMuZFYZuHiit3sFKros+2HmMW5JpTZR5TnQEtjfuNTu5J8q0L6dISDCw",
+          "duration": "5ms",
           "agentgateway.user": "run-a/phase-107",
           "url.scheme": "http",
           "server.port": "3000",
           "jwt_sub": "run-a/phase-107",
-          "jwt_jti": "0003cc5a-90a0-493a-88c8-d3160c820b37",
+          "jwt_jti": "5ebd7111-ee4c-45d0-aa6e-9a50f54dcacd",
           "jwt_role": "ds.cleaning",
           "jwt_run_id": "run-a",
           "mcp_method": "tools/call",
@@ -743,7 +743,7 @@
     "config_file_rename_watch": {
       "question": "Side finding: replacing the config file by rename",
       "verdict": "watch lost",
-      "summary": "Replacing the config file by rename twice (a rejected config, then a good one) left the gateway on stale config: later admin API writes were not loaded either.",
+      "summary": "Replacing the config file by rename twice (a rejected config, then a good one) loaded the good file, but broke the file watch: later in-place admin API writes triggered no reload.",
       "rename_outcomes": [
         "Failed to reload config: invalid MCP target name \"memory_bad\": must match Gateway API SectionName pattern (lowercase letters, digits, '-' and '.'; '+' and '_' are reserved MCP delimiters)",
         "loaded"
