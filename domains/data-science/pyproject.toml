@@ -1,0 +1,26 @@
+[project]
+name = "governor-data-science"
+version = "0.1.0"
+description = "mr-governor data-science domain pack."
+readme = "README.md"
+requires-python = ">=3.14"
+# Workspace dependencies also need an entry under [tool.uv.sources].
+dependencies = [
+    "governor-core",
+    "pydantic>=2.14.4,<3",
+]
+
+[dependency-groups]
+# The Phoenix adapter is here only so the contract tests can check the pack's
+# Phoenix eval definitions against the spans that adapter really exports
+# (review queue, 1.6). Pack code never imports it (import-linter).
+dev = ["governor-monitor-phoenix", "governor-testkit"]
+
+[tool.uv.sources]
+governor-core = { workspace = true }
+governor-monitor-phoenix = { workspace = true }
+governor-testkit = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"

@@ -1,0 +1,29 @@
+[project]
+name = "governor-monitor-phoenix"
+version = "0.1.0"
+description = "mr-governor Monitor adapter: OpenInference spans exported to Arize Phoenix over OTLP."
+readme = "README.md"
+requires-python = ">=3.14"
+# Workspace dependencies also need an entry under [tool.uv.sources].
+dependencies = [
+    "governor-core",
+    "openinference-semantic-conventions>=0.1.48,<0.2",
+    "opentelemetry-api>=1.46.2,<2",
+    "opentelemetry-exporter-otlp-proto-http>=1.46.2,<2",
+    "opentelemetry-sdk>=1.46.2,<2",
+    "pydantic>=2.14.4,<3",
+]
+
+[project.entry-points."governor.monitor"]
+phoenix = "governor_monitor_phoenix.loader:load"
+
+[dependency-groups]
+dev = ["governor-testkit"]
+
+[tool.uv.sources]
+governor-core = { workspace = true }
+governor-testkit = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"

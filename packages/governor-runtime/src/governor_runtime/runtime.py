@@ -44,6 +44,7 @@ loop itself:
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from contextlib import AbstractAsyncContextManager
@@ -132,6 +133,7 @@ class _Visit:
     turns: int = 0
     tool_calls: int = 0
     tool_errors: int = 0
+    invalid_triggers: int = 0
     called: set[QualifiedTool] = field(default_factory=set)
     pending: list[Section] = field(default_factory=list)
 
@@ -148,7 +150,10 @@ class _Visit:
 
     def stats(self) -> PhaseStats:
         return PhaseStats(
-            turns=self.turns, tool_calls=self.tool_calls, tool_errors=self.tool_errors
+            turns=self.turns,
+            tool_calls=self.tool_calls,
+            tool_errors=self.tool_errors,
+            invalid_triggers=self.invalid_triggers,
         )
 
 
@@ -273,11 +278,17 @@ class ReferenceRuntime:
     async def _run_call(
         self, visit: _Visit, session: ToolSession, gates: Sequence[PhaseGate], call: ToolCall
     ) -> ToolResult:
+        is_finish = call.name == visit.spec.finish_tool.name
+        if is_finish and call.arguments.get("trigger") not in visit.spec.triggers:
+            # Counted before the gates, so the call that trips
+            # InvalidTriggerGate is counted too (GOVERNOR's
+            # invalid_trigger_count, the phase span's in 1.6).
+            visit.invalid_triggers += 1
         decision, gate = _ask(
             gates, lambda g: g.before_tool(BeforeTool(context=visit.context(), call=call))
         )
         self._apply(visit, decision, gate)
-        if call.name == visit.spec.finish_tool.name:
+        if is_finish:
             return self._finish(visit, call)
 
         result, tool = await self._call_or_refuse(visit, session, call)
@@ -476,6 +487,9 @@ class ReferenceRuntime:
                 is_error=result.is_error,
                 structured_content=result.structured_content,
                 refusal_code=result.refusal_code,
+                # Previews for the phase span's tool log (span contract, 1.6).
+                arguments_preview=json.dumps(call.arguments, sort_keys=True, default=str),
+                result_preview=result.text,
             )
         )
 
