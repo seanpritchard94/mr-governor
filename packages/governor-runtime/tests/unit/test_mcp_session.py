@@ -219,3 +219,66 @@ def test_a_dropped_connection_during_a_call_is_a_session_error(
 
     with pytest.raises(ToolSessionError, match="connection failed"):
         asyncio.run(go())
+
+
+def test_a_kit_job_refusal_and_the_visit_fence_reach_the_session_over_http() -> None:
+    """The MCP kit's real job convention (1.1) through the runtime's HTTP session."""
+    from governor_mcp_kit.jobs import JobManager
+    from governor_mcp_kit.schemas import ToolFailure, ToolOutput, ToolParams
+    from governor_mcp_kit.server import KitServer, ToolContext
+
+    class NoParams(ToolParams):
+        pass
+
+    kit = KitServer("ds-tools", jobs=JobManager(rss=None))
+
+    @kit.job_tool(params=NoParams, description="Refuse, as stack_models does.")
+    async def stack_models(ctx: ToolContext, params: NoParams) -> ToolOutput:
+        raise ToolFailure("refused: resampled split", code="resampled_split")
+
+    issuer = FakeCredentialIssuer()
+    open_visit = QualifiedTool.parse("ds-tools/open_visit")
+    role = Role(name=ROLE, kind=RoleKind.AGENT, tools=frozenset({STACK, STATUS}))
+    engine = Role(name="ds.engine", kind=RoleKind.ENGINE, tools=frozenset({open_visit}))
+    gateway = HttpGateway(
+        PolicyModel(
+            roles={ROLE: role, engine.name: engine}, catalog=kit.catalog("ds-tools").names()
+        ),
+        issuer,
+    )
+    gateway.mount("ds-tools", kit.server, run_id=RUN)
+    engine_token = asyncio.run(
+        issuer.mint(
+            TokenRequest(
+                sub=f"{RUN}/engine",
+                run_id=RUN,
+                role="ds.engine",
+                audience=("mcp-gateway",),
+                ttl=timedelta(hours=1),
+            )
+        )
+    ).token
+
+    agent_token = _token(issuer)
+
+    async def go(base: str) -> tuple[ToolResult, ToolResult]:
+        url = f"{base}/runs/{RUN}/mcp"
+        async with open_mcp_session(url, agent_token, jobs=NO_WAIT) as session:
+            fenced = await session.call_tool(ToolCall(id="c0", name=str(STACK)))
+            async with open_mcp_session(url, engine_token, jobs=NO_WAIT) as engine_session:
+                await engine_session.call_tool(
+                    ToolCall(
+                        id="e1",
+                        name=str(open_visit),
+                        arguments={"visit": 1, "sub": f"{RUN}/phase-1"},
+                    )
+                )
+            refused = await session.call_tool(ToolCall(id="c1", name=str(STACK)))
+        return fenced, refused
+
+    with serve_http_gateway(gateway) as base:
+        fenced, refused = asyncio.run(go(base))
+    assert fenced.is_error and fenced.refusal_code == "visit_closed"
+    assert refused.is_error
+    assert refused.refusal_code == "resampled_split"
+    assert refused.text == "refused: resampled split"
