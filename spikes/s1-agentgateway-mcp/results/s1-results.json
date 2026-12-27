@@ -1,0 +1,764 @@
+{
+  "agentgateway": "v1.8.1 (cr.agentgateway.dev/agentgateway@sha256:d6298255637e...)",
+  "checks": {
+    "jwt_remote_jwks": {
+      "question": "JWT authentication against a remote JWKS",
+      "verdict": "yes",
+      "summary": "Valid tokens pass; every bad token gets 401 before any MCP handling. The JWKS is fetched over HTTPS from a remote URL, trusting a dev CA through SSL_CERT_FILE.",
+      "cases": {
+        "valid": {
+          "http_status": 200,
+          "headers": {
+            "content-type": "text/event-stream",
+            "mcp-session-id": "fO3dyDbmGOajgpCfU/zfVdLs8odyvUuu/ktxLIgju6njofyHKUCEjhMg7GejbuRotLj7DJmbt6nkLpYp1R7eBSU9nh67yvfHbczZwXeOKGVNRUzUR7r0a061GG3SC7dSmq6Ys+ql5ybS72Up30mWz6JC/zimer05UZ6EFAP8FjfLr/+ztZ+RGte3JFBqjjg5UrfT"
+          },
+          "body": {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {
+              "protocolVersion": "2025-06-18",
+              "capabilities": {
+                "prompts": {},
+                "resources": {},
+                "tools": {}
+              },
+              "serverInfo": {
+                "name": "agentgateway",
+                "version": "1.8.1"
+              },
+              "instructions": "This server is a gateway to a set of mcp servers. It is responsible for routing requests to the correct server and aggregating the results."
+            }
+          }
+        },
+        "no_token": {
+          "http_status": 401,
+          "headers": {
+            "www-authenticate": "Bearer",
+            "content-type": "text/plain"
+          },
+          "body": "authentication failed"
+        },
+        "bad_signature": {
+          "http_status": 401,
+          "headers": {
+            "www-authenticate": "Bearer error=\"invalid_token\", error_description=\"The bearer token is invalid\"",
+            "content-type": "text/plain"
+          },
+          "body": "authentication failed"
+        },
+        "unknown_kid": {
+          "http_status": 401,
+          "headers": {
+            "www-authenticate": "Bearer error=\"invalid_token\", error_description=\"The bearer token is invalid\"",
+            "content-type": "text/plain"
+          },
+          "body": "authentication failed"
+        },
+        "wrong_audience": {
+          "http_status": 401,
+          "headers": {
+            "www-authenticate": "Bearer error=\"invalid_token\", error_description=\"The bearer token is invalid\"",
+            "content-type": "text/plain"
+          },
+          "body": "authentication failed"
+        },
+        "wrong_issuer": {
+          "http_status": 401,
+          "headers": {
+            "www-authenticate": "Bearer error=\"invalid_token\", error_description=\"The bearer token is invalid\"",
+            "content-type": "text/plain"
+          },
+          "body": "authentication failed"
+        },
+        "expired": {
+          "http_status": 401,
+          "headers": {
+            "www-authenticate": "Bearer error=\"invalid_token\", error_description=\"The bearer token has expired\"",
+            "content-type": "text/plain"
+          },
+          "body": "authentication failed"
+        }
+      },
+      "jwks_fetches_seen_by_jwks_server": [
+        "172.18.0.7 - - [27/Dec/2026 19:06:41] \"GET /jwks.json HTTP/1.1\" 200 -"
+      ]
+    },
+    "cel_claims_and_tool_names": {
+      "question": "CEL on jwt.role and mcp.tool.target/name; tools/list filtering",
+      "verdict": "yes",
+      "summary": "tools/list shows exactly each role's tools; every out-of-role call is refused.",
+      "mismatches": [],
+      "matrix": {
+        "ds.cleaning": {
+          "tools_list": [
+            "ds-tools_cast_dtype",
+            "ds-tools_get_job_status",
+            "ds-tools_get_stats",
+            "ds-tools_list_datasets",
+            "memory_recall_memory"
+          ],
+          "call_http_status": {
+            "ds-tools/cast_dtype": 200,
+            "ds-tools/fit_model": 400,
+            "ds-tools/get_job_status": 200,
+            "ds-tools/get_stats": 200,
+            "ds-tools/list_datasets": 200,
+            "ds-tools/resample": 400,
+            "ds-tools/save_checkpoint": 400,
+            "ds-tools/seed_run_config": 400,
+            "memory/recall_memory": 200,
+            "memory/remember": 400
+          }
+        },
+        "ds.modeling.classification": {
+          "tools_list": [
+            "ds-tools_fit_model",
+            "ds-tools_get_job_status",
+            "ds-tools_list_datasets",
+            "ds-tools_resample",
+            "memory_recall_memory"
+          ],
+          "call_http_status": {
+            "ds-tools/cast_dtype": 400,
+            "ds-tools/fit_model": 200,
+            "ds-tools/get_job_status": 200,
+            "ds-tools/get_stats": 400,
+            "ds-tools/list_datasets": 200,
+            "ds-tools/resample": 200,
+            "ds-tools/save_checkpoint": 400,
+            "ds-tools/seed_run_config": 400,
+            "memory/recall_memory": 200,
+            "memory/remember": 400
+          }
+        },
+        "ds.engine": {
+          "tools_list": [
+            "ds-tools_list_datasets",
+            "ds-tools_save_checkpoint",
+            "ds-tools_seed_run_config",
+            "memory_recall_memory",
+            "memory_remember"
+          ],
+          "call_http_status": {
+            "ds-tools/cast_dtype": 400,
+            "ds-tools/fit_model": 400,
+            "ds-tools/get_job_status": 400,
+            "ds-tools/get_stats": 400,
+            "ds-tools/list_datasets": 200,
+            "ds-tools/resample": 400,
+            "ds-tools/save_checkpoint": 200,
+            "ds-tools/seed_run_config": 200,
+            "memory/recall_memory": 200,
+            "memory/remember": 200
+          }
+        }
+      }
+    },
+    "deny_overlay": {
+      "question": "CEL on jwt.deny: the deny overlay",
+      "verdict": "yes",
+      "summary": "A tool on jwt.deny disappears from tools/list and its call is refused; other tools still work. Extra claims cannot widen the role.",
+      "tools_list": [
+        "ds-tools_get_job_status",
+        "ds-tools_get_stats",
+        "ds-tools_list_datasets",
+        "memory_recall_memory"
+      ],
+      "denied_call": {
+        "http_status": 400,
+        "headers": {
+          "content-type": "application/json",
+          "x-ratelimit-limit": "3",
+          "x-ratelimit-remaining": "2"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 76,
+          "error": {
+            "code": -32602,
+            "message": "unknown resource"
+          }
+        }
+      },
+      "other_tool_status": 200,
+      "unknown_claim_cannot_widen": {
+        "http_status": 400,
+        "headers": {
+          "content-type": "application/json",
+          "x-ratelimit-limit": "3",
+          "x-ratelimit-remaining": "2"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 79,
+          "error": {
+            "code": -32602,
+            "message": "unknown resource"
+          }
+        }
+      }
+    },
+    "catalog_list_without_call": {
+      "question": "A rule that allows listing a tool but not calling it",
+      "verdict": "yes",
+      "summary": "mcp.methodName lets the catalog role list every tool while every call is refused.",
+      "rule": "jwt.role == \"catalog\" && mcp.methodName == \"tools/list\"",
+      "tools_list": [
+        "ds-tools_cast_dtype",
+        "ds-tools_fit_model",
+        "ds-tools_get_job_status",
+        "ds-tools_get_stats",
+        "ds-tools_list_datasets",
+        "ds-tools_resample",
+        "ds-tools_save_checkpoint",
+        "ds-tools_seed_run_config",
+        "memory_recall_memory",
+        "memory_remember"
+      ],
+      "call_http_status": {
+        "ds-tools/cast_dtype": 400,
+        "ds-tools/fit_model": 400,
+        "ds-tools/get_job_status": 400,
+        "ds-tools/get_stats": 400,
+        "ds-tools/list_datasets": 400,
+        "ds-tools/resample": 400,
+        "ds-tools/save_checkpoint": 400,
+        "ds-tools/seed_run_config": 400,
+        "memory/recall_memory": 400,
+        "memory/remember": 400
+      }
+    },
+    "prefix_format": {
+      "question": "Tool-name prefix format when targets are multiplexed",
+      "verdict": "yes",
+      "summary": "Multiplexed tools are named <target>_<tool>. CEL sees the parts separately as mcp.tool.target and mcp.tool.name, so roles can keep the target/tool form.",
+      "tools_list": [
+        "ds-tools_cast_dtype",
+        "ds-tools_get_job_status",
+        "ds-tools_get_stats",
+        "ds-tools_list_datasets",
+        "memory_recall_memory"
+      ],
+      "call_unprefixed_name": {
+        "http_status": 500,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 94,
+          "error": {
+            "code": -32603,
+            "message": "failed to send message"
+          }
+        }
+      },
+      "call_slash_name": {
+        "http_status": 500,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 95,
+          "error": {
+            "code": -32603,
+            "message": "failed to send message"
+          }
+        }
+      },
+      "target_name_with_underscore": {
+        "gateway_log": "Failed to reload config: invalid MCP target name \"memory_store\": must match Gateway API SectionName pattern (lowercase letters, digits, '-' and '.'; '+' and '_' are reserved MCP delimiters)",
+        "old_config_still_serves_http_status": 200
+      }
+    },
+    "per_run_target": {
+      "question": "Per-run target: registration, routing by run_id, binding rule",
+      "verdict": "yes, by per-run endpoint",
+      "summary": "Each run gets /runs/<run_id>/mcp, registered through the admin config API, whose authorization rule requires jwt.run_id to match. A dynamic backend keyed by jwt.run_id is not accepted as an MCP target, and target names must be unique, so routing by claim alone is not possible.",
+      "run_a_token_on_run_a": {
+        "server": "ds-tools-run-a",
+        "run_id": "run-a",
+        "tool": "list_datasets",
+        "authorization_forwarded": false,
+        "authorization_prefix": "",
+        "traceparent": null,
+        "datasets": [
+          "train",
+          "test"
+        ]
+      },
+      "run_b_token_on_run_a": {
+        "http_status": 403,
+        "headers": {
+          "content-type": "text/plain"
+        },
+        "body": "authorization failed"
+      },
+      "admin_put_policy": 200,
+      "admin_put_targets": 200,
+      "registration_to_routable_seconds": 0.274,
+      "routable_after_last_put_seconds": 0.251,
+      "run_b_token_on_run_b": {
+        "server": "ds-tools-run-b",
+        "run_id": "run-b",
+        "tool": "list_datasets",
+        "authorization_forwarded": false,
+        "authorization_prefix": "",
+        "traceparent": null,
+        "datasets": [
+          "train",
+          "test"
+        ]
+      },
+      "run_a_token_on_run_b": {
+        "http_status": 403,
+        "headers": {
+          "content-type": "text/plain"
+        },
+        "body": "authorization failed"
+      },
+      "shared_endpoint_tools": [
+        "memory_recall_memory"
+      ],
+      "shared_endpoint_ds_tools_call": {
+        "http_status": 500,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 109,
+          "error": {
+            "code": -32603,
+            "message": "failed to send message"
+          }
+        }
+      },
+      "after_deregistration": {
+        "http_status": 404,
+        "headers": {
+          "content-type": "text/plain"
+        },
+        "body": "route not found"
+      },
+      "rejected_dynamic_backend": {
+        "result": "accepted at load, fails per request",
+        "initialize": {
+          "http_status": 500,
+          "headers": {
+            "content-type": "text/plain"
+          },
+          "body": "no backends available"
+        },
+        "gateway_log_error": "invalid backend type"
+      },
+      "rejected_conditional_targets": {
+        "result": "config rejected at load",
+        "gateway_log": "Failed to reload config: duplicate mcp target name \"ds-tools\""
+      }
+    },
+    "tool_call_limits_by_sub": {
+      "question": "Tool-call limits keyed by jwt.sub",
+      "verdict": "yes, with caveats",
+      "summary": "localRateLimit keyed by jwt.sub enforces a per-visit tool-call budget, skips job-status tools, survives token refresh and leaves other subs alone. Caveats: denied calls are charged, buckets are per gateway instance, and every configuration reload resets them.",
+      "reload_resets_buckets": true,
+      "ds_cleaning_budget": 3,
+      "job_status_calls": [
+        {
+          "http": 200,
+          "remaining": null,
+          "is_error": false,
+          "error": null,
+          "text": null
+        },
+        {
+          "http": 200,
+          "remaining": null,
+          "is_error": false,
+          "error": null,
+          "text": null
+        },
+        {
+          "http": 200,
+          "remaining": null,
+          "is_error": false,
+          "error": null,
+          "text": null
+        },
+        {
+          "http": 200,
+          "remaining": null,
+          "is_error": false,
+          "error": null,
+          "text": null
+        }
+      ],
+      "counted_calls": [
+        {
+          "http": 200,
+          "remaining": "2",
+          "is_error": false,
+          "error": null,
+          "text": null
+        },
+        {
+          "http": 200,
+          "remaining": "1",
+          "is_error": false,
+          "error": null,
+          "text": null
+        },
+        {
+          "http": 200,
+          "remaining": "0",
+          "is_error": false,
+          "error": null,
+          "text": null
+        }
+      ],
+      "call_over_budget": {
+        "http_status": 200,
+        "headers": {
+          "x-ratelimit-limit": "3",
+          "x-ratelimit-remaining": "0",
+          "content-type": "application/json"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 123,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "rate limit exceeded (retry after 31535999s; limit 3, remaining 0)"
+              }
+            ],
+            "isError": true
+          }
+        }
+      },
+      "refreshed_token_same_sub": {
+        "http_status": 200,
+        "headers": {
+          "x-ratelimit-limit": "3",
+          "x-ratelimit-remaining": "0",
+          "content-type": "application/json"
+        },
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 125,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "rate limit exceeded (retry after 31535999s; limit 3, remaining 0)"
+              }
+            ],
+            "isError": true
+          }
+        }
+      },
+      "other_sub_same_role": {
+        "http": 200,
+        "remaining": "2",
+        "is_error": false,
+        "error": null,
+        "text": null
+      },
+      "denied_call_then_allowed_call": [
+        {
+          "http": 400,
+          "remaining": "2",
+          "is_error": null,
+          "error": {
+            "code": -32602,
+            "message": "unknown resource"
+          },
+          "text": null
+        },
+        {
+          "http": 200,
+          "remaining": "1",
+          "is_error": false,
+          "error": null,
+          "text": null
+        }
+      ],
+      "reload_reset": {
+        "before_registration": [
+          {
+            "http": 200,
+            "remaining": "2",
+            "is_error": false,
+            "error": null,
+            "text": null
+          },
+          {
+            "http": 200,
+            "remaining": "1",
+            "is_error": false,
+            "error": null,
+            "text": null
+          }
+        ],
+        "after_registration": {
+          "http": 200,
+          "remaining": "2",
+          "is_error": false,
+          "error": null,
+          "text": null
+        }
+      }
+    },
+    "denial_on_the_wire": {
+      "question": "What a denial looks like on the wire",
+      "verdict": "no HTTP 403 for role denials",
+      "summary": "A role denial is HTTP 400 with JSON-RPC error -32602 'unknown resource', the same reply as for any tool outside the role's list, whether it exists or not. HTTP 403 only comes from the HTTP-level run binding; 401 from JWT checks; an exhausted budget is HTTP 200 with an isError tool result.",
+      "denial_same_as_unlisted_missing_tool": true,
+      "cases": {
+        "out_of_role_tools_call": {
+          "http_status": 400,
+          "headers": {
+            "content-type": "application/json",
+            "x-ratelimit-limit": "3",
+            "x-ratelimit-remaining": "2"
+          },
+          "body": {
+            "jsonrpc": "2.0",
+            "id": 146,
+            "error": {
+              "code": -32602,
+              "message": "unknown resource"
+            }
+          }
+        },
+        "unlisted_tool_that_does_not_exist": {
+          "http_status": 400,
+          "headers": {
+            "content-type": "application/json",
+            "x-ratelimit-limit": "3",
+            "x-ratelimit-remaining": "1"
+          },
+          "body": {
+            "jsonrpc": "2.0",
+            "id": 147,
+            "error": {
+              "code": -32602,
+              "message": "unknown resource"
+            }
+          }
+        },
+        "unknown_target_prefix": {
+          "http_status": 500,
+          "headers": {
+            "content-type": "application/json"
+          },
+          "body": {
+            "jsonrpc": "2.0",
+            "id": 148,
+            "error": {
+              "code": -32603,
+              "message": "failed to send message"
+            }
+          }
+        },
+        "deny_listed_tool": {
+          "http_status": 400,
+          "headers": {
+            "content-type": "application/json",
+            "x-ratelimit-limit": "3",
+            "x-ratelimit-remaining": "2"
+          },
+          "body": {
+            "jsonrpc": "2.0",
+            "id": 150,
+            "error": {
+              "code": -32602,
+              "message": "unknown resource"
+            }
+          }
+        },
+        "over_tool_call_budget": {
+          "http_status": 200,
+          "headers": {
+            "x-ratelimit-limit": "3",
+            "x-ratelimit-remaining": "0",
+            "content-type": "application/json"
+          },
+          "body": {
+            "jsonrpc": "2.0",
+            "id": 151,
+            "result": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "rate limit exceeded (retry after 31535999s; limit 3, remaining 0)"
+                }
+              ],
+              "isError": true
+            }
+          }
+        },
+        "wrong_run_endpoint": {
+          "http_status": 403,
+          "headers": {
+            "content-type": "text/plain"
+          },
+          "body": "authorization failed"
+        },
+        "no_token": {
+          "http_status": 401,
+          "headers": {
+            "www-authenticate": "Bearer",
+            "content-type": "text/plain"
+          },
+          "body": "authentication failed"
+        },
+        "expired_token": {
+          "http_status": 401,
+          "headers": {
+            "www-authenticate": "Bearer error=\"invalid_token\", error_description=\"The bearer token has expired\"",
+            "content-type": "text/plain"
+          },
+          "body": "authentication failed"
+        }
+      }
+    },
+    "access_log": {
+      "question": "Access logs with JWT claims, streamable",
+      "verdict": "yes",
+      "summary": "Each MCP request logs one JSON line with the CEL fields we add (sub, jti, role, run_id, method, target/tool) and its status; the same record is exported over OTLP.",
+      "stdout_request_lines": 211,
+      "stdout_tool_call_lines": 69,
+      "stdout_sample": [
+        {
+          "level": "info",
+          "time": "2026-12-27T19:06:42.948286Z",
+          "scope": "request",
+          "gateway": "default/default",
+          "listener": "mcp",
+          "route": "internal//runs/run-a/mcp",
+          "src.addr": "172.18.0.1:56148",
+          "http.method": "POST",
+          "http.host": "127.0.0.1",
+          "http.path": "/runs/run-a/mcp",
+          "http.version": "HTTP/1.1",
+          "http.status": 200,
+          "jwt.sub": "run-a/phase-107",
+          "protocol": "mcp",
+          "mcp.method.name": "tools/call",
+          "mcp.target": "ds-tools",
+          "mcp.resource.type": "tool",
+          "gen_ai.tool.name": "cast_dtype",
+          "mcp.session.id": "jB7XsZspC18aeMXBbHBJXx5zHH6AHtG0zSUvknnpMI1EywOKCAFLTywJ4Yw1NJseObG+Nui4w7X1fsnNKl4EJ1oNBsMznnbecv4UP6wCcQ75dDDAZ0M7i/tRCzmM5whPql6xTMRlwrD2q85Lr83xynqUQauMHMQwhmBSCAYA3kpjYlFdHRzeFm3ytqgtusQLmWdY",
+          "duration": "4ms",
+          "agentgateway.user": "run-a/phase-107",
+          "jwt_sub": "run-a/phase-107",
+          "jwt_jti": "f9c02088-cde1-46c6-8873-89c7e422f449",
+          "jwt_role": "ds.cleaning",
+          "jwt_run_id": "run-a",
+          "mcp_method": "tools/call",
+          "mcp_tool": "ds-tools/cast_dtype"
+        },
+        {
+          "level": "error",
+          "time": "2026-12-27T19:06:42.997016Z",
+          "scope": "request",
+          "gateway": "default/default",
+          "listener": "mcp",
+          "route": "internal//runs/run-a/mcp",
+          "src.addr": "172.18.0.1:56162",
+          "http.method": "POST",
+          "http.host": "127.0.0.1",
+          "http.path": "/runs/run-a/mcp",
+          "http.version": "HTTP/1.1",
+          "http.status": 400,
+          "jwt.sub": "run-a/phase-108",
+          "protocol": "mcp",
+          "mcp.method.name": "tools/call",
+          "mcp.target": "ds-tools",
+          "mcp.resource.type": "tool",
+          "gen_ai.tool.name": "fit_model",
+          "mcp.session.id": "Rg1djq5GGo5J3NaugnCD8bO62jDoopB10Q+fRvXE7JV0GOyt23Da4JaIMMnXpP/X0AjnEbYxuJlkUaWhZF3Uys2MHTObzBBclKj5o7EEql0kx/tzZX1xtM6RZPNZ5IUCy5yjB++n9LnZfcqxtio9rWeA91s47DChwJiLT47z84hXFiMOCZVVzxG6mmdWtbdwnTn0",
+          "error": "mcp: authorization denied for tool: ds-tools_fit_model",
+          "reason": "Authorization",
+          "duration": "0ms",
+          "agentgateway.user": "run-a/phase-108",
+          "jwt_sub": "run-a/phase-108",
+          "jwt_jti": "472e8728-2ad5-4f4f-b066-8f8e9bc7b872",
+          "jwt_role": "ds.cleaning",
+          "jwt_run_id": "run-a",
+          "mcp_method": "tools/call",
+          "mcp_tool": "ds-tools/fit_model"
+        }
+      ],
+      "otlp_sample": {
+        "body": {
+          "stringValue": "POST /runs/run-a/mcp 200"
+        },
+        "attributes": {
+          "gateway": "default/default",
+          "listener": "mcp",
+          "route": "internal//runs/run-a/mcp",
+          "client.address": "172.18.0.1",
+          "http.request.method": "POST",
+          "server.address": "127.0.0.1",
+          "url.path": "/runs/run-a/mcp",
+          "network.protocol.version": "1.1",
+          "http.response.status_code": "200",
+          "jwt.sub": "run-a/phase-107",
+          "protocol": "mcp",
+          "mcp.method.name": "tools/call",
+          "mcp.target": "ds-tools",
+          "mcp.resource.type": "tool",
+          "gen_ai.tool.name": "cast_dtype",
+          "mcp.session.id": "jB7XsZspC18aeMXBbHBJXx5zHH6AHtG0zSUvknnpMI1EywOKCAFLTywJ4Yw1NJseObG+Nui4w7X1fsnNKl4EJ1oNBsMznnbecv4UP6wCcQ75dDDAZ0M7i/tRCzmM5whPql6xTMRlwrD2q85Lr83xynqUQauMHMQwhmBSCAYA3kpjYlFdHRzeFm3ytqgtusQLmWdY",
+          "duration": "4ms",
+          "agentgateway.user": "run-a/phase-107",
+          "url.scheme": "http",
+          "server.port": "3000",
+          "jwt_sub": "run-a/phase-107",
+          "jwt_jti": "f9c02088-cde1-46c6-8873-89c7e422f449",
+          "jwt_role": "ds.cleaning",
+          "jwt_run_id": "run-a",
+          "mcp_method": "tools/call",
+          "mcp_tool": "ds-tools/cast_dtype"
+        }
+      }
+    },
+    "token_forwarding": {
+      "question": "Side finding: forwarding the token to memory-service",
+      "verdict": "yes",
+      "summary": "jwtAuth strips the caller's token before the upstream call; a per-target transformation with jwt.rawToken.unredacted() forwards it to memory-service only.",
+      "memory_received": {
+        "authorization_forwarded": true,
+        "authorization_prefix": "Bearer eyJhbGciO"
+      },
+      "ds_tools_received": {
+        "authorization_forwarded": false,
+        "authorization_prefix": ""
+      }
+    },
+    "config_file_rename_watch": {
+      "question": "Side finding: replacing the config file by rename",
+      "verdict": "watch lost",
+      "summary": "Replacing the config file by rename (a rejected config, then a good one) broke the file watch (rename outcomes: ['Failed to reload config: invalid MCP tar', 'loaded']); later in-place admin API writes returned 200 and triggered no reload.",
+      "rename_outcomes": [
+        "Failed to reload config: invalid MCP target name \"memory_bad\": must match Gateway API SectionName pattern (lowercase letters, digits, '-' and '.'; '+' and '_' are reserved MCP delimiters)",
+        "loaded"
+      ],
+      "admin_put_status": [
+        200,
+        200
+      ],
+      "run_b_routable_after_seconds": null,
+      "last_config_log_lines": [
+        "loaded config from File(\"/gateway/agentgateway.yaml\")",
+        "loaded config from File(\"/gateway/agentgateway.yaml\")",
+        "Failed to reload config: invalid MCP target name \"memory_bad\": must match Gateway API Sect",
+        "loaded config from File(\"/gateway/agentgateway.yaml\")"
+      ]
+    }
+  }
+}

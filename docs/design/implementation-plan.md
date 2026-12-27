@@ -119,6 +119,8 @@ The critical path is 0, 1, 2, 3.3, 5, 6, 8. With two or more engineers:
 
 If S1 shows that CEL cannot express the role policy, stop and revisit section 7.1 of the architecture before Phase 2. This is the plan's largest single risk.
 
+S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decision records are `docs/decisions/0001-spike-s1-agentgateway-mcp.md` and `0002-spike-s2-agentgateway-llm.md`, and the changes they imply for later subphases are in the review queue under "Spikes S1 and S2".
+
 **0.3 Core kernel** (M)
 - A generic `Registry[T]` with entry-point groups and lazy loaders, generalized from GOVERNOR's `register_monitor`. An unknown adapter name is a startup error. When a known adapter fails to start, a fail-open port falls back to its null object and a fail-closed port stops the run.
 - Typed configuration (pydantic-settings), plus a helper for building each service's composition root.
