@@ -147,7 +147,7 @@ def test_catalog_covers_governors_tool_table(pack: DataSciencePack) -> None:
     names = pack.engine_profile().tool_catalog.names()
     # GOVERNOR's _TOOL_TABLE has 73 tools; with the job-status tool and the
     # eight engine endpoints beyond the table, the catalog has 82, plus the
-    # MCP kit's three control-plane tools.
-    assert len(names) == 85
+    # MCP kit's four control-plane tools.
+    assert len(names) == 86
     assert qualify("cancel_jobs") in pack.engine_profile().tool_catalog.engine_only()
     assert qualify("restore_unresampled_split") in pack.engine_profile().tool_catalog.engine_only()

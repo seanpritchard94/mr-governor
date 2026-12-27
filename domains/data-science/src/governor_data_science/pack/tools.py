@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Final
 
-from governor_core.engine.profile import CANCEL_JOBS, LOAD_CHECKPOINT, SAVE_CHECKPOINT
+from governor_core.engine.profile import EngineProfile, control_plane_tools
 from governor_core.policy.catalog import CatalogTool, ToolCatalog
 from governor_core.policy.names import QualifiedTool
 
@@ -86,11 +86,15 @@ ENGINE_ONLY_TOOLS: Final[frozenset[QualifiedTool]] = frozenset(
     }
 )
 
-CONTROL_PLANE_TOOLS: Final[frozenset[QualifiedTool]] = frozenset(
-    qualify(name) for name in (CANCEL_JOBS, SAVE_CHECKPOINT, LOAD_CHECKPOINT)
+CONTROL_PLANE_TOOLS: Final[frozenset[QualifiedTool]] = control_plane_tools(
+    EngineProfile(
+        tool_catalog=ToolCatalog(tools=()), tool_servers=(TARGET,), checkpoint_target=TARGET
+    )
 )
-"""The MCP kit's engine-only tools that the core calls (``control_plane_tools``):
-ds-tools serves them as the run's only tool server and checkpoint target."""
+"""The MCP kit's engine-only tools that the core calls (``open_visit``,
+``cancel_jobs`` and the checkpoint tools): ds-tools serves them as the run's
+only tool server and checkpoint target. Taken from the core, so the catalog
+follows the kit."""
 
 _AGENT_TOOL_NAMES = (
     # EDA
