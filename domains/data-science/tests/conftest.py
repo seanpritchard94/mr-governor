@@ -26,6 +26,7 @@ from governor_core.engine_tools import DenialLedger, EngineTools, run_policy_hoo
 from governor_core.events import Origin, ToolCalled
 from governor_core.lifecycle import EngineGrants, ResolvedLifecycle, resolve_lifecycle
 from governor_core.types.json import JsonObject, JsonValue
+from governor_core.types.tools import ToolResult
 from governor_data_science.pack import DataSciencePack
 from governor_data_science.pack.tools import TARGET
 from governor_testkit.credentials import TokenClaims
@@ -256,6 +257,7 @@ def tool_event(
         tool=tool if "/" in tool else f"{TARGET}/{tool}",
         is_error=is_error,
         structured_content=structured,
+        refusal_code=ToolResult(text="", structured_content=structured).refusal_code,
     )
 
 

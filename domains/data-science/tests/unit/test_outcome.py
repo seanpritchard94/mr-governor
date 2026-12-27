@@ -176,3 +176,12 @@ def test_actual_target_comes_from_modeling() -> None:
 def test_summary_carries_the_leak_flag() -> None:
     reports = {"Modeling": [report("accuracy", 1.0)], "Evaluation": [report("accuracy", 0.7)]}
     assert "suspected_leak" in build_summary(DsOutcome(), reports)
+
+
+def test_forecasting_metrics_are_lower_is_better() -> None:
+    from governor_data_science.pack.metrics import is_lower_better
+
+    for metric in ("rmsle", "mape", "smape", "mase", "wape", "rmse", "logloss"):
+        assert is_lower_better(metric), metric
+    for metric in ("roc_auc", "balanced_accuracy", "r2", "f1_weighted"):
+        assert not is_lower_better(metric), metric

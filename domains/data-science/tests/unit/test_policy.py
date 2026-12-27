@@ -355,7 +355,8 @@ class TestWideDataset:
         end = resolve_phase_end(context, result)
         assert end.trigger == "below_threshold"
         # Another Cleaning pass, whose role holds the tool the directive requires.
-        assert harness.pack.lifecycle().transition("Cleaning", end.trigger) == "Cleaning"
+        edges = harness.pack.lifecycle().get_phase("Cleaning").transitions
+        assert {t.target for t in edges if t.on == end.trigger} == {"Cleaning"}
         assert end.directive is not None
         assert end.directive.required_tools == {qualify("drop_columns")}
 
@@ -416,7 +417,7 @@ class TestPastPeakRedirect:
             "target_metric": "balanced_accuracy",
             "target_score": 0.95,
         }
-        refusal = make_event("stack_models", {"refusal": {"code": "stack_on_resampled_split"}})
+        refusal = make_event("stack_models", {"refusal_code": "stack_on_resampled_split"})
         own = BacktrackDirective(hypothesis="more FE")
         outcome = PhaseOutcome(trigger="below_threshold", exited_by="ds.scorecard", directive=own)
         result, context = phase_end(

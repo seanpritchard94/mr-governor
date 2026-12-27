@@ -46,7 +46,7 @@ def refusal(make_event: MakeEvent) -> ToolCalled:
     """A stack_models L1 refusal, as ds-tools reports it."""
     return make_event(
         "stack_models",
-        {"refusal": {"code": REFUSAL_STACK_ON_RESAMPLED}},
+        {"refusal_code": REFUSAL_STACK_ON_RESAMPLED},
         is_error=True,
         n=2,
     )
@@ -105,9 +105,9 @@ class TestAugmentExistingDirective:
 
     def test_only_stack_models_refusal_counts(self, make_event: MakeEvent) -> None:
         # The refusing tool is stack_models (open finding 11), not resample.
-        other = make_event("resample", {"refusal": {"code": REFUSAL_STACK_ON_RESAMPLED}})
+        other = make_event("resample", {"refusal_code": REFUSAL_STACK_ON_RESAMPLED})
         assert not saw_resample_refusal([other])
-        unrelated = make_event("stack_models", {"refusal": {"code": "something_else"}})
+        unrelated = make_event("stack_models", {"refusal_code": "something_else"})
         assert not saw_resample_refusal([unrelated])
 
 

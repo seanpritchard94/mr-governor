@@ -16,7 +16,9 @@ Fields, by kind of result:
 - **Shape changes** (tools that mutate a dataset): ``shape`` and
   ``previous_shape`` as ``{"rows", "cols"}``, and ``primary`` when the
   dataset is the run's primary training frame.
-- **Refusals**: ``refusal: {"code": ...}``. The resample rule keys on
+- **Refusals**: the core's ``refusal_code`` key
+  (:data:`governor_core.types.tools.REFUSAL_CODE_KEY`), which the runtime
+  lifts onto ``ToolCalled.refusal_code`` (1.5). The resample rule keys on
   :data:`REFUSAL_STACK_ON_RESAMPLED`, which ``stack_models`` returns from
   GOVERNOR's ``reject_stack_if_resampled`` (open finding 11).
 - **Dataset listings** (``list_datasets``): ``datasets`` as a list of
@@ -35,12 +37,10 @@ __all__ = [
     "REFUSAL_STACK_ON_RESAMPLED",
     "DatasetInfo",
     "DatasetListing",
-    "Refusal",
     "ScoreReport",
     "Shape",
     "ShapeChange",
     "parse",
-    "refusal_code",
 ]
 
 REFUSAL_STACK_ON_RESAMPLED: Final = "stack_on_resampled_split"
@@ -61,14 +61,6 @@ class ShapeChange(_Vendorish):
     shape: Shape
     previous_shape: Shape | None = None
     primary: bool = False
-
-
-class Refusal(_Vendorish):
-    code: str = Field(min_length=1)
-
-
-class _RefusalHolder(_Vendorish):
-    refusal: Refusal
 
 
 class ScoreReport(_Vendorish):
@@ -98,8 +90,3 @@ def parse[M: BaseModel](model: type[M], content: JsonObject | None) -> M | None:
         return model.model_validate(content)
     except ValidationError:
         return None
-
-
-def refusal_code(content: JsonObject | None) -> str | None:
-    holder = parse(_RefusalHolder, content)
-    return holder.refusal.code if holder else None

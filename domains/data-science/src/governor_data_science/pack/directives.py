@@ -22,7 +22,7 @@ from collections.abc import Iterable
 
 from governor_core.events import ToolCalled
 from governor_core.types.directives import BacktrackDirective
-from governor_data_science.pack.results import REFUSAL_STACK_ON_RESAMPLED, refusal_code
+from governor_data_science.pack.results import REFUSAL_STACK_ON_RESAMPLED
 from governor_data_science.pack.tools import Tool
 
 __all__ = [
@@ -50,8 +50,7 @@ RESAMPLE_STRIP_NOTE = (
 def saw_resample_refusal(events: Iterable[ToolCalled]) -> bool:
     """Whether ``stack_models`` refused on a resampled split during the visit."""
     return any(
-        event.tool == str(Tool.STACK_MODELS)
-        and refusal_code(event.structured_content) == REFUSAL_STACK_ON_RESAMPLED
+        event.tool == str(Tool.STACK_MODELS) and event.refusal_code == REFUSAL_STACK_ON_RESAMPLED
         for event in events
     )
 
