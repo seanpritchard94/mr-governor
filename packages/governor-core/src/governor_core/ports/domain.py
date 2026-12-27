@@ -15,7 +15,6 @@ it once per visit and never shares the gates between visits.
 from __future__ import annotations
 
 import copy
-
 from collections.abc import Iterable, Mapping
 from typing import Protocol, runtime_checkable
 

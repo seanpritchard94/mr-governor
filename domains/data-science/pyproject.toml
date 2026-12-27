@@ -1,14 +1,24 @@
 [project]
 name = "governor-data-science"
 version = "0.1.0"
-description = "TODO: one line on what this project does."
+description = "The data-science domain: its domain pack (lifecycle, prompts, gates, engine policy) and, from 1.2, the ds-tools MCP server."
 readme = "README.md"
 requires-python = ">=3.14"
 # Workspace dependencies also need an entry under [tool.uv.sources].
-dependencies = ["governor-core"]
+# The pack needs only the core. ds-tools (1.2) brings its own dependencies,
+# best as an optional extra, so the engine and worker that load the pack do
+# not install the data-science stack.
+dependencies = ["governor-core", "pydantic>=2.14.4"]
+
+[project.entry-points."governor.domain"]
+data-science = "governor_data_science.pack:load"
+
+[dependency-groups]
+dev = ["governor-testkit"]
 
 [tool.uv.sources]
 governor-core = { workspace = true }
+governor-testkit = { workspace = true }
 
 [build-system]
 requires = ["hatchling>=1.27"]

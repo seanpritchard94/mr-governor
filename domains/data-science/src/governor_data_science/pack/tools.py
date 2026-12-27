@@ -64,6 +64,8 @@ class Tool:
     STACK_MODELS: Final = qualify("stack_models")
     RESAMPLE: Final = qualify("resample")
     GET_JOB_STATUS: Final = qualify("get_job_status")
+    GET_STATS: Final = qualify("get_stats")
+    DROP_COLUMNS: Final = qualify("drop_columns")
 
 
 ENGINE_ONLY_TOOLS: Final[frozenset[QualifiedTool]] = frozenset(
