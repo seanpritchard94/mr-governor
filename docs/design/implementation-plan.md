@@ -100,7 +100,7 @@ The critical path is 0, 1, 2, 3.3, 5, 6, 8. With two or more engineers:
 **Goal:** a workspace where every port exists, each with a null or stub adapter and a contract suite, and where the unknowns that shape later phases have answers.
 
 **0.1 Workspace and CI** (S)
-- A `uv` workspace at the repository root on Python 3.12, with ruff, mypy (strict), pytest and pre-commit.
+- A `uv` workspace at the repository root on Python 3.14, with ruff, mypy (strict), pytest and pre-commit.
 - Templates for a package (pyproject, src layout, tests) and for a service Dockerfile (slim base, non-root user, health check).
 - import-linter contracts from section 9 of the architecture. The core imports nothing else in the workspace. Adapters and domains import only the core and the MCP kit.
 - GitHub Actions for lint, type checks, unit tests, contract suites, import-linter and container builds.
@@ -572,7 +572,7 @@ This plan adopts the recommendations in section 11 of the architecture:
 - Each phase gets one role by default.
 - No argument-level rules for now.
 - The guard chain is local by default, with Bedrock Guardrails optional.
-- Python 3.12 with `uv`.
+- Python 3.14 with `uv`.
 
 A stdio-only third-party server is allowed only inside its own container that exposes HTTP. Phase 8 is the first phase that might need one. RealMLP needs no subprocess of its own (spike S5).
 
