@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -56,3 +57,28 @@ def test_unknown_launch_options_are_refused(monkeypatch: pytest.MonkeyPatch) -> 
     _env(monkeypatch, MRG_LAUNCH_OPTIONS=json.dumps({"data_path": "/d", "csv_dir": "/x"}))
     with pytest.raises(ValidationError):
         ContainerSettings()
+
+
+def test_the_run_store_is_the_file_system_adapter_on_the_mounted_root(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The real composition path: the registry finds runstore-fs by entry point.
+    from governor_core.ports.run_store import StoreTree
+    from governor_ds_tools.server import run_files
+
+    _env(monkeypatch, MRG_RUN_STORE_ROOT=str(tmp_path))
+    files = run_files(ContainerSettings())
+    asyncio.run(files.write(StoreTree.CHECKPOINTS, "probe.bin", b"x"))
+    assert (tmp_path / "checkpoints" / "run-7" / "probe.bin").read_bytes() == b"x"
+    assert ContainerSettings().launch().results_dir == tmp_path / "results" / "run-7"
+
+
+def test_a_missing_run_store_root_stops_the_container(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from governor_core.errors import AdapterStartError
+    from governor_ds_tools.server import run_files
+
+    _env(monkeypatch, MRG_RUN_STORE_ROOT=str(tmp_path / "absent"))
+    with pytest.raises((AdapterStartError, NotADirectoryError)):
+        run_files(ContainerSettings())

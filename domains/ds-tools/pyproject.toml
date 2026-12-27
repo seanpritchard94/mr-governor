@@ -12,6 +12,9 @@ dependencies = [
     "catboost>=1.2.8",
     "governor-core",
     "governor-mcp-kit",
+    # The run store the container opens on the launcher's mount, by entry point
+    # (never imported: import-linter).
+    "governor-runstore-fs",
     "imbalanced-learn>=0.14",
     "lightgbm>=4.6",
     "numpy>=2.3",
@@ -52,6 +55,7 @@ dev = [
 governor-core = { workspace = true }
 governor-data-science = { workspace = true }
 governor-mcp-kit = { workspace = true }
+governor-runstore-fs = { workspace = true }
 governor-testkit = { workspace = true }
 # CPU-only torch wheels on Linux (CI and the image): the default Linux wheel
 # pulls several gigabytes of CUDA libraries that a CPU container never uses.
