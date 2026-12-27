@@ -87,6 +87,13 @@ class RunStoreReader(Protocol):
         """The entries of one run's tree whose names start with ``prefix``, sorted by name."""
         ...
 
+    async def runs(self, tree: StoreTree) -> tuple[str, ...]:
+        """The ids of the runs with at least one entry in ``tree``, sorted.
+
+        The engine uses it to find earlier runs' checkpoint indexes on resume.
+        """
+        ...
+
 
 @runtime_checkable
 class RunStore(RunStoreReader, Protocol):
@@ -117,6 +124,9 @@ class InMemoryRunStore:
             if ref.run_id == run_id and ref.tree is tree and ref.name.startswith(prefix)
         )
         return tuple(sorted(found, key=lambda ref: ref.name))
+
+    async def runs(self, tree: StoreTree) -> tuple[str, ...]:
+        return tuple(sorted({ref.run_id for ref in self._entries if ref.tree is tree}))
 
 
 RUN_STORE_PORT = Port[RunStore](name="run_store", fail_mode=FailMode.CLOSED)

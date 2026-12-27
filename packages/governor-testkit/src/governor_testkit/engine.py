@@ -1,0 +1,254 @@
+"""Fakes for driving the workflow engine in process (plan 1.4, and the parity suite in 1.8).
+
+- :class:`GatewayLauncher` is a ``ToolServerLauncher`` that mounts a fresh
+  MCP server per run on a :class:`~governor_testkit.gateway.FakeGateway`, as
+  the Docker launcher starts one container per run.
+- :class:`GatewaySessions` is the engine's ``ToolSessionFactory`` over the
+  fake gateway.
+- :class:`GatewayDispatcher` is a ``PhaseDispatcher`` whose visits are
+  scripts: each opens a session with the visit's own token, so its calls
+  are authorized by the visit's role and ``deny`` overlay, and every call is
+  reported as a ``ToolCalled`` event, as the worker's event stream does.
+- :func:`ledger_server` is a stand-in for an MCP-kit server (plan 1.1): a
+  ledger of JSON values with the kit's engine-only control-plane tools
+  (``cancel_jobs``, ``save_checkpoint``, ``load_checkpoint``) and plain
+  ``put`` and ``get`` tools. Its checkpoint tools follow the contract the
+  engine expects (see :mod:`governor_core.engine.workflow`); the real kit
+  must match it, or the engine must follow the kit.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import itertools
+import json
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import dataclass, field
+
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from pydantic import BaseModel, ConfigDict, HttpUrl, JsonValue, SecretStr
+
+from governor_core.budget import utc_now
+from governor_core.engine.dispatch import EventCallback
+from governor_core.events import Origin, ToolCalled
+from governor_core.ports.launcher import LaunchedTarget, LaunchRequest
+from governor_core.ports.run_store import EntryNotFoundError, RunStore, StoredRef, StoreTree
+from governor_core.ports.runtime import PhaseOutcome, PhaseSpec
+from governor_core.ports.tools import ToolSession
+from governor_core.types.json import JsonObject
+from governor_core.types.tools import ToolCall, ToolResult, ToolSpec
+from governor_testkit.gateway.fake import FakeGateway
+
+__all__ = [
+    "GatewayDispatcher",
+    "GatewayLauncher",
+    "GatewaySessions",
+    "Ledger",
+    "ServerState",
+    "VisitScript",
+    "ledger_server",
+]
+
+type Ledger = dict[str, JsonValue]
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class Closed(_Model):
+    visit: int
+    cancelled_jobs: int = 0
+
+
+class Saved(_Model):
+    name: str
+    sha256: str
+
+
+class Loaded(_Model):
+    keys: list[str]
+    skipped: list[str]
+
+
+class Value(_Model):
+    key: str
+    value: JsonValue
+
+
+@dataclass(slots=True)
+class ServerState:
+    """What one launched stand-in server keeps, for tests to inspect."""
+
+    ledger: Ledger
+    closed_visits: list[int] = field(default_factory=list)
+    saved: list[str] = field(default_factory=list)
+    loaded: list[Loaded] = field(default_factory=list)
+
+
+def ledger_server(
+    name: str,
+    *,
+    run_id: str,
+    store: RunStore,
+    ledger: Ledger | None = None,
+    state: ServerState | None = None,
+) -> tuple[MCPServer, ServerState]:
+    """A fresh stand-in kit server for ``run_id`` and the state tests can read.
+
+    Add domain tools with ``@server.tool()`` on the returned server.
+    """
+    server: MCPServer = MCPServer(name, log_level="WARNING")
+    kept = state or ServerState(ledger=ledger if ledger is not None else {})
+
+    @server.tool(description="Cancel the run's unfinished jobs and close the visit.")
+    def cancel_jobs(visit: int) -> Closed:
+        kept.closed_visits.append(visit)
+        return Closed(visit=visit)
+
+    @server.tool(description="Write the ledger to the run's checkpoint tree.")
+    async def save_checkpoint(phase: str, phase_index: int, visit: int) -> Saved:
+        data = json.dumps(kept.ledger, sort_keys=True).encode()
+        entry = f"phase_{phase_index}_{phase}/visit_{visit}.json"
+        await store.write(StoredRef(run_id=run_id, tree=StoreTree.CHECKPOINTS, name=entry), data)
+        kept.saved.append(entry)
+        return Saved(name=entry, sha256=hashlib.sha256(data).hexdigest())
+
+    @server.tool(description="Restore the ledger from a committed checkpoint.")
+    async def load_checkpoint(run_id: str, name: str, sha256: str, skip_keys: list[str]) -> Loaded:
+        ref = StoredRef(run_id=run_id, tree=StoreTree.CHECKPOINTS, name=name)
+        try:
+            data = await store.read(ref)
+        except EntryNotFoundError:
+            raise ToolError(f"no checkpoint {ref}") from None
+        if hashlib.sha256(data).hexdigest() != sha256:
+            raise ToolError(f"checkpoint {ref} does not match its committed hash")
+        restored: Ledger = json.loads(data)
+        skip = set(skip_keys)
+        loaded = Loaded(
+            keys=sorted(k for k in restored if k not in skip),
+            skipped=sorted(k for k in restored if k in skip),
+        )
+        for key in loaded.keys:
+            kept.ledger[key] = restored[key]
+        kept.loaded.append(loaded)
+        return loaded
+
+    @server.tool(description="Store a value in the ledger.")
+    def put(key: str, value: JsonValue) -> Value:
+        kept.ledger[key] = value
+        return Value(key=key, value=value)
+
+    @server.tool(description="Read a value from the ledger.")
+    def get(key: str) -> Value:
+        if key not in kept.ledger:
+            raise ToolError(f"no ledger key {key!r}")
+        return Value(key=key, value=kept.ledger[key])
+
+    return server, kept
+
+
+type ServerFactory = Callable[[LaunchRequest], MCPServer]
+
+
+class GatewayLauncher:
+    """Mounts ``servers(request)`` on the gateway for the run; unmounts it on removal."""
+
+    def __init__(self, gateway: FakeGateway, servers: ServerFactory) -> None:
+        self._gateway = gateway
+        self._servers = servers
+        self.launched: list[LaunchRequest] = []
+        self.running: dict[str, LaunchedTarget] = {}
+
+    async def launch(self, request: LaunchRequest) -> LaunchedTarget:
+        self._gateway.mount(request.target, self._servers(request), run_id=request.run_id)
+        self.launched.append(request)
+        target = LaunchedTarget(
+            run_id=request.run_id,
+            target=request.target,
+            endpoint=HttpUrl(f"http://gateway.invalid/runs/{request.run_id}/mcp"),
+            handle=f"{request.run_id}/{request.target}",
+        )
+        self.running[target.handle] = target
+        return target
+
+    async def remove(self, target: LaunchedTarget) -> None:
+        self._gateway.unmount(target.target, run_id=target.run_id)
+        self.running.pop(target.handle, None)
+
+
+class GatewaySessions:
+    """Opens fake-gateway sessions; the endpoint's run comes from its ``/runs/<run>/`` path."""
+
+    def __init__(self, gateway: FakeGateway) -> None:
+        self._gateway = gateway
+
+    def open(self, endpoint: HttpUrl, token: SecretStr) -> AbstractAsyncContextManager[ToolSession]:
+        return self._open(endpoint, token)
+
+    @asynccontextmanager
+    async def _open(self, endpoint: HttpUrl, token: SecretStr) -> AsyncIterator[ToolSession]:
+        parts = (endpoint.path or "").strip("/").split("/")
+        run = parts[1] if len(parts) >= 2 and parts[0] == "runs" else None
+        async with self._gateway.session(token, endpoint=run) as session:
+            yield session
+
+
+class _ReportingSession:
+    """Reports every call as a worker ``ToolCalled`` event."""
+
+    def __init__(self, session: ToolSession, spec: PhaseSpec, on_event: EventCallback) -> None:
+        self._session = session
+        self._spec = spec
+        self._on_event = on_event
+        self._ids = itertools.count(1)
+
+    async def list_tools(self) -> tuple[ToolSpec, ...]:
+        return await self._session.list_tools()
+
+    async def call(self, tool: str, arguments: JsonObject | None = None) -> ToolResult:
+        call = ToolCall(id=f"call-{next(self._ids)}", name=tool, arguments=arguments or {})
+        return await self.call_tool(call)
+
+    async def call_tool(self, call: ToolCall) -> ToolResult:
+        result = await self._session.call_tool(call)
+        self._on_event(
+            ToolCalled(
+                run_id=self._spec.run_id,
+                origin=Origin.WORKER,
+                occurred_at=utc_now(),
+                phase=self._spec.phase,
+                visit=self._spec.visit,
+                call_id=call.id,
+                tool=call.name,
+                is_error=result.is_error,
+                structured_content=result.structured_content,
+            )
+        )
+        return result
+
+
+type VisitScript = Callable[[PhaseSpec, _ReportingSession], Awaitable[PhaseOutcome]]
+"""One scripted visit: make calls through the session, return the outcome."""
+
+
+class GatewayDispatcher:
+    """Runs each visit with ``script``, in a session opened with the visit's token."""
+
+    def __init__(self, gateway: FakeGateway, script: VisitScript) -> None:
+        self._sessions = GatewaySessions(gateway)
+        self._script = script
+        self.specs: list[PhaseSpec] = []
+        self.cancelled: list[tuple[str, int]] = []
+
+    async def dispatch(self, spec: PhaseSpec, on_event: EventCallback) -> PhaseOutcome:
+        self.specs.append(spec)
+        try:
+            async with self._sessions.open(spec.mcp_url, spec.token) as session:
+                return await self._script(spec, _ReportingSession(session, spec, on_event))
+        except asyncio.CancelledError:
+            self.cancelled.append((spec.phase, spec.visit))
+            raise

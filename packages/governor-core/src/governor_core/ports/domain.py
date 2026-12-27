@@ -1,9 +1,11 @@
 """The ``DomainPack`` port: everything domain-specific (architecture 7.8).
 
-Only the parts 0.4 defines are here: the lifecycle, the goals' tool lists,
-the engine policy and the phase gates. Phase 1 adds the MCP targets, prompts,
-context providers, progress signal, memory policy, output guard and outcome
-builder, so this protocol is **not** frozen yet.
+0.4 defined the lifecycle, the goals' tool lists, the engine policy and the
+phase gates. 1.4 adds :meth:`DomainPack.engine_profile`: the tool servers the
+engine launches, the tool catalog, the checkpoint target and restore skip
+list, the prompts and the progress signal. Phase 1 adds the rest (context
+providers, memory policy, output guard and outcome builder), so this protocol
+is **not** frozen yet.
 """
 
 from __future__ import annotations
@@ -11,11 +13,13 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Protocol, runtime_checkable
 
+from governor_core.engine.profile import EngineProfile
 from governor_core.engine_policy import EnginePolicy, NullEnginePolicy
 from governor_core.fail_mode import FailMode
 from governor_core.hooks import PhaseGate
 from governor_core.lifecycle.loader import GoalToolLists
 from governor_core.lifecycle.schema import LifecycleSchema
+from governor_core.policy.catalog import ToolCatalog
 from governor_core.registry import Port
 
 __all__ = ["DOMAIN_PORT", "DomainPack", "StubDomainPack"]
@@ -42,6 +46,10 @@ class DomainPack(Protocol):
         """The domain's gates, which run after the core's generic gates."""
         ...
 
+    def engine_profile(self) -> EngineProfile:
+        """What the engine launches, checkpoints and prompts with (plan 1.4)."""
+        ...
+
 
 class StubDomainPack:
     """A domain pack assembled from given parts."""
@@ -53,11 +61,13 @@ class StubDomainPack:
         policy: EnginePolicy | None = None,
         gates: Iterable[PhaseGate] = (),
         goal_tools: GoalToolLists | None = None,
+        profile: EngineProfile | None = None,
     ) -> None:
         self._schema = schema
         self._policy = policy or NullEnginePolicy()
         self._gates = tuple(gates)
         self._goal_tools = goal_tools or {}
+        self._profile = profile or EngineProfile(tool_catalog=ToolCatalog(tools=()))
 
     @property
     def name(self) -> str:
@@ -74,6 +84,9 @@ class StubDomainPack:
 
     def phase_gates(self) -> tuple[PhaseGate, ...]:
         return self._gates
+
+    def engine_profile(self) -> EngineProfile:
+        return self._profile
 
 
 DOMAIN_PORT = Port[DomainPack](name="domain", fail_mode=FailMode.CLOSED)

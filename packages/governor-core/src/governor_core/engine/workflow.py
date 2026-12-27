@@ -1,0 +1,892 @@
+"""The workflow engine: one run from submit to its result (plan 1.4).
+
+Ported from GOVERNOR's ``WorkflowEngine.run`` and the start of
+``runner.py``, with the data-science actions moved into the domain's
+``EnginePolicy`` (architecture 7.8). The run start, in order:
+
+1. bind and price the models (:func:`~governor_core.engine.pricing.bind_models`);
+2. launch the domain's tool servers (``ToolServerLauncher``) and open the
+   engine's tool session with its engine token;
+3. check the gateway lists every tool the engine role needs, then run
+   ``preflight``, which halts the run or seeds its configuration;
+4. choose where to start (:func:`~governor_core.engine.checkpoints.plan_start`)
+   and restore that checkpoint, skipping the keys the new run set;
+5. run phase visits until the lifecycle ends or a halt.
+
+Each visit: ``on_phase_start``, mint the visit's token, dispatch the
+:class:`PhaseSpec` to the worker (cancelling it when the deadline passes),
+close the visit on every tool server (``cancel_jobs``), ``on_phase_end``,
+close the phase span, then the state machine: open findings, stagnation,
+the transition, the backtrack cap and pruning, the checkpoint commit and
+``should_halt``. ``finalize`` builds the domain's outcome. Every policy hook
+runs through :func:`~governor_core.engine_tools.run_policy_hook`, and every
+engine tool call goes through the facade, so a denial fails the run.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable, Mapping
+from contextlib import AbstractAsyncContextManager, AsyncExitStack
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
+from typing import Protocol, runtime_checkable
+
+from pydantic import HttpUrl, SecretStr, ValidationError
+
+from governor_core.budget import BudgetDimension, utc_now
+from governor_core.engine.backtrack import BacktrackCap, BacktrackLimitError
+from governor_core.engine.checkpoints import (
+    CHECKPOINT_INDEX_ENTRY,
+    Boundary,
+    CheckpointIndex,
+    CheckpointRef,
+    StartKind,
+    StartPoint,
+    plan_start,
+)
+from governor_core.engine.dispatch import PhaseDispatcher
+from governor_core.engine.pricing import ModelPricing, bind_models
+from governor_core.engine.profile import (
+    CANCEL_JOBS,
+    LOAD_CHECKPOINT,
+    SAVE_CHECKPOINT,
+    EngineProfile,
+    control_plane_tools,
+)
+from governor_core.engine.progress import (
+    PLATEAU_CEILING,
+    Progress,
+    StagnationRule,
+    StagnationTracker,
+)
+from governor_core.engine.prompting import (
+    OpenFinding,
+    attempt_sections,
+    directive_sections,
+    finding_sections,
+    finish_tool_spec,
+)
+from governor_core.engine.run import (
+    CANCELLED,
+    FAILED,
+    INVALID_TRANSITION,
+    LOOP_GUARD,
+    MAX_ITERATIONS,
+    TERMINAL_SUCCESS,
+    RunRequest,
+    RunResult,
+)
+from governor_core.engine.transitions import (
+    InvalidTransitionError,
+    resolve_transition,
+    transition_direction,
+)
+from governor_core.engine_policy import (
+    FinalizeContext,
+    Halt,
+    HaltContext,
+    PhaseEnd,
+    PhaseEndContext,
+    PhaseEndResult,
+    PhaseStartContext,
+    PreflightContext,
+    VisitRecord,
+    resolve_phase_end,
+)
+from governor_core.engine_tools import (
+    DenialLedger,
+    EngineTools,
+    ensure_no_denials,
+    run_policy_hook,
+    verify_declared_tools,
+)
+from governor_core.errors import ConfigurationError
+from governor_core.events import (
+    EventBus,
+    Origin,
+    PhaseFinished,
+    PhaseStarted,
+    RunFinished,
+    ToolCalled,
+)
+from governor_core.lifecycle.loader import EngineGrants, ResolvedLifecycle, resolve_lifecycle
+from governor_core.policy.model import RoleKind
+from governor_core.policy.names import QualifiedTool
+from governor_core.ports.credentials import CredentialIssuer, TokenRequest
+from governor_core.ports.domain import DomainPack
+from governor_core.ports.launcher import ImageRef, LaunchedTarget, LaunchRequest, ToolServerLauncher
+from governor_core.ports.monitor import Monitor, Span, SpanKind
+from governor_core.ports.run_store import EntryNotFoundError, RunStore, StoredRef, StoreTree
+from governor_core.ports.runtime import PhaseOutcome, PhaseSpec
+from governor_core.ports.tools import ToolSession
+from governor_core.types.cost import Cost
+from governor_core.types.directives import BacktrackDirective
+from governor_core.types.json import JsonObject, JsonValue
+from governor_core.types.messages import Section, Source
+
+__all__ = [
+    "DEFAULT_MAX_ITERATIONS",
+    "SUMMARY_ENTRY",
+    "ToolSessionFactory",
+    "WorkflowEngine",
+    "resolve_domain",
+]
+
+_log = logging.getLogger(__name__)
+
+DEFAULT_MAX_ITERATIONS = 50
+"""GOVERNOR's ``MAX_ITERATIONS``: phase visits per run."""
+
+SUMMARY_ENTRY = "summary.json"
+DENIALS_ENTRY = "denials.json"
+AUDIENCE = ("mcp-gateway", "llm-gateway")
+
+
+@runtime_checkable
+class ToolSessionFactory(Protocol):
+    """Opens a ``ToolSession`` to a gateway endpoint with a bearer token."""
+
+    def open(
+        self, endpoint: HttpUrl, token: SecretStr
+    ) -> AbstractAsyncContextManager[ToolSession]: ...
+
+
+type Sleep = Callable[[float], Awaitable[None]]
+
+
+def _phase_end(context: PhaseEndContext, result: PhaseEndResult) -> PhaseEnd:
+    """Apply the overrides. A visit's own undeclared trigger is kept, so the
+    state machine ends the run with ``invalid_transition``, as GOVERNOR did;
+    an override that names an undeclared trigger fails the run."""
+    if result.trigger is None and context.trigger not in context.triggers:
+        widened = replace(context, triggers=(*context.triggers, context.trigger))
+        return resolve_phase_end(widened, result)
+    return resolve_phase_end(context, result)
+
+
+def resolve_domain(domain: DomainPack) -> ResolvedLifecycle:
+    """The domain's lifecycle resolved as the engine runs it.
+
+    The engine role gets the core's control-plane tools for the domain's
+    tool servers and the tools its ``EnginePolicy`` declares. The policy
+    compiler and the fake gateway must compile the same policy.
+    """
+    schema = domain.lifecycle()
+    profile = domain.engine_profile()
+    return resolve_lifecycle(
+        schema,
+        catalog=profile.tool_catalog,
+        goal_tools=domain.goal_tool_lists(schema),
+        engine=EngineGrants(
+            control_plane=control_plane_tools(profile),
+            declared=domain.engine_policy().declared_tools,
+        ),
+    )
+
+
+class _Cancelled(Exception):
+    """The run API cancelled the run."""
+
+
+@dataclass(slots=True)
+class _Visit:
+    record: VisitRecord
+    tools_called: frozenset[str]
+    score: Progress | None
+
+
+@dataclass(slots=True)
+class _RunState:
+    """What the run knows while it runs."""
+
+    request: RunRequest
+    started_at: datetime
+    ledger: DenialLedger = field(default_factory=DenialLedger)
+    launched: list[LaunchedTarget] = field(default_factory=list)
+    goal: str | None = None
+    fingerprint: str | None = None
+    start: StartPoint | None = None
+    committed: list[Boundary] = field(default_factory=list)
+    committed_tools: list[frozenset[str]] = field(default_factory=list)
+    attempts: list[VisitRecord] = field(default_factory=list)
+    history: list[VisitRecord] = field(default_factory=list)
+    findings: list[OpenFinding] = field(default_factory=list)
+    phases_visited: list[str] = field(default_factory=list)
+    backtracks: int = 0
+    tool_calls: int = 0
+    cost: Cost = field(default_factory=Cost)
+    termination: str | None = None
+    detail: JsonObject = field(default_factory=dict)
+    error: str | None = None
+    domain_outcome: JsonObject = field(default_factory=dict)
+
+
+class WorkflowEngine:
+    """Runs one run at a time for one domain. Dependencies arrive through the constructor."""
+
+    def __init__(
+        self,
+        *,
+        domain: DomainPack,
+        dispatcher: PhaseDispatcher,
+        launcher: ToolServerLauncher,
+        sessions: ToolSessionFactory,
+        issuer: CredentialIssuer,
+        run_store: RunStore,
+        pricing: ModelPricing,
+        monitor: Monitor,
+        bus: EventBus,
+        images: Mapping[str, ImageRef],
+        default_models: Mapping[str, str] | None = None,
+        gateway_mcp_url: HttpUrl | None = None,
+        max_iterations: int = DEFAULT_MAX_ITERATIONS,
+        token_ttl: timedelta = timedelta(minutes=10),
+        # token_ttl is the margin past a visit's deadline that its token stays valid.
+        engine_token_ttl: timedelta = timedelta(hours=12),
+        clock: Callable[[], datetime] = utc_now,
+        sleep: Sleep = asyncio.sleep,
+    ) -> None:
+        self._domain = domain
+        self._policy = domain.engine_policy()
+        self._profile: EngineProfile = domain.engine_profile()
+        self._schema = domain.lifecycle()
+        self._control_plane = control_plane_tools(self._profile)
+        self._resolved: ResolvedLifecycle = resolve_domain(domain)
+        engine_roles = [
+            r.name for r in self._resolved.policy.roles.values() if r.kind is RoleKind.ENGINE
+        ]
+        if len(engine_roles) != 1:
+            raise ConfigurationError(
+                f"the lifecycle must declare exactly one engine role, found {engine_roles}"
+            )
+        self._engine_role = engine_roles[0]
+        missing_images = [t for t in self._profile.tool_servers if t not in images]
+        if missing_images:
+            raise ConfigurationError(f"no image configured for tool servers {missing_images}")
+        if not self._profile.tool_servers and gateway_mcp_url is None:
+            raise ConfigurationError("the domain launches no tool server; set a gateway MCP URL")
+        for phase in self._schema.phases:
+            self._profile.prompt_text(phase.prompt)
+        self._dispatcher = dispatcher
+        self._launcher = launcher
+        self._sessions = sessions
+        self._issuer = issuer
+        self._store = run_store
+        self._pricing = pricing
+        self._monitor = monitor
+        self._bus = bus
+        self._images = dict(images)
+        self._default_models = dict(default_models or {})
+        self._gateway_mcp_url = gateway_mcp_url
+        self._max_iterations = max_iterations
+        self._token_ttl = token_ttl
+        self._engine_token_ttl = engine_token_ttl
+        self._clock = clock
+        self._sleep = sleep
+        signal = self._profile.progress_signal
+        self._stagnation = signal.stagnation if signal is not None else StagnationRule()
+
+    @property
+    def lifecycle(self) -> ResolvedLifecycle:
+        return self._resolved
+
+    # ----- the run ---------------------------------------------------------------
+
+    async def run(self, request: RunRequest, cancel: asyncio.Event | None = None) -> RunResult:
+        """Run ``request`` to its end. Never raises for a failed run: see ``RunResult.error``.
+
+        Setting ``cancel`` stops the run at the next step; a running visit
+        is cancelled on the worker and closed first.
+        """
+        cancel = cancel or asyncio.Event()
+        state = _RunState(request=request, started_at=self._clock())
+        with self._monitor.span(
+            "governor.workflow",
+            SpanKind.RUN,
+            attributes={"governor.run_id": request.run_id},
+        ) as span:
+            try:
+                await self._run(state, cancel)
+            except _Cancelled:
+                state.termination = CANCELLED
+            except Exception as exc:
+                _log.exception("Run %s failed", request.run_id)
+                state.termination = FAILED
+                state.error = f"{type(exc).__name__}: {exc}"
+                span.record_error(exc)
+            finally:
+                await self._remove_targets(state)
+            result = self._result(state)
+            span.set_attributes(
+                {
+                    "governor.termination_reason": result.termination_reason,
+                    "governor.backtracks": result.backtracks,
+                    "governor.resumed": result.start is not StartKind.FRESH,
+                    "governor.tool_calls": result.tool_calls,
+                    "governor.cost_usd": str(result.cost.usd),
+                }
+            )
+        try:
+            await self._write_records(result)
+        except Exception:
+            # The result still reaches the caller and the bus; the records are lost.
+            _log.exception("Could not write the records of run %s", request.run_id)
+        self._bus.publish(
+            RunFinished(
+                run_id=request.run_id,
+                origin=Origin.ENGINE,
+                occurred_at=self._clock(),
+                termination_reason=result.termination_reason,
+                cost=result.cost,
+            )
+        )
+        return result
+
+    async def _run(self, state: _RunState, cancel: asyncio.Event) -> None:
+        request = state.request
+        models = bind_models(
+            self._schema, {**self._default_models, **request.models}, self._pricing
+        )
+        for target in self._profile.tool_servers:
+            self._check_cancel(cancel)
+            state.launched.append(
+                await self._launcher.launch(
+                    LaunchRequest(
+                        run_id=request.run_id,
+                        target=target,
+                        image=self._images[target],
+                        options=request.launch_options,
+                    )
+                )
+            )
+        endpoint = state.launched[0].endpoint if state.launched else self._gateway_mcp_url
+        assert endpoint is not None  # checked in __init__
+        token = await self._issuer.mint(
+            TokenRequest(
+                run_id=request.run_id,
+                sub=f"{request.run_id}/engine",
+                role=self._engine_role,
+                audience=("mcp-gateway",),
+                ttl=self._engine_token_ttl,
+            )
+        )
+        async with AsyncExitStack() as stack:
+            session = await stack.enter_async_context(self._sessions.open(endpoint, token.token))
+            tools = EngineTools(session, state.ledger, clock=self._clock)
+            await verify_declared_tools(session, self._policy.declared_tools | self._control_plane)
+            self._check_cancel(cancel)
+            preflight = await run_policy_hook(
+                state.ledger,
+                "preflight",
+                lambda: self._policy.preflight(PreflightContext(request.run_id, tools)),
+            )
+            if isinstance(preflight, Halt):
+                state.termination = preflight.reason
+                state.detail = dict(preflight.detail)
+                return
+            state.goal, state.fingerprint = preflight.goal, preflight.fingerprint
+            await self._start(state, tools)
+            try:
+                await self._visits(state, tools, endpoint, models, cancel)
+            finally:
+                if state.termination not in (None, CANCELLED):
+                    termination = state.termination
+                    state.domain_outcome = await run_policy_hook(
+                        state.ledger,
+                        "finalize",
+                        lambda: self._policy.finalize(
+                            FinalizeContext(
+                                request.run_id, tuple(state.history), tools, termination
+                            )
+                        ),
+                    )
+
+    def _check_cancel(self, cancel: asyncio.Event) -> None:
+        if cancel.is_set():
+            raise _Cancelled
+
+    # ----- start: resume, restart or fresh -----------------------------------------
+
+    async def _start(self, state: _RunState, tools: EngineTools) -> None:
+        request = state.request
+        checkpointed = self._profile.checkpoint_target is not None
+        candidates = await self._indexes(request.run_id) if checkpointed else []
+        start = plan_start(
+            self._schema,
+            candidates,
+            fingerprint=state.fingerprint if checkpointed else None,
+            goal=state.goal,
+            resume=request.resume,
+            restart_from=request.restart_from,
+        )
+        if start.restore is not None and not await self._restore(state, tools, start.restore):
+            if start.kind is StartKind.RESTART:
+                raise RuntimeError(f"checkpoint restore failed for the restart from {start.phase}")
+            start = StartPoint(
+                StartKind.FRESH,
+                self._schema.initial_phase,
+                source_run=start.source_run,
+                note="Checkpoint restore failed. Starting fresh.",
+            )
+        if start.note:
+            _log.info("Run %s: %s", request.run_id, start.note)
+        state.start = start
+        state.committed = list(start.committed)
+        state.committed_tools = [frozenset() for _ in start.committed]
+        state.attempts = list(start.attempts)
+        state.history = sorted(
+            [*start.attempts, *(b.record for b in start.committed)], key=lambda r: r.ended_at
+        )
+
+    async def _indexes(self, run_id: str) -> list[CheckpointIndex]:
+        found: list[CheckpointIndex] = []
+        for other in await self._store.runs(StoreTree.RECORDS):
+            if other == run_id:
+                continue
+            ref = StoredRef(run_id=other, tree=StoreTree.RECORDS, name=CHECKPOINT_INDEX_ENTRY)
+            try:
+                found.append(CheckpointIndex.model_validate_json(await self._store.read(ref)))
+            except EntryNotFoundError:
+                continue
+            except ValidationError:
+                _log.warning("Ignoring an unreadable checkpoint index in run %s", other)
+        return found
+
+    async def _restore(self, state: _RunState, tools: EngineTools, ref: CheckpointRef) -> bool:
+        target = self._profile.checkpoint_target
+        assert target is not None
+        result = await tools.call(
+            QualifiedTool(target=target, tool=LOAD_CHECKPOINT),
+            {
+                "run_id": ref.run_id,
+                "name": ref.name,
+                "sha256": ref.sha256,
+                "skip_keys": list[JsonValue](sorted(self._profile.restore_skip_keys)),
+            },
+        )
+        ensure_no_denials(state.ledger, after=LOAD_CHECKPOINT)
+        if result.is_error:
+            _log.warning("Checkpoint restore failed: %s", result.text[:300])
+            return False
+        return True
+
+    # ----- visits ------------------------------------------------------------------
+
+    async def _visits(
+        self,
+        state: _RunState,
+        tools: EngineTools,
+        endpoint: HttpUrl,
+        models: Mapping[str, str],
+        cancel: asyncio.Event,
+    ) -> None:
+        assert state.start is not None
+        cap = BacktrackCap(self._schema.max_backtracks)
+        tracker = StagnationTracker(self._stagnation)
+        phase = state.start.phase
+        inbound: BacktrackDirective | None = None
+        for visit in range(self._max_iterations):
+            self._check_cancel(cancel)
+            state.phases_visited.append(phase)
+            directive, inbound = inbound, None
+            done = await self._visit(
+                state, tools, endpoint, models, phase, visit, directive, cancel
+            )
+            record = done.record
+            state.history.append(record)
+            state.tool_calls += record.outcome.stats.tool_calls
+            state.cost = state.cost + record.outcome.cost
+            state.committed.append(
+                Boundary(phase_index=len(state.committed), record=record, checkpoint=None)
+            )
+            state.committed_tools.append(done.tools_called)
+            self._update_findings(state, record)
+
+            halt = tracker.observe(done.score, record.trigger)
+            target: str | None = None
+            try:
+                target = resolve_transition(self._schema.get_phase(phase), record.trigger)
+            except InvalidTransitionError:
+                state.termination = INVALID_TRANSITION
+                _log.warning("Phase %s has no transition for %r", phase, record.trigger)
+            if halt is not None:
+                state.termination = halt
+            elif state.termination is None:
+                if target is None:
+                    state.termination = TERMINAL_SUCCESS
+                elif target in [b.phase for b in state.committed[:-1]]:
+                    if record.directive is not None:
+                        inbound = record.directive
+                    try:
+                        cap.record(phase, target)
+                    except BacktrackLimitError as exc:
+                        state.termination = PLATEAU_CEILING if tracker.at_ceiling() else LOOP_GUARD
+                        state.detail = {"from": exc.from_phase, "to": exc.to_phase}
+                    else:
+                        state.backtracks += 1
+                        self._prune(state, target)
+            next_phase = None if state.termination == INVALID_TRANSITION else target
+            await self._commit(state, tools, record, next_phase)
+            if state.termination is not None:
+                return
+            stop = self._policy.should_halt(
+                HaltContext(state.request.run_id, tuple(state.history), record.trigger)
+            )
+            if stop is not None:
+                state.termination = stop.reason
+                state.detail = dict(stop.detail)
+                return
+            assert target is not None
+            phase = target
+        state.termination = MAX_ITERATIONS
+
+    def _update_findings(self, state: _RunState, record: VisitRecord) -> None:
+        directive = record.directive
+        if (
+            record.trigger == self._schema.success_trigger
+            and directive is not None
+            and directive.required_tools
+        ):
+            state.findings.append(
+                OpenFinding(directive, record.phase, origin_index=len(state.committed) - 1)
+            )
+        called = frozenset().union(*state.committed_tools)
+        state.findings = [
+            f
+            for f in state.findings
+            if not all(str(t) in called for t in f.directive.required_tools)
+        ]
+
+    def _prune(self, state: _RunState, target: str) -> None:
+        index = next(i for i, b in enumerate(state.committed) if b.phase == target)
+        state.attempts.extend(b.record for b in state.committed[index:])
+        del state.committed[index:]
+        del state.committed_tools[index:]
+        state.findings = [f for f in state.findings if f.origin_index < index]
+
+    async def _visit(
+        self,
+        state: _RunState,
+        tools: EngineTools,
+        endpoint: HttpUrl,
+        models: Mapping[str, str],
+        phase: str,
+        visit: int,
+        inbound: BacktrackDirective | None,
+        cancel: asyncio.Event,
+    ) -> _Visit:
+        run_id = state.request.run_id
+        phase_def = self._schema.get_phase(phase)
+        budgets = self._schema.phase_budgets(phase)
+        opened = self._clock()
+        deadline = (
+            opened + timedelta(seconds=budgets.deadline_seconds)
+            if budgets.deadline_seconds is not None
+            else None
+        )
+        start = await run_policy_hook(
+            state.ledger,
+            "on_phase_start",
+            lambda: self._policy.on_phase_start(
+                PhaseStartContext(run_id, phase, visit, inbound, tuple(state.history), tools)
+            ),
+        )
+        system: tuple[Section, ...] = (
+            Section(
+                text=self._profile.prompt_text(phase_def.prompt),
+                source=Source.INSTRUCTION,
+                key="prompt",
+            ),
+            *(directive_sections(inbound) if inbound is not None else ()),
+            *finding_sections(state.findings),
+            *attempt_sections(phase, state.attempts),
+            *start.sections,
+        )
+        token = await self._issuer.mint(
+            TokenRequest(
+                run_id=run_id,
+                sub=f"{run_id}/phase-{visit}",
+                role=self._resolved.phase_role(phase, state.goal),
+                deny=inbound.forbidden_tools if inbound is not None else frozenset(),
+                audience=AUDIENCE,
+                ttl=self._phase_token_ttl(budgets.deadline_seconds),
+            )
+        )
+        with self._monitor.span(
+            f"phase.{phase}",
+            SpanKind.PHASE,
+            attributes={
+                "governor.phase": phase,
+                "governor.phase.visit": visit,
+                "governor.phase.has_inbound_directive": inbound is not None,
+                "governor.phase.open_findings": len(state.findings),
+                "governor.phase.prior_attempts": len(state.attempts),
+            },
+        ) as span:
+            carrier: dict[str, str] = {}
+            self._monitor.inject(carrier)
+            spec = PhaseSpec(
+                run_id=run_id,
+                phase=phase,
+                visit=visit,
+                system=system,
+                mcp_url=endpoint,
+                token=token.token,
+                model_tier=self._schema.phase_model_tier(phase),
+                model=models[phase],
+                budgets=budgets,
+                deadline=deadline,
+                triggers=phase_def.triggers,
+                finish_tool=finish_tool_spec(phase_def.triggers),
+                directive=inbound,
+                span_context=carrier,
+            )
+            self._bus.publish(
+                PhaseStarted(
+                    run_id=run_id,
+                    origin=Origin.ENGINE,
+                    occurred_at=self._clock(),
+                    phase=phase,
+                    visit=visit,
+                )
+            )
+            events: list[ToolCalled] = []
+
+            def on_event(event: ToolCalled) -> None:
+                if (event.run_id, event.phase, event.visit) != (run_id, phase, visit):
+                    _log.warning("Dropping a tool event for another visit: %s", event)
+                    return
+                events.append(event)
+                self._bus.publish(event)
+
+            outcome = await self._dispatch(spec, on_event, deadline, cancel)
+            await self._close_visit(state, tools, visit)
+            if outcome is None:
+                raise _Cancelled
+            own_trigger = outcome.trigger or self._schema.budget_exhausted_trigger(phase)
+            end_context = PhaseEndContext(
+                run_id,
+                phase,
+                visit,
+                outcome,
+                own_trigger,
+                phase_def.triggers,
+                tuple(events),
+                tuple(state.history),
+                tools,
+            )
+            override = await run_policy_hook(
+                state.ledger, "on_phase_end", lambda: self._policy.on_phase_end(end_context)
+            )
+            end = _phase_end(end_context, override)
+            signal = self._profile.progress_signal
+            score = signal.score(events) if signal is not None else None
+            self._record_transition(span, phase, own_trigger, end.trigger, outcome, end.overridden)
+            if end.reason:
+                span.set_attributes({"governor.phase.override_reason": end.reason})
+        record = VisitRecord(
+            phase=phase,
+            visit=visit,
+            outcome=outcome,
+            trigger=end.trigger,
+            directive=end.directive,
+            transition_overridden=end.overridden,
+            score=score.value if score is not None else None,
+            started_at=opened,
+            ended_at=self._clock(),
+        )
+        self._bus.publish(
+            PhaseFinished(
+                run_id=run_id,
+                origin=Origin.ENGINE,
+                occurred_at=record.ended_at,
+                phase=phase,
+                visit=visit,
+                trigger=record.trigger,
+                budget_exhausted=outcome.exhausted is not None,
+                cost=outcome.cost,
+            )
+        )
+        return _Visit(record, frozenset(e.tool for e in events), score)
+
+    def _phase_token_ttl(self, deadline_seconds: float | None) -> timedelta:
+        """Long enough for the whole visit: its deadline plus the margin, or the run's lifetime."""
+        if deadline_seconds is None:
+            return self._engine_token_ttl
+        return timedelta(seconds=deadline_seconds) + self._token_ttl
+
+    async def _dispatch(
+        self,
+        spec: PhaseSpec,
+        on_event: Callable[[ToolCalled], None],
+        deadline: datetime | None,
+        cancel: asyncio.Event,
+    ) -> PhaseOutcome | None:
+        """The visit's outcome; a deadline outcome if it passed; ``None`` if cancelled."""
+        work = asyncio.ensure_future(self._dispatcher.dispatch(spec, on_event))
+        cancelled = asyncio.ensure_future(cancel.wait())
+        waits: set[asyncio.Future[object]] = {work, cancelled}  # type: ignore[arg-type]  # mixed result types
+        timer: asyncio.Future[None] | None = None
+        if deadline is not None:
+            remaining = max((deadline - self._clock()).total_seconds(), 0.0)
+            timer = asyncio.ensure_future(self._sleep(remaining))
+            waits.add(timer)  # type: ignore[arg-type]  # see above
+        try:
+            done, _ = await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for waiter in (cancelled, timer):
+                if waiter is not None and not waiter.done():
+                    waiter.cancel()
+        if work in done:
+            return work.result()
+        # The deadline passed or the run was cancelled: stop the worker's run
+        # and wait for it to stop (the dispatcher's contract) before going on.
+        work.cancel()
+        try:
+            await work
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            _log.warning("The cancelled phase run ended with an error", exc_info=True)
+        if cancel.is_set():
+            return None
+        _log.warning("Phase %s visit %d passed its deadline", spec.phase, spec.visit)
+        return PhaseOutcome(exhausted=BudgetDimension.DEADLINE)
+
+    async def _close_visit(self, state: _RunState, tools: EngineTools, visit: int) -> None:
+        """The visit fence's engine side: every tool server cancels the run's jobs and drains."""
+        for target in self._profile.tool_servers:
+            result = await tools.call(
+                QualifiedTool(target=target, tool=CANCEL_JOBS), {"visit": visit}
+            )
+            if result.is_error:
+                raise RuntimeError(f"{target} could not close visit {visit}: {result.text[:300]}")
+        ensure_no_denials(state.ledger, after=CANCEL_JOBS)
+
+    def _record_transition(
+        self,
+        span: Span,
+        phase: str,
+        own_trigger: str,
+        trigger: str,
+        outcome: PhaseOutcome,
+        overridden: bool,
+    ) -> None:
+        attributes: dict[str, JsonValue] = {
+            "governor.phase.transition_trigger": trigger,
+            "governor.phase.transition_overridden": overridden,
+            "governor.phase.budget_exhausted": outcome.exhausted is not None,
+            "governor.phase.tool_calls": outcome.stats.tool_calls,
+            "governor.phase.turns": outcome.stats.turns,
+            "governor.phase.cost_usd": str(outcome.cost.usd),
+        }
+        if outcome.exhausted is not None:
+            attributes["governor.phase.exhausted"] = outcome.exhausted.value
+        if outcome.exited_by is not None:
+            attributes["governor.phase.exited_by"] = outcome.exited_by
+        if trigger != own_trigger:
+            attributes["governor.phase.specialist_trigger"] = own_trigger
+        try:
+            target = resolve_transition(self._schema.get_phase(phase), trigger)
+        except InvalidTransitionError:
+            pass
+        else:
+            attributes["governor.phase.transition_target"] = target or "end"
+            attributes["governor.phase.transition_direction"] = transition_direction(
+                self._schema, phase, target
+            ).value
+        span.set_attributes(attributes)
+
+    # ----- checkpoints and records ------------------------------------------------
+
+    async def _commit(
+        self, state: _RunState, tools: EngineTools, record: VisitRecord, next_phase: str | None
+    ) -> None:
+        """Save the ledger checkpoint, then commit it in the run's index."""
+        target = self._profile.checkpoint_target
+        if target is None or state.fingerprint is None:
+            return
+        run_id = state.request.run_id
+        result = await tools.call(
+            QualifiedTool(target=target, tool=SAVE_CHECKPOINT),
+            {
+                "phase": record.phase,
+                "phase_index": len(state.committed) - 1,
+                "visit": record.visit,
+            },
+        )
+        ensure_no_denials(state.ledger, after=SAVE_CHECKPOINT)
+        latest: CheckpointRef | None = None
+        content = result.structured_content or {}
+        if result.is_error:
+            _log.warning("save_checkpoint failed for %s: %s", record.phase, result.text[:300])
+        else:
+            try:
+                latest = CheckpointRef.model_validate(
+                    {"run_id": run_id, "name": content.get("name"), "sha256": content.get("sha256")}
+                )
+            except ValidationError:
+                _log.warning("save_checkpoint returned no name and hash: %s", content)
+        if state.committed and state.committed[-1].record is record:
+            state.committed[-1] = state.committed[-1].model_copy(update={"checkpoint": latest})
+        index = CheckpointIndex(
+            run_id=run_id,
+            fingerprint=state.fingerprint,
+            goal=state.goal,
+            committed=tuple(state.committed),
+            attempts=tuple(state.attempts),
+            latest=latest,
+            next_phase=next_phase,
+            updated_at=self._clock(),
+        )
+        await self._store.write(
+            StoredRef(run_id=run_id, tree=StoreTree.RECORDS, name=CHECKPOINT_INDEX_ENTRY),
+            index.model_dump_json(indent=2).encode(),
+        )
+
+    async def _remove_targets(self, state: _RunState) -> None:
+        for target in reversed(state.launched):
+            try:
+                await self._launcher.remove(target)
+            except Exception:
+                _log.exception("Could not remove tool server %s", target.handle)
+
+    def _result(self, state: _RunState) -> RunResult:
+        start = state.start
+        return RunResult(
+            run_id=state.request.run_id,
+            termination_reason=state.termination or FAILED,
+            detail=state.detail,
+            error=state.error,
+            start=start.kind if start is not None else StartKind.FRESH,
+            start_note=start.note if start is not None else "",
+            source_run=start.source_run if start is not None else None,
+            goal=state.goal,
+            fingerprint=state.fingerprint,
+            phases_visited=tuple(state.phases_visited),
+            committed=tuple(b.record for b in state.committed),
+            attempts=tuple(state.attempts),
+            backtracks=state.backtracks,
+            tool_calls=state.tool_calls,
+            cost=state.cost,
+            domain_outcome=state.domain_outcome,
+            denials=state.ledger.denials,
+            started_at=state.started_at,
+            finished_at=self._clock(),
+        )
+
+    async def _write_records(self, result: RunResult) -> None:
+        """The run's summary and its denials, in the records only the engine writes."""
+        run_id = result.run_id
+        for name, data in (
+            (SUMMARY_ENTRY, result.model_dump_json(indent=2)),
+            (
+                DENIALS_ENTRY,
+                "[" + ",".join(d.model_dump_json() for d in result.denials) + "]",
+            ),
+        ):
+            await self._store.write(
+                StoredRef(run_id=run_id, tree=StoreTree.RECORDS, name=name), data.encode()
+            )
