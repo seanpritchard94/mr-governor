@@ -28,7 +28,7 @@ The design principles in the reference architecture are binding. In particular: 
 
 ## Layering and Boundaries
 
-- Enforce layer boundaries in CI with **import-linter**. The core imports nothing else in the workspace and no vendor SDK. Adapters and domain packs import only the core and the MCP kit (section 9 of the reference architecture).
+- Enforce layer boundaries in CI with **import-linter**. Within the workspace, the core imports nothing else, and adapter and domain pack code imports only the core and the MCP kit (tests may also import the testkit). The core imports no vendor SDK (section 9 of the reference architecture).
 - Domain logic calls ports only. It never imports or instantiates a vendor SDK.
 - **Translate at the boundary**: an adapter converts vendor types, errors and response shapes into internal Pydantic models. Nothing from a vendor SDK leaks past the adapter.
 - **Catch vendor exceptions in the adapter**: the adapter turns `httpx` errors, SDK exceptions and the like into domain exceptions or typed results. Callers should not need to know which vendor is in use.
@@ -51,16 +51,16 @@ The design principles in the reference architecture are binding. In particular: 
   warn_required_dynamic_aliases = true
   ```
   Keep any exclusion narrow and comment on it (for example, generated migration code). Don't widen the exclusion to make a failure go away.
-- **pytest** for tests. Workspace packages are installed editable by uv, so don't add `pythonpath` entries to make imports resolve. If async tests are used, set `asyncio_mode = "auto"` once rather than marking each test.
+- **pytest** for tests. `uv sync --all-packages` installs the workspace packages editable, so don't add `pythonpath` entries to make imports resolve. If async tests are used, set `asyncio_mode = "auto"` once rather than marking each test.
 - **pre-commit** hooks run the fast checks locally. CI runs the full set.
-- **One entry point for the build.** `make build` (or an equivalent script) runs lint, format check, type check and tests, and CI runs the same target on every push and pull request. Run it before pushing.
+- **One entry point for the build.** `make build` (or an equivalent script) runs lint, format check, type check, import-linter and tests, and CI runs the same target on every push and pull request. Run it before pushing.
 - **Plain scripts** that must run without the project environment should be avoided. If one is unavoidable, it must not import the package, and its tests belong in the main pytest suite.
 
 ## Type Safety
 
 - **Pydantic models over dicts** for all structured data that crosses a boundary: API request and response bodies, configuration, domain objects, messages between components, and events. Avoid passing `dict` where a typed model can represent the structure.
 - **Use the Pydantic v2 API**: `model_dump()`, `model_validate()`, `model_config = ConfigDict(...)`, and `@field_validator` or `@model_validator` for custom validation. Don't use `.dict()`, `.parse_obj()` or an inner `class Config`.
-- **Forbid unknown fields** on models for input we control (configuration, inbound requests, messages between our services) with `extra="forbid"`, so typos fail loudly. Models that parse vendor responses use `extra="ignore"`, so a new vendor field doesn't break calls.
+- **Forbid unknown fields** on models for input we control or must check strictly (configuration, inbound requests, messages between our services, model-generated tool arguments and structured output) with `extra="forbid"`, so typos fail loudly. Models that parse vendor responses use `extra="ignore"`, so a new vendor field doesn't break calls.
 - **Value types**: use frozen models or frozen dataclasses for catalog entries, enums and other values that should not change. Use an `Enum` only for sets that are closed in code, such as a role's kind (agent or engine). Phases and roles are lifecycle data declared per domain, never core enums.
 - **Typed settings**: load configuration through a typed settings model (pydantic-settings, per the implementation plan), not through scattered environment reads.
 - **Annotate every function signature.** `Any` is allowed only with a comment saying why. A type ignore needs a comment too.
