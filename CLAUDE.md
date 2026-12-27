@@ -18,17 +18,17 @@ The design principles in the reference architecture are binding. In particular: 
 - **OOAD patterns**: use Gang of Four and other established patterns where they fit. Don't force them where they add complexity with no benefit. Patterns already chosen for this project:
   - **Ports and Adapters** (Strategy-like): every pluggable capability (harness, models, memory, guardrails, decision models, observability, tool-server launcher) is a port with adapters. Adapters are discovered through Python entry points, with lazy loading.
   - **Null Object**: observability and memory ports ship a no-op default that fails open. Authorization and guard ports have no "off" mode and fail closed.
-  - **Decorator**: wrap a port to add cross-cutting behavior, such as `MonitoredLLMClient` wrapping an LLM client, or retry or caching around a client.
-  - **Chain of Responsibility**: ordered fallbacks try each handler until one answers, such as a primary geocoder with a fallback, stopping at the first definitive hit.
+  - **Decorator**: wrap a port to add cross-cutting behavior, such as monitoring, a timeout, a circuit breaker or a budget breaker on `ModelClient`. Don't add retry decorators to LLM or tool calls: LLM retries belong to the gateway, tool calls are never retried automatically, and only idempotent calls may retry.
+  - **Chain of Responsibility**: ordered fallbacks try each handler until one answers, such as the decision fallback from a decision model to an LLM judge to the configured fail mode.
   - **Observer**: the engine and worker publish domain events (`PhaseStarted`, `ToolCalled`, `PhaseFinished`, `RunFinished`). Audit, monitoring and memory subscribe. The loop never calls them directly.
   - **Factory**: a registry builds adapters from configuration. Don't add a factory for a single implementation with no seam.
 - **Composition root**: each container has one composition root, which is its entrypoint. Modules never look up a global or reach for a service locator. Dependencies arrive through constructors.
 - **Pure core, I/O at the edges**: put decision logic in pure functions over typed values. Inject `http_get`, `sleep`, `clock` and `log` so policy can be tested with no network and no wall-clock time.
-- **Elegance and organization**: favor clear module boundaries, consistent naming and a logical package layout. Keep each adapter in its own package (`adapters/<vendor>`), as the reference architecture's monorepo layout describes.
+- **Elegance and organization**: favor clear module boundaries, consistent naming and a logical package layout. Keep each adapter in its own package, named as in section 9 of the reference architecture (for example `adapters/llm-anthropic` or `adapters/monitor-phoenix`).
 
 ## Layering and Boundaries
 
-- Enforce layer boundaries in CI with **import-linter** (planned in the implementation plan). The core package must not import from adapters, domain packs or vendor SDKs.
+- Enforce layer boundaries in CI with **import-linter**. The core imports nothing else in the workspace and no vendor SDK. Adapters and domain packs import only the core and the MCP kit (section 9 of the reference architecture).
 - Domain logic calls ports only. It never imports or instantiates a vendor SDK.
 - **Translate at the boundary**: an adapter converts vendor types, errors and response shapes into internal Pydantic models. Nothing from a vendor SDK leaks past the adapter.
 - **Catch vendor exceptions in the adapter**: the adapter turns `httpx` errors, SDK exceptions and the like into domain exceptions or typed results. Callers should not need to know which vendor is in use.
@@ -37,8 +37,8 @@ The design principles in the reference architecture are binding. In particular: 
 ## Tooling
 
 - **Python 3.14** with **uv** as the only package and project manager: a uv workspace at the repository root, one independently versioned project per package. No pip, poetry or pipenv. Commit `uv.lock`. Run everything through `uv run`, never a bare `python`.
-- **Ruff** for linting and formatting: `ruff check` and `ruff format`, configured under `[tool.ruff]` in `pyproject.toml`. The business-location and local-gladiator repos select rule families `E`, `F`, `I`, `UP` and `B`, and ignore `E501` (line length is left to the formatter). Use the same selection unless a reason is written down.
-- **mypy in strict mode** with the Pydantic plugin. Use the settings the other repos use:
+- **Ruff** for linting and formatting: `ruff check` and `ruff format`, configured under `[tool.ruff]` in `pyproject.toml`. Select rule families `E`, `F`, `I`, `UP` and `B`, and ignore `E501` (line length is left to the formatter), unless a reason to differ is written down.
+- **mypy in strict mode** with the Pydantic plugin:
   ```toml
   [tool.mypy]
   python_version = "3.14"
@@ -51,7 +51,7 @@ The design principles in the reference architecture are binding. In particular: 
   warn_required_dynamic_aliases = true
   ```
   Keep any exclusion narrow and comment on it (for example, generated migration code). Don't widen the exclusion to make a failure go away.
-- **pytest** for tests, with `pythonpath` pointing at `src`. If async tests are used, set `asyncio_mode = "auto"` once rather than marking each test.
+- **pytest** for tests. Workspace packages are installed editable by uv, so don't add `pythonpath` entries to make imports resolve. If async tests are used, set `asyncio_mode = "auto"` once rather than marking each test.
 - **pre-commit** hooks run the fast checks locally. CI runs the full set.
 - **One entry point for the build.** `make build` (or an equivalent script) runs lint, format check, type check and tests, and CI runs the same target on every push and pull request. Run it before pushing.
 - **Plain scripts** that must run without the project environment should be avoided. If one is unavoidable, it must not import the package, and its tests belong in the main pytest suite.
@@ -60,8 +60,8 @@ The design principles in the reference architecture are binding. In particular: 
 
 - **Pydantic models over dicts** for all structured data that crosses a boundary: API request and response bodies, configuration, domain objects, messages between components, and events. Avoid passing `dict` where a typed model can represent the structure.
 - **Use the Pydantic v2 API**: `model_dump()`, `model_validate()`, `model_config = ConfigDict(...)`, and `@field_validator` or `@model_validator` for custom validation. Don't use `.dict()`, `.parse_obj()` or an inner `class Config`.
-- **Forbid unknown fields** on models that validate external input (`extra="forbid"`), so typos fail loudly.
-- **Value types**: use frozen models or frozen dataclasses for catalog entries, enums and other values that should not change. Use an `Enum` for fixed sets, such as phases, roles or report types.
+- **Forbid unknown fields** on models for input we control (configuration, inbound requests, messages between our services) with `extra="forbid"`, so typos fail loudly. Models that parse vendor responses use `extra="ignore"`, so a new vendor field doesn't break calls.
+- **Value types**: use frozen models or frozen dataclasses for catalog entries, enums and other values that should not change. Use an `Enum` only for sets that are closed in code, such as a role's kind (agent or engine). Phases and roles are lifecycle data declared per domain, never core enums.
 - **Typed settings**: load configuration through a typed settings model (pydantic-settings, per the implementation plan), not through scattered environment reads.
 - **Annotate every function signature.** `Any` is allowed only with a comment saying why. A type ignore needs a comment too.
 - **Protocols, not ABCs**, for abstractions. They work with mypy and Pydantic and keep adapters decoupled.
@@ -73,8 +73,8 @@ The design principles in the reference architecture are binding. In particular: 
 - **The client is not a security boundary.** Enforcement (tool access, token checks, guardrails) lives in the gateways and services. The agent worker holds no signing keys and no third-party credentials.
 - **Audit comes from the gateway**, not from worker-reported events. Worker events are untrusted and are checked against the gateway's access log.
 - **Persist what you rely on.** Every tool and model call used to reach a conclusion must be recorded with enough detail to trace it back to its source. A code path that discards evidence it later relies on is a bug.
-- **Meter model cost inline** in the same code path that makes the call. Don't reconstruct cost from a transcript afterward. Price tables live in configuration (`pricing.yaml` or equivalent), not in code. An unknown model ID logs a warning once and falls back to a default rate rather than failing.
-- **Redaction before storage**: personal data is removed before it reaches memory or logs, as the implementation plan specifies for memory-service.
+- **Meter model cost inline** in the same code path that makes the call. Don't reconstruct cost from a transcript afterward. The model catalog is the only price list, and preflight rejects a model it cannot price. The budget of record is what the gateway meters.
+- **Redaction before memory**: personal data is removed by memory-service before a memory write is stored.
 
 ## Testing
 
