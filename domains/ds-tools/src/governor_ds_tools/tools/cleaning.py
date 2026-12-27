@@ -360,6 +360,15 @@ async def replace_values(
         if int(numeric.isna().sum()) == before_na:
             replaced_series = numeric
             dtype_promoted = True
+    elif (
+        params.mapping is not None
+        and orig_kind not in ("i", "u", "f")
+        and pd.api.types.is_numeric_dtype(replaced_series)
+    ):
+        # pandas 2 infers the numeric dtype inside replace itself (pandas 3,
+        # which GOVERNOR ran, leaves object dtype for the branch above), so
+        # the remap promoted the column all the same: say so (record 0007).
+        dtype_promoted = True
     df[params.column] = replaced_series
 
     await ledger.put(params.dataset, df)

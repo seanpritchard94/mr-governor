@@ -41,7 +41,7 @@ METRICS_KEY = "metrics"
 DATASET_SHAPE_KEY = "dataset_shape"
 """Structured-content key for ``{"dataset", "rows", "cols"}`` of the dataset a tool acted on."""
 
-RESAMPLED_SPLIT = "resampled_split"
+RESAMPLED_SPLIT = "stack_on_resampled_split"
 """``stack_models`` refused because the training split came from ``resample`` (L1 OOF leak)."""
 
 CV_ON_RESAMPLED = "cv_on_resampled"

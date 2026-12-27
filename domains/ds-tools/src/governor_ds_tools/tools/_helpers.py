@@ -857,6 +857,11 @@ async def maybe_update_best_model(
         await ledger.put("best_model", model)
         await ledger.put("_best_model_score", float(score))
         await ledger.put("_best_model_metric", metric_name)
+        # The column best_model predicts, so the engine's final metric
+        # refresh scores it against the right target even after Cleaning
+        # derived a new one (binarize_target). New in ds-tools: GOVERNOR's
+        # engine scanned the fits' arguments for it instead.
+        await ledger.put("_best_model_target_col", target_col or "")
         # A fresh fit against the current feature set discharges any
         # prior staleness flag set by an FE mutation.
         await clear_best_model_stale_flag(ledger)

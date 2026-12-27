@@ -141,6 +141,7 @@ class _Tool:
     fn: ToolFn[Any] | None = None
     child: FunctionRef | None = None
     reads: ReadsFn | None = None
+    reads_all: bool = False
     builtin: Callable[[Any], Awaitable[types.CallToolResult]] | None = None
 
     def listing(self) -> types.Tool:
@@ -292,6 +293,7 @@ class KitServer:
         params: type[P],
         description: str,
         reads: Callable[[P], Iterable[str]] = lambda _params: (),
+        reads_all: bool = False,
         name: str | None = None,
     ) -> None:
         """Register a long tool that runs as a job in a spawned child process.
@@ -299,6 +301,8 @@ class KitServer:
         ``fn`` must be a module-level function (the child imports it by
         name). ``reads`` names the ledger keys the child gets as its inputs:
         pass only what the tool needs, since the child holds its own copy.
+        ``reads_all`` gives the child every key instead, for a tool whose
+        reads depend on what the ledger holds (ds-tools' ported fits).
         """
         self._register(
             _Tool(
@@ -308,6 +312,7 @@ class KitServer:
                 marks=ToolMarks(job=JobMode.CHILD),
                 child=FunctionRef.of(fn),
                 reads=reads,
+                reads_all=reads_all,
             )
         )
 
@@ -425,11 +430,12 @@ class KitServer:
                 return await fn(ToolContext(ledger=handle, files=self.files, job=control), params)
 
         else:
-            ref, reads = tool.child, tool.reads
+            ref, reads, reads_all = tool.child, tool.reads, tool.reads_all
             assert ref is not None and reads is not None
 
             async def work(control: JobControl) -> ToolOutput:
-                inputs = {key: await handle.get(key) for key in reads(params)}
+                keys = await handle.list_keys() if reads_all else reads(params)
+                inputs = {key: await handle.get(key) for key in keys}
                 done = await run_child(
                     ChildTask(function=ref, params=params, inputs=inputs),
                     progress=control.progress,
