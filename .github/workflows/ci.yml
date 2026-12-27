@@ -83,19 +83,24 @@ jobs:
           uv run pytest "$ADAPTER" "$SERVICE"
       - name: Check that the import contracts catch violations
         run: |
-          violate() { # <file> <import> <description>
+          # Append a forbidden import to <file> and require lint-imports to
+          # report <contract> broken (a configuration error also exits 1, so
+          # the exit code alone proves nothing), then restore the file.
+          violate() { # <file> <import> <contract>
             cp "$1" "$RUNNER_TEMP/original.py"
             echo "import $2  # noqa: F401" >> "$1"
-            if uv run lint-imports --no-logo > /dev/null; then
-              echo "::error::lint-imports passed with $3"
+            if ! uv run lint-imports --no-logo | grep --quiet --fixed-strings "$3 BROKEN"; then
+              echo "::error::lint-imports did not report '$3' broken for $1 importing $2"
               exit 1
             fi
             cp "$RUNNER_TEMP/original.py" "$1"
           }
-          # Each violation breaks exactly one contract.
-          violate packages/governor-core/src/governor_core/__init__.py governor_ci_template_adapter "the core importing an adapter"
-          violate "$ADAPTER/src/governor_ci_template_adapter/__init__.py" governor_ci_template_service "an adapter importing a service"
-          violate "$SERVICE/src/governor_ci_template_service/__init__.py" governor_testkit "a service importing the testkit"
+          violate packages/governor-core/src/governor_core/__init__.py governor_ci_template_adapter \
+            "governor_core imports nothing else in the workspace"
+          violate "$ADAPTER/src/governor_ci_template_adapter/__init__.py" governor_ci_template_service \
+            "Adapters and domains import only governor_core and governor_mcp_kit"
+          violate "$SERVICE/src/governor_ci_template_service/__init__.py" governor_testkit \
+            "Only tests import governor_testkit"
           uv run lint-imports --no-logo
       - name: Build project images
         run: make images
