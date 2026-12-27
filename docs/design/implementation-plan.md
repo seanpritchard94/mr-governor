@@ -2,6 +2,8 @@
 
 **Status:** Draft · **Implements:** the [reference architecture](reference-architecture.md) (approved 2026-12-27) · **Date:** 2026-12-27
 
+This is a plan, not a status report. What has shipped is in the [README](../../README.md) and the pull requests, and decisions taken while building are in [`docs/decisions/`](../decisions/).
+
 ## 1. How to read this plan
 
 The work is split into nine phases. Each is numbered to match a milestone in section 10 of the architecture (Phase 0 is M0, Phase 1 is M1, and so on). Each phase is split into subphases.

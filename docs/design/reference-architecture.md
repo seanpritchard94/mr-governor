@@ -2,6 +2,8 @@
 
 **Status:** Approved 2026-12-27 · **Audience:** principal engineer · **Date:** 2026-12-27
 
+This is the target design, not a record of what is built. Build status is in the [README](../../README.md), and decisions taken since approval are in [`docs/decisions/`](../decisions/).
+
 ## 1. Summary
 
 mr-governor turns GOVERNOR (a phase-gated, tool-constrained agent workflow engine) into a reference architecture for agentic programs. The next capabilities are an MCP gateway, cross-run memory, an LLM gateway, decision models, a pluggable agent harness and guardrails. The design rests on these decisions:
