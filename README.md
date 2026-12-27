@@ -16,6 +16,7 @@ Shipped so far (each line dated):
 - 2026-12-27: spike S4, decision model access (provisional until run with a key).
 - 2026-12-27: spikes S1 and S2, agentgateway MCP and LLM.
 - 2026-12-27: subphase 0.1, the `uv` workspace, its checks and CI, with skeleton `governor-core` and `governor-testkit` packages.
+- 2026-12-27: spikes S3 and S5, Pydantic AI against the port, and RealMLP on Linux with child-process costs.
 
 Decision records are in [`docs/decisions/`](docs/decisions/). Start with the [reference architecture](docs/design/reference-architecture.md), then read the [implementation plan](docs/design/implementation-plan.md).
 

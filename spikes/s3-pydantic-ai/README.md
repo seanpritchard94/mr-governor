@@ -30,7 +30,7 @@ uv sync
 uv run pytest -q        # 41 tests, about 6 seconds
 ```
 
-The project is standalone: it is not a member of the repository's uv workspace, and the repository's mypy, pytest and import-linter runs exclude `spikes/`. Like spike S4, it departs on purpose from CLAUDE.md's rules for workspace code (dicts at boundaries, tests outside the main suite); see review queue, Spike S4, item 10.
+The project is standalone: it is not a member of the repository's uv workspace, and the repository's mypy, pytest and import-linter runs exclude `spikes/`. CLAUDE.md exempts spikes from the workspace's rules.
 
 ## The mapping, as tested
 

@@ -28,7 +28,7 @@ In the container, torch and LightGBM share the system GNU `libgomp`, and scikit-
 
 ## Run it
 
-The spike departs from CLAUDE.md (a bare `python` in the container, scripts outside the main test suite) in the way review queue item Spike S4, 10 describes.
+Like every spike, this one is exempt from the workspace's checks (CLAUDE.md, Tooling).
 
 ```bash
 cd spikes/s5-realmlp-linux
