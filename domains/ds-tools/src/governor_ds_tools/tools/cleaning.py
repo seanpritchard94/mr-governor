@@ -374,7 +374,7 @@ async def replace_values(
     ):
         # pandas 2 infers the numeric dtype inside replace itself (pandas 3,
         # which GOVERNOR ran, leaves object dtype for the branch above), so
-        # the remap promoted the column all the same: say so (record 0007).
+        # the remap promoted the column all the same: say so (record 0008).
         dtype_promoted = True
     df[params.column] = replaced_series
 

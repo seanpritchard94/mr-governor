@@ -1,4 +1,4 @@
-"""TODO: one line on what this service does."""
+"""ds-tools: the data-science domain's MCP tool server (plan 1.2), every tool on the MCP kit."""
 
 from importlib.metadata import version
 

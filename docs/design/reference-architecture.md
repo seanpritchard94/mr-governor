@@ -504,7 +504,8 @@ mr-governor/
     memory-service/         # MCP facade over MemoryStore
     guard-service/          # agentgateway guardrail webhook, hosts a GuardChain
   domains/
-    data-science/           # domain pack, ds-tools MCP server image, evals
+    data-science/           # domain pack, evals
+    ds-tools/               # the ds-tools MCP server image (its own project, so the pack needs no ML stack)
     example/                # small second domain (fitness function)
   infra/
     agentgateway/  phoenix/  mem0/  zep/  certs/  compose/

@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.14"
 # Workspace dependencies also need an entry under [tool.uv.sources].
 # The ML stack follows GOVERNOR's pyproject. pandas stays below 3 for the
-# port (decision record 0007): pandas 3's copy-on-write and default string
+# port (decision record 0008): pandas 3's copy-on-write and default string
 # dtype change behaviour the ported tools were written against.
 dependencies = [
     "catboost>=1.2.8",

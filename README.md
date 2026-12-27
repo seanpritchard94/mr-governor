@@ -24,6 +24,7 @@ Shipped so far (each line dated):
 - 2026-12-27: subphase 1.6, Phoenix: the span contract in `governor_core.telemetry`, the `monitor-phoenix` adapter, the data-science pack's Phoenix eval definitions with a contract test per span filter, and the `infra/phoenix` container (TLS, persistent volume).
 - 2026-12-27: subphase 1.3, the data-science domain pack: lifecycle, prompts, gates, engine policy, progress signal and outcome, against a stand-in ds-tools catalog.
 - 2026-12-27: engine follow-ups to 1.4 and 1.5: run and phase spans by the span contract with the domain's run-span attributes, tool spans in the worker, per-goal prompts and best-seen metrics across visits.
+- 2026-12-27: subphase 1.2, the ds-tools server (`domains/ds-tools`): GOVERNOR's 73 data-science tools as native MCP tools on the kit, long fits as killable child jobs, the engine-only inspection and seeding tools, structured results the pack's gates read, and its HTTPS image started as the launcher does.
 
 Decision records are in [`docs/decisions/`](docs/decisions/). Start with the [reference architecture](docs/design/reference-architecture.md), then read the [implementation plan](docs/design/implementation-plan.md).
 

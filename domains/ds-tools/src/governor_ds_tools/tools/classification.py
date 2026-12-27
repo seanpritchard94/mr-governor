@@ -1236,13 +1236,12 @@ async def _fit_realmlp_in_subprocess(
     estimator: str = "realmlp",
     label: str = "fit_realmlp",
 ) -> Any:
-    """Fit a pytabkit estimator in an isolated subprocess; return it fitted.
+    """Fit a pytabkit estimator; return it fitted.
 
-    ``estimator`` selects RealMLP-TD (default) or TabM, both run
-    through Lightning and need the same isolation. Thin wrapper over
-    :func:`_run_realmlp_worker`, see it and
-    ``governor_server.tools.realmlp_worker`` for the protocol and the
-    libomp/Lightning isolation rationale.
+    ``estimator`` selects RealMLP-TD (default) or TabM. Thin wrapper over
+    :func:`_run_realmlp_worker`. The name is GOVERNOR's, which fitted in
+    a subprocess; ds-tools fits in process, inside the kit's child job
+    (decision record 0005).
     """
     return _run_realmlp_worker(
         payload={
@@ -1264,14 +1263,14 @@ def _predict_realmlp_in_subprocess(
     kind: str,
     progress: Callable[[str], None],
 ) -> np.ndarray:
-    """Run a fitted RealMLP's inference in an isolated subprocess.
+    """Run a fitted RealMLP's inference.
 
     ``kind`` is ``"proba"`` (``predict_proba``) or ``"label"``
-    (``predict``). Isolated for the same reason fit is: RealMLP's
-    predict builds a Lightning Trainer that deadlocks/SIGSEGVs libomp in
-    the parent MCP process (observed in the 2026-05-30-11:46 s6e5 run,
-    which hung ~2 hours at 0% CPU scoring a freshly-fitted model). The
-    parent therefore never imports torch.
+    (``predict``). GOVERNOR ran it in a subprocess because RealMLP's
+    predict builds a Lightning Trainer that hung libomp in its macOS MCP
+    process; ds-tools runs on Linux, where spike S5 found no hang, and
+    every tool that predicts with it runs in the kit's child job
+    (decision record 0005).
     """
     return _run_realmlp_worker(  # type: ignore[no-any-return]  # the worker returns the estimator's untyped predictions
         payload={"model": model, "x": x, "kind": kind},
@@ -1283,8 +1282,10 @@ def _predict_realmlp_in_subprocess(
 
 class _RealMLPSubprocessModel:
     """Picklable sklearn-style estimator that runs **both** fit and
-    inference of a pytabkit model (RealMLP-TD or TabM) in an isolated
-    subprocess.
+    inference of a pytabkit model (RealMLP-TD or TabM) through
+    :func:`_run_realmlp_worker`. The name is GOVERNOR's, where that was a
+    subprocess; in ds-tools it runs in process, in the kit's child job
+    (decision record 0005). GOVERNOR's rationale follows.
 
     A fitted pytabkit classifier is safe to *unpickle* in the
     parent (it just rebuilds tensors), but calling its ``fit`` or
@@ -1363,13 +1364,11 @@ class _RealMLPSubprocessModel:
             self.classes_ = np.asarray(classes)
 
     def _progress(self, msg: str) -> None:
-        logger.debug("RealMLP subprocess: %s", msg)
+        logger.debug("RealMLP: %s", msg)
 
     def fit(self, x: Any, y: Any) -> _RealMLPSubprocessModel:
         # Refit path (sklearn.clone → fit), used by train_final_model's
-        # 100%-data retrain and stack_models' OOF folds. Runs the fit in
-        # a subprocess for the same libomp/Lightning reason as the
-        # original fit, the parent never imports torch. getattr covers
+        # 100%-data retrain and stack_models' OOF folds. getattr covers
         # instances unpickled from runs that predate ``estimator``.
         estimator = getattr(self, "estimator", "realmlp")
         fitted = _run_realmlp_worker(
@@ -1396,9 +1395,8 @@ class _RealMLPSubprocessModel:
         )
 
     def predict(self, x: Any) -> np.ndarray:
-        # predict_proba already routes through the subprocess; deriving
-        # the label here is pure numpy (no torch) and saves a second
-        # subprocess spawn. Map argmax back through classes_ when known.
+        # Deriving the label from predict_proba is pure numpy and saves a
+        # second inference pass. Map argmax back through classes_ when known.
         proba = self.predict_proba(x)
         idx = np.argmax(proba, axis=1)
         classes = getattr(self, "classes_", None)
@@ -1474,7 +1472,9 @@ async def fit_realmlp(
         **user_params,
     }
 
-    # Fit in a fresh Python subprocess. RealMLP runs through PyTorch
+    # GOVERNOR fitted in a fresh Python subprocess, for the reason below;
+    # ds-tools fits in process, in the kit's child job (record 0005).
+    # RealMLP runs through PyTorch
     # Lightning, whose Trainer installs SIGINT/SIGTERM handlers
     # expecting a clean main thread; under the MCP-server's
     # asyncio.to_thread → loop.run_until_complete → fit_realmlp path on
@@ -1488,8 +1488,7 @@ async def fit_realmlp(
     # one else has claimed, and the parent MCP-server process never
     # sees torch or libomp. A SIGSEGV inside the subprocess reaches us
     # as ``rc=-signal.SIGSEGV`` instead of killing the governor.
-    #
-    # See ``governor_server.tools.realmlp_worker`` for the protocol.
+    # ds-tools gets that isolation from the kit's child job instead.
     fitted = await _fit_realmlp_in_subprocess(
         x_train=x_train,
         y_train=y_train,
@@ -1568,9 +1567,8 @@ async def fit_tabm(
 
     See :class:`FitTabMParams` for the architectural-diversity
     rationale. Mirrors fit_realmlp exactly: TabM also runs through
-    PyTorch Lightning, so fit and inference get the same subprocess
-    isolation (see the comments in :func:`fit_realmlp` and
-    ``governor_server.tools.realmlp_worker``). TabM normalizes its own
+    PyTorch Lightning, so fit and inference take the same path (see the
+    comments in :func:`fit_realmlp`). TabM normalizes its own
     inputs, so no StandardScaler wrapping; categoricals are coerced to
     integer codes upstream.
     """

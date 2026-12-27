@@ -5,7 +5,7 @@ Ported from GOVERNOR's ``governor_server/tools/schemas.py``, with three changes:
 - Every model derives from the kit's :class:`~governor_mcp_kit.schemas.ToolParams`,
   so an argument the model does not declare fails validation
   (``extra="forbid"``, CLAUDE.md), where GOVERNOR ignored it (decision
-  record 0007).
+  record 0008).
 - The fields GOVERNOR's sanitizer checked by name (``dataset``, ``model``
   and ``test_data``) are typed :data:`~governor_mcp_kit.sanitizer.LedgerRef`,
   so the kit checks that they name a ledger key. As in GOVERNOR, only an
@@ -23,6 +23,8 @@ runtime and the core.
 from __future__ import annotations
 
 from typing import Literal
+
+from pydantic import Field
 
 from governor_ds_tools.results import ObjectRef
 from governor_mcp_kit.sanitizer import LedgerRef
@@ -1041,15 +1043,20 @@ class GenerateSubmissionParams(ToolParams):
 
     Maps a prediction array (default ``logit_stack_pred``) back to the
     original test-set row order and writes ``<id_col>, <prediction_col>``
-    to ``output_path``.  The ``id_source`` key must point to the raw
-    test DataFrame still in the ledger (kept by ``concat_train_test``).
+    to ``output_path`` in the run's results directory.  The ``id_source``
+    key must point to the raw test DataFrame still in the ledger (kept by
+    ``concat_train_test``).
     """
 
     predictions: ObjectRef = "logit_stack_pred"
     id_source: ObjectRef = "test"
     id_col: str
     prediction_col: str
-    output_path: str = "submission.csv"
+    # A plain CSV file name, written under _config_results_dir. GOVERNOR took
+    # any path; a model-chosen path must not reach outside the run's files.
+    output_path: str = Field(
+        default="submission.csv", pattern=r"^[A-Za-z0-9_-][A-Za-z0-9._-]*\.csv$", max_length=128
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1241,7 +1248,7 @@ class FitTabMParams(ToolParams):
     Use it ALONGSIDE fit_realmlp, not instead of it: the two
     architectures decorrelate from each other as well as from GBDTs,
     so a stack holding both neural bases beats a stack with either
-    alone. Classification-only, same subprocess isolation and
+    alone. Classification-only, same child-process job and
     categorical handling as fit_realmlp.
 
     Defaults follow the s6e5 5th-place notebook's config:

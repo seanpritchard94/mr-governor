@@ -1967,7 +1967,11 @@ async def generate_submission(
         }
     )
 
-    out = Path(params.output_path)
+    try:
+        results_dir = await ledger.get("_config_results_dir")
+    except KeyError:
+        results_dir = None
+    out = Path(str(results_dir) if results_dir else ".") / params.output_path
     out.parent.mkdir(parents=True, exist_ok=True)
     submission.to_csv(out, index=False)
 
