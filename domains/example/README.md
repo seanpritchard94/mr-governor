@@ -19,9 +19,10 @@ flowchart LR
 | Gate | `gates.py` | `NoNotesGate`: a `no_notes` refusal from `write_draft` ends the Write visit with `below_threshold` and a directive that requires `add_note`. Reads the structured refusal code. |
 | Progress signal | `progress.py` | `DraftScoreSignal`: the visit's best `score_draft` score, higher is better; a `below_threshold` exit without a better score is a barren trip. |
 | Engine policy | `policy.py` | `preflight` halts with `no_facts` or seeds the target score and returns the fingerprint; `on_phase_start` adds the target (instruction) and the topic (quoted tool output); `on_phase_end` turns a `success` under the target into `below_threshold`; `finalize` builds `domain_outcome`. |
+| Outcome telemetry | `telemetry.py` | `ExampleOutcomeTelemetry`: the outcome's score, target and notes as `governor.example.*` run-span attributes. |
 | Pack | `pack.py` | `ExamplePack` and the entry point `governor.domain` = `example`. The engine profile launches `notes`, checkpoints it and skips `_config_target_score` on restore. |
 | Container | `Dockerfile`, `server.py` | `python -m governor_example.server`: HTTPS on `MRG_MCP_PORT` (8443), the kit's health probe, launch options from `MRG_EXAMPLE_RUN_ID`, `MRG_EXAMPLE_TOPIC` and `MRG_EXAMPLE_FACTS`. |
 
 Launch options (`RunRequest.launch_options`): `{"topic": "...", "facts": ["...", ...]}`.
 
-Tests: `tests/contract/` runs the `DomainPackContract`; `tests/unit/test_run.py` runs whole runs in process (the workflow engine, the reference runtime with a scripted model and the pack's gate, and the real `notes` server behind the testkit's fake gateway). The compose run (plan 1.7) is still to come.
+Tests: `tests/contract/` runs the `DomainPackContract` and the `OutcomeTelemetryContract`; `tests/unit/test_run.py` runs whole runs in process (the workflow engine, the reference runtime with a scripted model and the pack's gate, and the real `notes` server behind the testkit's fake gateway). The compose run (plan 1.7) is still to come.
