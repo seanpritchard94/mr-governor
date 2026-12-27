@@ -59,6 +59,7 @@ from mcp.server import Server
 from mcp.server.context import ServerRequestContext
 from pydantic import BaseModel, Field, NonNegativeInt, ValidationError
 
+from governor_core.engine.checkpoints import checkpoint_name
 from governor_core.policy.catalog import CatalogTool, ToolCatalog
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.run_store import EntryNotFoundError, StoreTree
@@ -609,7 +610,7 @@ class KitServer:
         for key in await self.ledger.list_keys():
             snapshot[key] = await self.ledger.get(key)
         data = await asyncio.to_thread(pickle.dumps, snapshot, pickle.HIGHEST_PROTOCOL)
-        name = f"phase_{params.phase_index}_{params.phase}/visit_{params.visit}.pkl"
+        name = checkpoint_name(params.phase_index, params.phase, params.visit)
         try:
             await self.files.write(StoreTree.CHECKPOINTS, name, data)
         except ValueError as exc:

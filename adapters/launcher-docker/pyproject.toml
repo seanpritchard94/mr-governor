@@ -1,0 +1,26 @@
+[project]
+name = "governor-launcher-docker"
+version = "0.1.0"
+description = "mr-governor ToolServerLauncher adapter: each run's tool server as its own Docker container."
+readme = "README.md"
+requires-python = ">=3.14"
+# Workspace dependencies also need an entry under [tool.uv.sources].
+dependencies = [
+    "governor-core",
+    "httpx2>=2.18.2,<3",
+    "pydantic>=2.14.4,<3",
+]
+
+[project.entry-points."governor.tool_server_launcher"]
+docker = "governor_launcher_docker.loader:load"
+
+[dependency-groups]
+dev = ["governor-testkit"]
+
+[tool.uv.sources]
+governor-core = { workspace = true }
+governor-testkit = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"

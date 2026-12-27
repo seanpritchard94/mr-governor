@@ -57,7 +57,7 @@ from governor_core.policy import QualifiedTool, ToolCatalog
 from governor_core.ports.domain import StubDomainPack
 from governor_core.ports.launcher import ImageRef, LaunchRequest
 from governor_core.ports.monitor import SpanKind
-from governor_core.ports.run_store import StoredRef, StoreTree
+from governor_core.ports.run_store import RunStoreError, StoredRef, StoreTree
 from governor_core.ports.runtime import PhaseOutcome, PhaseSpec
 from governor_core.ports.tools import ToolAuthorizationError
 from governor_core.telemetry import RUN_SPAN_NAME, OutcomeTelemetry, PhaseAttr, RunAttr
@@ -495,7 +495,7 @@ def test_a_backtracking_visit_is_checkpointed_at_its_own_position(lab: Lab) -> N
 
     assert result.backtracks == 1
     saved = lab.states["run-1"].saved
-    assert saved[:2] == ["phase_0_Explore/visit_0.json", "phase_1_Build/visit_1.json"]
+    assert saved[:2] == ["phase_0_Explore/visit_0.pkl", "phase_1_Build/visit_1.pkl"]
     index = asyncio.run(index_of(lab, "run-1"))
     assert index.attempts[-1].phase == "Build"
 
@@ -651,6 +651,153 @@ def test_restart_without_a_checkpoint_fails_the_run(lab: Lab) -> None:
     result = run(lab, LabPolicy(), sequence(), restart_from="Build")
     assert result.termination_reason == FAILED
     assert result.error is not None and "No checkpoint" in result.error
+
+
+# ----- checkpoint pruning (plan 1.9, review queue open finding 14) -------------
+
+
+def checkpoint_files(lab: Lab, run_id: str) -> list[str]:
+    return [r.name for r in asyncio.run(lab.store.list(run_id, StoreTree.CHECKPOINTS))]
+
+
+def assert_every_reference_exists(lab: Lab) -> None:
+    """No index ever names a checkpoint that is not on disk."""
+    for run_id in asyncio.run(lab.store.runs(StoreTree.RECORDS)):
+        index = asyncio.run(index_of(lab, run_id))
+        for owner, name in index.references():
+            assert name in checkpoint_files(lab, owner), f"{run_id} names {owner}/{name}"
+
+
+def test_a_backtrack_deletes_the_checkpoints_of_the_demoted_visits(lab: Lab) -> None:
+    result = run(
+        lab, LabPolicy(), sequence("success", "below_threshold", "success", "success", "success")
+    )
+    assert result.termination_reason == TERMINAL_SUCCESS
+    assert result.phases_visited == ("Explore", "Build", "Explore", "Build", "Check")
+    index = asyncio.run(index_of(lab, "run-1"))
+    # Only what the index references stays: the three committed boundaries.
+    assert sorted(checkpoint_files(lab, "run-1")) == sorted(n for _, n in index.references())
+    assert len(checkpoint_files(lab, "run-1")) == 3
+    assert "phase_0_Explore/visit_0.pkl" not in checkpoint_files(lab, "run-1")
+    assert lab.store.deletes, "the superseded checkpoints were deleted"
+    assert_every_reference_exists(lab)
+
+
+def test_a_newer_run_prunes_a_finished_runs_checkpoint_for_the_phases_it_commits(
+    lab: Lab,
+) -> None:
+    run(lab, LabPolicy(), sequence("success", "success", "success"))
+    assert len(checkpoint_files(lab, "run-1")) == 3
+    # The second run commits Explore only, then halts.
+    run(lab, LabPolicy(halt_after=1), sequence("success"), run_id="run-2", resume=False)
+
+    first = asyncio.run(index_of(lab, "run-1"))
+    assert [b.checkpoint is None for b in first.committed] == [True, False, False]
+    assert checkpoint_files(lab, "run-1") == [
+        n for b in first.committed if (ref := b.checkpoint) is not None for n in [ref.name]
+    ]
+    assert len(checkpoint_files(lab, "run-2")) == 1
+    assert_every_reference_exists(lab)
+
+
+def test_an_unfinished_runs_checkpoints_are_never_pruned(lab: Lab) -> None:
+    run(lab, LabPolicy(), sequence("success", "success", "success"))
+    # A run with no summary has not ended (it may have crashed): keep its checkpoints.
+    asyncio.run(
+        lab.store.delete(StoredRef(run_id="run-1", tree=StoreTree.RECORDS, name=SUMMARY_ENTRY))
+    )
+    run(lab, LabPolicy(halt_after=1), sequence("success"), run_id="run-2", resume=False)
+    assert len(checkpoint_files(lab, "run-1")) == 3
+    assert all(b.checkpoint for b in asyncio.run(index_of(lab, "run-1")).committed)
+
+
+def test_another_subjects_checkpoints_are_never_pruned(lab: Lab) -> None:
+    run(lab, LabPolicy(), sequence("success", "success", "success"))
+    lab.fingerprint = "fp-2"
+    run(lab, LabPolicy(halt_after=1), sequence("success"), run_id="run-2")
+    assert len(checkpoint_files(lab, "run-1")) == 3
+
+
+def test_inherited_checkpoints_stay_until_every_index_lets_go(lab: Lab) -> None:
+    run(lab, LabPolicy(halt_after=2), sequence("success", "success"))
+    second = run(lab, LabPolicy(), sequence("success"), run_id="run-2")
+    assert second.start is StartKind.RESUME
+    # run-2 committed only Check; it still names run-1's Explore and Build.
+    assert len(checkpoint_files(lab, "run-1")) == 2
+    assert_every_reference_exists(lab)
+
+    run(lab, LabPolicy(halt_after=1), sequence("success"), run_id="run-3", resume=False)
+    # run-3 committed Explore: run-1's Explore checkpoint goes, and both indexes drop it.
+    assert len(checkpoint_files(lab, "run-1")) == 1
+    for run_id in ("run-1", "run-2"):
+        explore = asyncio.run(index_of(lab, run_id)).committed[0]
+        assert explore.phase == "Explore" and explore.checkpoint is None
+    assert_every_reference_exists(lab)
+
+
+def test_a_failed_prune_does_not_fail_the_run(lab: Lab) -> None:
+    class FailingDeletes(FakeRunStore):
+        async def delete(self, ref: StoredRef) -> None:
+            raise RunStoreError("read-only volume")
+
+    lab.store = FailingDeletes()
+    result = run(
+        lab, LabPolicy(), sequence("success", "below_threshold", "success", "success", "success")
+    )
+    assert result.termination_reason == TERMINAL_SUCCESS
+    assert_every_reference_exists(lab)
+
+
+def test_a_phase_demoted_before_the_run_ends_keeps_the_older_runs_copy(lab: Lab) -> None:
+    run(lab, LabPolicy(), sequence("success", "success", "success"))
+    # run-2 commits Explore, then Build backtracks to Explore and the run halts:
+    # its final index commits nothing, so run-1 keeps every checkpoint (review round 2).
+    second = run(
+        lab,
+        LabPolicy(halt_after=2),
+        sequence("success", "below_threshold"),
+        run_id="run-2",
+        resume=False,
+    )
+    assert second.phases_visited == ("Explore", "Build")
+    assert asyncio.run(index_of(lab, "run-2")).committed == ()
+    assert len(checkpoint_files(lab, "run-1")) == 3
+    assert all(b.checkpoint for b in asyncio.run(index_of(lab, "run-1")).committed)
+    assert_every_reference_exists(lab)
+
+
+def test_pruning_leaves_a_file_that_is_not_a_checkpoint(lab: Lab) -> None:
+    cache = StoredRef(run_id="run-1", tree=StoreTree.CHECKPOINTS, name="cache/encoder.bin")
+    asyncio.run(lab.store.write(cache, b"a tool wrote this"))
+    run(lab, LabPolicy(), sequence("success", "below_threshold", "success", "success", "success"))
+    assert asyncio.run(lab.store.read(cache)) == b"a tool wrote this"
+
+
+def test_an_unreadable_index_stops_pruning_across_runs_but_not_the_run(lab: Lab) -> None:
+    run(lab, LabPolicy(), sequence("success", "success", "success"))
+    broken = StoredRef(run_id="run-9", tree=StoreTree.RECORDS, name=CHECKPOINT_INDEX_ENTRY)
+    asyncio.run(lab.store.write(broken, b'{"written": "by a newer engine"}'))
+    second = run(lab, LabPolicy(halt_after=1), sequence("success"), run_id="run-2", resume=False)
+    assert second.error is None
+    # run-9 might still name run-1's checkpoints, so none of them goes.
+    assert len(checkpoint_files(lab, "run-1")) == 3
+
+
+def test_one_failed_delete_does_not_stop_the_others(lab: Lab) -> None:
+    class OneStuckFile(FakeRunStore):
+        async def delete(self, ref: StoredRef) -> None:
+            if ref.run_id == "run-1" and ref.name.startswith("phase_0_"):
+                raise RunStoreError("a tool server swapped this file")
+            await super().delete(ref)
+
+    lab.store = OneStuckFile()
+    run(lab, LabPolicy(), sequence("success", "success", "success"))
+    second = run(
+        lab, LabPolicy(), sequence("success", "success", "success"), run_id="run-2", resume=False
+    )
+    assert second.error is None
+    # run-1's Explore file could not go; its Build and Check still did.
+    assert [n.split("/")[0] for n in checkpoint_files(lab, "run-1")] == ["phase_0_Explore"]
 
 
 def test_a_denied_engine_call_fails_the_run_even_when_caught(lab: Lab) -> None:

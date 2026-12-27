@@ -1,0 +1,18 @@
+# governor-launcher-docker
+
+The `ToolServerLauncher` port (architecture 7.1; plan 1.9; [decision record 0007](../../docs/decisions/0007-run-store-layout-and-launcher.md)) on the Docker Engine API. Entry point `governor.tool_server_launcher: docker`.
+
+`launch` starts the run's tool server as its own container, `mrg-<target>-<run_id>`:
+
+1. from the image pinned by digest (a repo digest, or a local build's image id), which the daemon must already hold: it never pulls and never starts a tag;
+2. with the launch options as `MRG_LAUNCH_OPTIONS` (JSON), plus `MRG_RUN_ID`, `MRG_TARGET` and `MRG_RUN_STORE_ROOT`, the static `env` and `mounts` from its options, and the run store mounts: `results/` and `checkpoints/` read-only, the run's own subdirectories read-write, never `runs/`;
+3. waits for the image's `HEALTHCHECK` (an image without one is refused);
+4. registers the target on agentgateway's per-run endpoint `/runs/<run_id>/mcp` through the admin API, and polls `initialize` there until it answers 200 ([decision record 0001](../../docs/decisions/0001-spike-s1-agentgateway-mcp.md)).
+
+`remove` deregisters, then stops and removes the container, and is idempotent. A failed launch undoes what it did.
+
+Options (`DockerLauncherOptions`): `network` (where the gateway reaches the container), `run_store` (`volume`, the engine's own mount of it as `local_root`, and `container_root`), `gateway` (`admin_url`, `mcp_url`, `ca_file`, `target_policies`), plus the socket, API version (1.45 or later, for volume subpaths), the container's `scheme`, `port`, `mcp_path` and DNS alias template, and the timeouts.
+
+Phase 1's gateway checks no tokens, so the run's endpoint has no binding policy yet; 2.3 adds it.
+
+Tests: `tests/contract/` runs the port's contract suite against the real adapter over in-memory fakes of the Docker and agentgateway APIs (`governor_launcher_docker.fakes`); `tests/unit/` covers each step and its failures. `tests/unit/test_live_docker.py` runs against a real daemon and a real agentgateway when `MRG_LIVE_DOCKER=1` and `MRG_LIVE_TOOL_IMAGE` (an MCP server with a health check on port 8000, such as spike S1's `spike-s1-stub:local`) are set; set `MRG_DOCKER_SOCKET` where the socket is not `/var/run/docker.sock`.
