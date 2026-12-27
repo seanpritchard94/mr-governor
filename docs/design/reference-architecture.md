@@ -96,7 +96,7 @@ flowchart LR
   LLMGW -.->|OTLP| PHX
 ```
 
-Both the agent and the engine reach memory through the MCP gateway. The agent recalls what it needs during a phase, and the engine primes each phase and writes distilled facts at the end. The engine also reaches its control-plane tools (load data, checkpoints) through the gateway, under its own engine role, which no agent role ever receives.
+Both the agent and the engine reach memory through the MCP gateway. The agent recalls what it needs during a phase, and the engine primes each phase and writes distilled facts at the end. The engine also reaches its control-plane tools (dataset inspection, run configuration, checkpoints) through the gateway, under its own engine role, which no agent role ever receives.
 
 The engine, the guard service and the memory service call decision models through the LLM gateway's `/v1/decisions` route (section 7.3).
 
@@ -122,7 +122,7 @@ The core depends on nothing above it. An import-linter contract enforces this in
 | `ModelClient` | One completion in mr-governor's canonical message format | Anthropic protocol via the LLM gateway | OpenAI-compatible protocol | Bridge (client × wire protocol), Decorator (monitoring, circuit breaker, budget) |
 | `ToolSession` | List and call tools over MCP | MCP over HTTPS to the MCP gateway (there is no gateway-less mode) | | Proxy |
 | `ToolServerLauncher` | Start a run's stateful tool servers, register them with the gateway under the run's id and remove them when the run ends (section 7.1) | Docker Engine API (compose) | Kubernetes | Strategy |
-| `RunStore` | Run records and artifacts: audit log, phase records, checkpoints, out-of-fold predictions, deliverables (section 7.5) | Directory on a shared volume, in GOVERNOR's `results/<run>/` layout | Object storage | Strategy, Repository |
+| `RunStore` | Run records and artifacts: audit log, phase records, checkpoints, out-of-fold predictions, deliverables (section 7.5) | Shared volume in GOVERNOR's layout: `results/<run>/` per run, `checkpoints/<fingerprint>/` across runs | Object storage | Strategy, Repository |
 | `CredentialIssuer` | Mint role-bearing phase tokens and publish the JWKS | Engine-local signing key | Keycloak or another IdP via token exchange; KMS-held keys | Strategy |
 | `PolicyCompiler` | Compile lifecycle roles and budgets into gateway configuration | agentgateway CEL | Another MCP gateway, if one is adopted | Builder |
 | `CallLog` | Read the gateway's record of each tool and model call, with its usage, by token `sub` (section 7.1) | agentgateway access log, streamed | OpenTelemetry Collector; another gateway | Adapter |
@@ -140,19 +140,18 @@ The core depends on nothing above it. An import-linter contract enforces this in
 
 **Tool server changes.** Each domain tool becomes a first-class MCP tool, served over streamable HTTP from its own container. With the `call_tool` dispatcher gone, the gateway can see and authorize every call by tool name (P1). The gateway also filters `tools/list` by role, so `list_phase_tools` goes away.
 
-**Roles.** Each lifecycle phase declares the role its agent runs as. A goal can pick a different role for a phase when its tools differ. Roles and their tools are declared in the lifecycle, and the lifecycle remains the single source of truth. A role can name a goal's tool list (for example `$goal.modeling_tools`) instead of copying it. The lifecycle loader expands such a role into the explicit form below, one plain role per goal, and the phase selects the role for the run's goal. The policy compiler and the tokens therefore only ever see plain roles, and a token's `role` claim alone decides its tools. An engine role (`kind: engine`) is never assigned to a phase. It holds the core's control-plane tools plus the tools that the domain's `EnginePolicy` declares it calls (section 7.8).
+**Roles.** Each lifecycle phase declares the role its agent runs as. Roles and their tools are declared in the lifecycle, and the lifecycle remains the single source of truth. A role can name a goal's tool list (for example `$goal.modeling_tools`) instead of copying it. The lifecycle loader expands such a role into one plain role per goal (`ds.modeling.classification`, `ds.modeling.forecasting`, ...), and the phase gets the role for the run's goal. The policy compiler and the tokens therefore only ever see plain roles, and a token's `role` claim alone decides its tools. An engine role (`kind: engine`) is never assigned to a phase. It holds the core's control-plane tools plus the tools that the domain's `EnginePolicy` declares it calls (section 7.8).
 
 ```yaml
 roles:
-  ds.cleaning:             { tools: [ds-tools/list_datasets, ds-tools/get_stats, ds-tools/cast_dtype, memory/recall_memory] }
-  ds.modeling:             { tools: [ds-tools/fit_xgboost, ds-tools/fit_lightgbm, memory/recall_memory] }
-  ds.modeling.forecasting: { tools: [ds-tools/fit_prophet, ds-tools/fit_arima, memory/recall_memory] }
-  ds.engine:               { kind: engine, tools: [ds-tools/load_dataset, ds-tools/save_checkpoint, memory/recall_memory, memory/remember] }  # plus the tools the DS EnginePolicy declares (section 7.8)
+  ds.cleaning: { tools: [ds-tools/list_datasets, ds-tools/get_stats, ds-tools/cast_dtype, memory/recall_memory] }
+  ds.modeling: { tools: [$goal.modeling_tools, memory/recall_memory] }  # expands to ds.modeling.<goal>
+  ds.engine:   { kind: engine, tools: [ds-tools/save_checkpoint, memory/recall_memory, memory/remember] }  # plus the tools the DS EnginePolicy declares (section 7.8)
 phases:
   - id: Cleaning
     role: ds.cleaning
   - id: Modeling
-    role: { forecasting: ds.modeling.forecasting, default: ds.modeling }
+    role: ds.modeling                    # the run's goal picks ds.modeling.<goal>
 ```
 
 **Phase tokens.** When a phase visit starts, the engine mints a JWT for that visit and sends it to the worker in the phase-run request. The token says which role the agent holds. It does not list tools:
@@ -169,8 +168,8 @@ phases:
 - **Hardening.** Sender-constrained tokens (bound to the worker's mTLS certificate) can be added later.
 - **Why a role and not a tool list.** The role-to-tools mapping stays in one reviewable policy. A buggy or compromised issuer cannot invent permissions the policy does not contain, and changing a role's tools does not change the token format.
 - **`deny`** carries `forbidden_tools` from backtrack directives. It can only narrow (principle 2).
-- **The engine's own token** carries an engine role for control-plane tools, memory recall for priming, and memory writes. Agent roles never include the control-plane tools or memory writes.
-- **The catalog token** carries the `catalog` role, which lists tools (section 7.2). It lives for seconds, only the engine and `mrg catalog approve` hold it, and it is never sent to a worker.
+- **The engine's own token** is minted per run and carries the run's `run_id` and `mem_scope`, with an engine role for control-plane tools, memory recall for priming, and memory writes. Agent roles never include the control-plane tools or memory writes.
+- **The catalog token** carries the `catalog` role, which lists tools (section 7.2). It lives for seconds, only the engine holds it, and it is never sent to a worker. When it lists a per-run target, it carries the `run_id` of the instance it lists.
 
 **Enforcement.** agentgateway verifies the token against the engine's JWKS (fetched over HTTPS), filters `tools/list` and authorizes each `tools/call` against the role policy. Denials return HTTP 403. The worker does no authorization of its own. It turns a 403 into an error tool result, so the model can recover the same way it recovers from any other refusal.
 
@@ -214,6 +213,7 @@ sequenceDiagram
   alt the worker finishes
     W-->>E: PhaseOutcome (trigger, directive, cost, stats)
   else the deadline passes or the budget is spent first
+    E->>W: DELETE /phase-runs/{id}
     E->>E: close the visit with its budget-exhausted trigger (section 7.7)
   end
   E->>E: stop token refresh, resolve transition
@@ -223,12 +223,13 @@ sequenceDiagram
 
 **The tool server stays stateful.** The DS ledger holds DataFrames in memory, so the design runs one `ds-tools` container per workflow run.
 
-- **Launch.** The engine's `ToolServerLauncher` starts the container with only the dataset location and the run's `RunStore` location. It waits for the container's health check, registers the container with the gateway under the run's id, and removes it when the run ends.
+- **Launch.** The engine's `ToolServerLauncher` starts the container with the run's launch options: the dataset location (a file, or a directory with its train file and the files to ignore), the job timeout, and the run's `RunStore` mounts. The container loads the dataset at start, as GOVERNOR's server does. The launcher waits for the container's health check, registers the container with the gateway under the run's id, and removes it when the run ends.
 - **Run isolation.** The gateway routes a call to the container registered for the token's `run_id`, and the compiled policy requires that match. A token for one run can therefore never reach another run's ledger. Policy compilation stays offline: rules name the logical target `ds-tools`, and registration maps it to the run's container.
-- **Configuration.** The engine, under its engine role, calls engine-only tools that inspect the dataset: header, target profile, content fingerprint, schema hash and optional capabilities such as the forecasting extra. After `preflight` (section 7.8), it calls an engine-only tool that seeds the run's configuration (goal, metric, target and group columns, report metrics, README). The engine therefore never parses the dataset itself.
-- **Artifacts.** Checkpoints, out-of-fold predictions and deliverables go to the run's `RunStore`, next to its run records (section 7.5). Earlier runs' artifacts stay readable, for cross-run work such as stacking.
+- **Configuration.** `EnginePolicy.preflight` (section 7.8) calls engine-only tools that inspect the loaded dataset: header, target profile, content fingerprint, schema hash, the metrics ds-tools can compute, and optional capabilities such as the forecasting extra. It then calls an engine-only tool that seeds the run's configuration (goal, metric, target and group columns, report metrics, README). The engine therefore never parses the dataset itself.
+- **Resume.** Restoring a checkpoint comes after seeding, and it never restores the run-configuration keys. The new run's configuration therefore wins, while the restored ledger replaces the freshly loaded dataset.
+- **Files.** The `RunStore` keeps each run's files in its own directory and checkpoints in a tree keyed by content fingerprint and shared across runs, as GOVERNOR does, so a resume finds them. ds-tools mounts its run's artifact directory and its fingerprint's checkpoint tree read-write, and earlier runs' artifacts read-only, for cross-run work such as stacking. Run records (audit log, phase records) are not mounted into ds-tools at all. Tools that take an output path resolve it inside the run's artifact directory and reject anything else.
 
-**Long-running jobs** stay as job-status tools, granted to every DS role and marked `job_status` in the domain manifest. `ToolSession` polls them itself, as GOVERNOR's client does, so polling costs no model turns. The tool-call budget counts the calls the model makes, so neither the gateway's limits nor the engine's check count job-status calls. The visit's deadline bounds polling instead. The worker's events report each job handle once, and the audit matches job-status calls to their handle. Jobs can move to MCP's task primitive once it is stable.
+**Long-running jobs** stay as job-status tools, granted to every DS role. The MCP kit owns the job-status tools, so every server built on it marks them the same way. `ToolSession` polls them itself, as GOVERNOR's client does, so polling costs no model turns. The tool-call budget counts the calls the model makes, so neither the gateway's limits nor the engine's check count job-status calls. The visit's deadline bounds polling instead. The MCP kit validates the forwarded token, as memory-service does, and ties each job to the `sub` that started it, so a poll or a job listing from another `sub` sees nothing. The audit counts job-status calls but does not reconcile them with worker events. Jobs can move to MCP's task primitive once it is stable.
 
 ### 7.2 Several MCP servers per domain
 
@@ -244,10 +245,10 @@ mcp_targets:
 - **Qualified tool names.** Roles reference tools as `target/tool`, which matches how agentgateway prefixes tool names when it multiplexes targets. Two servers can therefore expose tools with the same name.
 - **Credential brokering.** The gateway attaches upstream credentials to third-party targets. The worker and the agent never see a third-party secret.
 - **Pinned tool catalog.**
-  - `mrg catalog approve` lists every target's tool names, descriptions and schemas through the gateway and writes them into a catalog, with hashes. It is the catalog's only writer.
+  - `mrg catalog approve` asks the engine for a catalog listing. The engine starts one instance of each per-run image, lists every target's tool names, descriptions and schemas through the gateway, removes the instances, and the CLI writes the result into a catalog, with hashes and image digests. It is the catalog's only writer.
   - Policy compilation stays offline. It only checks that every tool a role names is in the catalog.
-  - Listing uses the catalog token (section 7.1). Ideally its role can list every tool and call none. If the gateway authorizes listing and calling with the same rule, the role can call too. That is acceptable, because only the engine and the CLI hold it, and only for seconds.
-  - Engine preflight compares every target's live tools with the approved catalog. First-party targets are pinned by image digest, so they cannot change during a run. The engine repeats the comparison for third-party targets at the start of every phase visit. If a third-party server changes a description or schema (a "rug pull" or a tool-poisoning attempt), the run stops until someone re-approves the catalog.
+  - Listing uses the catalog token (section 7.1). Ideally its role can list every tool and call none. If the gateway authorizes listing and calling with the same rule, the role can call too. That is acceptable, because only the engine holds it, and only for seconds.
+  - Engine preflight checks that each first-party target runs the approved image digest, so its tools cannot differ from the catalog, and compares every third-party target's live tools with the catalog. The engine repeats the comparison for third-party targets at the start of every phase visit. If a third-party server changes a description or schema (a "rug pull" or a tool-poisoning attempt), the run stops until someone re-approves the catalog.
   - Where agentgateway's MCP guardrail hook can see `tools/list` responses, the guard service compares every response instead. That closes the gap between checks.
 - **Per-target resilience.** Timeouts and circuit breaking are configured per target at the gateway, so a slow third-party server cannot stall the domain's own tools.
 - **HTTP only.** Every target must speak MCP over HTTP(S). A third-party server that only supports stdio would need its own container with a stdio-to-HTTP bridge as its entrypoint. Whether to allow that at all is an open question (section 11).
@@ -301,7 +302,7 @@ Jev and decision models from several other vendors serve this API. agentgateway 
 - **Bridge.** `ModelClient` (mr-governor's canonical request: messages, tools, system blocks, cache hints) is separate from `WireProtocol` (`AnthropicMessages`, `OpenAIChat`) and from `Endpoint` (base URL, auth, headers). Any gateway that speaks either protocol works: agentgateway, LiteLLM, Portkey, Envoy AI Gateway or a cloud gateway.
 - **Model catalog.** The current `ModelSpec` table grows into a catalog of pricing and capabilities (prompt caching, thinking modes, parallel tool calls). The client sends cache markers or thinking settings only to models that support them. The catalog is the only price list: the policy compiler emits the gateway's cost configuration from it, so the gateway's metered cost and the engine's preflight pricing agree.
 - **Observability.** Trace context crosses every HTTP hop through OpenTelemetry's W3C propagator and HTTP client and server instrumentation, which the `Monitor` adapter configures against its own tracer provider. Calls made inside a third-party harness are therefore covered too. `Monitor` gains one method, `inject(carrier)`, for context that travels inside a payload rather than a header, such as the phase span context in `PhaseSpec`. Gateway and worker spans then nest under the engine's phase span in Phoenix. mr-governor's own LLM span remains the record that evaluators score, and gateway spans add provider-side timing and routing.
-- **Resilience lives in one place.** Retries, provider failover and rate limits belong at the gateway. The worker keeps only a request timeout, a circuit breaker and a cost budget, so it can end a phase cleanly, with a non-success trigger (section 7.7), when the budget runs out. The binding limits are the engine's deadline and the gateway-metered budget (section 7.1). The worker's budget only lets it stop first, cleanly.
+- **Resilience lives in one place.** Retries, provider failover and rate limits belong at the gateway. The worker keeps only a request timeout, a circuit breaker and a cost budget, so it can end a phase cleanly, and report it, when the budget runs out (section 7.7). The binding limits are the engine's deadline and the gateway-metered budget (section 7.1). The worker's budget only lets it stop first, cleanly.
 
 ### 7.5 Memory: an MCP service that the agent and the engine both use
 
@@ -355,8 +356,8 @@ Every guard point is enforced outside the agent worker:
 
 **Screening cost and provenance.**
 
-- **Verdict cache.** The guard service caches each verdict under the guard point, the chain's version (its guards, calibration records and mode) and the content hash, and gives each request a total latency budget. A growing transcript is therefore not re-screened on every turn, and classifiers receive each new item rather than the whole transcript (section 7.3). A verdict from one guard point never answers another, and recalibrating or promoting a guard retires its old verdicts.
-- **Provenance.** The guard service finds items and their sources from the wire request's own structure (system blocks and tool-result blocks). The engine registers the hashes of each visit's README and primed-memory sections with it. Labels that the worker's prompt assembly adds are only hints, because the worker is untrusted.
+- **Verdict cache.** The guard service caches each guard's verdict under the guard point, that guard's version and calibration record, and the content hash, and gives each request a total latency budget. A growing transcript is therefore not re-screened on every turn, and classifiers receive each new item rather than the whole transcript (section 7.3). A verdict from one guard point never answers another, and recalibrating a guard retires only its own verdicts. Shadow or enforce mode applies when the verdict is acted on, so promoting a guard re-screens nothing.
+- **Provenance.** The guard service treats as instructions only text that matches the domain pack's static prompt sections, whose hashes are pinned with the pack in the same way as the tool catalog. Every other span is screened as untrusted, in whatever block it arrives: README text, tool results, recalled memory, and any system text that matches no pinned hash. Labels that the worker's prompt assembly adds are only hints, because the worker is untrusted.
 - **Presentation.** Prompt assembly in the core still presents README text, tool results and recalled memory as data, so the model can tell them apart from instructions.
 
 **guard-service** is its own container. It hosts the chain and implements agentgateway's guardrail webhook, which the gateway calls before a prompt goes to the model and before a response comes back. It also serves agentgateway's MCP guardrail hook, which sends it the tool name and arguments of calls to tools marked risky. The memory service and the engine call the same service for G5 and G6. Gateway-native integrations (regex guards, Bedrock Guardrails) can be configured as further links. The worker may run the chain too, for faster feedback, but no control depends on it.
@@ -376,7 +377,7 @@ Every guard point is enforced outside the agent worker:
 
 **Recommendation.** For the reference stack, run deterministic rules and Presidio first, then a decision model through the gateway as the classifier, then an LLM judge for the uncertain band. Prompt Guard 2 is the fully local alternative to the decision model. Bedrock Guardrails is the first fully managed adapter, because agentgateway supports it natively. Check each project's maintenance status when you select it, because this field moves fast.
 
-**Rollout.** New guards start in **shadow mode**: they record verdicts as span events in Phoenix and block nothing. They move to enforcement once their false-positive rate is measured on real runs. The one exception is G5's deterministic redaction of personal data, which enforces from the start, because stored memories are replayed into later runs. Security guards fail closed, with a per-guard timeout budget. LLM calls that pass through content-modifying response guards stay non-streaming, because a guard cannot rewrite a stream that has already started.
+**Rollout.** New guards start in **shadow mode**: they record verdicts as span events in Phoenix and block nothing. They move to enforcement once their false-positive rate is measured on real runs. The one exception is G5's deterministic redaction of personal data in memory-service, which enforces from the start, because stored memories are replayed into later runs. Security guards fail closed, with a per-guard timeout budget. LLM calls that pass through content-modifying response guards stay non-streaming, because a guard cannot rewrite a stream that has already started.
 
 ### 7.7 Agent harness: the reference runtime and Pydantic AI
 
@@ -386,9 +387,9 @@ Every guard point is enforced outside the agent worker:
 
 **Port at the phase boundary.** `AgentRuntime.run_phase(spec: PhaseSpec, hooks: PhaseHooks) -> PhaseOutcome`.
 
-- `PhaseSpec` is plain data: system prompt sections, the MCP gateway URL and phase token, the model tier, budgets (turns, tool calls, cost), the span context and the schema of the finish tool (`signal_transition`).
+- `PhaseSpec` is plain data: system prompt sections, the MCP gateway URL and phase token, the model tier, budgets (turns, tool calls, cost, deadline), the span context and the schema of the finish tool (`signal_transition`).
 - `PhaseHooks` is a chain of `PhaseGate`s with `before_model`, `after_model`, `before_tool` and `after_tool`. Each returns `Continue`, `Inject(message)` or `Exit(trigger, directive)`. The core ships the generic gates, and the domain pack ships its own. They steer workflow quality; they do not enforce security.
-- **Budget exhaustion never ends in `success`.** Each phase in the lifecycle declares the order in which a budget-exhausted visit picks its non-success trigger. The DS pack keeps GOVERNOR's order: `data_issue`, then `below_threshold`, then the first other non-success trigger. The domain's gates add a backtrack directive built from the tool log. The worker's budget breaker exits this way. If the deadline passes or the budget is spent with no `PhaseOutcome`, the engine closes the visit with the same trigger, and `EnginePolicy.on_phase_end` can add the directive. The run's termination reason stays within GOVERNOR's existing set.
+- **Budget exhaustion avoids `success`.** The lifecycle declares one order of preference for the trigger a budget-exhausted visit ends with, applied to each phase's own transitions, as GOVERNOR's `_choose_stuck_exit_trigger` does. The DS pack keeps GOVERNOR's order: `data_issue`, then `below_threshold`, then the first other non-success trigger, and `success` only for a phase that declares nothing else, such as EDA. The worker's budget breaker only reports that the budget ran out. Either way, the engine closes the visit with that trigger, records the exhaustion on the phase span, and lets `EnginePolicy.on_phase_end` build the backtrack directive from the refusal codes that ds-tools records in its ledger. The run's termination reason stays within GOVERNOR's existing set.
 
 **Feasibility of several harnesses.** It works at the phase level, though not at the level of individual turns. Because tool authorization, guardrails, routing and telemetry already sit outside the worker, an adapter only has to map the loop itself:
 
@@ -420,7 +421,7 @@ Adapters declare their capabilities, and a domain declares the hooks it needs. T
 | `before_tool` / `after_tool` gates | Tool-call interception on the MCP toolset |
 | Mid-loop reflection | History processor |
 
-**What a multi-harness strategy costs:** lowest-common-denominator pressure on the hook interface, harder prompt-cache tuning, and debugging across frameworks. Contract tests limit the risk: one scripted lifecycle run per adapter, against the testkit's fake gateway, which enforces the same compiled policy as the real one.
+**What a multi-harness strategy costs:** lowest-common-denominator pressure on the hook interface, harder prompt-cache tuning, and debugging across frameworks. Contract tests limit the risk: one scripted lifecycle run per adapter, against the testkit's fake gateway, which enforces the policy model. A separate policy suite checks the compiled gateway configuration itself.
 
 ### 7.8 Domain decoupling
 
@@ -430,11 +431,11 @@ A **domain pack** is a package that provides:
 - `mcp_targets`: its own tool servers plus any third-party servers (section 7.2), and the container images for its own servers.
 - Prompts, `ContextProvider`s (prompt sections such as the README block or the data-size guidance) and `PhaseGate`s. Gates read structured tool results (MCP structured content, such as a shape or a refusal code), never message text.
 - An `EnginePolicy`: the engine-side hook from GOVERNOR's `designs/domain-split.md`, where it is called `ClientPolicy` (with `preflight_check`, `evaluate_phase`, `should_halt` and `finalize`). It runs in the engine, declares the tools it calls, and has these hooks:
-  - `preflight`, before any paid call: a function over the results of the engine-only inspection tools (section 7.1) that validates the inputs, infers the goal, checks that the metric is supported and checks the tool servers' optional capabilities;
+  - `preflight`, before any paid call: it calls the engine-only inspection tools (section 7.1), then validates the inputs, infers the goal, checks the metric against the metrics ds-tools reports and checks the tool servers' optional capabilities. It returns the run configuration that the seeding tool writes, or a halt;
   - `on_phase_start` and `on_phase_end`, with trigger and directive overrides. The engine calls `on_phase_end` before it closes the phase span, so overrides land on the span (`governor.phase.transition_overridden`), as GOVERNOR's `PhaseFinalizer` arranges today. The phase's quality score comes from the `ProgressSignal`, not from this hook;
   - `should_halt` and `finalize`.
 
-  It calls tools through the gateway under the domain's engine role, which is built from its declared tools. A 403 on one of its calls is a run error, never a logged warning, so a missing grant fails a test instead of silently skipping an action.
+  It calls tools through the gateway under the domain's engine role, which is built from its declared tools. The core's engine-side tool facade raises a typed authorization error on a 403 instead of returning an error result, and the engine fails the run on it whatever the hook does. At startup the engine also checks that every declared tool is in the compiled engine role and the catalog. A missing grant therefore fails a test instead of silently skipping an action.
 - A `ProgressSignal` extractor that maps tool results to a score and a direction. The core's stagnation and plateau detection then works for any domain with a fitness measure, such as a test pass rate or an eval score, instead of relying on hard-coded metric names.
 - A `MemoryPolicy`, an output guard and Phoenix eval definitions.
 - An `outcome` builder. `WorkflowResult` keeps generic fields, and domain results go into `domain_outcome`.
@@ -467,7 +468,7 @@ A **domain pack** is a package that provides:
 | Idempotency keys | Memory writes | Safe redelivery. |
 | Ambassador | agentgateway in front of every tool server and model provider | Authentication, policy, credentials and telemetry live outside the application. |
 | Fallback chain for decisions | Every `DecisionClient` use | Decision model, then LLM judge, then the use's fail mode. |
-| Budget breaker | Cost, tokens and model-issued tool calls per phase and per run (job-status polls excluded) | Generalizes today's per-phase tool-call limit. The gateway enforces it per call where it can, and the engine at every token refresh, from the `CallLog` (section 7.1). The worker's copy only lets it stop cleanly. A spent budget ends the visit with a non-success trigger (section 7.7). The backtrack cap (GOVERNOR's loop guard) stays in the engine. |
+| Budget breaker | Cost, tokens and model-issued tool calls per phase and per run (job-status polls excluded) | Generalizes today's per-phase tool-call limit. The gateway enforces it per call where it can, and the engine at every token refresh, from the `CallLog` (section 7.1). The worker's copy only lets it stop cleanly. A spent budget ends the visit with the budget-exhausted trigger (section 7.7). The backtrack cap (GOVERNOR's loop guard) stays in the engine. |
 | Health checks and preflight | Every container's readiness probe; engine preflight of every port and the pinned tool catalog | Fails fast, before the first paid call. |
 | Anti-corruption layer | Every vendor adapter, and the memory service's tool contract | Vendor types never cross a port. |
 
@@ -535,7 +536,7 @@ M1 comes first because it is the largest refactor, and every later milestone dep
 | Which decision model is the default binding? | Jev first (agentgateway's own example uses it), then a second vendor's model to prove that switching needs only configuration and a calibration record. |
 | Should the transition check bind, or only advise? | Advise until its thresholds are calibrated on real runs, then let it reject `success` signals. |
 | Should argument-level rules (for example, deny `drop_columns` on the target column) be in scope? | Not yet. Keep the policy model ready for conditions, and use agentgateway's MCP guardrail hook when the need is real. |
-| How fine-grained should roles be: one per phase, or per phase and goal? | One per phase by default. Goals declare their own role only when their tools differ. |
+| How fine-grained should roles be: one per phase, or per phase and goal? | One per phase. A role that names a goal's tool list expands into one role per goal (section 7.1). |
 | Which memory backend comes first: Mem0 or Zep/Graphiti? | Mem0 first for simplicity, then Zep to test that the port fits a graph model. |
 | One `ds-tools` container per run, or a multi-tenant server with run-scoped ledgers? | One per run for now. Revisit at the Kubernetes stage. |
 | GOVERNOR runs RealMLP and TabM fits in a subprocess to avoid a macOS-only crash. Does that survive containerisation? | Re-test on Linux. If the crash does not reproduce, drop the subprocess. Either way it stays inside the `ds-tools` container. |
