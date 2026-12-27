@@ -14,7 +14,7 @@ Loading is two steps, because the core cannot read the domain's opaque
 """
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -68,35 +68,55 @@ class EngineGrants(BaseModel):
 # ----- YAML ---------------------------------------------------------------------
 
 
-class _UniqueKeyLoader(yaml.SafeLoader):
-    """A safe loader that rejects a repeated mapping key.
+_BOOL_TAG = "tag:yaml.org,2002:bool"
 
-    PyYAML keeps the last of two equal keys, so a second `ds.cleaning:` entry
-    would silently replace the first role. Policy input must fail loudly.
+
+class _LifecycleLoader(yaml.SafeLoader):
+    """A safe loader with two changes for policy input.
+
+    - A repeated mapping key is an error. PyYAML keeps the last of two equal
+      keys, so a second `ds.cleaning:` entry would silently replace the first
+      role.
+    - Only `true` and `false` (any case) are booleans, as in YAML 1.2. PyYAML
+      follows YAML 1.1, where `on`, `off`, `yes` and `no` are booleans too, so
+      an unquoted transition key `on:` would become `True`.
     """
 
+    yaml_implicit_resolvers = {
+        first: [(tag, regexp) for tag, regexp in resolvers if tag != _BOOL_TAG]
+        for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+    }
 
-def _construct_unique_mapping(loader: _UniqueKeyLoader, node: yaml.MappingNode) -> dict[Any, Any]:
+
+_LifecycleLoader.add_implicit_resolver(
+    _BOOL_TAG, re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$"), list("tTfF")
+)
+
+
+def _construct_unique_mapping(loader: _LifecycleLoader, node: yaml.MappingNode) -> dict[Any, Any]:
     # Any: YAML keys and values are untyped until pydantic validates them.
     loader.flatten_mapping(node)
     seen: set[object] = set()
     for key_node, _ in node.value:
         key = loader.construct_object(key_node, deep=True)
+        if not isinstance(key, Hashable):
+            msg = f"found an unhashable key {key!r}"
+            raise yaml.constructor.ConstructorError(None, None, msg, key_node.start_mark)
         if key in seen:
-            msg = f"duplicate key {key!r} at line {key_node.start_mark.line + 1}"
+            msg = f"duplicate key {key!r}"
             raise yaml.constructor.ConstructorError(None, None, msg, key_node.start_mark)
         seen.add(key)
     return loader.construct_mapping(node, deep=True)
 
 
-_UniqueKeyLoader.add_constructor(
+_LifecycleLoader.add_constructor(
     yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_unique_mapping
 )
 
 
 def parse_lifecycle(text: str) -> LifecycleSchema:
     """Parse lifecycle YAML into a validated `LifecycleSchema`."""
-    raw = yaml.load(text, Loader=_UniqueKeyLoader)  # a SafeLoader subclass
+    raw = yaml.load(text, Loader=_LifecycleLoader)  # a SafeLoader subclass
     return LifecycleSchema.model_validate(raw)
 
 

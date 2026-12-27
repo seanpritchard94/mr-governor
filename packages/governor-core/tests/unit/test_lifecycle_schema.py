@@ -258,3 +258,18 @@ def test_rejects_duplicate_yaml_keys() -> None:
     )
     with pytest.raises(ConstructorError, match="duplicate key 'test.a'"):
         parse_lifecycle(text)
+
+
+def test_unquoted_on_is_a_key_not_a_boolean() -> None:
+    schema = parse_lifecycle(SAMPLE_YAML.replace('"on"', "on"))
+    assert schema.get_phase("PhaseB").triggers == ("success", "failure")
+
+
+def test_yaml_booleans_are_only_true_and_false() -> None:
+    schema = parse_lifecycle(SAMPLE_YAML + "domain_config: { a: yes, b: true, c: False }\n")
+    assert dict(schema.domain_config) == {"a": "yes", "b": True, "c": False}
+
+
+def test_rejects_unhashable_yaml_keys() -> None:
+    with pytest.raises(ConstructorError, match="unhashable key"):
+        parse_lifecycle(SAMPLE_YAML + "domain_config: { ? [a, b] : 1 }\n")
