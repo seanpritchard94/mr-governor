@@ -936,6 +936,7 @@ forecasting = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "governor-data-science" },
     { name = "governor-testkit" },
     { name = "pandas-stubs" },
 ]
@@ -966,6 +967,7 @@ provides-extras = ["forecasting"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "governor-data-science", editable = "domains/data-science" },
     { name = "governor-testkit", editable = "packages/governor-testkit" },
     { name = "pandas-stubs", specifier = ">=2.3.3,<3" },
 ]

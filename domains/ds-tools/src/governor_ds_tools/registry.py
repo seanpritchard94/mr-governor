@@ -12,6 +12,9 @@ its description (``_TOOL_DESCRIPTIONS``) and its mode:
 - :attr:`Mode.ENGINE`: ``restore_unresampled_split`` and
   ``archive_iteration_best_model``, which only the engine calls between
   phases, are engine-only;
+- :attr:`Mode.READ`: ``list_datasets``, which the engine policy also calls
+  between visits (its phase-start data-size section and the wide-dataset
+  guard), answers inline and unfenced, so the kit refuses any write it makes;
 - :attr:`Mode.INLINE`: everything else answers inline.
 
 GOVERNOR's ``call_tool`` dispatcher and ``list_phase_tools`` are gone: each
@@ -47,6 +50,7 @@ type ToolFunction = Callable[..., Awaitable[ToolResult]]
 
 class Mode(StrEnum):
     INLINE = "inline"
+    READ = "read"
     THREAD = "thread"
     CHILD = "child"
     ENGINE = "engine"
@@ -80,7 +84,7 @@ class DsTool:
 _C, _T, _E, _I = Mode.CHILD, Mode.THREAD, Mode.ENGINE, Mode.INLINE
 
 TOOLS: tuple[DsTool, ...] = (
-    DsTool("list_datasets", eda.list_datasets, s.ListDatasetsParams, _I),
+    DsTool("list_datasets", eda.list_datasets, s.ListDatasetsParams, Mode.READ),
     DsTool("get_stats", eda.get_stats, s.GetStatsParams, _I),
     DsTool("plot_corr", eda.plot_corr, s.PlotCorrParams, _I),
     DsTool("detect_sentinels", eda.detect_sentinels, s.DetectSentinelsParams, _I),

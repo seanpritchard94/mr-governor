@@ -194,7 +194,12 @@ class DataScienceEnginePolicy:
 
     async def _run_config(self, tools: EngineTools) -> RunConfig | None:
         result = await self._call(tools, Tool.GET_CONFIG)
-        return parse(RunConfig, result.structured_content) if result else None
+        if result is None or result.structured_content is None:
+            return None
+        # The MCP kit puts every tool's message in its structured content too
+        # (record 0006), and RunConfig forbids unknown keys, so drop it first.
+        content = {k: v for k, v in result.structured_content.items() if k != "message"}
+        return parse(RunConfig, content)
 
     # ----- preflight -------------------------------------------------------------
 

@@ -92,7 +92,12 @@ def _register(kit: KitServer, tool: DsTool) -> None:
     elif tool.mode is Mode.ENGINE:
         kit.engine_tool(params=tool.params, description=tool.description, name=tool.name)(call)
     else:
-        kit.tool(params=tool.params, description=tool.description, name=tool.name)(call)
+        kit.tool(
+            params=tool.params,
+            description=tool.description,
+            name=tool.name,
+            fenced=tool.mode is not Mode.READ,
+        )(call)
 
 
 def build_server(
