@@ -1,0 +1,155 @@
+"""The run API, the run manager and the audit recorder, over httpx2's ASGI transport."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import UTC, datetime
+
+import httpx2
+
+from governor_core.composition import Resolver
+from governor_core.engine import CANCELLED, TERMINAL_SUCCESS, RunRequest, RunResult
+from governor_core.events import EventBus, Origin, PhaseStarted, RunFinished, ToolCalled
+from governor_core.ports.run_store import InMemoryRunStore, StoredRef, StoreTree
+from governor_engine.api import build_app
+from governor_engine.records import AUDIT_ENTRY, AuditRecorder
+from governor_engine.runs import RunManager
+from governor_engine.settings import EngineSettings
+from governor_engine.wiring import Registries, wire
+
+NOW = datetime(2026, 12, 27, tzinfo=UTC)
+
+
+class FakeEngine:
+    """Publishes a short run, or waits for cancel when ``hold`` is set."""
+
+    def __init__(self, bus: EventBus) -> None:
+        self.bus = bus
+        self.hold = asyncio.Event()
+        self.requests: list[RunRequest] = []
+
+    async def run(self, request: RunRequest, cancel: asyncio.Event | None = None) -> RunResult:
+        self.requests.append(request)
+        run_id = request.run_id
+        self.bus.publish(
+            PhaseStarted(run_id=run_id, origin=Origin.ENGINE, occurred_at=NOW, phase="A", visit=0)
+        )
+        self.bus.publish(
+            ToolCalled(
+                run_id=run_id,
+                origin=Origin.WORKER,
+                occurred_at=NOW,
+                phase="A",
+                visit=0,
+                call_id="c1",
+                tool="lab/inspect",
+            )
+        )
+        reason = TERMINAL_SUCCESS
+        if not self.hold.is_set():
+            assert cancel is not None
+            await cancel.wait()
+            reason = CANCELLED
+        self.bus.publish(
+            RunFinished(
+                run_id=run_id, origin=Origin.ENGINE, occurred_at=NOW, termination_reason=reason
+            )
+        )
+        return RunResult(run_id=run_id, termination_reason=reason, started_at=NOW, finished_at=NOW)
+
+
+def _service() -> tuple[FakeEngine, InMemoryRunStore, httpx2.AsyncClient]:
+    bus = EventBus()
+    store = InMemoryRunStore()
+    recorder = AuditRecorder(store)
+    recorder.attach(bus)
+    engine = FakeEngine(bus)
+    manager = RunManager(engine, bus, recorder, clock=lambda: NOW)
+    client = httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=build_app(manager)), base_url="http://engine.invalid"
+    )
+    return engine, store, client
+
+
+def test_a_submitted_run_finishes_and_writes_its_audit_log() -> None:
+    async def scenario() -> None:
+        engine, store, client = _service()
+        engine.hold.set()
+        created = await client.post("/runs", json={"run_id": "run-1", "models": {"fast": "m"}})
+        assert created.status_code == 201, created.text
+        assert created.json()["status"] in ("running", "finished")
+        for _ in range(100):
+            view = (await client.get("/runs/run-1")).json()
+            if view["status"] == "finished":
+                break
+            await asyncio.sleep(0)
+        assert view["result"]["termination_reason"] == TERMINAL_SUCCESS
+        assert engine.requests[0].models == {"fast": "m"}
+        data = await store.read(StoredRef(run_id="run-1", tree=StoreTree.RECORDS, name=AUDIT_ENTRY))
+        entries = [json.loads(line) for line in data.decode().splitlines()]
+        assert [e["kind"] for e in entries] == ["phase_started", "tool_called", "run_finished"]
+        assert [e["verified"] for e in entries] == [True, False, True]
+
+    asyncio.run(scenario())
+
+
+def test_one_run_at_a_time_and_cancel_ends_it() -> None:
+    async def scenario() -> None:
+        _, _, client = _service()
+        assert (await client.post("/runs", json={"run_id": "run-1"})).status_code == 201
+        busy = await client.post("/runs", json={"run_id": "run-2"})
+        assert busy.status_code == 409
+        assert (await client.delete("/runs/run-1")).status_code == 202
+        for _ in range(100):
+            view = (await client.get("/runs/run-1")).json()
+            if view["status"] == "finished":
+                break
+            await asyncio.sleep(0)
+        assert view["result"]["termination_reason"] == CANCELLED
+        again = await client.post("/runs", json={"run_id": "run-3"})
+        assert again.status_code == 201
+
+    asyncio.run(scenario())
+
+
+def test_the_event_stream_replays_the_run() -> None:
+    async def scenario() -> None:
+        engine, _, client = _service()
+        engine.hold.set()
+        await client.post("/runs", json={"run_id": "run-1"})
+        async with client.stream("GET", "/runs/run-1/events") as response:
+            assert response.status_code == 200
+            kinds = [
+                line.removeprefix("event: ").strip()
+                async for line in response.aiter_lines()
+                if line.startswith("event:")
+            ]
+        assert kinds == ["phase_started", "tool_called", "run_finished"]
+
+    asyncio.run(scenario())
+
+
+def test_bad_requests() -> None:
+    async def scenario() -> None:
+        _, _, client = _service()
+        assert (await client.post("/runs", json={"unknown": 1})).status_code == 422
+        assert (await client.post("/runs", json={"run_id": "bad id!"})).status_code == 422
+        assert (await client.get("/runs/nope")).status_code == 404
+        assert (await client.delete("/runs/nope")).status_code == 404
+        assert (await client.get("/runs/nope/events")).status_code == 404
+
+    asyncio.run(scenario())
+
+
+def test_without_a_domain_only_health_answers() -> None:
+    async def scenario() -> None:
+        service = wire(EngineSettings(), Resolver(), Registries())
+        assert service.manager is None
+        client = httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=service.app), base_url="http://engine.invalid"
+        )
+        assert (await client.get("/healthz")).status_code == 200
+        assert (await client.post("/runs", json={})).status_code == 503
+
+    asyncio.run(scenario())

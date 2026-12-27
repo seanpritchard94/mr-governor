@@ -1,0 +1,194 @@
+"""Runs behind the run API: submit, status, cancel and each run's event stream.
+
+Phase 1 runs one run at a time (plan section 5, Phase 1's refinements), so a
+submit while a run is active is refused. Each run keeps its event history,
+so an event stream that connects late replays it from the start.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import secrets
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field
+from datetime import datetime
+from enum import StrEnum
+from typing import Protocol
+
+from pydantic import Field
+
+from governor_core.budget import utc_now
+from governor_core.engine import RunRequest, RunResult
+from governor_core.events import DomainEvent, EventBus, RunFinished
+from governor_core.types.base import FrozenModel
+from governor_core.types.ids import RunId
+from governor_core.types.json import JsonObject
+from governor_engine.records import AuditRecorder
+
+__all__ = [
+    "Engine",
+    "RunBusyError",
+    "RunManager",
+    "RunStatus",
+    "RunView",
+    "SubmitRequest",
+    "UnknownRunError",
+]
+
+_log = logging.getLogger(__name__)
+
+
+class RunStatus(StrEnum):
+    RUNNING = "running"
+    FINISHED = "finished"
+
+
+class SubmitRequest(FrozenModel):
+    """The run API's submit body. ``run_id`` is generated when omitted."""
+
+    run_id: RunId | None = None
+    launch_options: JsonObject = Field(default_factory=dict)
+    models: dict[str, str] = Field(default_factory=dict)
+    resume: bool = True
+    restart_from: str | None = Field(default=None, min_length=1)
+
+
+class RunView(FrozenModel):
+    run_id: str
+    status: RunStatus
+    submitted_at: datetime
+    result: RunResult | None = None
+
+
+class RunBusyError(Exception):
+    """A run is already active."""
+
+
+class UnknownRunError(KeyError):
+    pass
+
+
+@dataclass(slots=True)
+class _Run:
+    request: RunRequest
+    submitted_at: datetime
+    cancel: asyncio.Event = field(default_factory=asyncio.Event)
+    events: list[DomainEvent] = field(default_factory=list)
+    changed: asyncio.Condition = field(default_factory=asyncio.Condition)
+    task: asyncio.Task[RunResult] | None = None
+    result: RunResult | None = None
+
+
+class Engine(Protocol):
+    """What the manager needs of :class:`~governor_core.engine.WorkflowEngine`."""
+
+    async def run(self, request: RunRequest, cancel: asyncio.Event | None = None) -> RunResult: ...
+
+
+def new_run_id(clock: Callable[[], datetime] = utc_now) -> str:
+    return f"run-{clock():%Y%m%d-%H%M%S}-{secrets.token_hex(2)}"
+
+
+class RunManager:
+    """Starts runs on the engine and keeps their status and events."""
+
+    def __init__(
+        self,
+        engine: Engine,
+        bus: EventBus,
+        recorder: AuditRecorder,
+        *,
+        clock: Callable[[], datetime] = utc_now,
+    ) -> None:
+        self._engine = engine
+        self._recorder = recorder
+        self._clock = clock
+        self._runs: dict[str, _Run] = {}
+        self._active: str | None = None
+        bus.subscribe(DomainEvent, self._on_event)
+
+    def _on_event(self, event: DomainEvent) -> None:
+        run = self._runs.get(event.run_id)
+        if run is None:
+            return
+        run.events.append(event)
+        asyncio.get_running_loop().create_task(self._notify(run))
+
+    @staticmethod
+    async def _notify(run: _Run) -> None:
+        async with run.changed:
+            run.changed.notify_all()
+
+    def submit(self, body: SubmitRequest) -> RunView:
+        if self._active is not None:
+            raise RunBusyError(f"run {self._active} is still running")
+        run_id = body.run_id or new_run_id(self._clock)
+        if run_id in self._runs:
+            raise RunBusyError(f"run {run_id} already exists")
+        request = RunRequest(
+            run_id=run_id,
+            launch_options=body.launch_options,
+            models=body.models,
+            resume=body.resume,
+            restart_from=body.restart_from,
+        )
+        run = _Run(request=request, submitted_at=self._clock())
+        self._runs[run_id] = run
+        self._active = run_id
+        run.task = asyncio.get_running_loop().create_task(self._execute(run))
+        return self.view(run_id)
+
+    async def _execute(self, run: _Run) -> RunResult:
+        try:
+            result = await self._engine.run(run.request, run.cancel)
+            run.result = result
+            return result
+        finally:
+            self._active = None
+            try:
+                await self._recorder.flush(run.request.run_id)
+            except Exception:
+                _log.exception("Could not write the audit log of %s", run.request.run_id)
+            await self._notify(run)
+
+    def _get(self, run_id: str) -> _Run:
+        try:
+            return self._runs[run_id]
+        except KeyError:
+            raise UnknownRunError(run_id) from None
+
+    def view(self, run_id: str) -> RunView:
+        run = self._get(run_id)
+        return RunView(
+            run_id=run_id,
+            status=RunStatus.FINISHED if run.result is not None else RunStatus.RUNNING,
+            submitted_at=run.submitted_at,
+            result=run.result,
+        )
+
+    def cancel(self, run_id: str) -> RunView:
+        self._get(run_id).cancel.set()
+        return self.view(run_id)
+
+    async def wait(self, run_id: str) -> RunResult:
+        run = self._get(run_id)
+        assert run.task is not None
+        return await asyncio.shield(run.task)
+
+    async def events(self, run_id: str) -> AsyncIterator[DomainEvent]:
+        """Every event of the run, from the start, until it finished."""
+        run = self._get(run_id)
+        sent = 0
+        while True:
+            while sent < len(run.events):
+                event = run.events[sent]
+                sent += 1
+                yield event
+                if isinstance(event, RunFinished):
+                    return
+            if run.result is not None:
+                return
+            async with run.changed:
+                if sent >= len(run.events) and run.result is None:
+                    await run.changed.wait()

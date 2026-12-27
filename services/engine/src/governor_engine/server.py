@@ -1,63 +1,29 @@
-"""Placeholder server: answers GET /healthz and nothing else. Replace it with the service."""
+"""Serve the engine with uvicorn, over HTTPS when the settings name a certificate."""
 
 from __future__ import annotations
 
-import os
-import signal
-import socketserver
-from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import TYPE_CHECKING
+import uvicorn
 
-if TYPE_CHECKING:
-    from types import FrameType
+from governor_engine.wiring import EngineService, build
 
-HEALTH_PATH = "/healthz"
+__all__ = ["serve", "uvicorn_config"]
 
 
-class HealthHandler(BaseHTTPRequestHandler):
-    def do_GET(self) -> None:
-        if self.path != HEALTH_PATH:
-            self.send_error(HTTPStatus.NOT_FOUND)
-            return
-        body = b"ok\n"
-        self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", "text/plain; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
-        # Health probes arrive every few seconds: keep them out of the access
-        # log. A malformed request is answered before it has a path.
-        if getattr(self, "path", None) != HEALTH_PATH:
-            super().log_request(code, size)
-
-
-class HealthServer(ThreadingHTTPServer):
-    def server_bind(self) -> None:
-        # HTTPServer.server_bind also looks up the host's fully qualified name,
-        # which can block for many seconds where reverse DNS is slow. The name
-        # is not used, so bind without it.
-        socketserver.TCPServer.server_bind(self)
-        host, port = self.socket.getsockname()[:2]
-        self.server_name = host
-        self.server_port = port
-
-
-def make_server(host: str, port: int) -> HealthServer:
-    return HealthServer((host, port), HealthHandler)
-
-
-def _stop(signum: int, frame: FrameType | None) -> None:
-    # The container runtime sends SIGTERM to stop the service. Python ignores
-    # it by default when running as PID 1, so exit cleanly instead.
-    raise SystemExit(0)
+def uvicorn_config(service: EngineService) -> uvicorn.Config:
+    settings = service.settings
+    tls = settings.tls
+    return uvicorn.Config(
+        service.app,
+        host=settings.host,
+        port=settings.port,
+        ssl_certfile=tls.certfile if tls is not None else None,
+        ssl_keyfile=tls.keyfile if tls is not None else None,
+        # Health probes arrive every few seconds; keep the access log for runs.
+        access_log=False,
+        lifespan="on",
+    )
 
 
 def serve() -> None:
-    host = os.environ.get("HOST", "0.0.0.0")  # a container listens on all interfaces
-    port = int(os.environ.get("PORT", "8080"))
-    signal.signal(signal.SIGTERM, _stop)
-    with make_server(host, port) as server:
-        server.serve_forever()
+    # uvicorn handles SIGTERM, which the container runtime sends to stop the service.
+    uvicorn.Server(uvicorn_config(build())).run()

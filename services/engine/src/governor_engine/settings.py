@@ -1,0 +1,53 @@
+"""The engine's typed settings (``GOVERNOR_*`` variables, read once by the composition root)."""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, PositiveInt
+
+from governor_core.config import AdapterSelection, GovernorSettings
+from governor_core.engine import DEFAULT_MAX_ITERATIONS, ModelPrice
+from governor_core.ports.launcher import ImageRef
+
+__all__ = ["EngineSettings", "TlsSettings"]
+
+
+class TlsSettings(BaseModel):
+    """The engine's server certificate, and the CA it trusts for its own calls."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    certfile: str = Field(min_length=1)
+    keyfile: str = Field(min_length=1)
+    ca_file: str | None = None
+
+
+class EngineSettings(GovernorSettings):
+    """Everything the engine container is configured with.
+
+    ``domain`` selects the domain pack (from the ``governor.domain`` entry
+    points); without one the engine serves its health check only. The
+    other selections default to the in-tree stubs until their adapters land
+    (``runstore-fs`` and ``launcher-docker`` in 1.9, the streamable-HTTP
+    tool session in 1.5, ``identity-local`` in 2.1).
+    """
+
+    host: str = "0.0.0.0"
+    port: int = Field(default=8080, ge=1, le=65535)
+    tls: TlsSettings | None = None
+    worker_url: HttpUrl | None = None
+    gateway_mcp_url: HttpUrl | None = None
+    images: dict[str, ImageRef] = Field(default_factory=dict)
+    """The image each launched tool server starts from, by target."""
+    models: dict[str, str] = Field(default_factory=dict)
+    """Model tier to model id, the default binding for every run."""
+    prices: dict[str, ModelPrice] = Field(default_factory=dict)
+    """USD per million tokens by model id, until the model catalog (3.2)."""
+    max_iterations: PositiveInt = DEFAULT_MAX_ITERATIONS
+    token_ttl_seconds: PositiveInt = 600
+
+    domain: AdapterSelection | None = None
+    run_store: AdapterSelection = AdapterSelection(adapter="memory")
+    launcher: AdapterSelection = AdapterSelection(adapter="stub")
+    credential_issuer: AdapterSelection = AdapterSelection(adapter="stub")
+    tool_sessions: AdapterSelection = AdapterSelection(adapter="unavailable")
+    monitor: AdapterSelection = AdapterSelection(adapter="none")
