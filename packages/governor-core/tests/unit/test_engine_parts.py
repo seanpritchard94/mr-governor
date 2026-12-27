@@ -3,7 +3,6 @@
 The workflow engine itself is tested on the real path in ``services/engine``.
 """
 
-import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -38,7 +37,7 @@ from governor_core.engine import (
     resolve_transition,
     transition_direction,
 )
-from governor_core.engine.checkpoints import CHECKPOINT_NAME_PATTERN, checkpoint_name
+from governor_core.engine.checkpoints import checkpoint_name, is_checkpoint_name
 from governor_core.engine.prompting import attempt_sections, directive_sections
 from governor_core.engine_policy import VisitRecord
 from governor_core.lifecycle import LifecycleSchema, parse_lifecycle
@@ -186,7 +185,7 @@ def test_pruning_never_takes_what_an_unfinished_run_still_names() -> None:
 
 
 def test_checkpoint_names_are_the_form_pruning_deletes() -> None:
-    assert re.fullmatch(CHECKPOINT_NAME_PATTERN, checkpoint_name(2, "Modeling", 7))
+    assert is_checkpoint_name(checkpoint_name(2, "Modeling", 7))
 
 
 def test_a_checkpoint_reference_refuses_a_dot_segment() -> None:

@@ -96,6 +96,11 @@ class RunStoreReader(Protocol):
     async def runs(self, tree: StoreTree) -> tuple[str, ...]:
         """The ids of the runs with at least one entry in ``tree``, sorted.
 
+        A run the store cannot read is still listed (its reads then raise
+        :class:`RunStoreError`), never left out: the engine prunes nothing
+        across runs while one run's index cannot be read, and only knows
+        that if the run is listed.
+
         The engine uses it to find earlier runs' checkpoint indexes on resume.
         """
         ...

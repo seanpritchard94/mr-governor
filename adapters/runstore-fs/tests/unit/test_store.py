@@ -251,3 +251,17 @@ def test_an_os_error_on_the_way_is_a_run_store_error(tmp_path: Path) -> None:
             asyncio.run(store.write(_ref("newdir/f"), b"."))
     finally:
         run_dir.chmod(0o755)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any directory")
+def test_an_unreadable_subdirectory_fails_the_listing(tmp_path: Path) -> None:
+    store = FsRunStore(tmp_path)
+    asyncio.run(store.write(_ref("phase_0_A/visit_0.pkl"), b"."))
+    locked = tmp_path / "checkpoints/run-a/phase_0_A"
+    locked.chmod(0)
+    try:
+        with pytest.raises(RunStoreError):
+            asyncio.run(store.list("run-a", StoreTree.CHECKPOINTS))
+        assert asyncio.run(store.runs(StoreTree.CHECKPOINTS)) == ("run-a",)
+    finally:
+        locked.chmod(0o755)

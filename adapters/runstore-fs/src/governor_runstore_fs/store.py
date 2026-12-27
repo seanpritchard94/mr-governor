@@ -164,15 +164,16 @@ class FsRunStore:
             (run_fd,) = self._chain(stack, tree, run_id, [], create=False)
         except _Missing:
             return
-        for directory, _dirs, files, dir_fd in os.fwalk(".", dir_fd=run_fd, follow_symlinks=False):
+        walk = os.fwalk(".", dir_fd=run_fd, follow_symlinks=False, onerror=_unless_gone)
+        for directory, _dirs, files, dir_fd in walk:
             relative = Path(directory)
             for filename in files:
                 if filename.startswith(TEMP_PREFIX):
                     continue
                 try:
                     mode = os.stat(filename, dir_fd=dir_fd, follow_symlinks=False).st_mode
-                except OSError:
-                    continue
+                except FileNotFoundError:
+                    continue  # deleted while the walk ran
                 if not stat.S_ISREG(mode):
                     continue  # a link or anything else not written through the port
                 name = (relative / filename).as_posix()
@@ -271,6 +272,12 @@ def _guarded[**P, T](action: str, call: Callable[P, T], *args: P.args, **kwargs:
         raise RunStoreError(f"could not {action}: {exc}") from exc
 
 
+def _unless_gone(exc: OSError) -> None:
+    """``fwalk``'s error handler: a directory that cannot be read fails the walk, never shrinks it."""
+    if not isinstance(exc, FileNotFoundError):  # one removed while the walk ran is just gone
+        raise exc
+
+
 def _open_dir(parent: int, name: str, *, create: bool, what: str, outside: str) -> int:
     """Open ``name`` below the ``parent`` descriptor as a directory, never through a link."""
     if create:
@@ -328,6 +335,7 @@ def _remove_empty_dirs(chain: list[int], dirs: list[str]) -> None:
 
 
 def _fsync(fd: int) -> None:
-    """Flush a directory entry change (a rename or unlink) to disk, where the OS allows it."""
+    """Flush a directory's entry changes (a rename, an unlink, a new subdirectory) to disk,
+    where the OS allows it."""
     with contextlib.suppress(OSError):
         os.fsync(fd)
