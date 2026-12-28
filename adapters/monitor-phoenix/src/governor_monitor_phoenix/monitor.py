@@ -68,6 +68,7 @@ KIND_MAP: Mapping[SpanKind, OpenInferenceSpanKindValues] = {
     SpanKind.LLM: OpenInferenceSpanKindValues.LLM,
     SpanKind.TOOL: OpenInferenceSpanKindValues.TOOL,
     SpanKind.DECISION: OpenInferenceSpanKindValues.DECISION,
+    SpanKind.GUARD: OpenInferenceSpanKindValues.GUARDRAIL,
 }
 """mr-governor span kinds as Phoenix sees them (``span_kind`` in an eval filter)."""
 
@@ -248,6 +249,16 @@ class _PhoenixSpan:
             self._span.set_status(Status(StatusCode.ERROR, text or ""))
         except Exception:
             self._swallow("record_error")
+
+    def add_event(self, name: str, attributes: Mapping[str, JsonValue]) -> None:
+        # Event attributes are metadata (a guard's name, its verdict's kind and
+        # reason), never the screened content, so no content policy applies.
+        try:
+            self._span.add_event(
+                name, {k: _otel_value(v) for k, v in attributes.items() if v is not None}
+            )
+        except Exception:
+            self._swallow("add_event")
 
 
 class PhoenixMonitor:

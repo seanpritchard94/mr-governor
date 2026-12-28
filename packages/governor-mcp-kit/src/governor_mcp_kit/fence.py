@@ -17,9 +17,18 @@ the engine takes its checkpoint. So the kit fences visits:
    next ``open_visit``.
 
 Engine-only tools (seeding, checkpoints) are not fenced: the engine calls
-them between visits. From Phase 2 the gateway can also check that a call's
-token ``sub`` matches the open visit (2.3); :attr:`VisitFence.visit` holds
-and :attr:`VisitFence.sub` hold what the engine opened the visit with.
+them between visits.
+
+3. From Phase 2 (2.3) the gateway tells the tool server whose token made
+   each call (the ``x-mrg-caller-sub`` header, :data:`CALLER_SUB_HEADER`,
+   which the gateway sets from the verified token and so overwrites any value
+   a client sent). A fenced call that names a caller is refused unless the
+   caller is the open visit's ``sub`` or whoever opened the visit (the
+   engine's own token). So a finished visit's token, still valid for a few
+   minutes, can no longer change the ledger of the next visit. A call with no
+   caller (an in-process server, no gateway in front) is checked for an open
+   visit only, unless :attr:`VisitFence.require_caller` is set, as a server
+   behind the gateway sets it (``MRG_MCP_REQUIRE_CALLER``): then it is refused.
 """
 
 from __future__ import annotations
@@ -31,7 +40,10 @@ from dataclasses import dataclass
 
 from governor_mcp_kit.ledger import LedgerHandle
 
-__all__ = ["DrainReport", "VisitClosedError", "VisitFence", "VisitOpenError"]
+__all__ = ["CALLER_SUB_HEADER", "DrainReport", "VisitClosedError", "VisitFence", "VisitOpenError"]
+
+CALLER_SUB_HEADER = "x-mrg-caller-sub"
+"""The header the gateway sets to the calling token's ``sub`` (plan 2.3)."""
 
 
 class VisitClosedError(RuntimeError):
@@ -53,9 +65,12 @@ class DrainReport:
 class VisitFence:
     """Tracks the open visit and the fenced calls in flight. Runs on the server's event loop."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, require_caller: bool = False) -> None:
+        self.require_caller = require_caller
+        """Refuse a fenced call that names no caller (a server behind the gateway)."""
         self._visit: int | None = None
         self._sub: str | None = None
+        self._opener: str | None = None
         self._in_flight: set[LedgerHandle] = set()
         self._at_close: set[LedgerHandle] = set()
         self._idle = asyncio.Event()
@@ -79,12 +94,17 @@ class VisitFence:
     def in_flight(self) -> int:
         return len(self._in_flight)
 
-    def open(self, visit: int, sub: str) -> None:
-        """Open ``visit``. Opening the visit that is already open is a no-op."""
+    def open(self, visit: int, sub: str, opener: str | None = None) -> None:
+        """Open ``visit`` for token ``sub``; ``opener`` is the caller that opened it.
+
+        Opening the visit that is already open is a no-op.
+        """
         if self._visit is not None and (self._visit, self._sub) != (visit, sub):
             raise VisitOpenError(
                 f"visit {self._visit} is still open; close it before opening visit {visit}"
             )
+        if self._visit is None:
+            self._opener = opener
         self._visit, self._sub = visit, sub
 
     def close(self) -> int | None:
@@ -96,22 +116,36 @@ class VisitFence:
         fence that is already closed keeps the first close's snapshot, so an
         overlapping ``cancel_jobs`` cannot hide a call from the report.
         """
-        visit, self._visit, self._sub = self._visit, None, None
+        visit, self._visit, self._sub, self._opener = self._visit, None, None, None
         if visit is not None:
             self._at_close = set(self._in_flight)
         return visit
 
-    def check(self) -> None:
-        """Raise :class:`VisitClosedError` unless a visit is open."""
+    def check(self, caller: str | None = None) -> None:
+        """Raise :class:`VisitClosedError` unless a visit is open and ``caller`` may use it.
+
+        ``caller`` is the calling token's ``sub`` as the gateway reported it;
+        ``None`` when nothing reported one.
+        """
         if self._visit is None:
             raise VisitClosedError(
                 "no phase visit is open: the tool server refuses calls between visits"
             )
+        if caller is None and self.require_caller:
+            raise VisitClosedError(
+                "the call names no caller: this server only takes calls the gateway "
+                "names (x-mrg-caller-sub)"
+            )
+        if caller is not None and caller not in (self._sub, self._opener):
+            raise VisitClosedError(
+                f"the call came from {caller!r}, not from the open visit {self._visit} "
+                f"({self._sub!r}): a finished visit's token cannot change the ledger"
+            )
 
     @asynccontextmanager
-    async def track(self, handle: LedgerHandle) -> AsyncIterator[None]:
+    async def track(self, handle: LedgerHandle, caller: str | None = None) -> AsyncIterator[None]:
         """Run one fenced inline call: refused if closed, counted while it runs."""
-        self.check()
+        self.check(caller)
         self._in_flight.add(handle)
         self._idle.clear()
         try:

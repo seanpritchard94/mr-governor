@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from mcp import Client
+from mcp_types import CallToolResult
 from pydantic import Field
 
 from governor_core.lifecycle import EngineGrants
@@ -354,6 +355,46 @@ def test_fenced_tools_are_refused_until_a_visit_opens_and_after_it_closes() -> N
     assert run(kit.ledger.list_keys()) == ["_config_goal", "a"]
 
 
+def test_a_fenced_call_from_another_visits_token_is_refused() -> None:
+    """From 2.3 the gateway names each call's token (``x-mrg-caller-sub``): only the
+    open visit's token, and whoever opened the visit (the engine), may change the ledger."""
+    kit = build()
+    engine_sub, visit_sub, old_sub = f"{RUN}/engine", f"{RUN}/phase-1", f"{RUN}/phase-0"
+
+    async def body() -> list[CallToolResult]:
+        opened = await kit.call("open_visit", {"visit": 1, "sub": visit_sub}, caller=engine_sub)
+        assert not opened.is_error
+        return [
+            await kit.call("write", {"keys": ["own"]}, caller=visit_sub),
+            await kit.call("write", {"keys": ["engine"]}, caller=engine_sub),
+            await kit.call("write", {"keys": ["stale"]}, caller=old_sub),
+            await kit.call("resample", {"keys": ["stale-job"]}, caller=old_sub),
+            await kit.call("write", {"keys": ["unnamed"]}),
+            await kit.call("get_ledger_summary", {}, caller=old_sub),
+        ]
+
+    own, engine, stale, stale_job, unnamed, summary = run(body())
+    assert not own.is_error and not engine.is_error and not unnamed.is_error
+    for refused in (stale, stale_job):
+        assert refused.is_error
+        assert (refused.structured_content or {}).get("refusal_code") == "visit_closed"
+        assert old_sub in str(refused.content)
+    assert not summary.is_error, "unfenced tools are not checked"
+    assert sorted(run(kit.ledger.list_keys())) == ["engine", "own", "unnamed"]
+
+
+def test_the_opener_is_forgotten_when_the_visit_closes() -> None:
+    kit = build()
+
+    async def body() -> CallToolResult:
+        await kit.call("open_visit", {"visit": 0, "sub": f"{RUN}/phase-0"}, caller="other")
+        await kit.call("cancel_jobs", {"visit": 0})
+        await kit.call("open_visit", {"visit": 1, "sub": f"{RUN}/phase-1"}, caller="engine")
+        return await kit.call("write", {"keys": ["x"]}, caller="other")
+
+    assert run(body()).is_error
+
+
 def test_open_visit_refuses_a_second_visit_while_one_is_open() -> None:
     kit = build()
 
@@ -587,3 +628,22 @@ def test_a_reads_all_child_tool_gets_a_copy_of_the_whole_ledger() -> None:
 
     structured = run(body())
     assert set(structured["inputs"]) == {"dataset", "_config_target_col"}
+
+
+def test_a_server_behind_the_gateway_refuses_a_fenced_call_that_names_no_caller() -> None:
+    """``require_caller`` (``MRG_MCP_REQUIRE_CALLER``): a gateway that stopped naming
+    callers fails closed instead of skipping the ``sub`` check."""
+    kit = build()
+    kit.fence.require_caller = True
+
+    async def body() -> list[CallToolResult]:
+        await kit.call("open_visit", {"visit": 0, "sub": f"{RUN}/phase-0"}, caller=f"{RUN}/engine")
+        return [
+            await kit.call("write", {"keys": ["unnamed"]}),
+            await kit.call("write", {"keys": ["named"]}, caller=f"{RUN}/phase-0"),
+            await kit.call("get_ledger_summary", {}),
+        ]
+
+    unnamed, named, summary = run(body())
+    assert unnamed.is_error and "names no caller" in str(unnamed.content)
+    assert not named.is_error and not summary.is_error

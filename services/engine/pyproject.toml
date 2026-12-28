@@ -28,7 +28,7 @@ dependencies = [
 
 [dependency-groups]
 # guard-service and its rule guards: G6 is checked end to end, in process.
-dev = ["governor-guard-rules", "governor-guard-service", "governor-testkit"]
+dev = ["governor-guard-rules", "governor-guard-service", "governor-testkit", "types-protobuf>=6.30"]
 
 [tool.uv.sources]
 governor-gateway-agentgateway = { workspace = true }

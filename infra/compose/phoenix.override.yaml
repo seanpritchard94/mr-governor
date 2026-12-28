@@ -3,7 +3,8 @@
 # service, instead of a host directory. The telemetry network is internal, so
 # the span exporters on it (the engine and the worker) get no route out
 # through it (plan 2.5); Phoenix joins phoenix-edge, its own, so Docker can
-# still publish its port on the host's loopback.
+# still publish its port on the host's loopback, and guard-telemetry, which
+# only guard-service shares (plan 6.4).
 services:
   phoenix:
     environment:
@@ -19,6 +20,8 @@ services:
     networks:
       - telemetry
       - phoenix-edge
+      # guard-service's spans (plan 6.4), on a network of their own.
+      - guard-telemetry
     depends_on:
       init:
         condition: service_completed_successfully
@@ -27,3 +30,7 @@ networks:
   telemetry:
     internal: true
   phoenix-edge:
+  # Phoenix and guard-service only: guard-service's spans reach Phoenix
+  # without sharing a network with the worker (plan 6.4).
+  guard-telemetry:
+    internal: true

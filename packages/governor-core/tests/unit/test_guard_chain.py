@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import hashlib
 from collections.abc import Callable, Coroutine
 
 import pytest
 
 from governor_core.guard_chain import (
+    GuardAttr,
     GuardChain,
     GuardLink,
     GuardMode,
+    GuardOutcome,
     InMemoryVerdictCache,
+    verdict_event,
     verdict_key,
 )
 from governor_core.ports.guard import (
@@ -281,3 +285,33 @@ def test_verdict_keys_name_point_guard_version_calibration_and_content() -> None
     }
     assert base not in others
     assert len(others) == 5
+
+
+# ----- verdict events (plan 6.4) ------------------------------------------------
+
+
+def test_a_verdict_event_holds_the_verdicts_metadata_and_never_the_content() -> None:
+    content = "secret text the guard saw"
+    outcome = GuardOutcome(
+        guard="markers",
+        version="1",
+        calibration=None,
+        mode=GuardMode.SHADOW,
+        verdict=Block(reason="matched rule injection-markers.chat-template-token"),
+        acted=False,
+        cached=False,
+        failed=False,
+        elapsed_seconds=0.0123456,
+    )
+    event = verdict_event(GuardPoint.INBOUND_CONTEXT, content, outcome)
+    assert event[GuardAttr.POINT] == "g1"
+    assert event[GuardAttr.GUARD] == "markers"
+    assert event[GuardAttr.MODE] == "shadow"
+    assert event[GuardAttr.VERDICT] == "block"
+    assert event[GuardAttr.ACTED] is False
+    assert event[GuardAttr.ELAPSED_MS] == 12.346
+    assert event[GuardAttr.CHARS] == len(content)
+    assert event[GuardAttr.CONTENT_HASH] == hashlib.sha256(content.encode()).hexdigest()[:16]
+    assert content not in str(event)
+    redacted = outcome.model_copy(update={"verdict": Redact(content="x")})
+    assert verdict_event(GuardPoint.INBOUND_CONTEXT, content, redacted)[GuardAttr.REASON] is None

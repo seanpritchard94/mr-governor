@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, PositiveInt
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, NonNegativeFloat, PositiveInt
 
 from governor_core.config import AdapterSelection, GovernorSettings
 from governor_core.engine import DEFAULT_MAX_ITERATIONS
-from governor_core.ports.launcher import ImageRef
+from governor_engine.decision_tokens import DecisionTokenSettings
 
 __all__ = ["EngineSettings", "TlsSettings"]
 
@@ -30,8 +30,10 @@ class EngineSettings(GovernorSettings):
     Docker daemon or volume. The compose stack (1.7) selects ``fs`` for the
     run store and ``docker`` for the launcher (both installed with the engine,
     from 1.9) and ``local`` for the credential issuer
-    (``governor-identity-local``, from 2.1). The call log stays the in-memory
-    stub until the gateway's access-log adapter (2.4). Tool sessions default
+    (``governor-identity-local``, from 2.1) and ``agentgateway`` for the call
+    log (``GOVERNOR_CALL_LOG``, from 2.4: the gateway's streamed access log,
+    ``access_log_key_file``, deduplicated and kept in a file). The default
+    call log is the in-memory one. Tool sessions default
     to MCP streamable HTTP (``governor-runtime``).
 
     ``public_url`` is the engine's address as the worker reaches it; phase
@@ -45,8 +47,13 @@ class EngineSettings(GovernorSettings):
     tls: TlsSettings | None = None
     worker_url: HttpUrl | None = None
     gateway_mcp_url: HttpUrl | None = None
-    images: dict[str, ImageRef] = Field(default_factory=dict)
-    """The image each launched tool server starts from, by target."""
+    tool_catalog: str | None = Field(default=None, min_length=1)
+    """The pinned tool catalog file that ``mrg catalog approve`` writes (plan 6.6).
+
+    It approves the image digest each launched tool server starts from and
+    every target's tools. Required whenever a domain is configured, and it
+    must approve the domain's role tools and tool-server images.
+    """
     models: dict[str, str] = Field(default_factory=dict)
     """Model tier to model id, the default binding for every run."""
     model_catalog: str | None = Field(default=None, min_length=1)
@@ -68,9 +75,37 @@ class EngineSettings(GovernorSettings):
     artifacts as the domain's output guard says, in the stack guard-service's G6 chain
     (``guard-service``, over HTTPS). Required when ``domain`` is set: the engine refuses
     to start without it (a guard port has no off mode)."""
+    decision_tokens: DecisionTokenSettings | None = None
+    """A decision caller's token file (guard-service's, plan 6.4), kept current.
+
+    Unset, the engine mints no decision caller's token, and a caller that
+    needs one gets HTTP 401 from the gateway (fails closed).
+    """
     max_iterations: PositiveInt = DEFAULT_MAX_ITERATIONS
     token_ttl_seconds: PositiveInt = 300
     engine_token_ttl_seconds: PositiveInt = 12 * 3600
+    access_log_key_file: str | None = Field(default=None, min_length=1)
+    """The key the gateway's access-log export presents (plan 2.3).
+
+    With it the engine serves ``POST /v1/logs``, takes the gateway's OTLP
+    export of its access log and appends each tool call to the call log,
+    which must then accept appends (``CallLogWriter``). Without it the
+    endpoint is not served.
+    """
+
+    operator_key_file: str | None = Field(default=None, min_length=1)
+    """The operator's key, which every route of the run API requires but health,
+    the JWKS, token refresh and the access log (``mrg`` presents it, records 0028
+    and 0030). The worker reaches the engine's API but never holds the key.
+    Required whenever a domain is configured.
+    """
+
+    audit_settle_seconds: NonNegativeFloat = 15.0
+    """How long the audit waits at the end of a run for the gateway's last access-log export.
+
+    The gateway exports its log in batches; a flush reads the call log again
+    while a worker event has no gateway record, for up to this long.
+    """
 
     domain: AdapterSelection | None = None
     run_store: AdapterSelection = AdapterSelection(adapter="memory")

@@ -17,14 +17,15 @@
    image without one is refused: there would be no readiness signal.
 4. **Register** the container with the gateway under the run's id
    (:class:`~governor_launcher_docker.gateway.GatewayRegistrar`), and wait
-   until the run's endpoint serves.
+   until the run's endpoint serves the run's own probe token and refuses
+   another run's (the request's ``probe``, plan 2.3).
 5. ``remove`` deregisters the target, stops and removes the container, then
    detaches the gateway and removes the network.
 
-Until the pinned tool catalog (6.6), the image digest is the one the
-engine's ``images`` setting names, which the compose stack sets to the image
-it has just built (review queue, open finding 1): only that image's digest
-is approved that way, and nothing else is.
+The image digest is the one the pinned tool catalog approved (plan 6.6),
+which the engine reads at the run's start and puts in the request; the
+compose stack approves the image it has just built (``mrg catalog approve
+--image``), and nothing else.
 """
 
 from __future__ import annotations
@@ -159,7 +160,9 @@ class DockerLauncher:
             await self._docker.start_container(name)
             await self._wait_until_healthy(name)
             upstream = self._upstream(request.target, request.run_id)
-            endpoint = await self._gateway.register(request.run_id, request.target, upstream)
+            endpoint = await self._gateway.register(
+                request.run_id, request.target, upstream, request.probe
+            )
         except BaseException as exc:
             # Failed or cancelled while starting: never leave a container behind.
             await self._undo(request.run_id, request.target, name)

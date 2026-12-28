@@ -35,8 +35,21 @@ def test_the_default_catalog_lists_current_haiku_sonnet_and_opus() -> None:
         "claude-sonnet-4-6",
         "claude-opus-5-6",
         "claude-opus-5-5",
+        "anthropic/claude-haiku-5.5",
     ]
-    assert {m.provider for m in CATALOG.models} == {"anthropic", "typesafe"}
+    assert {m.provider for m in CATALOG.models} == {"anthropic", "openrouter", "typesafe"}
+
+
+def test_haiku_5_5_costs_the_same_through_openrouter() -> None:
+    # Plan 3.1: the second provider's entry, read from OpenRouter's model list.
+    direct, routed = (
+        CATALOG.require("claude-haiku-5-5"),
+        CATALOG.require("anthropic/claude-haiku-5.5"),
+    )
+    assert routed.provider == "openrouter"
+    assert routed.price == direct.price
+    assert routed.capabilities.thinking_type() == "disabled"
+    assert not routed.capabilities.prompt_caching  # the OpenAI Chat protocol sends no markers
 
 
 def test_the_default_catalog_prices_the_jev_decision_model() -> None:
@@ -104,6 +117,7 @@ def test_haiku_5_5_long_context_rates_apply_to_the_whole_request() -> None:
         ("claude-sonnet-4-6", None),
         ("claude-opus-5-6", None),
         ("claude-opus-5-5", None),
+        ("anthropic/claude-haiku-5.5", "disabled"),
     ],
 )
 def test_thinking_setting_per_model(model: str, thinking: str | None) -> None:
@@ -115,8 +129,9 @@ def test_the_always_thinking_models_are_marked() -> None:
     assert always == ["claude-sonnet-5-6", "claude-opus-5-6", "claude-opus-5-5"]
 
 
-def test_every_default_chat_model_takes_cache_markers() -> None:
-    assert all(m.capabilities.prompt_caching for m in CATALOG.models if m.kind is ModelKind.CHAT)
+def test_every_default_anthropic_model_takes_cache_markers() -> None:
+    anthropic = [m for m in CATALOG.models if m.provider == "anthropic"]
+    assert anthropic and all(m.capabilities.prompt_caching for m in anthropic)
 
 
 _MINIMAL = """

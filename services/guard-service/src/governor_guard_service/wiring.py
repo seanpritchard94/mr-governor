@@ -48,6 +48,7 @@ from governor_core.decorators import Monitoring, decorate
 from governor_core.errors import ConfigurationError
 from governor_core.fail_mode import FailMode
 from governor_core.guard_chain import GuardChain, GuardLink, InMemoryVerdictCache, VerdictCache
+from governor_core.policy.pinned import FilePinnedCatalog
 from governor_core.ports.decisions import DECISIONS_PORT, DecisionClient
 from governor_core.ports.guard import GUARD_PORT, Guard, GuardPoint
 from governor_core.ports.monitor import MONITOR_PORT, Monitor, SpanKind
@@ -337,7 +338,12 @@ def wire(
         )
     if not chains:
         _log.warning("No guard chains are configured: every screening request is refused")
-    screener = Screener(chains, budget_seconds=settings.budget_seconds, clock=clock)
+    screener = Screener(
+        chains, budget_seconds=settings.budget_seconds, clock=clock, monitor=monitor
+    )
+    catalog = (
+        _tool_catalog(Path(settings.tool_catalog)) if settings.tool_catalog is not None else None
+    )
     p = settings.provenance
     provenance = ProvenanceStore(
         max_ttl_seconds=p.max_ttl_seconds,
@@ -348,8 +354,15 @@ def wire(
     ledger = AssistantLedger(max_subs=p.max_subs, max_per_sub=p.assistant_turns_per_sub)
     service = GuardService(screener, provenance, ledger, clock=utc_now)
     return GuardServiceRuntime(
-        settings, build_app(service), McpHook(screener), monitor, MappingProxyType(chains)
+        settings, build_app(service), McpHook(screener, catalog), monitor, MappingProxyType(chains)
     )
+
+
+def _tool_catalog(path: Path) -> FilePinnedCatalog:
+    """The pinned catalog's file, read once now so a missing or damaged one stops start-up."""
+    catalog = FilePinnedCatalog(path)
+    catalog.read()
+    return catalog
 
 
 def build() -> GuardServiceRuntime:

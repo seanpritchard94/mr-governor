@@ -305,12 +305,14 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 - The compiled authorization rules and `tools/list` filtering.
 - Routing to the run's ds-tools container by the token's `run_id`.
 - Access logging that records each token's `sub` and `jti`, streamed to the engine.
+- Built (record 0018): routing is one endpoint per run (record 0001), bound by the compiled static rule and proven by the launcher's two-token probe; the stream is OTLP/HTTP into the engine's `POST /v1/logs`, which already feeds the in-memory call log, so 2.4's `CallLog` adapter builds on that receiver.
 
 **2.4 Worker and engine changes** (S)
-- The worker sends the phase token as a bearer token and turns a 403 into an error tool result.
+- The worker sends the phase token as a bearer token and turns a gateway denial into an error tool result.
 - The engine's control-plane calls go through the gateway with the engine token. At preflight the engine lists its tools with that token and fails the run if a declared tool is missing.
 - A `CallLog` adapter in `gateway-agentgateway` reads the streamed access log and keeps a running tally per `sub` for the refresh check (2.1).
 - The audit subscriber records the access log as the system of record for tool calls. It counts job-status calls without reconciling them, and flags any other call the worker's events omit or invent. Model calls join once 3.3 makes the LLM listener verify the token.
+- Built (record 0019): a denial is a JSON-RPC `unknown resource`, a 403 or the gateway's over-limit result (HTTP 200, `x-ratelimit-remaining: 0`), all raised as `ToolAuthorizationError`; preflight lists with the engine token and with a catalog token; `AccessLogCallLog` deduplicates retried exports and keeps its records in a file on the engine's volume; the audit log carries the gateway's records and a reconciliation, which the parity suite and the compose tests check is clean.
 
 **2.5 Network isolation** (S)
 - Set up the compose networks:
@@ -330,6 +332,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
   - a direct connection to ds-tools.
 - The testkit's fake gateway runs the cases it models (roles, `deny`, engine-only tools), which shows that it agrees with the real gateway on them. Token checks, run binding and network isolation are covered only by the policy suite and the real gateway.
 - A live smoke test (one run on a real model) runs on demand and nightly from here on.
+- Built (record 0020): token checks, the agreement and the refresh cases in the policy suite (the engine's run API in process, fed by the gateway's real access-log export); the deployed-stack cases in `apps/mrg-cli/tests/compose/test_security.py`; `make live-smoke` with `infra/compose/live.override.yaml`. Measured: agentgateway v1.8.1 takes a token for 60 s past its `exp`.
 
 **Exit:**
 - An out-of-role tool call returns 403 at the gateway, and the worker contains no authorization code.
@@ -341,7 +344,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 
 **Goal:** models switch through configuration, and every model call shows up in Phoenix under its phase.
 
-**3.1 Bridge** (M)
+**3.1 Bridge** (M; built as decision record 0018 describes)
 - `ModelClient` × `WireProtocol` (`AnthropicMessages`, `OpenAIChat`) × `Endpoint`.
 - An `llm-openai` adapter. Run the contract suite against both protocols.
 
@@ -471,6 +474,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 - A red-team set (seeded README injections, poisoned tool results, secret leaks, personal data in memory writes) plus real runs measure the false-positive rate.
 - Then G1 and G2 switch to enforcement, and G5's classifier does too once 6.5 lands. G5's redaction has enforced since 4.1.
 - LLM calls behind content-modifying response guards stay non-streaming.
+- Built (record 0028): the gateway calls guard-service for every model call and tool call, and every `tools/list` the worker is shown, failing closed; every verdict is a span event on a `GUARDRAIL` span. On the shadow measurement G1's and G2's deterministic links enforce. Presidio at G2 and all of G3 stay in shadow mode (Presidio flagged about 10% of G2 items on synthetic data and 18% on a live Titanic run), and so does the classifier, whose records are provisional. guard-service asks Jev through a decisions listener on the guard network, with a token the engine mints.
 
 **6.5 Memory and output guards** (S, needs Phase 4)
 - G5's classifier runs in guard-service. memory-service calls it on every write, after its own Presidio redaction from 4.1.
@@ -482,6 +486,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 - `mrg policy compile` stays offline. It fails if a role names a tool that is not in the catalog.
 - The launcher starts per-run targets only from the digest that the catalog approved, and the manifest names only their image repository. Compose and CI approve the image they have just built. Engine preflight compares every other target's tools with the snapshot, memory-service included. At the start of each phase visit the engine compares the third-party targets again.
 - If spike S2 showed that the MCP guardrail hook sees `tools/list` responses, guard-service compares every response instead.
+- Built (record 0022): the catalog pins each tool's description and schemas with hashes; `mrg catalog approve --image` is the image-only approval compose runs on its builds and `--live` lists the shared endpoint through the engine; the engine reads the catalog at every run's start, launches only approved digests, fails preflight on any drift in any target and rechecks third-party targets at every visit. From 6.4, guard-service also compares every listing the worker is shown, at the gateway (record 0028).
 
 **6.7 Risky tool calls (G4)** (S)
 - Each domain pack marks its risky tools. The MCP guardrail hook sends calls to them to the guard service for a decision-model check.

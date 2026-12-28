@@ -65,6 +65,9 @@ from governor_core.engine.tokens import (
     TokenRefreshError,
     TokenRefreshResponse,
     VisitTokens,
+    catalog_sub,
+    engine_sub,
+    phase_sub,
 )
 from governor_core.engine.transitions import (
     Direction,
@@ -133,6 +136,9 @@ __all__ = [
     "ToolSessionFactory",
     "UnpricedModelError",
     "VisitTokens",
+    "catalog_sub",
+    "engine_sub",
+    "phase_sub",
     "WorkflowEngine",
     "bind_models",
     "control_plane_tools",

@@ -182,13 +182,17 @@ class GuardService:
                 if not screened:
                     items.append(Item(GuardPoint.INBOUND_CONTEXT, fragment.text))
                 items.append(Item(GuardPoint.LLM_REQUEST, fragment.text))
-        results = await self._screener.screen(items, sub=sub, deadline=self._screener.deadline())
+        results = await self._screener.screen(
+            items, sub=sub, deadline=self._screener.deadline(), hook="webhook.request"
+        )
         return _answer(results)
 
     async def check_response(self, request: ResponseRequest, sub: str | None) -> WebhookAnswer:
         """G3 for every choice; a choice let through is recorded for the next request's G1."""
         items = [Item(GuardPoint.LLM_RESPONSE, c.message.content) for c in request.body.choices]
-        results = await self._screener.screen(items, sub=sub, deadline=self._screener.deadline())
+        results = await self._screener.screen(
+            items, sub=sub, deadline=self._screener.deadline(), hook="webhook.response"
+        )
         answer = _answer(results)
         if sub is not None and isinstance(answer.action, PassAction):
             for choice in request.body.choices:

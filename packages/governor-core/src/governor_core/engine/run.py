@@ -86,3 +86,7 @@ class RunResult(FrozenModel):
     denials: tuple[Denial, ...] = ()
     started_at: AwareDatetime
     finished_at: AwareDatetime
+    records_error: str | None = Field(default=None, exclude=True)
+    """Why the engine could not write the run's records (its summary or denials), or
+    ``None``. Never serialized, so the stored summary does not carry it: the run
+    API reports it beside the result, so a lost record is visible, never skipped."""
