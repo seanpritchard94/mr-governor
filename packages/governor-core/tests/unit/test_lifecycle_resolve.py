@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel, ConfigDict
 
+from governor_core.engine import EngineProfile, shared_targets
 from governor_core.lifecycle import (
     Budgets,
     EngineGrants,
@@ -288,3 +289,17 @@ phases:
     )
     budgets = resolve_lifecycle(schema, catalog=example_catalog).role_budgets()
     assert budgets == {"r.shared": Budgets(tool_calls=8)}, "B sets no turn limit, so none binds"
+
+
+# ----- shared targets (decision record 0025, leak 2) ---------------------------------
+
+
+def test_shared_targets_are_the_named_targets_no_launch_starts(
+    resolved: ResolvedLifecycle, example_catalog: ToolCatalog
+) -> None:
+    # The roles name notes (launched) and memory (run by the deployment), so
+    # each launch asks the launcher to join memory, and only memory.
+    profile = EngineProfile(tool_catalog=example_catalog, tool_servers=("notes",))
+    assert shared_targets(resolved, profile) == {"memory"}
+    both = EngineProfile(tool_catalog=example_catalog, tool_servers=("notes", "memory"))
+    assert shared_targets(resolved, both) == frozenset()

@@ -173,6 +173,7 @@ class World:
     bus: EventBus = field(default_factory=EventBus)
     kits: dict[str, KitServer] = field(default_factory=dict)
     specs: list[PhaseSpec] = field(default_factory=list)
+    launches: list[LaunchRequest] = field(default_factory=list)
     gateway: FakeGateway | None = None
     provider: str = "scripted"
 
@@ -181,6 +182,7 @@ class World:
 
     def server(self, request: LaunchRequest) -> Server[Any]:
         assert request.target == TARGET
+        self.launches.append(request)
         kit = build_library(
             ResearchOptions.model_validate(request.options),
             CORPUS,
@@ -333,6 +335,9 @@ def test_a_run_gathers_drafts_reviews_and_reaches_the_target(any_world: World) -
     assert outcome["evidence_count"] == 2
     assert outcome["fetched_sources"] == [BUDGET, MINUTES]
     assert outcome["answer"] == [CAUSE, PRICE]
+    # The launch names fetch, the target the domain calls but does not launch,
+    # so the launcher joins it to this run's endpoint (record 0025, leak 2).
+    assert [r.shared_targets for r in any_world.launches] == [frozenset({"fetch"})]
     assert result.committed[2].score == 1.0
     assert result.denials == ()
     # The answer key never leaves the library: not in the outcome, not in any prompt.

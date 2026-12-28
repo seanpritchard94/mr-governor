@@ -13,8 +13,7 @@
 # Bring it up with `make stack-up` (README.md): it builds the images, then
 # passes the tool-server images' ids to the engine, which starts only those
 # images (review queue, 1.9 item 5). `docker compose up` on its own needs
-# MRG_DS_TOOLS_IMAGE and MRG_NOTES_IMAGE set to those ids, and MRG_MODELS set
-# to the domain's tier binding.
+# MRG_DS_TOOLS_IMAGE and MRG_NOTES_IMAGE set to those ids.
 #
 # The research domain's third-party target (plan 8.2, decision record 0019):
 # the MCP project's fetch server in its own container, shared by every run
@@ -189,10 +188,10 @@ services:
       GOVERNOR_IMAGES: >-
         {"ds-tools": {"repository": "mr-governor/ds-tools", "digest": "${MRG_DS_TOOLS_IMAGE:?run make stack-up, or set MRG_DS_TOOLS_IMAGE to the ds-tools image id}"},
          "library": {"repository": "mr-governor/example", "digest": "${MRG_NOTES_IMAGE:?run make stack-up, or set MRG_NOTES_IMAGE to the example image id}"}}
-      # Each tier the domain's lifecycle declares, bound to a model (a tier the
-      # lifecycle does not declare is refused, so `make stack-up` sets it per
-      # domain). Prices come from the core's model catalog, the only price list (3.2).
-      GOVERNOR_MODELS: '${MRG_MODELS:?run make stack-up, or set MRG_MODELS to the tier binding}'
+      # Every tier any domain declares, bound to one model: a domain uses the
+      # tiers its lifecycle declares and skips the rest (decision record 0025).
+      # Prices come from the core's model catalog, the only price list (3.2).
+      GOVERNOR_MODELS: '{"fast": "${MRG_MODEL:-claude-haiku-5-5}", "standard": "${MRG_MODEL:-claude-haiku-5-5}"}'
       GOVERNOR_LAUNCHER: >-
         {"adapter": "docker", "options": {
           "network": {"gateway_container": "${MRG_STACK:-mrg}-agentgateway-1"},

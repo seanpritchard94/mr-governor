@@ -216,6 +216,17 @@ def resolve_domain(domain: DomainPack) -> ResolvedLifecycle:
     )
 
 
+def shared_targets(resolved: ResolvedLifecycle, profile: EngineProfile) -> frozenset[str]:
+    """The targets the domain's roles call that the engine does not launch.
+
+    The deployment runs them (a third-party server, memory-service); each
+    launch names them so the launcher joins only the shared targets this
+    domain uses to the run's endpoint (decision record 0025, leak 2).
+    """
+    named = {tool.target for role in resolved.policy.roles.values() for tool in role.tools}
+    return frozenset(named - set(profile.tool_servers))
+
+
 class _Cancelled(Exception):
     """The run API cancelled the run."""
 
@@ -298,6 +309,7 @@ class WorkflowEngine:
         self._schema = domain.lifecycle()
         self._control_plane = control_plane_tools(self._profile)
         self._resolved: ResolvedLifecycle = resolve_domain(domain)
+        self._shared_targets = shared_targets(self._resolved, self._profile)
         engine_roles = [
             r.name for r in self._resolved.policy.roles.values() if r.kind is RoleKind.ENGINE
         ]
@@ -401,7 +413,7 @@ class WorkflowEngine:
     async def _run(self, state: _RunState, cancel: asyncio.Event) -> None:
         request = state.request
         models = bind_models(
-            self._schema, {**self._default_models, **request.models}, self._pricing
+            self._schema, request.models, self._pricing, defaults=self._default_models
         )
         for target in self._profile.tool_servers:
             self._check_cancel(cancel)
@@ -412,6 +424,7 @@ class WorkflowEngine:
                         target=target,
                         image=self._images[target],
                         options=request.launch_options,
+                        shared_targets=self._shared_targets,
                     )
                 )
             )

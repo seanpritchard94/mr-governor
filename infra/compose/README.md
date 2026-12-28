@@ -10,7 +10,7 @@ make stack-test MRG_DOMAIN=data-science
 make stack-down
 ```
 
-`make stack-up` builds every image (the tool servers' too), then starts the stack and waits until every health check passes. It passes the engine the ids of the tool-server images it has just built (`docker image inspect --format '{{.Id}}'`), and the launcher starts only those images (review queue, 1.9 item 5). It also binds the model tiers the domain declares (`MRG_MODELS`, from `MRG_MODEL`). Plain `docker compose up` works too once `MRG_DS_TOOLS_IMAGE` and `MRG_NOTES_IMAGE` hold those ids and `MRG_MODELS` holds the tier binding (for example `{"fast": "claude-haiku-5-5", "standard": "claude-haiku-5-5"}` for the example domain).
+`make stack-up` builds every image (the tool servers' too), then starts the stack and waits until every health check passes. It passes the engine the ids of the tool-server images it has just built (`docker image inspect --format '{{.Id}}'`), and the launcher starts only those images (review queue, 1.9 item 5). Plain `docker compose up` works too once `MRG_DS_TOOLS_IMAGE` and `MRG_NOTES_IMAGE` hold those ids.
 
 ## Services
 
@@ -94,7 +94,7 @@ Every hop between containers is HTTPS and verified against the development CA. T
 | Variable | Default | What it sets |
 |---|---|---|
 | `MRG_DOMAIN` | `example` | The domain pack the engine and the worker serve. |
-| `MRG_MODEL` | `claude-haiku-5-5` | The model bound to every tier the domain declares (`standard`; the example domain also `fast`), passed to the engine as `MRG_MODELS`. It must be in the model catalog (`governor_core.model_catalog`), which prices it. |
+| `MRG_MODEL` | `claude-haiku-5-5` | The model bound to every tier (`fast` and `standard`); each domain uses the tiers its lifecycle declares (decision record 0025). It must be in the model catalog (`governor_core.model_catalog`), which prices it. |
 | `MRG_PROVIDER_KEY` | `mock-provider-key` | The provider key the gateway holds and the mock checks. A dummy: never put a real key in the stack before 2.6. |
 | `MRG_ENGINE_PORT` | `8443` | The engine's port on the host's loopback. |
 | `MRG_MOCK_LLM_CONTROL_PORT` | `18080` | The mock's control port on the host's loopback. |

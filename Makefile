@@ -104,20 +104,13 @@ STACK_PYTHON = python:3.14-slim-trixie@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8e
 # launcher (0 on Docker Desktop, the docker group on Linux).
 MRG_DOCKER_GID ?= $(shell docker run --rm -v /var/run/docker.sock:/s:ro --entrypoint stat \
 	$(STACK_PYTHON) -c %g /s 2>/dev/null)
-# The model each tier the domain's lifecycle declares binds (the engine refuses
-# a tier the lifecycle does not declare): the cheapest Haiku, which the stack's
-# gateway routes to the mock provider.
-MRG_MODEL ?= claude-haiku-5-5
-MODELS_example = {"fast": "$(MRG_MODEL)", "standard": "$(MRG_MODEL)"}
-MODELS_data-science = {"standard": "$(MRG_MODEL)"}
 # The engine starts only the tool-server images just built, by image id.
 IMAGE_ID = $$(docker image inspect --format '{{.Id}}' $(1))
 STACK_ENV = MRG_DOMAIN=$(MRG_DOMAIN) MRG_DOCKER_GID=$(MRG_DOCKER_GID) \
-	MRG_MODELS='$(MODELS_$(MRG_DOMAIN))' \
 	MRG_DS_TOOLS_IMAGE=$(call IMAGE_ID,mr-governor/ds-tools:$(MRG_TAG)) \
 	MRG_NOTES_IMAGE=$(call IMAGE_ID,mr-governor/example:$(MRG_TAG))
 # Commands that need no tool-server image ids still parse the whole file.
-NO_IMAGES = MRG_DS_TOOLS_IMAGE=unset MRG_NOTES_IMAGE=unset MRG_MODELS=unset
+NO_IMAGES = MRG_DS_TOOLS_IMAGE=unset MRG_NOTES_IMAGE=unset
 
 stack-build:
 	$(NO_IMAGES) $(COMPOSE) --profile tools build

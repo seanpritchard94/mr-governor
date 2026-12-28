@@ -7,6 +7,14 @@ the caller may hand the endpoint to a worker straight away. ``remove``
 deregisters and stops it, and is idempotent, so the engine can call it on
 every path that ends a run.
 
+A domain may also call targets it does not launch: long-lived servers the
+deployment runs, such as a third-party server or memory-service. The engine
+names them in each request's ``shared_targets`` (every target the domain's
+roles name that its profile does not launch), so an adapter that joins such
+targets to a run's endpoint joins only the ones this domain uses (decision
+record 0025, leak 2). How a deployment configures them is the adapter's
+business.
+
 What "ready" means is the adapter's business. For agentgateway (decision
 record 0001) it is ``initialize`` returning 200 on the run's endpoint with a
 token for that run, and 403 with a token for another run.
@@ -16,7 +24,7 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 
 from governor_core.fail_mode import FailMode
 from governor_core.policy.names import TARGET_PATTERN
@@ -59,6 +67,17 @@ class LaunchRequest(BaseModel):
     target: str = Field(pattern=_TARGET)
     image: ImageRef
     options: JsonObject = Field(default_factory=dict)
+    shared_targets: frozenset[str] = frozenset()
+    """Targets the run's domain calls but no launch starts. An adapter that
+    joins deployment-run targets to the run's endpoint joins only these."""
+
+    @field_validator("shared_targets")
+    @classmethod
+    def _shared_names(cls, names: frozenset[str]) -> frozenset[str]:
+        bad = sorted(n for n in names if not TARGET_PATTERN.fullmatch(n))
+        if bad:
+            raise ValueError(f"shared targets are not target names: {bad}")
+        return names
 
 
 class LaunchedTarget(BaseModel):

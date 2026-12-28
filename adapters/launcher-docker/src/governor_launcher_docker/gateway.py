@@ -17,7 +17,9 @@ Shared targets (:class:`~governor_launcher_docker.options.SharedTarget`,
 decision record 0019) join a run's endpoint in the same admin write as the
 run's launched target, so the reload that makes the endpoint routable loads
 them too, and they leave it when the run's last launched target is
-deregistered.
+deregistered. Only those the launch request names join (the targets the
+run's domain calls, decision record 0025): a deployment configures every
+shared target it runs, and each domain's runs get only their own.
 """
 
 from __future__ import annotations
@@ -66,8 +68,13 @@ def run_endpoint_path(run_id: str) -> str:
 
 @runtime_checkable
 class GatewayRegistrar(Protocol):
-    async def register(self, run_id: str, target: str, upstream: str) -> HttpUrl:
-        """Route ``target`` on the run's endpoint to ``upstream``; the endpoint, once it serves."""
+    async def register(
+        self, run_id: str, target: str, upstream: str, *, shared: frozenset[str] = frozenset()
+    ) -> HttpUrl:
+        """Route ``target`` on the run's endpoint to ``upstream``; the endpoint, once it serves.
+
+        ``shared`` names the shared targets the run uses; those configured join too.
+        """
         ...
 
     async def deregister(self, run_id: str, target: str) -> None:
@@ -131,7 +138,9 @@ class AgentgatewayRegistrar:
     def endpoint(self, run_id: str) -> HttpUrl:
         return HttpUrl(f"{self._mcp_url}{run_endpoint_path(run_id)}")
 
-    async def register(self, run_id: str, target: str, upstream: str) -> HttpUrl:
+    async def register(
+        self, run_id: str, target: str, upstream: str, *, shared: frozenset[str] = frozenset()
+    ) -> HttpUrl:
         value: JsonObject = {
             "name": target,
             "mcp": {"host": upstream},
@@ -145,7 +154,9 @@ class AgentgatewayRegistrar:
                 "a run's endpoint routes each name once"
             )
         resources: list[JsonValue] = [{"value": value}]
-        resources.extend({"value": self._shared_value(run_id, s)} for s in self._shared)
+        resources.extend(
+            {"value": self._shared_value(run_id, s)} for s in self._shared if s.name in shared
+        )
         try:
             response = await self._admin.put(
                 "/api/config/resources/mcp.target", json={"resources": resources}

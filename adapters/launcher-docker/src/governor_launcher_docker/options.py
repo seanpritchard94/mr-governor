@@ -93,11 +93,14 @@ class SharedTarget(BaseModel):
 
     The launcher starts nothing for it: the deployment runs it (the compose
     stack runs ``fetch`` this way, and memory-service can be another). When a
-    run's first launched target registers, every shared target is registered
-    on the same endpoint, in the same admin write, and when the run's last
-    launched target is removed, they are removed too. Which roles may call its
-    tools is the domain's compiled policy, as for any target, so a shared
-    target no role names is listed and callable by none.
+    run's launched target registers, every shared target the launch request
+    names (``LaunchRequest.shared_targets``: the targets the run's domain
+    calls, decision record 0025) is registered on the same endpoint, in the
+    same admin write, and when the run's last launched target is removed,
+    they are removed too. A shared target the request does not name never
+    joins, so one deployment can run shared targets for several domains and
+    each domain's runs see only their own. Which roles may call its tools is
+    still the domain's compiled policy, as for any target.
 
     ``policies`` are the target's own agentgateway policies, such as its
     ``backendTLS`` and a ``backendAuth`` that brokers its credential (a file

@@ -166,7 +166,7 @@ A live smoke run on Haiku through the gateway (on demand, within the shared spen
 
 ## 8. What 8.4 should look for
 
-Any change to `governor-core` this domain needs is a leak (plan 8.4). These are the places most likely to need one, so 8.2 and 8.3 should watch them and 8.4 should check each:
+Any change to `governor-core` this domain needs is a leak (plan 8.4). These are the places most likely to need one, so 8.2 and 8.3 should watch them and 8.4 should check each (8.4 checked them: [record 0025](../decisions/0025-leak-review.md) has the outcome of each, and items 1 and 4 led to the two fixes):
 
 1. **Shared targets on a run's endpoint.** `EngineProfile.tool_servers` lists only launched targets. If Phase 4 adds memory-service as a shared target in a memory-specific way, `fetch` exposes it: shared targets must be a generic part of the manifest.
 2. **Third-party target fields.** The manifest's `trust` and `credentials` (architecture 7.2) have no core type yet. Where they live (pack manifest, compiler input or deployment configuration) must not assume ds-tools.

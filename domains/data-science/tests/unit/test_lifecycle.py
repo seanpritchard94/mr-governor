@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import pytest
 
+from governor_core.engine import resolve_domain, shared_targets
 from governor_core.engine.profile import control_plane_tools
 from governor_core.lifecycle import (
     EngineGrants,
@@ -156,3 +157,10 @@ def test_catalog_covers_governors_tool_table(pack: DataSciencePack) -> None:
     assert len(names) == 86
     assert qualify("cancel_jobs") in pack.engine_profile().tool_catalog.engine_only()
     assert qualify("restore_unresampled_split") in pack.engine_profile().tool_catalog.engine_only()
+
+
+def test_a_data_science_run_joins_no_shared_target(pack: DataSciencePack) -> None:
+    # Leak 2 (decision record 0025): every target a data-science role names is
+    # ds-tools, which the engine launches, so its launches ask the launcher to
+    # join no deployment-run target (the research domain's fetch among them).
+    assert shared_targets(resolve_domain(pack), pack.engine_profile()) == frozenset()

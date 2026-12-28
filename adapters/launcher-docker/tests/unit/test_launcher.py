@@ -37,12 +37,17 @@ REPO_DIGEST = "sha256:" + "2" * 64
 OPTIONS: JsonObject = {"dataset": "/data/titanic", "train_file": "train.csv", "job_timeout": 600}
 
 
-def request(run_id: str = "run-1", digest: str = IMAGE_ID) -> LaunchRequest:
+def request(
+    run_id: str = "run-1",
+    digest: str = IMAGE_ID,
+    shared: frozenset[str] = frozenset({"fetch", "memory"}),
+) -> LaunchRequest:
     return LaunchRequest(
         run_id=run_id,
         target="ds-tools",
         image=ImageRef(repository=REPO, digest=digest),
         options=OPTIONS,
+        shared_targets=shared,
     )
 
 
@@ -525,6 +530,20 @@ def test_shared_targets_join_each_runs_endpoint_with_their_own_policies(tmp_path
         assert "policies" not in memory
         launched = world.gateway.targets[f"/runs/{run_id}/mcp:ds-tools"]
         assert launched["policies"] == {"backendTLS": {"root": "/certs/ca/ca.crt"}}
+
+
+def test_only_the_shared_targets_the_run_names_join_its_endpoint(tmp_path: Path) -> None:
+    # Leak 2 (decision record 0025): one deployment configures fetch for the
+    # research domain, and a run whose domain names no shared target (data
+    # science) must not get it on its endpoint.
+    world = shared_world(tmp_path)
+    world.launch(request("run-ds", shared=frozenset()))
+    world.launch(request("run-fetch", shared=frozenset({"fetch", "not-configured"})))
+    assert sorted(world.gateway.targets) == [
+        "/runs/run-ds/mcp:ds-tools",
+        "/runs/run-fetch/mcp:ds-tools",
+        "/runs/run-fetch/mcp:fetch",
+    ]
 
 
 def test_shared_targets_are_registered_in_the_same_admin_write(tmp_path: Path) -> None:
