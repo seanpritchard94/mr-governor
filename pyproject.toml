@@ -7,6 +7,11 @@
 # CI, the Dockerfile template and this floor move together (see
 # docs/contributing.md, "Upgrading tools").
 required-version = ">=0.11.21"
+# presidio-analyzer 2.2.366 (guard-presidio) caps numpy below 2.5, which would
+# move ds-tools' whole ML stack back a minor version. Presidio uses numpy only
+# in passing and its tests pass on 2.5, so the cap is overridden (review
+# queue, 4.1). Drop this once Presidio lifts the cap.
+override-dependencies = ["numpy>=2.3,<3"]
 
 [tool.uv.workspace]
 # A new group here also needs entries in [tool.pytest] testpaths and
@@ -87,7 +92,8 @@ explicit_package_bases = true
 # stored there; their contract tests run them against real spans.
 exclude = ["^spikes/", "^templates/", "^domains/[^/]+/evals/phoenix/code/"]
 
-# ds-tools' ML stack ships without type information (GOVERNOR's list).
+# ds-tools' ML stack ships without type information (GOVERNOR's list), and so
+# does Presidio (guard-presidio).
 # xgboost is typed but does not re-export its estimators, so its imports are
 # checked as attr-defined there instead.
 # guard-service's ExtMcp messages are protoc output (with its .pyi stub). The
@@ -100,7 +106,7 @@ ignore_errors = true
 [[tool.mypy.overrides]]
 module = [
     "catboost.*", "imblearn.*", "lightgbm.*", "optuna.*", "pmdarima.*", "prophet.*",
-    "pytabkit.*", "scipy.*", "sklearn.*", "statsmodels.*",
+    "presidio_analyzer.*", "pytabkit.*", "scipy.*", "sklearn.*", "statsmodels.*",
 ]
 ignore_missing_imports = true
 

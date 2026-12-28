@@ -36,6 +36,7 @@ flowchart LR
 | `agentgateway` | MCP on 3443 (one endpoint per run, `/runs/<run_id>/mcp`) and the LLM listener on 4443 (Anthropic's Messages API and OpenAI's Chat Completions API), with the provider keys (`infra/agentgateway`). Both listen only on its fixed `control` address; the admin API is a Unix socket. | `control`, `provider`, and each run's own network |
 | `mock-llm` | The default model provider: Anthropic's Messages API and OpenAI's Chat Completions API, answered from one script (`infra/mock-llm`, plan 3.6). The gateway sends it `claude-*` and `gpt-*` models. Its control API is for the tests. | `provider`; control on `127.0.0.1:18080` |
 | `phoenix` | Traces and evaluations (`infra/phoenix`). | `telemetry`; UI on `https://localhost:6006` |
+| `memory-service` | Learned memory (`services/memory-service`, plan 4.1): `recall_memory` and `remember`, each call's forwarded token checked against the engine's JWKS, writes redacted by Presidio and kept in its own `memory` volume. The gateway does not route to it until 2.3. | `memory` (the gateway, and the engine for the JWKS) |
 | tool servers | One container per run, `mrg-<target>-<run_id>`, started and removed by the engine's launcher from `mr-governor/ds-tools:dev` or `mr-governor/example:dev`. | the gateway only, on a network of their own |
 
 ## Networks (plan 2.5)
@@ -58,11 +59,16 @@ flowchart LR
   subgraph provider
     mock["mock-llm"]
   end
+  subgraph memory["memory (internal)"]
+    mem["memory-service"]
+  end
   engine -. "Unix socket (admin API)" .- gwc
   engine --- telemetry
   worker --- telemetry
   gwc --- run
   gwc --- provider
+  gwc --- memory
+  engine --- memory
 ```
 
 | Network | Members | Why |
@@ -71,6 +77,7 @@ flowchart LR
 | `telemetry` | Phoenix, engine, agent-worker | Only the span exporters (review queue 1.6 item 6). Internal. |
 | `provider` | agentgateway, mock-llm | The gateway's route to the model provider. Not internal: a live run (2.6) reaches the real provider from here. The gateway listens on nothing here. |
 | `mrg-<target>-<run_id>` | that run's tool server, agentgateway | Made by the launcher for each launch and removed with it (`launcher-docker`, option `network`). Internal. The gateway listens on nothing here, so a tool server can reach no gateway port, no other service, no other run's tool server and no internet. |
+| `memory` | memory-service, agentgateway, engine | memory-service's only network (plan 4.1): the gateway is its caller, and it reads the engine's JWKS. Internal. The gateway listens on nothing here; the engine can reach memory-service directly (review queue 4.1 item 9). |
 | `engine-edge`, `phoenix-edge` | the engine; Phoenix | Their own, only so Docker can publish their ports on the host's loopback (Docker publishes no port through an internal network). |
 
 The gateway's admin API has no authentication, so no network reaches it: it is a Unix socket in the `gateway-admin` volume, which only the gateway and the engine mount. The socket's directory belongs to the engine's group (10001, setgid) and the gateway makes the socket with umask 007, so the socket is open to the engine and closed to everyone else. The gateway's metrics and readiness ports listen on its loopback only.

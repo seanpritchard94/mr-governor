@@ -21,7 +21,9 @@
 #    for anyone else;
 # 6. prepares the engine's signing-key volume (identity-local, plan 2.1),
 #    owned by the engine's user and closed to everyone else. Keys persist
-#    across `up`s, so tokens and the JWKS survive an engine restart.
+#    across `up`s, so tokens and the JWKS survive an engine restart;
+# 7. prepares memory-service's store volume (memory-fs, plan 4.1), owned by
+#    its user and closed to everyone else. Memories persist across `up`s.
 set -eu
 
 /seed/certs/generate.sh /certs /host-ca
@@ -56,4 +58,7 @@ chmod 2770 /gateway-admin
 mkdir -p /engine-keys
 chown 10001:10001 /engine-keys
 chmod 700 /engine-keys
+mkdir -p /memory
+chown 10001:10001 /memory
+chmod 700 /memory
 echo "init: ready"
