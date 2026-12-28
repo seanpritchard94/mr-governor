@@ -1,4 +1,4 @@
-# 0011. The policy compiler and the policy suite
+# 0012. The policy compiler and the policy suite
 
 - **Status:** accepted (subphase 2.2; the review-queue section "Phase 2.2 (policy compiler)" asks a human to confirm the judgment calls)
 - **Date:** 2026-12-27
@@ -66,9 +66,13 @@ endpoint's targets (record 0001, Consequences).
    marker `policy`) builds `infra/agentgateway` (the pinned image), and for
    each in-tree domain runs the checked-in file in one container, in front of
    stub MCP servers for two runs (every catalog tool, engine-only ones
-   included) and a shared target on `/mcp`. Tokens are RS256 JWTs with
-   architecture 7.1's claims, signed with a key made for the test and
-   verified against a JWKS file. It checks every role's list and call matrix
+   included) and a shared target on `/mcp`. Tokens come from the engine's own
+   issuer (`identity-local`, 2.1: RS256 with a `kid`, issuer
+   `https://engine:8443`, subjects `<run>/phase-<n>`, `<run>/engine`,
+   `<run>/catalog`, and a `deny` claim that is always present, often empty)
+   over a key store made for the test, verified against a JWKS file of its
+   keys; only the no-`run_id` token, which the issuer never mints, is signed
+   by hand with a second published key. It checks every role's list and call matrix
    against the resolved policy model (engine, `catalog` and an unknown role
    included), the overlay, the run binding both ways, the shared endpoint,
    and the budget (refreshed token, job-status exemption, a second visit).

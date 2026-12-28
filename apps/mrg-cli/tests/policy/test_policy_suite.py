@@ -20,8 +20,11 @@ the gateway does with what the domain's resolved policy model says:
 - the tool-call budget: a visit's ``sub`` gets its budget of calls and no
   more, and job-status calls are not counted.
 
-Tokens are RS256 JWTs with the claims of architecture 7.1, signed with a key
-made for the test and verified by the gateway against a JWKS file. What this
+Tokens come from the engine's own issuer (``identity-local``, plan 2.1:
+RS256 with a ``kid``, architecture 7.1's claims and 2.1's subject shapes),
+with a key store made for the test, and the gateway verifies them against a
+JWKS file holding that issuer's keys. A token with no ``run_id``, which the
+issuer never mints, is signed by hand with a second published key. What this
 does not prove: the deployed configuration (2.3: TLS, the remote JWKS,
 routing to launched containers), token expiry and signature checks (2.6),
 and network isolation (2.5).
@@ -31,6 +34,8 @@ Run with ``make policy-test`` (needs Docker); skipped unless ``MRG_POLICY=1``.
 
 from __future__ import annotations
 
+import asyncio
+import itertools
 import json
 import os
 import secrets
@@ -42,6 +47,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -64,12 +70,16 @@ from mcp_types import (
 )
 
 from governor_core.engine import resolve_domain
+from governor_core.engine.tokens import ENGINE_AUDIENCE, PHASE_AUDIENCE
 from governor_core.lifecycle.loader import ResolvedLifecycle
 from governor_core.policy.model import CATALOG_ROLE, PolicyModel, RoleKind
 from governor_core.policy.names import QualifiedTool
+from governor_core.ports.credentials import TokenRequest
 from governor_core.ports.domain import DOMAIN_PORT
 from governor_core.registry import Registry
 from governor_gateway_agentgateway import POLICIES_FILE, AgentgatewayPolicyCompiler
+from governor_identity_local.issuer import LocalCredentialIssuer
+from governor_identity_local.rotation import RotationPolicy
 from governor_launcher_docker.gateway import run_endpoint_path
 from governor_mcp_kit.protocol import JOB_STATUS_TOOL
 from governor_mrg_cli.policy import DEFAULT_OUT, compile_domain
@@ -86,9 +96,9 @@ GATEWAY_BUILD = ROOT / "infra" / "agentgateway"
 GATEWAY_IMAGE = "mr-governor/agentgateway:policy-suite"
 DOMAINS = ("example", "data-science")
 RUNS = ("run-a", "run-b")
-ISSUER = "https://engine.mrg.local"
-AUDIENCE = ["mcp-gateway", "llm-gateway"]
-KID = "policy-suite"
+ISSUER = "https://engine:8443"
+"""The engine's issuer in the compose stack (plan 2.1)."""
+RAW_KID = "policy-suite-raw"
 UNKNOWN_ROLE = "nobody.at-all"
 SHARED_TARGET = "shared"
 SHARED_TOOL = QualifiedTool(target=SHARED_TARGET, tool="ping")
@@ -109,14 +119,29 @@ def wire(tool: QualifiedTool) -> str:
 # ----- tokens -----------------------------------------------------------------
 
 
-@dataclass(frozen=True)
 class Signer:
-    key: rsa.RSAPrivateKey
+    """Phase, engine and catalog tokens from the engine's real issuer (identity-local,
+    plan 2.1), plus hand-made tokens for the claim shapes it refuses to mint
+    (no ``run_id``), signed with a second key the JWKS also publishes."""
+
+    def __init__(self, key_dir: Path) -> None:
+        self.issuer = LocalCredentialIssuer(
+            key_dir,
+            issuer=ISSUER,
+            policy=RotationPolicy(
+                rotate_every=timedelta(days=1),
+                publish_ahead=timedelta(hours=1),
+                max_token_ttl=timedelta(hours=1),
+            ),
+        )
+        self.raw_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        self._visits = itertools.count(1)
 
     def jwks(self) -> str:
-        jwk = json.loads(RSAAlgorithm.to_jwk(self.key.public_key()))
-        jwk.update({"kid": KID, "use": "sig", "alg": "RS256"})
-        return json.dumps({"keys": [jwk]})
+        keys: dict[str, Json] = asyncio.run(self.issuer.jwks())
+        jwk = json.loads(RSAAlgorithm.to_jwk(self.raw_key.public_key()))
+        jwk.update({"kid": RAW_KID, "use": "sig", "alg": "RS256"})
+        return json.dumps({"keys": [*keys["keys"], jwk]})
 
     def token(
         self,
@@ -126,28 +151,46 @@ class Signer:
         deny: list[str] | None = None,
         sub: str | None = None,
     ) -> str:
-        """A phase token with architecture 7.1's claims; a fresh ``sub`` unless given."""
+        """A token for ``role`` with 2.1's subject shape (``<run>/phase-<n>``,
+        ``<run>/engine``, ``<run>/catalog``); a fresh visit unless ``sub`` is given."""
+        if run_id is None:
+            return self._raw(role)
+        if sub is None:
+            kind = {CATALOG_ROLE: "catalog"}.get(role)
+            if kind is None and role.endswith(".engine"):
+                kind = "engine"
+            sub = f"{run_id}/{kind or f'phase-{next(self._visits)}'}"
+        request = TokenRequest(
+            run_id=run_id,
+            sub=sub,
+            role=role,
+            deny=frozenset(QualifiedTool.parse(t) for t in deny or ()),
+            mem_scope="policy-suite",
+            audience=ENGINE_AUDIENCE if sub.endswith(("/engine", "/catalog")) else PHASE_AUDIENCE,
+            ttl=timedelta(minutes=10),
+        )
+        issued = asyncio.run(self.issuer.mint(request))
+        return issued.token.get_secret_value()
+
+    def _raw(self, role: str) -> str:
+        """A token with no ``run_id`` claim, which the issuer never mints."""
         now = int(time.time())
         claims: dict[str, Json] = {
             "iss": ISSUER,
-            "aud": AUDIENCE,
-            "sub": sub or f"{run_id}/phase-{uuid.uuid4().hex[:8]}",
+            "aud": list(PHASE_AUDIENCE),
+            "sub": "no-run/phase-1",
             "role": role,
-            "mem_scope": "policy-suite",
+            "deny": [],
             "iat": now,
             "exp": now + 600,
             "jti": uuid.uuid4().hex,
         }
-        if run_id is not None:
-            claims["run_id"] = run_id
-        if deny is not None:
-            claims["deny"] = deny
-        pem = self.key.private_bytes(
+        pem = self.raw_key.private_bytes(
             serialization.Encoding.PEM,
             serialization.PrivateFormat.PKCS8,
             serialization.NoEncryption(),
         )
-        return jwt.encode(claims, pem, algorithm="RS256", headers={"kid": KID})
+        return jwt.encode(claims, pem, algorithm="RS256", headers={"kid": RAW_KID})
 
 
 # ----- stub targets --------------------------------------------------------------
@@ -361,8 +404,8 @@ def gw(
     resolved = resolve_domain(domain)
     targets = sorted({tool.target for tool in resolved.policy.catalog})
 
-    signer = Signer(rsa.generate_private_key(public_exponent=65537, key_size=2048))
     work = tmp_path_factory.mktemp(f"policy-{domain.name}")
+    signer = Signer(tmp_path_factory.mktemp(f"keys-{domain.name}"))
     with ExitStack() as stack:
         endpoints: dict[str, dict[str, str]] = {}
         for run in RUNS:

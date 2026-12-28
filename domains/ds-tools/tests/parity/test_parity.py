@@ -81,6 +81,7 @@ from governor_core.engine.checkpoints import CHECKPOINT_INDEX_ENTRY, CheckpointI
 from governor_core.engine_policy import VisitRecord
 from governor_core.events import EventBus
 from governor_core.policy.names import QualifiedTool
+from governor_core.ports.call_log import CallLog
 from governor_core.ports.launcher import ImageRef, LaunchRequest
 from governor_core.ports.model import ModelClient
 from governor_core.ports.run_store import StoredRef, StoreTree
@@ -402,6 +403,7 @@ class World:
                     ),
                     GatewayLauncher(gateway, self._server),
                     sessions,
+                    gateway.call_log,
                 )
             )
         else:
@@ -414,6 +416,7 @@ class World:
                         pack,
                         url,
                         GatewayLauncher(http.inner, self._server, base_url=gateway_url),
+                        http.inner.call_log,
                     )
                 )
         return Outcome(
@@ -426,11 +429,16 @@ class World:
         )
 
     async def _over_http(
-        self, submit: SubmitRequest, pack: DataSciencePack, url: str, launcher: GatewayLauncher
+        self,
+        submit: SubmitRequest,
+        pack: DataSciencePack,
+        url: str,
+        launcher: GatewayLauncher,
+        call_log: CallLog,
     ) -> RunResult:
         async with httpx2.AsyncClient(base_url=url) as client:
             return await self._submit(
-                submit, pack, HttpPhaseDispatcher(client), launcher, _HttpSessions()
+                submit, pack, HttpPhaseDispatcher(client), launcher, _HttpSessions(), call_log
             )
 
     async def _submit(
@@ -440,6 +448,7 @@ class World:
         dispatcher: PhaseDispatcher,
         launcher: GatewayLauncher,
         sessions: ToolSessionFactory,
+        call_log: CallLog,
     ) -> RunResult:
         # As the engine service wires it (governor_engine.wiring), less HTTP.
         bus = EventBus()
@@ -451,6 +460,7 @@ class World:
             launcher=launcher,
             sessions=sessions,
             issuer=self.issuer,
+            call_log=call_log,
             run_store=self.store,
             pricing=PriceTable({MODEL: ModelPrice(input=0, output=0)}),
             monitor=InMemoryMonitor(),

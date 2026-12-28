@@ -16,6 +16,7 @@ from governor_core.engine import PriceTable, ToolSessionFactory, WorkflowEngine
 from governor_core.errors import ConfigurationError
 from governor_core.events import EventBus
 from governor_core.fail_mode import FailMode
+from governor_core.ports.call_log import CALL_LOG_PORT, CallLog, InMemoryCallLog
 from governor_core.ports.credentials import (
     CREDENTIAL_ISSUER_PORT,
     CredentialIssuer,
@@ -83,6 +84,7 @@ class Registries:
     credential_issuer: Registry[CredentialIssuer] = field(
         default_factory=lambda: Registry(CREDENTIAL_ISSUER_PORT)
     )
+    call_log: Registry[CallLog] = field(default_factory=lambda: Registry(CALL_LOG_PORT))
     tool_sessions: Registry[ToolSessionFactory] = field(
         default_factory=lambda: Registry(TOOL_SESSIONS_PORT)
     )
@@ -92,6 +94,9 @@ class Registries:
         self.run_store.register("memory", lambda options: InMemoryRunStore())
         self.launcher.register("stub", lambda options: StubToolServerLauncher())
         self.credential_issuer.register("stub", lambda options: StubCredentialIssuer())
+        # Empty until the gateway's access-log adapter (2.4): refresh is then
+        # bounded by the visit's deadline only (review queue, Phase 2.1).
+        self.call_log.register("memory", lambda options: InMemoryCallLog())
         self.tool_sessions.register("mcp", _mcp_sessions)
 
 
@@ -125,6 +130,12 @@ def wire(
     bus = EventBus()
     recorder = AuditRecorder(run_store)
     recorder.attach(bus)
+    issuer = adapters.resolve(registries.credential_issuer, settings.credential_issuer)
+    refresh_url = (
+        HttpUrl(f"{str(settings.public_url).rstrip('/')}/tokens/refresh")
+        if settings.public_url is not None
+        else None
+    )
     client = httpx2.AsyncClient(
         base_url=str(settings.worker_url).rstrip("/"), verify=_ssl_context(settings)
     )
@@ -133,7 +144,8 @@ def wire(
         dispatcher=HttpPhaseDispatcher(client),
         launcher=adapters.resolve(registries.launcher, settings.launcher),
         sessions=adapters.resolve(registries.tool_sessions, settings.tool_sessions),
-        issuer=adapters.resolve(registries.credential_issuer, settings.credential_issuer),
+        issuer=issuer,
+        call_log=adapters.resolve(registries.call_log, settings.call_log),
         run_store=run_store,
         pricing=PriceTable(settings.prices),
         monitor=monitor,
@@ -141,8 +153,10 @@ def wire(
         images=settings.images,
         default_models=settings.models,
         gateway_mcp_url=settings.gateway_mcp_url,
+        refresh_url=refresh_url,
         max_iterations=settings.max_iterations,
         token_ttl=timedelta(seconds=settings.token_ttl_seconds),
+        engine_token_ttl=timedelta(seconds=settings.engine_token_ttl_seconds),
     )
     manager = RunManager(engine, bus, recorder, run_store)
 
@@ -152,7 +166,8 @@ def wire(
         finally:
             monitor.shutdown()
 
-    return EngineService(settings, build_app(manager, on_shutdown=shutdown), manager)
+    app = build_app(manager, on_shutdown=shutdown, issuer=issuer, tokens=engine.tokens)
+    return EngineService(settings, app, manager)
 
 
 def build() -> EngineService:
