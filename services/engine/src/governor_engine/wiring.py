@@ -6,16 +6,18 @@ import ssl
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from datetime import timedelta
+from pathlib import Path
 
 import httpx2
 from pydantic import BaseModel, ConfigDict, HttpUrl, SecretStr
 from starlette.applications import Starlette
 
 from governor_core.composition import Resolver, StartupReport, compose
-from governor_core.engine import PriceTable, ToolSessionFactory, WorkflowEngine
+from governor_core.engine import ToolSessionFactory, WorkflowEngine
 from governor_core.errors import ConfigurationError
 from governor_core.events import EventBus
 from governor_core.fail_mode import FailMode
+from governor_core.model_catalog import ModelCatalog, default_model_catalog, load_model_catalog
 from governor_core.ports.call_log import CALL_LOG_PORT, CallLog, InMemoryCallLog
 from governor_core.ports.credentials import (
     CREDENTIAL_ISSUER_PORT,
@@ -113,6 +115,17 @@ def _ssl_context(settings: EngineSettings) -> ssl.SSLContext | bool:
     return True
 
 
+def _model_catalog(settings: EngineSettings) -> ModelCatalog:
+    if settings.model_catalog is None:
+        return default_model_catalog()
+    try:
+        return load_model_catalog(Path(settings.model_catalog))
+    except (OSError, ValueError) as exc:
+        raise ConfigurationError(
+            f"cannot read the model catalog {settings.model_catalog!r}: {exc}"
+        ) from exc
+
+
 def wire(
     settings: EngineSettings, adapters: Resolver, registries: Registries | None = None
 ) -> EngineService:
@@ -144,7 +157,7 @@ def wire(
         issuer=issuer,
         call_log=adapters.resolve(registries.call_log, settings.call_log),
         run_store=run_store,
-        pricing=PriceTable(settings.prices),
+        pricing=_model_catalog(settings),
         monitor=monitor,
         bus=bus,
         images=settings.images,

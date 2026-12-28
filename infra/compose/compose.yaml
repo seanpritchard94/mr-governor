@@ -175,8 +175,8 @@ services:
       GOVERNOR_IMAGES: >-
         {"ds-tools": {"repository": "mr-governor/ds-tools", "digest": "${MRG_DS_TOOLS_IMAGE:?run make stack-up, or set MRG_DS_TOOLS_IMAGE to the ds-tools image id}"},
          "notes": {"repository": "mr-governor/example", "digest": "${MRG_NOTES_IMAGE:?run make stack-up, or set MRG_NOTES_IMAGE to the example image id}"}}
-      GOVERNOR_MODELS: '{"standard": "${MRG_MODEL:-claude-haiku-4-5}"}'
-      GOVERNOR_PRICES: '{"claude-haiku-4-5": {"input": 1.0, "output": 5.0}}'
+      # Prices come from the core's model catalog, the only price list (3.2).
+      GOVERNOR_MODELS: '{"standard": "${MRG_MODEL:-claude-haiku-5-5}"}'
       GOVERNOR_LAUNCHER: >-
         {"adapter": "docker", "options": {
           "network": {"gateway_container": "${MRG_STACK:-mrg}-agentgateway-1"},
