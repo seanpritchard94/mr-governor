@@ -158,6 +158,26 @@ def test_a_limit_refusal_nobody_reported_is_omitted() -> None:
     assert [(m["problem"], m["tool"]) for m in result.omitted] == [("omitted", None)]
 
 
+def test_an_unrouted_call_backs_one_error_report() -> None:
+    """A model named a target that does not exist (seen live, plan 2.6): the
+    gateway logged the call without a tool, and the worker reported it failed."""
+    events: list[DomainEvent] = [
+        _started(0),
+        _called(0, "target/eval_report", "c1", is_error=True),
+        _called(0, "target/fit", "c2", is_error=False),
+    ]
+    records = {P0: (_record(P0, None, 1, status=CallStatus.UNROUTED),)}
+    result = reconcile(RUN, events, records)
+    assert result.unrouted_calls == 1 and result.gateway_calls == 0
+    assert [m["call_id"] for m in result.invented] == ["c2"]
+
+
+def test_an_unrouted_call_nobody_reported_is_omitted() -> None:
+    records = {P0: (_record(P0, None, 1, status=CallStatus.UNROUTED),)}
+    result = reconcile(RUN, [_started(0)], records)
+    assert [(m["problem"], m["tool"]) for m in result.omitted] == [("omitted", None)]
+
+
 def test_engine_calls_are_recorded_and_not_reconciled() -> None:
     records = {ENGINE: (_record(ENGINE, "t/open_visit", 1),)}
     result = reconcile(RUN, [_started(0)], records)

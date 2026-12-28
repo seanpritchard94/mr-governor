@@ -83,6 +83,7 @@ class Reconciliation:
     gateway_calls: int = 0
     job_status_calls: int = 0
     limit_refusals: int = 0
+    unrouted_calls: int = 0
     worker_calls: int = 0
     local_refusals: int = 0
 
@@ -94,6 +95,7 @@ class Reconciliation:
             "gateway_calls": self.gateway_calls,
             "job_status_calls": self.job_status_calls,
             "limit_refusals": self.limit_refusals,
+            "unrouted_calls": self.unrouted_calls,
             "worker_calls": self.worker_calls,
             "local_refusals": self.local_refusals,
             "omitted": len(self.omitted),
@@ -126,6 +128,8 @@ def reconcile(
         for record in sub_records:
             if record.status is CallStatus.LIMITED:
                 out.limit_refusals += 1
+            elif record.status is CallStatus.UNROUTED:
+                out.unrouted_calls += 1
             elif record.job_status:
                 out.job_status_calls += 1
             else:
@@ -146,17 +150,20 @@ def reconcile(
         sub = phase_sub(run_id, visit)
         recorded = records.get(sub, ())
         unmatched: Counter[str] = Counter(
-            str(r.tool)
-            for r in recorded
-            if r.tool is not None and not r.job_status and r.status is not CallStatus.LIMITED
+            str(r.tool) for r in recorded if r.tool is not None and not r.job_status
         )
+        # Records that name no tool, which can only explain an error result.
         limits = sum(1 for r in recorded if r.status is CallStatus.LIMITED)
+        unrouted = sum(1 for r in recorded if r.status is CallStatus.UNROUTED)
         for index, event in by_visit.get(visit, ()):
             if unmatched[event.tool] > 0:
                 unmatched[event.tool] -= 1
                 out.matched[index] = True
             elif event.is_error and limits > 0:
                 limits -= 1  # the gateway refused it over the limit, logging no tool
+                out.matched[index] = True
+            elif event.is_error and unrouted > 0:
+                unrouted -= 1  # the gateway could route it to no target, logging no tool
                 out.matched[index] = True
             else:
                 out.matched[index] = False
@@ -166,7 +173,7 @@ def reconcile(
         for tool, count in sorted(unmatched.items()):
             for _ in range(count):
                 out.omitted.append(_mismatch(run_id, sub, visit, "omitted", tool, None))
-        for _ in range(limits):
+        for _ in range(limits + unrouted):
             out.omitted.append(_mismatch(run_id, sub, visit, "omitted", None, None))
     return out
 

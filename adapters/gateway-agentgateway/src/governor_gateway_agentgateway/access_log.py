@@ -16,13 +16,21 @@ This module turns one OTLP export into typed values and nothing else:
   ``tools/call`` with a token's ``sub`` and ``jti`` and a qualified tool is a
   call. A policy denial (``reason: Authorization``) is ``denied``, any other
   status outside 2xx, or a tool error the gateway marks ``error``, is
-  ``error``. A tool-call limit refusal on the MCP listener is ``limited``.
+  ``error``. A tool-call limit refusal on the MCP listener is ``limited``,
+  and a ``tools/call`` logged without a tool is ``unrouted``.
 
 Measured on v1.8.1 (record 0018): a call refused by a tool-call limit is
 logged with ``reason: RateLimit`` but without the MCP fields (no method, no
 tool). It never reached a tool, and the visit's budget was spent already, so
 it is a ``limited`` record that names no tool (from plan 2.4): budgets skip
 it, and the audit uses it to explain a worker's report of a refused call.
+
+Measured on v1.8.1 in a live run (plan 2.6): a call naming a target that
+does not exist (``target_eval_report``) gets HTTP 500 ``unknown service
+target`` and is logged with the method, ``reason: MCP`` and no tool. It is
+an ``unrouted`` record: budgets count it, and the audit uses it to explain
+the worker's report of the failed call. Before, it was dropped, and the
+audit flagged the worker's report as invented.
 
 No vendor type leaves this module: the protobuf classes stay inside.
 """
@@ -136,11 +144,12 @@ def decode_export(body: bytes) -> tuple[AccessLogEntry, ...]:
 def call_record(entry: AccessLogEntry) -> CallRecord | None:
     """The tool call ``entry`` records, or ``None`` when it records none.
 
-    Not a call: any method but ``tools/call`` (``initialize``, ``tools/list``),
-    a request without a token's ``sub`` and ``jti`` (refused before
-    authentication), and one the gateway logged without a tool, except a
-    tool-call limit refusal on the MCP listener, which is a ``limited`` record
-    (see the module notes).
+    Not a call: any method but ``tools/call`` (``initialize``, ``tools/list``)
+    and a request without a token's ``sub`` and ``jti`` (refused before
+    authentication). A tool-call limit refusal on the MCP listener is a
+    ``limited`` record, and a ``tools/call`` logged without a tool (no target
+    serves the name) an ``unrouted`` one; neither names a tool (see the module
+    notes).
     """
     if not entry.sub or not entry.jti:
         return None
@@ -157,8 +166,19 @@ def call_record(entry: AccessLogEntry) -> CallRecord | None:
             status=CallStatus.LIMITED,
             occurred_at=entry.occurred_at,
         )
-    if entry.method != _TOOLS_CALL or not entry.tool:
+    if entry.method != _TOOLS_CALL:
         return None
+    if not entry.tool:
+        # A call the gateway could route to no target (an unknown target in
+        # the tool's name): it logs the method but no tool (plan 2.6, live).
+        # Kept, so the audit can explain the worker's report of it.
+        return CallRecord(
+            sub=entry.sub,
+            jti=entry.jti,
+            kind=CallKind.TOOL,
+            status=CallStatus.UNROUTED,
+            occurred_at=entry.occurred_at,
+        )
     try:
         tool = QualifiedTool.parse(entry.tool)
     except ValueError:

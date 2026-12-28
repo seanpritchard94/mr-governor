@@ -83,6 +83,16 @@ RATE_LIMITED = {
     "error": "mcp: rate limit exceeded",
     "reason": "RateLimit",
 }
+# Measured in a live run (plan 2.6): a tool name whose target does not exist.
+UNROUTED = {
+    **MCP,
+    **TOKEN,
+    "http.response.status_code": "500",
+    "mcp.method.name": "tools/call",
+    "mcp_method": "tools/call",
+    "error": "mcp: failed to send message: invalid request: unknown service target",
+    "reason": "MCP",
+}
 FOREIGN = {
     "listener": "mcp",
     "protocol": "http",
@@ -149,6 +159,14 @@ def test_a_tool_call_limit_refusal_is_limited_and_names_no_tool() -> None:
     assert not record.job_status
 
 
+def test_a_call_no_target_serves_is_unrouted_and_names_no_tool() -> None:
+    (entry,) = decode_export(_export(_record(0, UNROUTED)))
+    record = call_record(entry)
+    assert record is not None
+    assert (record.status, record.tool, record.sub) == (CallStatus.UNROUTED, None, "run-a/phase-1")
+    assert not record.job_status
+
+
 @pytest.mark.parametrize(
     "attrs",
     [
@@ -159,6 +177,7 @@ def test_a_tool_call_limit_refusal_is_limited_and_names_no_tool() -> None:
         {**ALLOWED, "mcp_tool": "no-slash"},
         {**RATE_LIMITED, "listener": "llm"},
         {key: value for key, value in RATE_LIMITED.items() if key != "jwt_sub"},
+        {key: value for key, value in UNROUTED.items() if key != "jwt_jti"},
     ],
     ids=[
         "foreign-run",
@@ -168,6 +187,7 @@ def test_a_tool_call_limit_refusal_is_limited_and_names_no_tool() -> None:
         "unqualified",
         "llm-rate-limited",
         "rate-limited-without-sub",
+        "unrouted-without-jti",
     ],
 )
 def test_other_requests_are_not_calls(attrs: Mapping[str, str | int]) -> None:

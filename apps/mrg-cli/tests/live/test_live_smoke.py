@@ -189,6 +189,24 @@ def _check_audit(path: Path) -> Json:
     return summary
 
 
+def _fetch_records(run_id: str, out: Path, timeout: float = 90.0) -> Path:
+    """The run's records tree, once its audit log is written.
+
+    The run's result is visible before the engine has written the audit log:
+    the audit first waits for the gateway's last access-log export (up to
+    15 s, ``GOVERNOR_AUDIT_SETTLE_SECONDS``). ``mrg results`` exits non-zero
+    for a run that did not succeed, but fetches its files anyway.
+    """
+    records = out / run_id / "records"
+    deadline = time.monotonic() + timeout
+    while True:
+        _, text = _mrg("results", run_id, "--output", str(out))
+        if (records / "audit.jsonl").is_file():
+            return records
+        assert time.monotonic() < deadline, f"no audit log for {run_id}: {text[-2000:]}"
+        time.sleep(3)
+
+
 def _mock_calls() -> int:
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with opener.open(f"{MOCK}/_mock/state", timeout=30) as response:
@@ -257,15 +275,11 @@ def test_one_run_on_a_live_model(tmp_path: Path) -> None:
     seconds = time.monotonic() - started
     assert not tripped, f"cancelled at a metered ${tripped[0]}, over MRG_LIVE_MAX_USD"
     assert seconds < RUN_TIMEOUT, seconds
+    records = _fetch_records(run_id, tmp_path)
     # The gateway may log the last call a moment after the run ends.
-    time.sleep(3)
     meter.read()
-
-    # Exits non-zero for a run that did not succeed, but fetches its files anyway.
-    _, out_r = _mrg("results", run_id, "--output", str(tmp_path))
-    assert (tmp_path / run_id / "records" / "summary.json").is_file(), out_r
-    summary = json.loads((tmp_path / run_id / "records" / "summary.json").read_text())
-    audit = _check_audit(tmp_path / run_id / "records" / "audit.jsonl")
+    summary = json.loads((records / "summary.json").read_text())
+    audit = _check_audit(records / "audit.jsonl")
     report = _report(run_id, meter, summary, seconds, audit)
 
     # The run ended on its own (a smoke test: the model may stop at a

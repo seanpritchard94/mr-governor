@@ -312,6 +312,21 @@ def test_a_limit_refusal_names_no_tool_and_spends_nothing() -> None:
         CallRecord(kind=CallKind.TOOL, status=CallStatus.OK, **common)
 
 
+def test_an_unrouted_call_names_no_tool_and_counts_against_the_budget() -> None:
+    common: dict[str, Any] = {"sub": "run-1/phase-0", "jti": "j1", "occurred_at": NOW}
+    unrouted = CallRecord(kind=CallKind.TOOL, status=CallStatus.UNROUTED, **common)
+    assert spend_of([unrouted]).tool_calls == 1
+    with pytest.raises(ValidationError):
+        CallRecord(
+            kind=CallKind.TOOL,
+            status=CallStatus.UNROUTED,
+            tool=QualifiedTool.parse("t/a"),
+            **common,
+        )
+    with pytest.raises(ValidationError):
+        CallRecord(kind=CallKind.MODEL, status=CallStatus.UNROUTED, **common)
+
+
 def test_stub_decision_client_refuses_unscripted_questions() -> None:
     predicate = Question(name="injection", version=1, kind=QuestionKind.PREDICATE, instructions="?")
     choice = Question(

@@ -49,6 +49,19 @@ class CallStatus(StrEnum):
     (the limit was spent already); the audit uses it to explain a worker's
     report of an over-budget call.
     """
+    UNROUTED = "unrouted"
+    """A ``tools/call`` the gateway could route to no target, so the record names no tool.
+
+    A model may name a target that does not exist (``target/eval_report``,
+    seen in a live run, plan 2.6). agentgateway answers HTTP 500 ``unknown
+    service target`` and logs the call with ``reason: MCP`` and no tool.
+    It counts against the budget like any refused call (the gateway took the
+    attempt); the audit uses it to explain a worker's report of a failed call.
+    """
+
+
+_NO_TOOL = frozenset({CallStatus.LIMITED, CallStatus.UNROUTED})
+"""The statuses whose records name no tool: the gateway logged none."""
 
 
 class CallRecord(BaseModel):
@@ -70,9 +83,11 @@ class CallRecord(BaseModel):
 
     @model_validator(mode="after")
     def _subject_fits_kind(self) -> Self:
-        if self.status is CallStatus.LIMITED:
+        if self.status in _NO_TOOL:
             if self.kind is not CallKind.TOOL or self.tool is not None or self.job_status:
-                raise ValueError("a limit refusal is a tool call record that names no tool")
+                raise ValueError(
+                    f"a {self.status.value} record is a tool call record that names no tool"
+                )
             return self
         if self.kind is CallKind.TOOL and (self.tool is None or self.model is not None):
             raise ValueError("a tool call record names a tool and no model")
@@ -104,9 +119,9 @@ class CallLogWriter(Protocol):
 def spend_of(records: Iterable[CallRecord]) -> Spend:
     """What ``records`` count against a budget.
 
-    Model calls are turns and carry the cost. Tool calls count, denied ones
-    included (the gateway counted the attempt), except job-status polls and
-    limit refusals (the limit was already spent).
+    Model calls are turns and carry the cost. Tool calls count, denied and
+    unrouted ones included (the gateway took the attempt), except job-status
+    polls and limit refusals (the limit was already spent).
     """
     total = Spend()
     for record in records:
