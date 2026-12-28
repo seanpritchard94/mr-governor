@@ -1,26 +1,19 @@
 """``ReferenceRuntime`` against the ``AgentRuntime`` contract."""
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
-
 import pytest
 
 from governor_core.events import EventBus
-from governor_core.ports.runtime import AgentRuntime, PhaseSpec
-from governor_core.ports.tools import StubToolSession, ToolSession
+from governor_core.ports.model import ModelClient
+from governor_core.ports.runtime import AgentRuntime
 from governor_runtime.runtime import ReferenceRuntime
-from governor_testkit.contracts.runtime import AgentRuntimeContract
-from governor_testkit.contracts.tools import stub_results
-from governor_testkit.scripted_llm import ScriptedModelClient, call, finish
+from governor_testkit.contracts.runtime import AgentLoopContract, RuntimeFactory, SessionOpener
 
 
-@asynccontextmanager
-async def _stub_session(spec: PhaseSpec) -> AsyncIterator[ToolSession]:
-    yield StubToolSession(stub_results())
+def _reference(model: ModelClient, open_session: SessionOpener, bus: EventBus) -> AgentRuntime:
+    return ReferenceRuntime(model, open_session, bus)
 
 
-class TestReferenceRuntime(AgentRuntimeContract):
+class TestReferenceRuntime(AgentLoopContract):
     @pytest.fixture
-    def runtime(self) -> AgentRuntime:
-        model = ScriptedModelClient([call("contract/echo", {"text": "hello"}), finish("success")])
-        return ReferenceRuntime(model, _stub_session, EventBus())
+    def build_runtime(self) -> RuntimeFactory:
+        return _reference

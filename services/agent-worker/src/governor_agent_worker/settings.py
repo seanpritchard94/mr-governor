@@ -2,11 +2,28 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, PositiveInt
+from typing import Annotated, Literal, Self
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    HttpUrl,
+    PositiveFloat,
+    PositiveInt,
+    model_validator,
+)
 
 from governor_core.config import AdapterSelection, GovernorSettings
 
-__all__ = ["AgentWorkerSettings", "ModelResilience", "TlsSettings"]
+__all__ = [
+    "AgentWorkerSettings",
+    "ModelResilience",
+    "PydanticAIRuntimeSettings",
+    "ReferenceRuntimeSettings",
+    "RuntimeSettings",
+    "TlsSettings",
+]
 
 
 class TlsSettings(BaseModel):
@@ -36,15 +53,52 @@ class ModelResilience(BaseModel):
     """How long the breaker stays open before it lets one trial call through."""
 
 
+class ReferenceRuntimeSettings(BaseModel):
+    """The reference runtime (plan 1.5). Its model is the ``model`` adapter selection."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["reference"] = "reference"
+
+
+class PydanticAIRuntimeSettings(BaseModel):
+    """The Pydantic AI runtime (plan 7.1, decision record 0016).
+
+    It builds its own model client per visit (Pydantic AI's Anthropic model),
+    so it takes the LLM listener's address here and no ``model`` selection.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["pydantic-ai"]
+    llm_url: HttpUrl
+    """The gateway's LLM listener (Anthropic Messages wire)."""
+    llm_ca_bundle: str | None = Field(default=None, min_length=1)
+    """The CA bundle that verifies the LLM listener; the system store if unset."""
+    model_catalog: str | None = Field(default=None, min_length=1)
+    """A model catalog file in place of the core's default: the one the engine reads."""
+
+
+type RuntimeSettings = Annotated[
+    ReferenceRuntimeSettings | PydanticAIRuntimeSettings, Field(discriminator="kind")
+]
+
+
 class AgentWorkerSettings(GovernorSettings):
-    """``model`` is the ``ModelClient`` adapter, pointed at the gateway's LLM listener
-    (for example ``{"adapter": "anthropic", "options": {"base_url": ...}}``).
+    """``runtime`` selects the ``AgentRuntime`` (``GOVERNOR_RUNTIME``, the reference
+    runtime by default). ``model`` is the reference runtime's ``ModelClient``
+    adapter, pointed at the gateway's LLM listener (for example
+    ``{"adapter": "anthropic", "options": {"base_url": ...}}``); the Pydantic AI
+    runtime takes the listener's address in its own settings instead, and
+    ignores ``model`` (the image sets a default for the reference runtime;
+    the worker logs a warning).
     ``domain`` is the domain pack whose gates the worker runs; without one the
     worker runs the core's gates only. The worker holds no provider key and no
     signing key: its only credential is each visit's phase token.
     """
 
-    model: AdapterSelection
+    runtime: RuntimeSettings = ReferenceRuntimeSettings()
+    model: AdapterSelection | None = None
     domain: AdapterSelection | None = None
     monitor: AdapterSelection = AdapterSelection(adapter="none")
     """The ``Monitor`` the worker's tool spans go to; the null monitor by default."""
@@ -65,3 +119,9 @@ class AgentWorkerSettings(GovernorSettings):
     """The success trigger when no domain is configured (the lifecycle's otherwise)."""
     finished_runs_kept: PositiveInt = 100
     """How many finished phase runs the worker keeps for status reads."""
+
+    @model_validator(mode="after")
+    def _model_matches_runtime(self) -> Self:
+        if isinstance(self.runtime, ReferenceRuntimeSettings) and self.model is None:
+            raise ValueError("the reference runtime needs a model adapter (GOVERNOR_MODEL)")
+        return self

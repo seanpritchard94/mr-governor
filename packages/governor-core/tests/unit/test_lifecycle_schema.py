@@ -288,3 +288,35 @@ def test_rejects_a_budget_exhausted_trigger_no_phase_declares() -> None:
 def test_yaml_dates_stay_strings() -> None:
     schema = parse_lifecycle(SAMPLE_YAML + "domain_config: { cutoff: 2026-01-01 }\n")
     assert dict(schema.domain_config) == {"cutoff": "2026-01-01"}
+
+
+def _two_exits(**overrides: Any) -> dict[str, Any]:
+    transitions = [
+        {"on": "success", "target": None},
+        {"on": "data_issue", "target": "A"},
+        {"on": "another_pass", "target": "A"},
+    ]
+    return _raw(phases=[_phase(transitions=transitions)], **overrides)
+
+
+def test_the_rejected_finish_trigger_defaults_to_the_budget_exhausted_one() -> None:
+    schema = LifecycleSchema.model_validate(_two_exits(budget_exhausted_triggers=["another_pass"]))
+    assert schema.rejected_finish_trigger("A") == "another_pass"
+    chosen = LifecycleSchema.model_validate(
+        _two_exits(
+            budget_exhausted_triggers=["another_pass"], rejected_finish_triggers=["data_issue"]
+        )
+    )
+    assert chosen.rejected_finish_trigger("A") == "data_issue"
+    # An empty order is the phase's first non-success trigger, as for a budget.
+    empty = LifecycleSchema.model_validate(
+        _two_exits(budget_exhausted_triggers=["another_pass"], rejected_finish_triggers=[])
+    )
+    assert empty.rejected_finish_trigger("A") == "data_issue"
+
+
+def test_the_rejected_finish_order_is_checked_as_the_budget_exhausted_one_is() -> None:
+    with pytest.raises(ValidationError, match="rejected_finish_triggers must not name"):
+        LifecycleSchema.model_validate(_two_exits(rejected_finish_triggers=["success"]))
+    with pytest.raises(ValidationError, match=r"rejected_finish_triggers names triggers"):
+        LifecycleSchema.model_validate(_two_exits(rejected_finish_triggers=["data_isue"]))

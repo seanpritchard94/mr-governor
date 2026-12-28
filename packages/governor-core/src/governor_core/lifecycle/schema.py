@@ -156,6 +156,10 @@ class LifecycleSchema(_Frozen):
     success_trigger: Trigger = "success"
     budget_exhausted_triggers: tuple[Trigger, ...] = ()
     """Order of preference for the trigger a budget-exhausted visit ends with."""
+    rejected_finish_triggers: tuple[Trigger, ...] | None = None
+    """Order of preference for the trigger a visit ends with when the runtime
+    keeps rejecting its finish calls (``RejectedFinishGate``, record 0027).
+    Unset, it is ``budget_exhausted_triggers``: the visit's failure exit."""
     domain_config: Mapping[str, JsonValue] = {}
     """Opaque to the core; the domain validates it with `domain_config_as`."""
 
@@ -227,13 +231,17 @@ class LifecycleSchema(_Frozen):
                 raise ValueError(msg)
 
     def _validate_trigger_order(self) -> None:
-        order = self.budget_exhausted_triggers
+        self._check_trigger_order("budget_exhausted_triggers", self.budget_exhausted_triggers)
+        if self.rejected_finish_triggers is not None:
+            self._check_trigger_order("rejected_finish_triggers", self.rejected_finish_triggers)
+
+    def _check_trigger_order(self, field: str, order: tuple[str, ...]) -> None:
         if len(set(order)) != len(order):
-            msg = f"budget_exhausted_triggers repeats a trigger: {list(order)}"
+            msg = f"{field} repeats a trigger: {list(order)}"
             raise ValueError(msg)
         if self.success_trigger in order:
             msg = (
-                f"budget_exhausted_triggers must not name the success trigger "
+                f"{field} must not name the success trigger "
                 f"{self.success_trigger!r}: it is the last resort"
             )
             raise ValueError(msg)
@@ -245,7 +253,7 @@ class LifecycleSchema(_Frozen):
             raise ValueError(msg)
         undeclared = [t for t in order if t not in declared]
         if undeclared:
-            msg = f"budget_exhausted_triggers names triggers no phase declares: {undeclared}"
+            msg = f"{field} names triggers no phase declares: {undeclared}"
             raise ValueError(msg)
 
     # ----- queries ------------------------------------------------------------
@@ -269,6 +277,21 @@ class LifecycleSchema(_Frozen):
         return choose_budget_exhausted_trigger(
             self.get_phase(phase_id).triggers,
             preference=self.budget_exhausted_triggers,
+            success_trigger=self.success_trigger,
+        )
+
+    def rejected_finish_trigger(self, phase_id: str) -> str:
+        """The trigger a visit to this phase ends with when its finish calls keep being rejected.
+
+        Chosen as the budget-exhausted trigger is, from
+        ``rejected_finish_triggers`` when the domain sets it.
+        """
+        order = self.rejected_finish_triggers
+        if order is None:
+            return self.budget_exhausted_trigger(phase_id)
+        return choose_budget_exhausted_trigger(
+            self.get_phase(phase_id).triggers,
+            preference=order,
             success_trigger=self.success_trigger,
         )
 

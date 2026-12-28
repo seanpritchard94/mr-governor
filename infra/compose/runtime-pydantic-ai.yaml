@@ -1,0 +1,9 @@
+# The Pydantic AI runtime on the agent worker (plans 7.2 and 7.3):
+# `make stack-up MRG_RUNTIME=pydantic-ai` adds this file to compose.yaml.
+# The runtime builds its own model client per visit, on the gateway's LLM
+# listener with the visit's phase token as its only credential, so the
+# worker's GOVERNOR_MODEL is unused (it logs a warning saying so).
+services:
+  agent-worker:
+    environment:
+      GOVERNOR_RUNTIME: '{"kind": "pydantic-ai", "llm_url": "https://agentgateway:4443", "llm_ca_bundle": "/certs/ca/ca.crt"}'
