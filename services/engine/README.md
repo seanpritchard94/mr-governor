@@ -41,8 +41,14 @@ engine as the worker reaches it, so phase specs can name the refresh
 endpoint; `GOVERNOR_TOKEN_TTL_SECONDS` (300) is a phase token's lifetime and
 `GOVERNOR_ENGINE_TOKEN_TTL_SECONDS` (12 hours) the engine token's. Tool sessions use MCP streamable HTTP
 (`governor-runtime`'s adapter; option `ca_file` for a private CA). `GOVERNOR_WORKER_URL` is the agent-worker's phase-run API and
-`GOVERNOR_GATEWAY_MCP_URL` the gateway's MCP endpoint. `GOVERNOR_IMAGES`
-maps each tool server to its image and `GOVERNOR_MODELS` binds tiers to model
+`GOVERNOR_GATEWAY_MCP_URL` the gateway's shared MCP endpoint.
+`GOVERNOR_TOOL_CATALOG` names the pinned tool catalog that `mrg catalog
+approve` writes (plan 6.6): the launcher starts each tool server only from
+the image digest it approves, preflight fails a run whose listed tools differ
+from it in any target, and the third-party targets are compared again at the
+start of every phase visit. The engine reads it at start and at every run's
+start; a domain that launches tool servers needs it. `GET /catalog/tools`
+lists the shared endpoint with a catalog token, for approval. `GOVERNOR_MODELS` binds tiers to model
 ids (a run's request may rebind them). The model catalog
 (`governor_core.model_catalog`) is the only price list: the core's default,
 or the file `GOVERNOR_MODEL_CATALOG` names. Before any paid call the engine

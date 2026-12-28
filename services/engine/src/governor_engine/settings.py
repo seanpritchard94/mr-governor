@@ -6,7 +6,6 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, NonNegativeFloat, Po
 
 from governor_core.config import AdapterSelection, GovernorSettings
 from governor_core.engine import DEFAULT_MAX_ITERATIONS
-from governor_core.ports.launcher import ImageRef
 
 __all__ = ["EngineSettings", "TlsSettings"]
 
@@ -47,8 +46,13 @@ class EngineSettings(GovernorSettings):
     tls: TlsSettings | None = None
     worker_url: HttpUrl | None = None
     gateway_mcp_url: HttpUrl | None = None
-    images: dict[str, ImageRef] = Field(default_factory=dict)
-    """The image each launched tool server starts from, by target."""
+    tool_catalog: str | None = Field(default=None, min_length=1)
+    """The pinned tool catalog file that ``mrg catalog approve`` writes (plan 6.6).
+
+    It approves the image digest each launched tool server starts from and
+    every target's tools. Required when the domain launches tool servers;
+    without it a domain that launches none approves no tool at all.
+    """
     models: dict[str, str] = Field(default_factory=dict)
     """Model tier to model id, the default binding for every run."""
     model_catalog: str | None = Field(default=None, min_length=1)

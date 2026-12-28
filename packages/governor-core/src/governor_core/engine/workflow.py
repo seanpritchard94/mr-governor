@@ -5,15 +5,18 @@ Ported from GOVERNOR's ``WorkflowEngine.run`` and the start of
 ``EnginePolicy`` (architecture 7.8). The run start, in order:
 
 1. bind and price the models (:func:`~governor_core.engine.pricing.bind_models`);
-2. launch the domain's tool servers (``ToolServerLauncher``) and open the
+2. read the pinned tool catalog (plan 6.6), launch the domain's tool servers
+   (``ToolServerLauncher``) from the image digests it approved, and open the
    engine's tool session with its engine token;
-3. check the gateway lists every tool the engine role needs, then run
-   ``preflight``, which halts the run or seeds its configuration;
+3. check the gateway lists every tool the engine role needs, and with a
+   catalog token that every target's tools are exactly the catalog's, then
+   run ``preflight``, which halts the run or seeds its configuration;
 4. choose where to start (:func:`~governor_core.engine.checkpoints.plan_start`)
    and restore that checkpoint, skipping the keys the new run set;
 5. run phase visits until the lifecycle ends or a halt.
 
-Each visit: ``on_phase_start``, mint the visit's phase token (which the
+Each visit: compare the third-party targets with the catalog again (a tool
+changed after preflight stops the run), ``on_phase_start``, mint the visit's phase token (which the
 worker can refresh through the engine until the visit ends,
 :class:`~governor_core.engine.tokens.VisitTokens`), open the visit on every tool server (``open_visit``, the visit fence),
 dispatch the :class:`PhaseSpec` to the worker (cancelling it when the
@@ -29,6 +32,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import secrets
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from dataclasses import dataclass, field, replace
@@ -100,6 +104,7 @@ from governor_core.engine_policy import (
 from governor_core.engine_tools import (
     DenialLedger,
     EngineTools,
+    check_declared_tools,
     ensure_no_denials,
     run_policy_hook,
     verify_declared_tools,
@@ -117,9 +122,15 @@ from governor_core.lifecycle.loader import EngineGrants, ResolvedLifecycle, reso
 from governor_core.model_catalog import ModelCatalog
 from governor_core.policy.model import RoleKind
 from governor_core.policy.names import QualifiedTool
+from governor_core.policy.pinned import (
+    CatalogDriftError,
+    PinnedCatalog,
+    PinnedCatalogSource,
+    TargetSource,
+)
 from governor_core.ports.call_log import CallLog
 from governor_core.ports.credentials import CredentialIssuer
-from governor_core.ports.launcher import ImageRef, LaunchedTarget, LaunchRequest, ToolServerLauncher
+from governor_core.ports.launcher import LaunchedTarget, LaunchRequest, ToolServerLauncher
 from governor_core.ports.monitor import Monitor, Span, SpanKind
 from governor_core.ports.run_store import (
     EntryNotFoundError,
@@ -129,7 +140,7 @@ from governor_core.ports.run_store import (
     StoreTree,
 )
 from governor_core.ports.runtime import PhaseOutcome, PhaseSpec
-from governor_core.ports.tools import ToolSession
+from governor_core.ports.tools import ToolSession, qualified_name
 from governor_core.telemetry import (
     RUN_SPAN_NAME,
     OutcomeTelemetry,
@@ -152,6 +163,7 @@ from governor_core.types.cost import Cost
 from governor_core.types.directives import BacktrackDirective
 from governor_core.types.json import JsonObject, JsonValue
 from governor_core.types.messages import Section, Source
+from governor_core.types.tools import ToolSpec
 
 if TYPE_CHECKING:
     # Annotation only: ports.domain imports engine.profile, which loads this package.
@@ -235,6 +247,8 @@ class _RunState:
     started_at: datetime
     ledger: DenialLedger = field(default_factory=DenialLedger)
     launched: list[LaunchedTarget] = field(default_factory=list)
+    catalog: PinnedCatalog | None = None
+    """The pinned tool catalog, read at the start of the run."""
     goal: str | None = None
     fingerprint: str | None = None
     start: StartPoint | None = None
@@ -279,7 +293,7 @@ class WorkflowEngine:
         pricing: ModelCatalog,
         monitor: Monitor,
         bus: EventBus,
-        images: Mapping[str, ImageRef],
+        catalog: PinnedCatalogSource,
         default_models: Mapping[str, str] | None = None,
         gateway_mcp_url: HttpUrl | None = None,
         refresh_url: HttpUrl | None = None,
@@ -310,9 +324,9 @@ class WorkflowEngine:
         self._role_tools: frozenset[QualifiedTool] = frozenset().union(
             *(r.tools for r in self._resolved.policy.roles.values() if r.kind is RoleKind.AGENT)
         )
-        missing_images = [t for t in self._profile.tool_servers if t not in images]
-        if missing_images:
-            raise ConfigurationError(f"no image configured for tool servers {missing_images}")
+        self._all_role_tools: frozenset[QualifiedTool] = frozenset().union(
+            *(r.tools for r in self._resolved.policy.roles.values())
+        )
         if not self._profile.tool_servers and gateway_mcp_url is None:
             raise ConfigurationError("the domain launches no tool server; set a gateway MCP URL")
         for phase in self._schema.phases:
@@ -333,7 +347,7 @@ class WorkflowEngine:
         self._pricing = pricing
         self._monitor = monitor
         self._bus = bus
-        self._images = dict(images)
+        self._catalog = catalog
         self._default_models = dict(default_models or {})
         self._gateway_mcp_url = gateway_mcp_url
         self._max_iterations = max_iterations
@@ -351,6 +365,20 @@ class WorkflowEngine:
     def tokens(self) -> VisitTokens:
         """The engine's tokens; the refresh endpoint renews phase tokens through it."""
         return self._tokens
+
+    async def list_shared_tools(self) -> tuple[ToolSpec, ...]:
+        """Every tool the gateway's shared endpoint lists, for catalog approval (plan 6.6).
+
+        ``mrg catalog approve`` asks for this to pin the targets the engine
+        does not launch. It lists with a catalog token for a fresh run id that
+        names no run, so the token reaches no run's endpoint. Without a
+        shared endpoint (``gateway_mcp_url``) there is nothing to list.
+        """
+        if self._gateway_mcp_url is None:
+            return ()
+        token = await self._tokens.catalog_token(run_id=f"mrg-catalog-{secrets.token_hex(16)}")
+        async with self._sessions.open(self._gateway_mcp_url, token.token) as session:
+            return await session.list_tools()
 
     # ----- the run ---------------------------------------------------------------
 
@@ -416,6 +444,7 @@ class WorkflowEngine:
             mem_scope=None,
             ttl=self._engine_token_ttl,
         )
+        catalog = state.catalog = await self._pinned_catalog()
         for target in self._profile.tool_servers:
             self._check_cancel(cancel)
             state.launched.append(
@@ -423,7 +452,7 @@ class WorkflowEngine:
                     LaunchRequest(
                         run_id=request.run_id,
                         target=target,
-                        image=self._images[target],
+                        image=catalog.image(target),
                         options=request.launch_options,
                         probe=await self._tokens.probe(token),
                     )
@@ -435,7 +464,7 @@ class WorkflowEngine:
             session = await stack.enter_async_context(self._sessions.open(endpoint, token.token))
             tools = EngineTools(session, state.ledger, clock=self._clock)
             await verify_declared_tools(session, self._policy.declared_tools | self._control_plane)
-            await self._verify_catalog(request.run_id, endpoint)
+            await self._verify_catalog(request.run_id, endpoint, catalog)
             self._check_cancel(cancel)
             preflight = await run_policy_hook(
                 state.ledger,
@@ -469,19 +498,63 @@ class WorkflowEngine:
                         ),
                     )
 
-    async def _verify_catalog(self, run_id: str, endpoint: HttpUrl) -> None:
-        """Fail the run unless the gateway lists every tool an agent role declares (plan 2.4).
+    async def _pinned_catalog(self) -> PinnedCatalog:
+        """The pinned catalog, which must approve every tool a role names (plan 6.6).
+
+        Read again for every run, so a re-approval needs no engine restart.
+        """
+        catalog = await self._catalog.load()
+        unapproved = self._all_role_tools - catalog.names()
+        if unapproved:
+            raise ConfigurationError(
+                "roles name tools the pinned catalog does not approve: "
+                + ", ".join(sorted(str(t) for t in unapproved))
+            )
+        return catalog
+
+    async def _verify_catalog(self, run_id: str, endpoint: HttpUrl, pinned: PinnedCatalog) -> None:
+        """Fail the run unless the gateway lists exactly the pinned catalog (plans 2.4, 6.6).
 
         The engine token lists only the engine role's tools; a short-lived
         catalog token lists every tool the run's endpoint serves, so a tool a
         phase's role names but no live server offers stops the run here,
-        before the first paid call, rather than as a denial mid-visit.
+        before the first paid call, rather than as a denial mid-visit. The
+        same listing is compared with the catalog for every target, launched
+        or not: a tool added, removed or changed since approval stops the run.
+        One catalog may approve the images of several domains; only this
+        domain's are expected on its runs' endpoints.
         """
         catalog = await self._tokens.catalog_token(run_id=run_id)
         async with self._sessions.open(endpoint, catalog.token) as session:
-            await verify_declared_tools(
-                session, self._role_tools, after="preflight catalog listing"
-            )
+            listing = await session.list_tools()
+        check_declared_tools(listing, self._role_tools, after="preflight catalog listing")
+        # Every listed target, every live one, and the images this domain
+        # launches: an approved image of another domain's server is not
+        # launched here, so its absence is no drift.
+        compared = (
+            {qualified_name(spec.name).target for spec in listing}
+            | {n for n, t in pinned.targets.items() if t.source is TargetSource.LIVE}
+            | set(self._profile.tool_servers)
+        )
+        drift = pinned.drift(listing, targets=compared)
+        if drift:
+            raise CatalogDriftError(drift, after="preflight")
+
+    async def _recheck_third_party(self, state: _RunState, endpoint: HttpUrl, visit: int) -> None:
+        """Compare the third-party targets with the catalog again (architecture 7.2).
+
+        A third-party server may change a tool after preflight; the change
+        stops the run before the visit's worker is shown it.
+        """
+        pinned = state.catalog
+        if pinned is None or not pinned.third_party():
+            return
+        catalog = await self._tokens.catalog_token(run_id=state.request.run_id)
+        async with self._sessions.open(endpoint, catalog.token) as session:
+            listing = await session.list_tools()
+        drift = pinned.drift(listing, targets=pinned.third_party())
+        if drift:
+            raise CatalogDriftError(drift, after=f"the start of visit {visit}")
 
     def _check_cancel(self, cancel: asyncio.Event) -> None:
         if cancel.is_set():
@@ -686,6 +759,7 @@ class WorkflowEngine:
         cancel: asyncio.Event,
     ) -> _Visit:
         run_id = state.request.run_id
+        await self._recheck_third_party(state, endpoint, visit)
         phase_def = self._schema.get_phase(phase)
         budgets = self._schema.phase_budgets(phase)
         opened = self._clock()

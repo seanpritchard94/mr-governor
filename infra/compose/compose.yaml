@@ -11,9 +11,11 @@
 # the engine mounts. infra/tests/compose checks every denied path.
 #
 # Bring it up with `make stack-up` (README.md): it builds the images, then
-# passes the tool-server images' ids to the engine, which starts only those
-# images (review queue, 1.9 item 5). `docker compose up` on its own needs
-# MRG_DS_TOOLS_IMAGE and MRG_NOTES_IMAGE set to those ids.
+# approves the tool-server images it has just built into the stack's pinned
+# tool catalog (catalog/<MRG_STACK>/catalog.json, `mrg catalog approve`, plan
+# 6.6). The engine starts only the digests that catalog approves, and fails
+# a run whose tools differ from it. `docker compose up` on its own needs that
+# file in place.
 #
 # MRG_DOMAIN picks the domain pack the engine and worker serve: example (the
 # default) or data-science. One stack serves one domain.
@@ -190,10 +192,9 @@ services:
       GOVERNOR_RUN_STORE: '{"adapter": "fs", "options": {"root": "/runstore"}}'
       GOVERNOR_TOOL_SESSIONS: '{"adapter": "mcp", "options": {"ca_file": "/certs/ca/ca.crt"}}'
       GOVERNOR_MONITOR: '{"adapter": "phoenix", "options": {"endpoint": "https://phoenix:6006/v1/traces", "ca_file": "/certs/ca/ca.crt"}}'
-      # The only images the launcher starts: the ids of the images just built.
-      GOVERNOR_IMAGES: >-
-        {"ds-tools": {"repository": "mr-governor/ds-tools", "digest": "${MRG_DS_TOOLS_IMAGE:?run make stack-up, or set MRG_DS_TOOLS_IMAGE to the ds-tools image id}"},
-         "notes": {"repository": "mr-governor/example", "digest": "${MRG_NOTES_IMAGE:?run make stack-up, or set MRG_NOTES_IMAGE to the example image id}"}}
+      # The pinned tool catalog (plan 6.6): the only images the launcher
+      # starts, and every target's approved tools. Read at every run's start.
+      GOVERNOR_TOOL_CATALOG: /catalog/catalog.json
       # Prices come from the core's model catalog, the only price list (3.2).
       GOVERNOR_MODELS: '{"standard": "${MRG_MODEL:-claude-haiku-5-5}"}'
       # Every registered target gets the backend TLS settings and the caller's
@@ -225,6 +226,10 @@ services:
       - engine-keys:/keys
       # The gateway's call records (the CallLog): the engine's alone too.
       - call-log:/call-log
+      # The catalog's directory, not the file, so a re-approval (which
+      # replaces the file) reaches the engine. Read-only: only `mrg catalog
+      # approve`, on the host, writes it.
+      - {type: bind, source: "./catalog/${MRG_STACK:-mrg}", target: /catalog, read_only: true, bind: {create_host_path: false}}
       - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: engine}}
       - *ca-cert
     # The run API, for mrg-cli: the host's loopback only. Docker publishes a

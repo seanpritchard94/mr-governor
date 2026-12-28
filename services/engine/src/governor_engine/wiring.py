@@ -19,6 +19,7 @@ from governor_core.errors import ConfigurationError
 from governor_core.events import EventBus
 from governor_core.fail_mode import FailMode
 from governor_core.model_catalog import ModelCatalog, default_model_catalog, load_model_catalog
+from governor_core.policy.pinned import PinnedCatalogSource, StaticPinnedCatalog
 from governor_core.ports.call_log import CALL_LOG_PORT, CallLog, CallLogWriter, InMemoryCallLog
 from governor_core.ports.credentials import (
     CREDENTIAL_ISSUER_PORT,
@@ -36,6 +37,7 @@ from governor_core.ports.run_store import RUN_STORE_PORT, InMemoryRunStore, RunS
 from governor_core.ports.tools import ToolSession
 from governor_core.registry import AdapterOptions, Port, Registry, parse_options
 from governor_engine.api import AccessLogReceiver, build_app
+from governor_engine.catalog import FilePinnedCatalog
 from governor_engine.dispatcher import HttpPhaseDispatcher
 from governor_engine.records import AuditRecorder
 from governor_engine.runs import RunManager
@@ -139,6 +141,21 @@ def _model_catalog(settings: EngineSettings) -> ModelCatalog:
         ) from exc
 
 
+def _tool_catalog(settings: EngineSettings, domain: DomainPack) -> PinnedCatalogSource:
+    """The pinned catalog's file, read once now so a bad one stops the engine at start."""
+    if settings.tool_catalog is None:
+        launched = domain.engine_profile().tool_servers
+        if launched:
+            raise ConfigurationError(
+                f"the domain launches {list(launched)}: set GOVERNOR_TOOL_CATALOG to the "
+                "pinned tool catalog (mrg catalog approve)"
+            )
+        return StaticPinnedCatalog()
+    source = FilePinnedCatalog(Path(settings.tool_catalog))
+    source.read()
+    return source
+
+
 def access_log_receiver(key_file: str, call_log: CallLog) -> AccessLogReceiver:
     """``POST /v1/logs`` for agentgateway's OTLP export: each tool call into ``call_log``."""
     if not isinstance(call_log, CallLogWriter):
@@ -210,7 +227,7 @@ def wire(
         pricing=_model_catalog(settings),
         monitor=monitor,
         bus=bus,
-        images=settings.images,
+        catalog=_tool_catalog(settings, domain),
         default_models=settings.models,
         gateway_mcp_url=settings.gateway_mcp_url,
         refresh_url=refresh_url,
@@ -227,7 +244,12 @@ def wire(
             monitor.shutdown()
 
     app = build_app(
-        manager, on_shutdown=shutdown, issuer=issuer, tokens=engine.tokens, access_log=access_log
+        manager,
+        on_shutdown=shutdown,
+        issuer=issuer,
+        tokens=engine.tokens,
+        access_log=access_log,
+        shared_tools=engine.list_shared_tools,
     )
     return EngineService(settings, app, manager)
 

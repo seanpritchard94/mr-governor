@@ -21,7 +21,9 @@ import httpx2
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from governor_core.engine import RunResult
+from governor_core.policy.pinned import ToolListing
 from governor_core.types.json import JsonObject
+from governor_core.types.tools import ToolSpec
 
 __all__ = [
     "EngineClient",
@@ -218,3 +220,11 @@ class EngineClient:
     async def read_file(self, run_id: str, tree: Tree, name: str) -> bytes:
         path = f"/runs/{quote(run_id, safe='')}/files/{tree.value}/{quote(name, safe='/')}"
         return (await self._send("GET", path)).content
+
+    async def shared_tools(self) -> tuple[ToolSpec, ...]:
+        """Every tool the gateway's shared endpoint lists, for catalog approval (plan 6.6)."""
+        response = await self._send("GET", "/catalog/tools")
+        try:
+            return ToolListing.model_validate_json(response.content).tools
+        except ValidationError as exc:
+            raise EngineError(f"unreadable tool listing: {exc}") from exc

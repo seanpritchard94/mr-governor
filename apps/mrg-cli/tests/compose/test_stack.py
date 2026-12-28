@@ -15,6 +15,10 @@ offered only its phase's tools (never an engine-only one), that the
 launcher's two-token readiness probe passed, and that the gateway's access
 log reached the engine. The negative token cases are 2.6's suite.
 
+From 6.6 every run here also shows that the tools agentgateway lists are
+exactly the ones the stack's pinned catalog approved from each image's
+offline listing, and a tampered catalog stops a run at preflight.
+
 The network tests (plan 2.5) hold a run open, by delaying the mock's first
 answer, and try every path the networks must deny from inside the
 containers' own network namespaces, plus the paths they must allow.
@@ -40,8 +44,10 @@ import pytest
 from governor_core.engine import resolve_domain
 from governor_core.gates import FINISH_TOOL
 from governor_core.policy.model import RoleKind
+from governor_core.policy.pinned import PinnedCatalog, PinnedTarget
 from governor_core.ports.domain import DOMAIN_PORT
 from governor_core.registry import Registry
+from governor_core.types.tools import ToolSpec
 from governor_mrg_cli.cli import CliSettings, run
 
 pytestmark = [
@@ -516,3 +522,73 @@ def _check_isolation(tool: str) -> None:
     telemetry = json.loads(_docker("network", "inspect", f"{STACK}_telemetry"))[0]
     members = sorted(c["Name"] for c in telemetry["Containers"].values())
     assert members == sorted([engine, phoenix, worker])
+
+
+# ----- the pinned tool catalog (plan 6.6) -------------------------------------
+
+CATALOG = ROOT / "infra" / "compose" / "catalog" / STACK / "catalog.json"
+LAUNCH = {
+    "example": {"topic": "Tides", "facts": ["The moon pulls the sea."]},
+    "data-science": {"data_path": "/datasets/sample-classification"},
+}
+
+
+def _write_catalog(catalog: PinnedCatalog) -> None:
+    """Replace the stack's catalog as ``mrg catalog approve`` does: atomically."""
+    staged = CATALOG.with_name(".catalog.json.test")
+    staged.write_text(catalog.model_dump_json(indent=2) + "\n", "utf-8")
+    os.replace(staged, CATALOG)
+
+
+def test_a_changed_tool_description_fails_preflight() -> None:
+    """The Phase 6 exit, through the real gateway: the engine compares the live listing
+    with the catalog, so a description that differs from the approved one stops the run
+    before any visit. The run before and after (on the restored catalog) succeeds only if
+    the offline listing approval made matches what agentgateway lists."""
+    approved = PinnedCatalog.model_validate_json(CATALOG.read_bytes())
+    target = Registry(DOMAIN_PORT).create(DOMAIN).engine_profile().tool_servers[0]
+    entry = approved.targets[target]
+    tools = {
+        t.name: ToolSpec(
+            name=t.name,
+            description=t.description,
+            input_schema=t.input_schema,
+            output_schema=t.output_schema,
+        )
+        for t in entry.tools
+    }
+    name = sorted(tools)[0]
+    tools[name] = tools[name].model_copy(update={"description": tools[name].description + " !"})
+    tampered = approved.updated(
+        {
+            target: PinnedTarget.pin(
+                tools,
+                source=entry.source,
+                trust=entry.trust,
+                approved_at=entry.approved_at,
+                image=entry.image,
+            )
+        }
+    )
+    run_id = _run_id("catalog")
+    try:
+        _write_catalog(tampered)
+        code, out = _mrg(
+            "submit", "--run-id", run_id, "--launch", json.dumps(LAUNCH[DOMAIN]),
+            "--no-resume", "--follow",
+        )  # fmt: skip
+    finally:
+        _write_catalog(approved)
+    assert code == 1, out
+    assert f"run {run_id}: failed" in out
+    assert "CatalogDriftError" in out and f"{target}/{name} (changed)" in out
+    assert "visit 0" not in out
+    _check_cleaned_up(run_id)
+
+
+def test_the_engine_lists_its_shared_targets_for_approval() -> None:
+    """``mrg catalog approve --live`` through the engine: the stack has no shared target,
+    so its catalog, which approves only launched images, needs no change."""
+    code, out = _mrg("catalog", "approve", "--catalog", str(CATALOG), "--live", "--check")
+    assert code == 0, out
+    assert "no change" in out

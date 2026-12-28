@@ -21,6 +21,11 @@
   token (plan 2.1). ``200`` with ``{"token", "expires_at"}``; ``401`` for a
   missing, unknown or expired token; ``403`` with a ``reason`` when the
   visit has ended, its deadline has passed or its budget is spent.
+- ``GET /catalog/tools``: every tool the gateway's shared endpoint lists,
+  with qualified names (:class:`~governor_core.policy.pinned.ToolListing`),
+  listed with a catalog token, for ``mrg catalog approve`` to pin the
+  targets the engine does not launch (plan 6.6). ``502`` when the gateway
+  cannot list; ``503`` without a domain.
 - ``POST /v1/logs``: the gateway's access log, as an OTLP/HTTP protobuf
   logs export (plan 2.3), served only with an :class:`AccessLogReceiver`.
   The export must carry the receiver's key as its bearer token (``401``
@@ -52,9 +57,11 @@ from governor_core.engine.tokens import (
     TokenRefreshResponse,
     VisitTokens,
 )
+from governor_core.policy.pinned import ToolListing
 from governor_core.ports.credentials import JWKS_MAX_AGE_SECONDS, CredentialIssuer
 from governor_core.ports.run_store import EntryNotFoundError, RunStoreError, StoreTree
 from governor_core.types.ids import RunId
+from governor_core.types.tools import ToolSpec
 from governor_engine.runs import (
     SHARED_TREES,
     RunBusyError,
@@ -105,11 +112,12 @@ def build_app(
     issuer: CredentialIssuer | None = None,
     tokens: VisitTokens | None = None,
     access_log: AccessLogReceiver | None = None,
+    shared_tools: Callable[[], Awaitable[tuple[ToolSpec, ...]]] | None = None,
 ) -> Starlette:
     """The API over ``manager``; ``None`` serves only health and answers 503 elsewhere.
 
-    ``issuer`` serves the JWKS and ``tokens`` the refresh endpoint; each
-    answers 503 without one. ``access_log`` serves ``POST /v1/logs``, which
+    ``issuer`` serves the JWKS, ``tokens`` the refresh endpoint and
+    ``shared_tools`` the catalog listing; each answers 503 without one. ``access_log`` serves ``POST /v1/logs``, which
     is not routed without one.
     """
 
@@ -250,6 +258,18 @@ def build_app(
             headers={"Cache-Control": "no-store"},
         )
 
+    async def catalog_tools(request: Request) -> Response:
+        if shared_tools is None:
+            return _error(503, "the engine has no domain configured")
+        try:
+            listed = await shared_tools()
+        except Exception as exc:
+            # Any failure to list is the gateway's or the network's; approval
+            # must not pin a partial listing.
+            _log.warning("Could not list the gateway's shared tools: %s", exc)
+            return _error(502, f"the gateway could not list its tools: {type(exc).__name__}")
+        return _json(ToolListing(tools=listed).model_dump_json())
+
     async def access_logs(request: Request) -> Response:
         assert access_log is not None  # routed only with one
         header = request.headers.get("authorization", "")
@@ -286,6 +306,7 @@ def build_app(
         Route("/healthz", healthz, methods=["GET"]),
         Route("/.well-known/jwks.json", jwks, methods=["GET"]),
         Route("/tokens/refresh", refresh, methods=["POST"]),
+        Route("/catalog/tools", catalog_tools, methods=["GET"]),
         Route("/runs", submit, methods=["POST"]),
         Route("/runs/{run_id}", status, methods=["GET"]),
         Route("/runs/{run_id}", cancel, methods=["DELETE"]),

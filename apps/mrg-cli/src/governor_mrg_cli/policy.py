@@ -9,10 +9,12 @@ compiler produces under ``<out>/<domain>/``::
     mrg policy compile                     # every domain, into infra/agentgateway/policy
     mrg policy compile --domain example
     mrg policy compile --check             # exit 1 if a checked-in file is stale
+    mrg policy compile --catalog FILE      # also: every role's tools are approved
 
-It reads no network and no settings: only the installed packages. ``--check``
-is what CI runs (``make policy-check``), so a lifecycle change that is not
-recompiled fails the build.
+It reads no network and no settings: only the installed packages and, with
+``--catalog``, the pinned tool catalog (plan 6.6), which must approve every
+tool a compiled role names. ``--check`` is what CI runs (``make
+policy-check``), so a lifecycle change that is not recompiled fails the build.
 """
 
 from __future__ import annotations
@@ -22,16 +24,42 @@ from pathlib import Path
 from typing import TextIO
 
 from governor_core.engine import resolve_domain
+from governor_core.policy.names import QualifiedTool
+from governor_core.policy.pinned import PinnedCatalog
 from governor_core.ports.domain import DOMAIN_PORT, DomainPack
 from governor_core.ports.policy_compiler import CompiledPolicy, PolicyCompiler
 from governor_core.registry import Registry
 from governor_gateway_agentgateway import AgentgatewayPolicyCompiler
 from governor_mrg_cli.paths import safe_join
 
-__all__ = ["DEFAULT_OUT", "compile_domain", "compile_policies"]
+__all__ = [
+    "DEFAULT_OUT",
+    "UnapprovedToolsError",
+    "compile_domain",
+    "compile_policies",
+    "unapproved_tools",
+]
 
 DEFAULT_OUT = Path("infra/agentgateway/policy")
 """Where the compose stack's gateway reads its compiled policy, relative to the repository root."""
+
+
+class UnapprovedToolsError(ValueError):
+    """A role names tools the pinned catalog does not approve."""
+
+    def __init__(self, missing: dict[str, frozenset[QualifiedTool]]) -> None:
+        self.missing = missing
+        listed = "; ".join(
+            f"{domain}: {', '.join(sorted(str(t) for t in tools))}"
+            for domain, tools in sorted(missing.items())
+        )
+        super().__init__(f"roles name tools the pinned catalog does not approve ({listed})")
+
+
+def unapproved_tools(domain: DomainPack, catalog: PinnedCatalog) -> frozenset[QualifiedTool]:
+    """The tools the domain's resolved roles name that ``catalog`` does not approve."""
+    roles = resolve_domain(domain).policy.roles.values()
+    return frozenset[QualifiedTool]().union(*(r.tools for r in roles)) - catalog.names()
 
 
 def compile_domain(domain: DomainPack, compiler: PolicyCompiler) -> CompiledPolicy:
@@ -47,6 +75,7 @@ def compile_policies(
     check: bool = False,
     registry: Registry[DomainPack] | None = None,
     compiler: PolicyCompiler | None = None,
+    catalog: PinnedCatalog | None = None,
     stdout: TextIO,
 ) -> list[Path]:
     """Compile each domain (every installed one when ``domains`` is empty) into ``out``.
@@ -54,10 +83,20 @@ def compile_policies(
     Returns the files that were stale: changed, missing, or (when every
     domain is compiled) a compiled file under ``out/<dir>/`` that no installed
     domain produces, such as a removed domain's. With ``check``, nothing is written or
-    removed.
+    removed. With ``catalog``, raises :class:`UnapprovedToolsError` before
+    writing anything if a compiled domain's role names a tool it does not
+    approve.
     """
     registry = registry or Registry(DOMAIN_PORT)
     compiler = compiler or AgentgatewayPolicyCompiler()
+    if catalog is not None:
+        missing = {
+            name: tools
+            for name in domains or registry.names()
+            if (tools := unapproved_tools(registry.create(name), catalog))
+        }
+        if missing:
+            raise UnapprovedToolsError(missing)
     stale: list[Path] = []
     produced: set[Path] = set()
     names: set[Path] = set()

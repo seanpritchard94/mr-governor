@@ -19,7 +19,8 @@ LIST_PROJECTS = projects="$(PROJECTS)"; \
 
 .DEFAULT_GOAL := build
 .PHONY: build sync lint ruff format-check imports contracts policy-check typecheck test test-unit \
-	test-contract fmt images policy policy-test stack-build stack-up stack-down stack-test
+	test-contract fmt images policy policy-test stack-build stack-catalog stack-up stack-down \
+	stack-test
 
 build: lint typecheck test
 
@@ -104,22 +105,27 @@ STACK_PYTHON = python:3.14-slim-trixie@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8e
 # launcher (0 on Docker Desktop, the docker group on Linux).
 MRG_DOCKER_GID ?= $(shell docker run --rm -v /var/run/docker.sock:/s:ro --entrypoint stat \
 	$(STACK_PYTHON) -c %g /s 2>/dev/null)
-# The engine starts only the tool-server images just built, by image id.
-IMAGE_ID = $$(docker image inspect --format '{{.Id}}' $(1))
-STACK_ENV = MRG_DOMAIN=$(MRG_DOMAIN) MRG_DOCKER_GID=$(MRG_DOCKER_GID) \
-	MRG_DS_TOOLS_IMAGE=$(call IMAGE_ID,mr-governor/ds-tools:$(MRG_TAG)) \
-	MRG_NOTES_IMAGE=$(call IMAGE_ID,mr-governor/example:$(MRG_TAG))
-# Commands that need no tool-server image ids still parse the whole file.
-NO_IMAGES = MRG_DS_TOOLS_IMAGE=unset MRG_NOTES_IMAGE=unset
+MRG_STACK ?= mrg
+export MRG_STACK
+# The stack's pinned tool catalog (plan 6.6), which the engine reads from this
+# directory. stack-catalog approves the tool-server images just built, and
+# only them (an image-only approval: any live target's entry is kept).
+STACK_CATALOG = infra/compose/catalog/$(MRG_STACK)/catalog.json
+STACK_ENV = MRG_DOMAIN=$(MRG_DOMAIN) MRG_DOCKER_GID=$(MRG_DOCKER_GID)
 
 stack-build:
-	$(NO_IMAGES) $(COMPOSE) --profile tools build
+	$(COMPOSE) --profile tools build
 
-stack-up: stack-build
+stack-catalog:
+	$(UV) run mrg catalog approve --catalog $(STACK_CATALOG) \
+	  --image ds-tools=mr-governor/ds-tools:$(MRG_TAG) --image notes=mr-governor/example:$(MRG_TAG)
+	$(UV) run mrg policy compile --check --domain $(MRG_DOMAIN) --catalog $(STACK_CATALOG)
+
+stack-up: stack-build stack-catalog
 	$(STACK_ENV) $(COMPOSE) up --detach --wait
 
 stack-down:
-	$(NO_IMAGES) $(COMPOSE) down
+	$(COMPOSE) down
 
 # The compose-layer tests (apps/mrg-cli/tests/compose and the parity
 # suite's compose layer), against the stack
