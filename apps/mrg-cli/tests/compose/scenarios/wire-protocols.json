@@ -1,0 +1,7 @@
+{
+ "turns": [
+  {"text": "noting", "calls": [{"name": "notes/add_note", "arguments": {"fact": 0}}]},
+  {"calls": [{"name": "notes/add_note", "arguments": {"fact": 1}}]},
+  {"text": "translated"}
+ ]
+}

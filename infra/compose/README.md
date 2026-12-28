@@ -21,9 +21,9 @@ flowchart LR
   engine -->|"Docker Engine API"| docker[("docker.sock")]
   engine -->|"admin API, MCP (engine role)"| gw["agentgateway"]
   worker -->|"HTTPS MCP :3443"| gw
-  worker -->|"HTTPS Messages :4443"| gw
+  worker -->|"HTTPS LLM :4443"| gw
   gw -->|"HTTPS, per run"| tools["ds-tools or notes<br/>(one container per run)"]
-  gw -->|"HTTPS + provider key"| mock["mock-llm"]
+  gw -->|"HTTPS + provider key<br/>(Messages or Chat Completions)"| mock["mock-llm"]
   engine -->|"OTLP over HTTPS"| phoenix
   worker -->|"OTLP over HTTPS"| phoenix
 ```
@@ -33,8 +33,8 @@ flowchart LR
 | `init` | One shot, as root, before everything else (`init.sh`): the development CA and certificates (`infra/certs`), the run-store and dataset volumes, and the gateway's configuration with a fresh session key. | nothing |
 | `engine` | The run API, the workflow engine and the Docker launcher (`services/engine`). It alone holds the Docker socket, the run-store volume and the gateway's admin socket. | `https://localhost:8443` on the host's loopback |
 | `agent-worker` | The phase-run API and the reference runtime (`services/agent-worker`). It holds no provider key and no other credential. | the `control` network |
-| `agentgateway` | MCP on 3443 (one endpoint per run, `/runs/<run_id>/mcp`) and Anthropic's Messages API on 4443, with the provider key (`infra/agentgateway`). Both listen only on its fixed `control` address; the admin API is a Unix socket. | `control`, `provider`, and each run's own network |
-| `mock-llm` | Anthropic's Messages API answered from a script (`infra/mock-llm`). Its control API is for the tests. | `provider`; control on `127.0.0.1:18080` |
+| `agentgateway` | MCP on 3443 (one endpoint per run, `/runs/<run_id>/mcp`) and the LLM listener on 4443 (Anthropic's Messages API and OpenAI's Chat Completions API), with the provider keys (`infra/agentgateway`). Both listen only on its fixed `control` address; the admin API is a Unix socket. | `control`, `provider`, and each run's own network |
+| `mock-llm` | The default model provider: Anthropic's Messages API and OpenAI's Chat Completions API, answered from one script (`infra/mock-llm`, plan 3.6). The gateway sends it `claude-*` and `gpt-*` models. Its control API is for the tests. | `provider`; control on `127.0.0.1:18080` |
 | `phoenix` | Traces and evaluations (`infra/phoenix`). | `telemetry`; UI on `https://localhost:6006` |
 | tool servers | One container per run, `mrg-<target>-<run_id>`, started and removed by the engine's launcher from `mr-governor/ds-tools:dev` or `mr-governor/example:dev`. | the gateway only, on a network of their own |
 
@@ -106,6 +106,6 @@ uv run mrg submit --launch '{"topic": "Tides", "facts": ["The moon pulls the sea
 uv run mrg submit --launch '{"data_path": "/datasets/sample-classification"}' --param target_col=churned --follow
 ```
 
-Datasets go in `datasets/` (only the sample is tracked); `init` copies them into the datasets volume on each `up`, and a run names them under `/datasets`. The mock answers from the script loaded last (`PUT http://127.0.0.1:18080/_mock/script`, as `apps/mrg-cli/tests/compose/scenarios/` do), one turn per model call.
+Datasets go in `datasets/` (only the sample is tracked); `init` copies them into the datasets volume on each `up`, and a run names them under `/datasets`. The mock answers from the script loaded last (`PUT http://127.0.0.1:18080/_mock/script`, as `apps/mrg-cli/tests/compose/scenarios/` do), one turn per model call, on either wire protocol.
 
 `init` runs again on every `up` and rewrites the gateway's configuration, which drops any run registered on it, so do not `up` while a run is going.
