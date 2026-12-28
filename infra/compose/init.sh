@@ -13,8 +13,12 @@
 #    into each run's ds-tools container;
 # 4. writes agentgateway's configuration into its volume, in place (never by
 #    rename, decision record 0001), with a fresh session key, so the gateway
-#    never writes a generated one into it. Registrations of an earlier stack
-#    are dropped with it.
+#    never writes a generated one into it, and the address its listeners bind
+#    to (MRG_GATEWAY_CONTROL_IP, plan 2.5). Registrations of an earlier stack
+#    are dropped with it;
+# 5. prepares the admin API's socket directory: the gateway's (65532), with
+#    the engine's group (10001) inherited by the socket (setgid), and nothing
+#    for anyone else.
 set -eu
 
 /seed/certs/generate.sh /certs /host-ca
@@ -32,9 +36,18 @@ cp -R /seed/parity-datasets/. /datasets/parity/
 chmod -R a+rX /datasets
 
 key=$(openssl rand -hex 32)
+ip=${MRG_GATEWAY_CONTROL_IP:?set it to the address of the gateway on the control network}
+case $ip in
+  *[!0-9.]* | "") echo "init: MRG_GATEWAY_CONTROL_IP is not an IPv4 address: $ip" >&2; exit 1 ;;
+esac
 mkdir -p /gateway
 # In place: truncate and rewrite the file the gateway watches.
-sed "s/@SESSION_KEY@/$key/" /seed/agentgateway/config.yaml >/gateway/config.yaml
+sed -e "s/@SESSION_KEY@/$key/" -e "s/@CONTROL_IP@/$ip/g" \
+  /seed/agentgateway/config.yaml >/gateway/config.yaml
 chown 65532:65532 /gateway /gateway/config.yaml
 chmod 600 /gateway/config.yaml
+
+mkdir -p /gateway-admin
+chown 65532:10001 /gateway-admin
+chmod 2770 /gateway-admin
 echo "init: ready"

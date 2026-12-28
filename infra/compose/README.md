@@ -1,6 +1,6 @@
 # infra/compose
 
-The full mr-governor stack from one `compose.yaml` (plan 1.7), as of 2026-12-27. Phase 1's gateway is a pass-through: it checks no tokens and enforces no roles yet (Phase 2 adds both), so the stack runs scripted scenarios against a mock model only.
+The full mr-governor stack from one `compose.yaml` (plan 1.7, networks from 2.5), as of 2026-12-27. The gateway is still a pass-through: it checks no tokens and enforces no roles yet (2.3 adds both), so the stack runs scripted scenarios against a mock model only.
 
 ```sh
 make stack-up                          # the example domain
@@ -31,16 +31,53 @@ flowchart LR
 | Service | What it is | Reached on |
 |---|---|---|
 | `init` | One shot, as root, before everything else (`init.sh`): the development CA and certificates (`infra/certs`), the run-store and dataset volumes, and the gateway's configuration with a fresh session key. | nothing |
-| `engine` | The run API, the workflow engine and the Docker launcher (`services/engine`). It alone holds the Docker socket and the run-store volume. | `https://localhost:8443` on the host's loopback |
+| `engine` | The run API, the workflow engine and the Docker launcher (`services/engine`). It alone holds the Docker socket, the run-store volume and the gateway's admin socket. | `https://localhost:8443` on the host's loopback |
 | `agent-worker` | The phase-run API and the reference runtime (`services/agent-worker`). It holds no provider key and no other credential. | the `control` network |
-| `agentgateway` | MCP on 3443 (one endpoint per run, `/runs/<run_id>/mcp`) and Anthropic's Messages API on 4443, with the provider key (`infra/agentgateway`). | `control`, `tools`, `provider` |
+| `agentgateway` | MCP on 3443 (one endpoint per run, `/runs/<run_id>/mcp`) and Anthropic's Messages API on 4443, with the provider key (`infra/agentgateway`). Both listen only on its fixed `control` address; the admin API is a Unix socket. | `control`, `provider`, and each run's own network |
 | `mock-llm` | Anthropic's Messages API answered from a script (`infra/mock-llm`). Its control API is for the tests. | `provider`; control on `127.0.0.1:18080` |
 | `phoenix` | Traces and evaluations (`infra/phoenix`). | `telemetry`; UI on `https://localhost:6006` |
-| tool servers | One container per run, `mrg-<target>-<run_id>`, started and removed by the engine's launcher from `mr-governor/ds-tools:dev` or `mr-governor/example:dev`. | the `tools` network only |
+| tool servers | One container per run, `mrg-<target>-<run_id>`, started and removed by the engine's launcher from `mr-governor/ds-tools:dev` or `mr-governor/example:dev`. | the gateway only, on a network of their own |
 
-Networks: `control` (engine, worker, gateway), `tools` (`mrg-tools`: the gateway and the launched tool servers), `provider` (the gateway and the mock) and `telemetry` (Phoenix and the two span exporters, the engine and the worker; tool servers never join it, review queue 1.6 item 6). This is a first cut of 2.5's isolation, not its enforcement: the gateway's admin API listens on all of the gateway's networks, so the worker and the launched tool servers can reach it, and tool servers can reach the LLM listener, until 2.5 (review queue, 1.7 item 7).
+## Networks (plan 2.5)
 
-Volumes: `mrg-certs` (the CA and one directory per service; each service mounts only its own and `ca/`), `mrg-runstore` (`runstore-fs`'s three trees, owned by uid 10001), `mrg-datasets` (a copy of `datasets/`, mounted read-only at `/datasets` in each ds-tools container), the gateway's writable configuration, and Phoenix's data. The launcher mounts the first three into launched containers by name, so they have fixed names and one stack runs per Docker host.
+Each container gets only the routes it needs, and `make stack-test` checks every denied path from inside the containers' own network namespaces (`test_the_networks_deny_every_path_but_the_gateways` in `apps/mrg-cli/tests/compose`).
+
+```mermaid
+flowchart LR
+  subgraph control["control (internal, fixed subnet)"]
+    engine
+    worker["agent-worker"]
+    gwc["agentgateway<br/>MCP 3443, LLM 4443<br/>on its fixed address only"]
+  end
+  subgraph telemetry["telemetry (internal)"]
+    phoenix
+  end
+  subgraph run["mrg-&lt;target&gt;-&lt;run_id&gt; (internal, one per run)"]
+    tool["tool server"]
+  end
+  subgraph provider
+    mock["mock-llm"]
+  end
+  engine -. "Unix socket (admin API)" .- gwc
+  engine --- telemetry
+  worker --- telemetry
+  gwc --- run
+  gwc --- provider
+```
+
+| Network | Members | Why |
+|---|---|---|
+| `control` | engine, agent-worker, agentgateway | The worker's only route to the gateway and the engine. Internal, with a fixed subnet (`${MRG_NET_PREFIX}.0/24`, default `10.231.0.0/24`), so the gateway has a fixed address there (`.10`) for its listeners to bind to. |
+| `telemetry` | Phoenix, engine, agent-worker | Only the span exporters (review queue 1.6 item 6). Internal. |
+| `provider` | agentgateway, mock-llm | The gateway's route to the model provider. Not internal: a live run (2.6) reaches the real provider from here. The gateway listens on nothing here. |
+| `mrg-<target>-<run_id>` | that run's tool server, agentgateway | Made by the launcher for each launch and removed with it (`launcher-docker`, option `network`). Internal. The gateway listens on nothing here, so a tool server can reach no gateway port, no other service, no other run's tool server and no internet. |
+| `engine-edge`, `phoenix-edge` | the engine; Phoenix | Their own, only so Docker can publish their ports on the host's loopback (Docker publishes no port through an internal network). |
+
+The gateway's admin API has no authentication, so no network reaches it: it is a Unix socket in the `gateway-admin` volume, which only the gateway and the engine mount. The socket's directory belongs to the engine's group (10001, setgid) and the gateway makes the socket with umask 007, so the socket is open to the engine and closed to everyone else. The gateway's metrics and readiness ports listen on its loopback only.
+
+What the networks do not separate: the worker reaches all of Phoenix's port 6006 (UI and REST API as well as OTLP), because Phoenix serves them on one port, and the engine as a whole, not only the routes the worker needs.
+
+Volumes: `mrg-certs` (the CA and one directory per service; each service mounts only its own and `ca/`), `mrg-runstore` (`runstore-fs`'s three trees, owned by uid 10001), `mrg-datasets` (a copy of `datasets/`, mounted read-only at `/datasets` in each ds-tools container), the gateway's writable configuration, the gateway's admin socket, and Phoenix's data. The launcher mounts the first three into launched containers by name, so they are named after the stack (`MRG_STACK`, default `mrg`): two stacks can share a Docker host when each has its own `MRG_STACK`, `MRG_NET_PREFIX` and host ports.
 
 ## TLS
 
@@ -57,6 +94,8 @@ Every hop between containers is HTTPS and verified against the development CA. T
 | `MRG_MOCK_LLM_CONTROL_PORT` | `18080` | The mock's control port on the host's loopback. |
 | `PHOENIX_HOST_PORT` | `6006` | Phoenix's port on the host's loopback. |
 | `MRG_DOCKER_GID` | read from the socket | The group the engine joins to use the Docker socket. |
+| `MRG_STACK` | `mrg` | The compose project, and the prefix of the volumes the launcher mounts by name. |
+| `MRG_NET_PREFIX` | `10.231.0` | The first three octets of the `control` network's /24; the gateway is `.10` on it. Change it if the subnet is taken on your machine. |
 
 ## Runs
 

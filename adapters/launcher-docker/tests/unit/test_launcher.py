@@ -13,11 +13,18 @@ from governor_core.ports.launcher import ImageRef, LaunchedTarget, LaunchError, 
 from governor_core.registry import AdapterOptionsError
 from governor_core.types.json import JsonObject
 from governor_launcher_docker import DockerLauncher, container_name
-from governor_launcher_docker.fakes import FakeAgentgateway, FakeDocker, FakeTime, build_launcher
+from governor_launcher_docker.fakes import (
+    GATEWAY_CONTAINER,
+    FakeAgentgateway,
+    FakeDocker,
+    FakeTime,
+    build_launcher,
+)
 from governor_launcher_docker.launcher import (
     ENV_LAUNCH_OPTIONS,
     ENV_RUN_ID,
     ENV_RUN_STORE_ROOT,
+    LABEL_LAUNCH,
     LABEL_RUN_ID,
 )
 from governor_launcher_docker.loader import load
@@ -71,10 +78,9 @@ def test_launch_starts_registers_and_returns_the_runs_gateway_endpoint(tmp_path:
     # Pinned by content: the local image id, never a tag.
     assert container.spec["Image"] == IMAGE_ID
     assert container.spec["Labels"][LABEL_RUN_ID] == "run-1"
-    assert container.spec["HostConfig"]["NetworkMode"] == "mrg"
-    assert container.spec["NetworkingConfig"]["EndpointsConfig"]["mrg"]["Aliases"] == [
-        "ds-tools-run-1"
-    ]
+    assert container.spec["HostConfig"]["NetworkMode"] == "mrg-ds-tools-run-1"
+    endpoints = container.spec["NetworkingConfig"]["EndpointsConfig"]
+    assert endpoints == {"mrg-ds-tools-run-1": {"Aliases": ["ds-tools-run-1"]}}
     env = env_of(container.spec)
     assert env[ENV_RUN_ID] == "run-1"
     assert json.loads(env[ENV_LAUNCH_OPTIONS]) == OPTIONS
@@ -185,9 +191,11 @@ def test_an_endpoint_that_never_becomes_routable_fails_the_launch(tmp_path: Path
 def test_a_name_in_use_is_not_removed(tmp_path: Path) -> None:
     world = World(tmp_path)
     world.launch()
-    with pytest.raises(LaunchError, match="in use"):
+    with pytest.raises(LaunchError, match="already exists"):
         world.launch()
     assert world.docker.by_name("mrg-ds-tools-run-1") is not None
+    assert "mrg-ds-tools-run-1" in world.docker.networks
+    assert world.docker.removed == world.docker.removed_networks == []
 
 
 def test_remove_deregisters_first_then_removes_and_is_idempotent(tmp_path: Path) -> None:
@@ -198,6 +206,8 @@ def test_remove_deregisters_first_then_removes_and_is_idempotent(tmp_path: Path)
     assert world.gateway.targets == {}
     assert world.gateway.deleted == ["/runs/run-1/mcp:ds-tools"] * 2
     assert world.docker.removed == ["mrg-ds-tools-run-1"]
+    assert world.docker.networks == {}
+    assert world.docker.removed_networks == ["mrg-ds-tools-run-1"]
     stop = ("POST", "/containers/mrg-ds-tools-run-1/stop")
     assert stop in world.docker.requests
 
@@ -242,11 +252,20 @@ def test_target_policies_are_copied_into_the_registration(tmp_path: Path) -> Non
 
 def test_the_loader_validates_its_options(tmp_path: Path) -> None:
     with pytest.raises(AdapterOptionsError):
-        load({"network": "mrg"})
+        load({"network": {"gateway_container": "gw"}})
     with pytest.raises(AdapterOptionsError):
+        # A shared network by name (Phase 1's option) is refused: each launch gets its own.
         load(
             {
                 "network": "mrg",
+                "run_store": {"volume": "v", "local_root": str(tmp_path)},
+                "gateway": {"admin_url": "http://a:1", "mcp_url": "https://a:2"},
+            }
+        )
+    with pytest.raises(AdapterOptionsError):
+        load(
+            {
+                "network": {"gateway_container": "gw"},
                 "run_store": {"volume": "v", "local_root": str(tmp_path)},
                 "gateway": {"admin_url": "http://a:1", "mcp_url": "https://a:2"},
                 "host_template": "{target}-{nope}",
@@ -254,7 +273,7 @@ def test_the_loader_validates_its_options(tmp_path: Path) -> None:
         )
     launcher = load(
         {
-            "network": "mrg",
+            "network": {"gateway_container": "gw"},
             "run_store": {"volume": "v", "local_root": str(tmp_path)},
             "gateway": {"admin_url": "http://a:1", "mcp_url": "https://a:2"},
         }
@@ -305,9 +324,83 @@ def test_a_launch_cancelled_mid_create_does_not_leave_the_container_behind(
 def test_a_cancelled_create_never_removes_another_launchs_container(tmp_path: Path) -> None:
     world = World(tmp_path)
     world.launch()
+    # A container by that name with no network of its own (left by an older launcher),
+    # so this launch makes its network and gets as far as the container's create.
+    del world.docker.networks["mrg-ds-tools-run-1"]
     world.docker.cancel_create = True
     with pytest.raises(asyncio.CancelledError):
         world.launch()  # the daemon would answer 409: the name is the first launch's
     assert world.docker.by_name("mrg-ds-tools-run-1") is not None
     assert world.docker.removed == []
     assert world.gateway.deleted == []
+    # Its own network went again.
+    assert world.docker.networks == {}
+    assert world.docker.removed_networks == ["mrg-ds-tools-run-1"]
+
+
+# ----- network isolation (plan 2.5) ---------------------------------------------------
+
+
+def test_each_launch_gets_an_internal_network_that_only_it_and_the_gateway_join(
+    tmp_path: Path,
+) -> None:
+    world = World(tmp_path)
+
+    async def both() -> None:
+        await asyncio.gather(
+            world.launcher.launch(request("run-a")), world.launcher.launch(request("run-b"))
+        )
+
+    asyncio.run(both())
+    for run_id in ("run-a", "run-b"):
+        name = f"mrg-ds-tools-{run_id}"
+        network = world.docker.networks[name]
+        container = world.docker.by_name(name)
+        assert container is not None
+        assert network.internal is True
+        assert network.labels[LABEL_RUN_ID] == run_id
+        assert network.labels[LABEL_LAUNCH] == container.spec["Labels"][LABEL_LAUNCH]
+        assert sorted(network.attached.values()) == sorted([GATEWAY_CONTAINER, name])
+
+
+def test_a_network_with_egress_can_be_chosen(tmp_path: Path) -> None:
+    world = World(tmp_path, network={"gateway_container": "gw", "internal": False})
+    world.launch()
+    assert world.docker.networks["mrg-ds-tools-run-1"].internal is False
+
+
+@pytest.mark.parametrize(
+    "fail",
+    ["unhealthy", "refuse_puts", "lose_create_reply", "refuse_connect"],
+)
+def test_a_failed_launch_removes_its_network(tmp_path: Path, fail: str) -> None:
+    world = World(tmp_path)
+    if fail == "unhealthy":
+        world.docker.outcome = "unhealthy"
+    elif fail == "refuse_puts":
+        world.gateway.refuse_puts = True
+    else:
+        setattr(world.docker, fail, True)
+    with pytest.raises(LaunchError):
+        world.launch()
+    assert world.docker.containers == {}
+    assert world.docker.networks == {}
+    assert world.docker.removed_networks == ["mrg-ds-tools-run-1"]
+
+
+def test_a_lost_network_create_reply_does_not_leave_the_network_behind(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    world.docker.lose_network_reply = True
+    with pytest.raises(LaunchError, match="could not create network"):
+        world.launch()
+    assert world.docker.networks == {}
+    assert world.docker.containers == {}
+
+
+def test_remove_removes_the_network_when_the_gateway_fails(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    launched = world.launch()
+    world.gateway.refuse_deletes = True
+    with pytest.raises(LaunchError, match="could not remove"):
+        asyncio.run(world.launcher.remove(launched))
+    assert world.docker.networks == {}

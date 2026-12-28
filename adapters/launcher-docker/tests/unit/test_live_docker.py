@@ -11,8 +11,9 @@ Unit tests run with no network, so this module is skipped unless
 
 It creates a network, a run-store volume and a pass-through gateway (as
 Phase 1's compose stack will run it), launches a run's tool server, calls
-``initialize`` through the run's endpoint, checks the container's mounts,
-and removes everything again.
+``initialize`` through the run's endpoint, checks the container's mounts and
+its own network (the container and the gateway, nothing else), and removes
+everything again.
 """
 
 from __future__ import annotations
@@ -107,6 +108,9 @@ def stack(tmp_path: Path) -> Iterator[dict[str, str]]:
     finally:
         subprocess.run(["docker", "rm", "-f", names["gateway"]], capture_output=True)
         subprocess.run(["docker", "rm", "-f", f"mrg-ds-tools-{names['run']}"], capture_output=True)
+        subprocess.run(
+            ["docker", "network", "rm", "-f", f"mrg-ds-tools-{names['run']}"], capture_output=True
+        )
         subprocess.run(["docker", "volume", "rm", "-f", names["volume"]], capture_output=True)
         subprocess.run(["docker", "network", "rm", names["network"]], capture_output=True)
 
@@ -117,7 +121,7 @@ def test_launch_through_a_real_daemon_and_gateway(stack: dict[str, str], tmp_pat
     repository = image.rsplit(":", 1)[0]
     options = DockerLauncherOptions.model_validate(
         {
-            "network": stack["network"],
+            "network": {"gateway_container": stack["gateway"]},
             "scheme": "http",
             "port": 8000,
             "env": {"SERVER_NAME": "ds-tools-live", "TOOLSET": "ds-tools"},
@@ -142,7 +146,7 @@ def test_launch_through_a_real_daemon_and_gateway(stack: dict[str, str], tmp_pat
     )
     run_id = stack["run"]
 
-    async def body() -> tuple[int, int, list[dict[str, object]]]:
+    async def body() -> tuple[int, int, list[dict[str, object]], list[str]]:
         launched = await launcher.launch(
             LaunchRequest(
                 run_id=run_id,
@@ -158,6 +162,12 @@ def test_launch_through_a_real_daemon_and_gateway(stack: dict[str, str], tmp_pat
                 headers={"accept": "application/json, text/event-stream"},
             )
         mounts = json.loads(_docker("inspect", "--format", "{{json .Mounts}}", launched.handle))
+        attached = sorted(
+            json.loads(
+                _docker("network", "inspect", "--format", "{{json .Containers}}", launched.handle)
+            ).values(),
+            key=lambda e: e["Name"],
+        )
         await launcher.remove(launched)
         async with httpx2.AsyncClient(trust_env=False) as client:
             for _ in range(50):
@@ -167,9 +177,10 @@ def test_launch_through_a_real_daemon_and_gateway(stack: dict[str, str], tmp_pat
                 await asyncio.sleep(0.2)
         await launcher.remove(launched)  # idempotent against the real gateway and daemon
         await launcher.aclose()
-        return served.status_code, gone.status_code, mounts
+        return served.status_code, gone.status_code, mounts, [e["Name"] for e in attached]
 
-    served, gone, mounts = asyncio.run(body())
+    served, gone, mounts, attached = asyncio.run(body())
+    assert attached == sorted([stack["gateway"], f"mrg-ds-tools-{run_id}"])
     assert served == 200
     assert gone == 404
     by_target = {str(m["Destination"]): m for m in mounts}
@@ -181,3 +192,7 @@ def test_launch_through_a_real_daemon_and_gateway(stack: dict[str, str], tmp_pat
         "ps", "-a", "--filter", f"name=mrg-ds-tools-{run_id}", "--format", "{{.ID}}"
     )
     assert remaining == ""
+    networks = _docker(
+        "network", "ls", "--filter", f"name=mrg-ds-tools-{run_id}", "--format", "{{.ID}}"
+    )
+    assert networks == ""

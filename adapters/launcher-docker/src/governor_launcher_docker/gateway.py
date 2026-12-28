@@ -84,9 +84,12 @@ class AgentgatewayRegistrar:
         clock: Clock,
         sleep: Sleep,
         verify: str | bool = True,
+        admin_socket: str | None = None,
         admin_transport: httpx2.AsyncBaseTransport | None = None,
         mcp_transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
+        if admin_transport is None and admin_socket is not None:
+            admin_transport = httpx2.AsyncHTTPTransport(uds=admin_socket)
         self._admin = httpx2.AsyncClient(
             base_url=str(admin_url).rstrip("/"),
             transport=admin_transport,

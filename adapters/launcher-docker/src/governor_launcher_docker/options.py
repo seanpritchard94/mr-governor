@@ -21,6 +21,7 @@ __all__ = [
     "GatewayOptions",
     "MountKind",
     "MountSpec",
+    "NetworkOptions",
     "RunStoreMount",
 ]
 
@@ -66,11 +67,32 @@ class RunStoreMount(BaseModel):
     container_root: str = Field(default="/runstore", pattern=_ABSOLUTE)
 
 
+class NetworkOptions(BaseModel):
+    """Each launch gets a bridge network of its own (plan 2.5).
+
+    The network is named as the container (``mrg-<target>-<run_id>``), and
+    only the container and the gateway join it, so no other container (the
+    worker, another run's tool server) has a route to the tool server, and
+    the tool server has a route only to the gateway. The gateway must bind
+    its listeners to addresses on other networks, so that the tool server
+    finds nothing listening on the gateway's address on this one.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    gateway_container: str = Field(min_length=1)
+    """The gateway's container name or id, which the launcher attaches to each network."""
+    internal: bool = True
+    """No route out of the network either, so the tool server cannot reach the internet."""
+
+
 class GatewayOptions(BaseModel):
     """agentgateway's admin API and MCP listener (decision record 0001).
 
-    ``admin_url`` must be on a network only the engine reaches: the admin
-    API has no authentication (plan 2.5). ``mcp_url`` is the listener's base
+    The admin API has no authentication, so only the engine may reach it
+    (plan 2.5): the compose stack serves it on a Unix socket in a volume only
+    the gateway and the engine mount (``admin_socket``), and ``admin_url``
+    then only names the host in the requests. ``mcp_url`` is the listener's base
     URL as workers reach it; the run's endpoint is ``<mcp_url>/runs/<run>/mcp``.
     ``target_policies`` are copied into every target the launcher registers
     (for example the backend TLS settings that the compose stack chooses).
@@ -79,6 +101,8 @@ class GatewayOptions(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     admin_url: HttpUrl
+    admin_socket: str | None = Field(default=None, pattern=_ABSOLUTE)
+    """The admin API's Unix socket; ``admin_url`` over TCP otherwise."""
     mcp_url: HttpUrl
     ca_file: str | None = None
     """A CA bundle for the MCP listener's certificate; the system store otherwise."""
@@ -94,10 +118,10 @@ class DockerLauncherOptions(BaseModel):
     docker_socket: str = Field(default="/var/run/docker.sock", pattern=_ABSOLUTE)
     api_version: str = Field(default="v1.45", pattern=r"^v1\.\d+$")
     """1.45 is the first Engine API with volume subpaths, which the run-store mounts use."""
-    network: str = Field(min_length=1)
-    """The Docker network the gateway reaches launched containers on."""
+    network: NetworkOptions
+    """The network each launch gets, which the gateway reaches the container on."""
     host_template: str = "{target}-{run_id}"
-    """The container's DNS alias on ``network`` (decision record 0001 names it so)."""
+    """The container's DNS alias on its network (decision record 0001 names it so)."""
     scheme: str = Field(default="https", pattern=r"^https?$")
     port: int = Field(default=8443, ge=1, le=65535)
     mcp_path: str = Field(default="/mcp", pattern=_ABSOLUTE)
