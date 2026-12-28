@@ -45,7 +45,10 @@ ids (a run's request may rebind them). The model catalog
 (`governor_core.model_catalog`) is the only price list: the core's default,
 or the file `GOVERNOR_MODEL_CATALOG` names. Before any paid call the engine
 refuses a run whose tiers bind a model the catalog cannot price, leave a
-phase's tier unbound, or bind a tier the lifecycle does not declare. The
+phase's tier unbound, or whose request binds a tier the lifecycle does not
+declare. `GOVERNOR_MODELS` may bind tiers only other domains declare, so one
+deployment serves every domain: a domain skips them (decision record 0026),
+and a misspelt one is caught only when it leaves a declared tier unbound. The
 worker's model adapter must read the same catalog (its `model_catalog`
 option).
 

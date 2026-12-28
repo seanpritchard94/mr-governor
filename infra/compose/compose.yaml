@@ -16,8 +16,9 @@
 # MRG_DS_TOOLS_IMAGE and MRG_NOTES_IMAGE set to those ids.
 #
 # The research domain's third-party target (plan 8.2, decision record 0019):
-# the MCP project's fetch server in its own container, shared by every run
-# and joined to each run's gateway endpoint by the launcher (shared_targets),
+# the MCP project's fetch server in its own container, shared by the research
+# runs and joined to each one's gateway endpoint by the launcher (shared_targets,
+# only for runs whose domain calls it, decision record 0026),
 # with its key brokered by the gateway's backendAuth; and corpus-web, the
 # static server it reads the corpora from. fetch is on two internal networks
 # only (the gateway's and corpus-web's), so it has no route out.

@@ -8,13 +8,17 @@ domain owns (its id, phases, roles, targets, tools, triggers, tiers and
 walks the code of the shared projects and fails on any identifier, or any
 string literal that is a name rather than prose, that is one of them.
 
-Docstrings, comments and prose strings (a literal with whitespace) are not
-read: naming ``ds-tools`` as an example in a docstring is documentation, and
+Names are matched with their case, and attribute names are not read (a
+``client.fetch`` or ``asyncio.gather`` is another object's API, not a domain
+name). Docstrings, comments and prose strings (a literal with whitespace) are
+not read either: naming ``ds-tools`` as an example in a docstring is documentation, and
 the scan would otherwise flag every "for example". A literal such as
 ``"ds-tools/fit"`` or ``"below_threshold"`` is code, and is flagged.
 
-Decision record 0026 lists the leaks the research domain found; this is the
-test that would have caught a leak by name.
+Decision record 0026 lists the leaks the research domain found. Both lived
+in configuration (the Makefile and the launcher's options), which this scan
+does not read: their own tests cover them. This test catches a leak by name
+in Python code, and import-linter a leak by import.
 """
 
 from __future__ import annotations
@@ -36,17 +40,18 @@ from governor_core.lifecycle import LifecycleSchema, load_lifecycle
 
 ROOT = Path(__file__).resolve().parents[4]
 
-SHARED_PROJECTS = (
-    "packages/governor-core",
-    "packages/governor-runtime",
-    "packages/governor-mcp-kit",
-    "services/engine",
-    "services/agent-worker",
-    *sorted(str(p.relative_to(ROOT)) for p in (ROOT / "adapters").iterdir() if p.is_dir()),
-    "apps/mrg-cli",
+NOT_SCANNED = {"packages/governor-testkit"}
+"""The testkit's reference pack and fakes mirror GOVERNOR's scenarios by
+design and serve tests only."""
+
+SHARED_PROJECTS = tuple(
+    str(p.parent.relative_to(ROOT))
+    for group in ("packages", "adapters", "services", "apps")
+    for p in sorted((ROOT / group).glob("*/pyproject.toml"))
+    if str(p.parent.relative_to(ROOT)) not in NOT_SCANNED
 )
-"""Every project no domain owns, except the testkit, whose reference pack and
-fakes mirror GOVERNOR's scenarios by design and serve tests only."""
+"""Every workspace project no domain owns (``domains/*`` are the domains'),
+found from the workspace layout, so a new shared service is scanned too."""
 
 DOMAIN_DATA_WORDS = {
     "data-science": {"dataset", "target_col", "best_model", "metric"},
@@ -135,7 +140,7 @@ def _names(tree: ast.AST) -> Iterator[tuple[int, str]]:
                     for token in _NAME.findall(text):
                         yield line, token
                         yield from ((line, part) for part in token.split("/") if part)
-            case ast.Name(id=name) | ast.Attribute(attr=name) | ast.arg(arg=name):
+            case ast.Name(id=name) | ast.arg(arg=name):
                 yield line, name
             case ast.FunctionDef(name=name) | ast.AsyncFunctionDef(name=name):
                 yield line, name
@@ -145,6 +150,13 @@ def _names(tree: ast.AST) -> Iterator[tuple[int, str]]:
                 yield line, name
             case _:
                 pass
+
+
+def test_every_shared_project_is_scanned() -> None:
+    assert {"packages/governor-core", "services/engine", "adapters/launcher-docker"} <= set(
+        SHARED_PROJECTS
+    )
+    assert not any(p.startswith("domains/") for p in SHARED_PROJECTS)
 
 
 def test_every_domain_pack_in_the_workspace_is_scanned() -> None:
@@ -161,12 +173,14 @@ def test_shared_code_names_no_domain(project: str) -> None:
     owners: dict[str, str] = {}
     for domain, schema in _lifecycles().items():
         for word in _vocabulary(schema):
-            owners[word.lower()] = domain
+            owners[word] = domain
     hits = []
-    for path in sorted((ROOT / project / "src").rglob("*.py")):
+    sources = sorted((ROOT / project / "src").rglob("*.py"))
+    assert sources, f"{project} has no Python sources under src/ to scan"
+    for path in sources:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for line, name in _names(tree):
-            owner = owners.get(name.lower())
+            owner = owners.get(name)
             if owner is not None:
                 hits.append(f"{path.relative_to(ROOT)}:{line}: {name!r} ({owner})")
     assert hits == [], "shared code names a domain's vocabulary:\n" + "\n".join(sorted(set(hits)))
@@ -183,3 +197,5 @@ def test_the_scan_catches_a_leak() -> None:
     names = {name for _, name in _names(tree)}
     assert {"below_threshold", "check_answer", "library", "target_col"} <= names
     assert "ds-tools" not in names and "metric" not in names
+    # Another object's API is not a domain name.
+    assert "gather" not in {n for _, n in _names(ast.parse("asyncio.gather(a())"))}

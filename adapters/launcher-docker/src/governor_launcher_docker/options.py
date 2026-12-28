@@ -89,7 +89,7 @@ class NetworkOptions(BaseModel):
 
 
 class SharedTarget(BaseModel):
-    """A long-lived MCP target that joins every run's endpoint (plan 8.2, decision record 0019).
+    """A long-lived MCP target that joins the endpoint of each run that names it (plan 8.2, records 0019 and 0026).
 
     The launcher starts nothing for it: the deployment runs it (the compose
     stack runs ``fetch`` this way, and memory-service can be another). When a
@@ -139,7 +139,7 @@ class GatewayOptions(BaseModel):
     """A CA bundle for the MCP listener's certificate; the system store otherwise."""
     target_policies: JsonObject = Field(default_factory=dict)
     shared_targets: tuple[SharedTarget, ...] = ()
-    """Targets joined to every run's endpoint (:class:`SharedTarget`)."""
+    """Targets joined to the endpoints of the runs that name them (:class:`SharedTarget`)."""
     ready_timeout_seconds: PositiveFloat = 30.0
 
     @model_validator(mode="after")

@@ -24,7 +24,7 @@ flowchart LR
   worker -->|"HTTPS LLM :4443"| gw
   gw -->|"HTTPS, per run"| tools["ds-tools or library<br/>(one container per run)"]
   gw -->|"HTTPS + provider key<br/>(Messages or Chat Completions)"| mock["mock-llm"]
-  gw -->|"HTTPS + brokered key<br/>(shared, every run's endpoint)"| fetch["fetch"]
+  gw -->|"HTTPS + brokered key<br/>(shared, research runs' endpoints)"| fetch["fetch"]
   fetch -->|"HTTPS"| web["corpus-web"]
   engine -->|"OTLP over HTTPS"| phoenix
   worker -->|"OTLP over HTTPS"| phoenix
@@ -38,7 +38,7 @@ flowchart LR
 | `agentgateway` | MCP on 3443 (one endpoint per run, `/runs/<run_id>/mcp`) and the LLM listener on 4443 (Anthropic's Messages API and OpenAI's Chat Completions API), with the provider keys (`infra/agentgateway`). Both listen only on its fixed `control` address; the admin API is a Unix socket. | `control`, `provider`, and each run's own network |
 | `mock-llm` | The default model provider: Anthropic's Messages API and OpenAI's Chat Completions API, answered from one script (`infra/mock-llm`, plan 3.6). The gateway sends it `claude-*` and `gpt-*` models. Its control API is for the tests. | `provider`; control on `127.0.0.1:18080` |
 | `phoenix` | Traces and evaluations (`infra/phoenix`). | `telemetry`; UI on `https://localhost:6006` |
-| `fetch` | The research domain's third-party target (plan 8.2, [record 0019](../../docs/decisions/0019-research-tool-servers.md)): the MCP project's `fetch` server, unmodified, behind a Caddy proxy that serves TLS and refuses any request without the key the gateway's `backendAuth` sends (`infra/mcp-fetch`). Shared: the launcher joins it to every run's endpoint (`shared_targets`). It may fetch only from `corpus-web` (`--allowed-hosts`). | `fetch`, from the gateway only |
+| `fetch` | The research domain's third-party target (plan 8.2, [record 0019](../../docs/decisions/0019-research-tool-servers.md)): the MCP project's `fetch` server, unmodified, behind a Caddy proxy that serves TLS and refuses any request without the key the gateway's `backendAuth` sends (`infra/mcp-fetch`). Shared: the launcher joins it to the endpoint of each run whose domain calls it (`shared_targets`, record 0026), so data-science runs never get it. It may fetch only from `corpus-web` (`--allowed-hosts`). | `fetch`, from the gateway only |
 | `corpus-web` | The corpora under `datasets/research/` over HTTPS, read-only (stock Caddy, `infra/corpus-web`): the research domain's "outside world". | `sources`, from `fetch` only |
 | tool servers | One container per run, `mrg-<target>-<run_id>`, started and removed by the engine's launcher from `mr-governor/ds-tools:dev` or `mr-governor/example:dev`. | the gateway only, on a network of their own |
 

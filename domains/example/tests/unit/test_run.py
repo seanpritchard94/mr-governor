@@ -5,8 +5,8 @@ with a scripted model, the core's generic gates and the pack's gates; the
 ``library`` server is a real MCP-kit server over the repository's corpus,
 launched per run behind the testkit's fake gateway, which enforces the roles
 the engine compiled. ``fetch`` is a stand-in MCP server mounted as a shared
-target, as the deployment joins the real one to every run's endpoint (record
-0019): it returns the corpus documents' text and refuses other hosts, like
+target, as the deployment joins the real one to each research run's endpoint
+(records 0019 and 0026): it returns the corpus documents' text and refuses other hosts, like
 the real server under ``--allowed-hosts corpus-web``. What this does not
 prove: the containers, the real gateway, the real ``fetch`` server and a
 live model (the compose layer, ``apps/mrg-cli/tests/compose``, and live
@@ -219,7 +219,8 @@ class World:
         pack = ExamplePack()
         lifecycle = pack.lifecycle()
         gateway = FakeGateway(resolve_domain(pack).policy, issuer=self.issuer)
-        # The deployment's shared target, on every run's endpoint (record 0019).
+        # The deployment's shared target (record 0019); the fake gateway serves it
+        # to every run, and the launch names it (record 0026).
         gateway.mount(FETCH_TARGET, fetch_stand_in(CORPUS))
         self.gateway = gateway
         sessions = GatewaySessions(gateway)
