@@ -9,10 +9,13 @@ root_packages =
     governor_ds_tools
     governor_engine
     governor_example
+    governor_guard_presidio
     governor_identity_local
     governor_launcher_docker
     governor_llm_anthropic
     governor_mcp_kit
+    governor_memory_fs
+    governor_memory_service
     governor_monitor_phoenix
     governor_mrg_cli
     governor_runstore_fs
@@ -35,9 +38,12 @@ forbidden_modules =
     governor_ds_tools
     governor_engine
     governor_example
+    governor_guard_presidio
     governor_identity_local
     governor_launcher_docker
     governor_llm_anthropic
+    governor_memory_fs
+    governor_memory_service
     governor_monitor_phoenix
     governor_mrg_cli
     governor_runstore_fs
@@ -57,9 +63,11 @@ source_modules =
     governor_data_science
     governor_ds_tools
     governor_example
+    governor_guard_presidio
     governor_identity_local
     governor_launcher_docker
     governor_llm_anthropic
+    governor_memory_fs
     governor_monitor_phoenix
     governor_runstore_fs
 forbidden_modules =
@@ -68,9 +76,12 @@ forbidden_modules =
     governor_ds_tools
     governor_engine
     governor_example
+    governor_guard_presidio
     governor_identity_local
     governor_launcher_docker
     governor_llm_anthropic
+    governor_memory_fs
+    governor_memory_service
     governor_monitor_phoenix
     governor_mrg_cli
     governor_runstore_fs

@@ -34,6 +34,7 @@ agent-worker|10001|DNS:agent-worker
 agentgateway|65532|DNS:agentgateway
 phoenix|65532|DNS:phoenix,DNS:localhost,IP:127.0.0.1
 mock-llm|10001|DNS:mock-llm
+memory-service|10001|DNS:memory-service
 tool-server|10001|DNS:tool-server.mrg.internal
 "}
 

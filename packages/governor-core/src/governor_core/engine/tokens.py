@@ -51,6 +51,7 @@ __all__ = [
     "TokenRefreshError",
     "TokenRefreshResponse",
     "VisitTokens",
+    "engine_subject",
 ]
 
 PHASE_AUDIENCE = ("mcp-gateway", "llm-gateway")
@@ -58,6 +59,11 @@ PHASE_AUDIENCE = ("mcp-gateway", "llm-gateway")
 ENGINE_AUDIENCE = ("mcp-gateway",)
 """The engine makes no model calls of its own (decision questions go through 7.3's client)."""
 CATALOG_TOKEN_TTL = timedelta(seconds=30)
+
+
+def engine_subject(run_id: str) -> str:
+    """The ``sub`` of a run's engine tokens. memory-service accepts writes only from it."""
+    return f"{run_id}/engine"
 
 
 class RefreshRefusal(StrEnum):
@@ -233,7 +239,7 @@ class VisitTokens:
         return await self.issuer.mint(
             TokenRequest(
                 run_id=run_id,
-                sub=f"{run_id}/engine",
+                sub=engine_subject(run_id),
                 role=role,
                 mem_scope=mem_scope,
                 audience=ENGINE_AUDIENCE,

@@ -48,7 +48,7 @@ ENGINE = f"https://localhost:{os.environ.get('MRG_ENGINE_PORT', '8443')}"
 MOCK = f"http://127.0.0.1:{os.environ.get('MRG_MOCK_LLM_CONTROL_PORT', '18080')}"
 PHOENIX = f"https://127.0.0.1:{os.environ.get('PHOENIX_HOST_PORT', '6006')}"
 STACK = os.environ.get("MRG_STACK", "mrg")
-SERVICES = ("agentgateway", "agent-worker", "engine", "mock-llm", "phoenix")
+SERVICES = ("agentgateway", "agent-worker", "engine", "memory-service", "mock-llm", "phoenix")
 
 # Any: JSON read back from the mock, Phoenix and docker inspect, checked field by field.
 type Json = Any
@@ -185,6 +185,84 @@ def test_both_wire_protocols_reach_the_mock_through_the_gateway() -> None:
     ]
     assert all(c["had_provider_key"] and not c["had_caller_token"] for c in state["calls"])
     assert state["remaining"] == 0
+
+
+# Run inside the engine's container, which holds the signing keys and shares
+# memory-service's network (plan 4.1): it mints tokens as the engine does and
+# calls memory-service directly over HTTPS, as the gateway will once 2.3
+# registers it as a target. What runs for real: the service's image, its
+# certificate, its JWKS fetch from the engine, Presidio and the store volume.
+_MEMORY_PROBE = """
+import asyncio, json, ssl, sys
+from datetime import timedelta
+from pathlib import Path
+import httpx2
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+from governor_core.engine.tokens import ENGINE_AUDIENCE, PHASE_AUDIENCE, engine_subject
+from governor_core.ports.credentials import TokenRequest
+from governor_identity_local import LocalCredentialIssuer, RotationPolicy
+
+run, scope, other = sys.argv[1], sys.argv[2], sys.argv[3]
+issuer = LocalCredentialIssuer(Path("/keys"), issuer="https://engine:8443", policy=RotationPolicy(
+    rotate_every=timedelta(days=7), publish_ahead=timedelta(minutes=10),
+    max_token_ttl=timedelta(hours=13)))
+
+async def mint(sub, mem_scope, audience):
+    request = TokenRequest(run_id=run, sub=sub, role="probe", mem_scope=mem_scope,
+                           audience=audience, ttl=timedelta(minutes=2))
+    return (await issuer.mint(request)).token.get_secret_value()
+
+async def call(token, name, args):
+    ctx = ssl.create_default_context(cafile="/certs/ca/ca.crt")
+    headers = {"authorization": "Bearer " + token} if token else {}
+    async with httpx2.AsyncClient(verify=ctx, headers=headers, trust_env=False) as http:
+        if token is None:
+            response = await http.post("https://memory-service:8443/mcp", json={})
+            return response.status_code
+        async with Client(streamable_http_client("https://memory-service:8443/mcp",
+                                                 http_client=http)) as client:
+            return (await client.call_tool(name, args)).structured_content
+
+async def main():
+    engine = await mint(engine_subject(run), scope, ENGINE_AUDIENCE)
+    phase = await mint(run + "/phase-0", scope, PHASE_AUDIENCE)
+    elsewhere = await mint(run + "/phase-1", other, PHASE_AUDIENCE)
+    out = {
+        "written": await call(engine, "remember", {
+            "content": "Maria Garcia (maria.garcia@example.com) says age uses '?' for nulls.",
+            "kind": "lesson", "evidence": {"phone": "+1 415-555-0132"},
+            "idempotency_key": run + "/Collect/1"}),
+        "agent_write": await call(phase, "remember", {
+            "content": "x", "kind": "lesson", "idempotency_key": run + "/Collect/2"}),
+        "recalled": await call(phase, "recall_memory", {"query": "age nulls"}),
+        "elsewhere": await call(elsewhere, "recall_memory", {"query": "age nulls"}),
+        "no_token": await call(None, "", {}),
+    }
+    print(json.dumps(out))
+
+asyncio.run(main())
+"""
+
+
+def test_memory_service_scopes_redacts_and_stores_in_its_container() -> None:
+    run_id = f"mem-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+    scope, other = f"example:{run_id}", f"example:{run_id}-other"
+    engine = f"{STACK}-engine-1"
+    out = json.loads(_docker("exec", engine, "python", "-c", _MEMORY_PROBE, run_id, scope, other))
+    assert out["written"]["redactions"] == 2, out
+    assert out["agent_write"]["refusal_code"] == "forbidden"
+    [item] = out["recalled"]["items"]
+    assert "Maria" not in item["content"] and "example.com" not in item["content"]
+    assert "<PERSON>" in item["content"] and "<EMAIL_ADDRESS>" in item["content"]
+    assert item["evidence"] == {"phone": "<PHONE_NUMBER>"}
+    assert out["elsewhere"]["items"] == []
+    assert out["no_token"] == 401
+    # What reached the volume is redacted and in the token's scope.
+    stored = _docker("exec", f"{STACK}-memory-service-1", "cat", "/memory/items.jsonl")
+    mine = [json.loads(line) for line in stored.splitlines() if run_id in line]
+    assert [m["item"]["scope"] for m in mine] == [scope]
+    assert "maria" not in stored.casefold() and "555-0132" not in stored
 
 
 def _check_model_calls(turns: int) -> None:
@@ -351,6 +429,8 @@ def test_the_networks_deny_every_path_but_the_gateways() -> None:
 def _check_isolation(tool: str) -> None:
     gateway, worker, engine = (f"{STACK}-{s}-1" for s in ("agentgateway", "agent-worker", "engine"))
     mock, phoenix = f"{STACK}-mock-llm-1", f"{STACK}-phoenix-1"
+    memory = f"{STACK}-memory-service-1"
+    memory_ip = _addresses(memory)[f"{STACK}_memory"]
     gateway_ips = _addresses(gateway)
     control_ip = gateway_ips[f"{STACK}_control"]
     tool_ips = _addresses(tool)
@@ -396,6 +476,18 @@ def _check_isolation(tool: str) -> None:
         (tool, _addresses(phoenix)[f"{STACK}_telemetry"], 6006, False),
         (tool, _addresses(mock)[f"{STACK}_provider"], 8443, False),
         (tool, *INTERNET, False),
+        # memory-service (plan 4.1): the gateway reaches it, and it reaches the
+        # engine's JWKS. The worker and the tool server cannot reach it, and it
+        # has no route to a gateway listener, the provider or the internet.
+        (gateway, memory_ip, 8443, True),
+        (memory, _addresses(engine)[f"{STACK}_memory"], 8443, True),
+        (worker, memory_ip, 8443, False),
+        (tool, memory_ip, 8443, False),
+        (mock, memory_ip, 8443, False),
+        (phoenix, memory_ip, 8443, False),
+        *((memory, ip, port, False) for ip in gateway_ips.values() for port in GATEWAY_PORTS),
+        (memory, _addresses(mock)[f"{STACK}_provider"], 8443, False),
+        (memory, *INTERNET, False),
     ]
     with ThreadPoolExecutor(max_workers=12) as pool:
         results = list(pool.map(lambda p: _reachable(p[0], p[1], p[2]), paths))
@@ -408,7 +500,14 @@ def _check_isolation(tool: str) -> None:
 
     # The admin API is a Unix socket: only the gateway and the engine mount its
     # volume, and only the span exporters join the telemetry network.
-    for container in (gateway, worker, engine, mock, phoenix, tool):
+    # memory-service is only on its own network, which is internal.
+    assert list(_addresses(memory)) == [f"{STACK}_memory"]
+    memory_net = json.loads(_docker("network", "inspect", f"{STACK}_memory"))[0]
+    assert memory_net["Internal"] is True
+    assert sorted(c["Name"] for c in memory_net["Containers"].values()) == sorted(
+        [engine, gateway, memory]
+    )
+    for container in (gateway, worker, engine, mock, phoenix, tool, memory):
         mounts = json.loads(_docker("inspect", "--format", "{{json .Mounts}}", container))
         has_admin = any(str(m.get("Name", "")).endswith("_gateway-admin") for m in mounts)
         assert has_admin is (container in (gateway, engine)), container
