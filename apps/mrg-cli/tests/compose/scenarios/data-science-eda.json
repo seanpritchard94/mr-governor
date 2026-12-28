@@ -1,0 +1,25 @@
+{
+ "turns": [
+  {
+   "calls": [
+    {
+     "name": "ds-tools/get_stats",
+     "arguments": {
+      "dataset": "dataset"
+     }
+    }
+   ]
+  },
+  {
+   "calls": [
+    {
+     "name": "signal_transition",
+     "arguments": {
+      "trigger": "success",
+      "reasoning": "Profiled; the imported notes on Cabin and Age nulls hold."
+     }
+    }
+   ]
+  }
+ ]
+}

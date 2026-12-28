@@ -19,6 +19,10 @@ dependencies = [
 [project.entry-points."governor.domain"]
 example = "governor_example.pack:load"
 
+[project.entry-points."governor.tool_server"]
+# The list-tools entrypoint (governor_mcp_kit.list_tools, plan 6.6).
+library = "governor_example.catalog:listing_server"
+
 [dependency-groups]
 # The runtime is here only so the end-to-end tests can drive real visits
 # through the reference runtime, and llm-anthropic so some of them run the

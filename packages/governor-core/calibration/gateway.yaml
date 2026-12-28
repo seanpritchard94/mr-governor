@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+#
+# An on-demand calibration gateway (plan 5.4, ./README.md): agentgateway
+# v1.8.1 with one LLM listener routing jev-1.16.0 to TypeSafe (the
+# `typesafe` preset translates /v1/decisions) and claude-* to Anthropic for
+# the LLM judge. The gateway holds the provider keys, named here by variable
+# and expanded when it loads the file; `mrg` holds none.
+config:
+  adminAddr: 127.0.0.1:15000
+  readinessAddr: 0.0.0.0:15021
+  logging:
+    format: json
+    level: info
+
+gateways:
+  llm:
+    port: 4000
+
+llm:
+  gateways: llm
+  models:
+    - name: jev-1.16.0
+      provider: typesafe
+      params:
+        apiKey: $TYPESAFE_API_KEY
+    - name: "claude-*"
+      provider: anthropic
+      params:
+        apiKey: $ANTHROPIC_API_KEY

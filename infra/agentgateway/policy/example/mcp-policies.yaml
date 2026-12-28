@@ -6,12 +6,12 @@
 # `mcp.policies`, beside the deployment's `jwtAuth`.
 authorization:
   rules:
-  - require: request.path == "/runs/" + jwt.run_id + "/mcp" || (jwt.role == "catalog" && request.path == "/mcp")
+  - require: request.path == "/runs/" + jwt.run_id + "/mcp" || (jwt.role in ["catalog", "example.engine"] && request.path == "/mcp")
 mcpAuthorization:
   rules:
   - allow: jwt.role == "example.draft" && (mcp.tool.target + "/" + mcp.tool.name) in ["library/list_evidence", "library/read_answer", "library/write_answer"]
-  - allow: jwt.role == "example.engine" && (mcp.tool.target + "/" + mcp.tool.name) in ["library/cancel_jobs", "library/inspect", "library/load_checkpoint", "library/open_visit", "library/report", "library/save_checkpoint", "library/seed"]
-  - allow: jwt.role == "example.gather" && (mcp.tool.target + "/" + mcp.tool.name) in ["fetch/fetch", "library/list_documents", "library/list_evidence", "library/save_evidence", "library/search_corpus"]
+  - allow: jwt.role == "example.engine" && (mcp.tool.target + "/" + mcp.tool.name) in ["library/cancel_jobs", "library/inspect", "library/load_checkpoint", "library/open_visit", "library/report", "library/save_checkpoint", "library/seed", "memory/recall_memory", "memory/remember"]
+  - allow: jwt.role == "example.gather" && (mcp.tool.target + "/" + mcp.tool.name) in ["fetch/fetch", "library/list_documents", "library/list_evidence", "library/save_evidence", "library/search_corpus", "memory/recall_memory"]
   - allow: jwt.role == "example.review" && (mcp.tool.target + "/" + mcp.tool.name) in ["library/check_answer", "library/list_evidence", "library/read_answer"]
   - allow: jwt.role == "catalog" && mcp.methodName == "tools/list"
   - require: '!has(jwt.deny) || !((mcp.tool.target + "/" + mcp.tool.name) in jwt.deny)'

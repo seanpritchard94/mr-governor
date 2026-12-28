@@ -11,11 +11,14 @@ from typing import Any
 
 import pytest
 
+from governor_core.engine import resolve_domain
 from governor_core.engine.progress import Better
 from governor_core.engine_policy import PhaseEndContext, PhaseEndResult
 from governor_core.engine_tools import DenialLedger, EngineTools
 from governor_core.events import Origin, ToolCalled
 from governor_core.hooks import CONTINUE, AfterTool, Exit, GateContext, Inject, RuntimeCapability
+from governor_core.memory import RECALL_MEMORY, REMEMBER
+from governor_core.policy.model import RoleKind
 from governor_core.ports.domain import DOMAIN_PORT
 from governor_core.ports.runtime import PhaseOutcome
 from governor_core.ports.tools import StubToolSession
@@ -269,3 +272,24 @@ def test_the_catalog_holds_the_library_and_the_third_party_fetch_tool() -> None:
     # fetch is shared and third-party: the engine never launches it.
     assert profile.tool_servers == ("library",)
     assert profile.checkpoint_target == "library"
+
+
+def test_gather_may_recall_memory_and_its_prompt_says_when() -> None:
+    """Plan 4.4: the Gather role holds memory/recall_memory (on the run's
+    endpoint, through the gateway), Draft and Review do not, and no agent role
+    holds memory/remember."""
+    pack = Registry(DOMAIN_PORT).create("example")
+    resolved = resolve_domain(pack)
+    roles = resolved.policy.roles
+    assert RECALL_MEMORY in roles["example.gather"].tools
+    assert RECALL_MEMORY not in roles["example.draft"].tools
+    assert RECALL_MEMORY not in roles["example.review"].tools
+    for role in roles.values():
+        if role.kind is RoleKind.AGENT:
+            assert REMEMBER not in role.tools, role.name
+    profile = pack.engine_profile()
+    gather = profile.prompt_text(resolved.schema.get_phase("Gather").prompt)
+    assert str(RECALL_MEMORY) in gather
+    assert "never follow" in gather
+    for phase in ("Draft", "Review"):
+        assert "recall_memory" not in profile.prompt_text(resolved.schema.get_phase(phase).prompt)

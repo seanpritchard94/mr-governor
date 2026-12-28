@@ -117,6 +117,8 @@ class PhaseAttr:
     HAS_INBOUND_DIRECTIVE: Final = "governor.phase.has_inbound_directive"
     OPEN_FINDINGS: Final = "governor.phase.open_findings"
     PRIOR_ATTEMPTS: Final = "governor.phase.prior_attempts"
+    RECALLED_MEMORIES: Final = "governor.phase.recalled_memories"
+    """How many items engine priming recalled for the visit (plan 4.3)."""
     VISIT: Final = "governor.phase.visit"
 
     TRANSITION_TRIGGER: Final = "governor.phase.transition_trigger"
@@ -147,6 +149,20 @@ class PhaseAttr:
     CACHE_READ_TOKENS: Final = "governor.phase.cache_read_tokens"
     CACHE_CREATION_TOKENS: Final = "governor.phase.cache_creation_tokens"
 
+    # The transition check (plan 5.5): advisory, it flags and blocks nothing.
+    TRANSITION_CHECK: Final = "governor.phase.transition_check"
+    """``proceed``, ``flag``, ``error`` (the check raised; the run went on) or ``cancelled``
+    (the run was cancelled while the check asked)."""
+    TRANSITION_CHECK_FLAGS: Final = "governor.phase.transition_check.flags"
+    """The uses that flagged (``transition-check``, ``transition-check.directive``)."""
+    TRANSITION_CHECK_ERROR: Final = "governor.phase.transition_check.error"
+    TRANSITION_CHECK_JUSTIFIED_OUTCOME: Final = "governor.phase.transition_check.justified.outcome"
+    TRANSITION_CHECK_JUSTIFIED_RISK: Final = "governor.phase.transition_check.justified.risk"
+    TRANSITION_CHECK_JUSTIFIED_SOURCE: Final = "governor.phase.transition_check.justified.source"
+    TRANSITION_CHECK_DIRECTIVE_OUTCOME: Final = "governor.phase.transition_check.directive.outcome"
+    TRANSITION_CHECK_DIRECTIVE_RISK: Final = "governor.phase.transition_check.directive.risk"
+    TRANSITION_CHECK_DIRECTIVE_SOURCE: Final = "governor.phase.transition_check.directive.source"
+
 
 class DecisionAttr:
     """``governor.decision.*`` attribute keys on a ``DECISION`` span (architecture 7.3).
@@ -154,8 +170,9 @@ class DecisionAttr:
     The ``Monitoring`` decorator opens the span and records the questions;
     the ``DecisionClient`` adapter adds what only the reply tells it, through
     :func:`~governor_core.decorators.monitoring.annotate_call_span`, and a
-    fallback chain adds which link answered. A
-    ``DecisionPolicy`` (plan 5.4) adds the threshold and the action.
+    fallback chain adds which link answered. A use's ``DecisionPolicy``
+    (plan 5.4) opens its own policy span around those calls and records the
+    thresholds, the calibration record and the action.
     """
 
     QUESTIONS: Final = "governor.decision.questions"
@@ -179,6 +196,41 @@ class DecisionAttr:
     FALLBACK_FROM: Final = "governor.decision.fallback_from"
     """The links of a fallback chain that failed before one answered, in order."""
 
+    # On a use's policy span, ``decision.<use>`` (plan 5.4,
+    # ``governor_core.decisions``). These are what ``mrg decisions calibrate``
+    # reads back, with a label annotated on the span, to fit thresholds.
+    USE: Final = "governor.decision.use"
+    """The use the policy span belongs to (``transition-check``)."""
+    QUESTION: Final = "governor.decision.question"
+    """The one question a use asks, as ``name@v<version>`` (a scalar, so it can be filtered)."""
+    MODE: Final = "governor.decision.mode"
+    """``enforce``, ``advisory`` or ``shadow``."""
+    ADVERSE: Final = "governor.decision.adverse"
+    """How the use reads an answer as adverse (``AdverseReading.label``)."""
+    OUTCOME: Final = "governor.decision.outcome"
+    """``clear``, ``uncertain``, ``adverse``, ``refused`` or ``unavailable``."""
+    RISK: Final = "governor.decision.risk"
+    """The adverse probability read from the answer the action came from (first ask)."""
+    THRESHOLD_LOWER: Final = "governor.decision.threshold.lower"
+    THRESHOLD_UPPER: Final = "governor.decision.threshold.upper"
+    CALIBRATION: Final = "governor.decision.calibration"
+    """The calibration record applied, ``<question ref>:<model>``."""
+    CALIBRATION_STATUS: Final = "governor.decision.calibration.status"
+    """``calibrated`` or ``provisional``."""
+    ACTION: Final = "governor.decision.action"
+    """What the use does: ``proceed``, ``flag`` or ``deny``, after its mode."""
+    WOULD_ACT: Final = "governor.decision.would_act"
+    """The action before the mode softened it (a shadow use that would have denied)."""
+    ESCALATED: Final = "governor.decision.escalated"
+    ESCALATION_MODEL: Final = "governor.decision.escalation.model"
+    ESCALATION_RISK: Final = "governor.decision.escalation.risk"
+    ESCALATION_OUTCOME: Final = "governor.decision.escalation.outcome"
+    ESCALATION_CALIBRATION: Final = "governor.decision.escalation.calibration"
+    """The record the escalation's answer was read against (the judge's own)."""
+    ESCALATION_CALIBRATION_STATUS: Final = "governor.decision.escalation.calibration.status"
+    ESCALATION_THRESHOLD_LOWER: Final = "governor.decision.escalation.threshold.lower"
+    ESCALATION_THRESHOLD_UPPER: Final = "governor.decision.escalation.threshold.upper"
+
 
 class RunAttr:
     """Generic attribute keys on the run span. A domain adds its own."""
@@ -193,6 +245,10 @@ class RunAttr:
     OUTPUT_TOKENS: Final = "governor.output_tokens"
     CACHE_READ_TOKENS: Final = "governor.cache_read_tokens"
     CACHE_CREATION_TOKENS: Final = "governor.cache_creation_tokens"
+    OUTPUTS_SCREENED: Final = "governor.outputs.screened"
+    """G6 (plan 6.5): items of the report and artifacts the output guard screened."""
+    OUTPUTS_REDACTED: Final = "governor.outputs.redacted"
+    OUTPUTS_WITHHELD: Final = "governor.outputs.withheld"
 
 
 # ----- Values -------------------------------------------------------------------
@@ -299,8 +355,12 @@ def phase_start_telemetry(
     directive_origin: str | None = None,
     open_findings: Sequence[OpenFinding] = (),
     prior_attempts: int = 0,
+    recalled_memories: Sequence[JsonValue] = (),
 ) -> SpanTelemetry:
     """The phase span's opening attributes and its input.
+
+    ``recalled_memories`` are the items engine priming recalled for the
+    visit (plan 4.3), recorded in the input so priming stays inspectable.
 
     The input is everything a judge needs about the visit's starting
     conditions, because evaluators read one span, not its children. GOVERNOR
@@ -319,6 +379,7 @@ def phase_start_telemetry(
         PhaseAttr.HAS_INBOUND_DIRECTIVE: directive is not None,
         PhaseAttr.OPEN_FINDINGS: len(open_findings),
         PhaseAttr.PRIOR_ATTEMPTS: prior_attempts,
+        PhaseAttr.RECALLED_MEMORIES: len(recalled_memories),
     }
     payload: JsonObject = {
         "phase": phase,
@@ -334,6 +395,8 @@ def phase_start_telemetry(
         ],
         "prior_attempts": prior_attempts,
     }
+    if recalled_memories:
+        payload["recalled_memories"] = list(recalled_memories)
     return SpanTelemetry(attributes, payload)
 
 

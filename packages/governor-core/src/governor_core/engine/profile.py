@@ -20,6 +20,7 @@ __all__ = [
     "LOAD_CHECKPOINT",
     "SAVE_CHECKPOINT",
     "EngineProfile",
+    "PhaseBrief",
     "control_plane_tools",
 ]
 
@@ -34,6 +35,18 @@ fenced tools accept calls until ``cancel_jobs`` closes it (plan 1.1)."""
 
 SAVE_CHECKPOINT = "save_checkpoint"
 LOAD_CHECKPOINT = "load_checkpoint"
+
+
+@dataclass(frozen=True, slots=True)
+class PhaseBrief:
+    """What a phase is for and when it is done, in a line or two each (``EngineProfile.phase_briefs``).
+
+    Only the transition check reads it, as the input's ``Purpose`` and
+    ``Exit criteria`` lines. A phase with no brief leaves both lines out.
+    """
+
+    purpose: str = ""
+    exit_criteria: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +71,9 @@ class EngineProfile:
       ``specialist_prompts``, such as the forecasting goal's). A phase or goal
       not listed keeps the phase's own prompt.
     - ``progress_signal``: the domain's fitness measure, if it has one.
+    - ``phase_briefs``: per phase, what it is for and when it is done
+      (:class:`PhaseBrief`), which the transition check puts in its input
+      (plan 5.5). A phase with none is judged from its tool log alone.
     """
 
     tool_catalog: ToolCatalog
@@ -67,6 +83,7 @@ class EngineProfile:
     prompts: Mapping[str, str] = field(default_factory=dict)
     goal_prompts: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     progress_signal: ProgressSignal | None = None
+    phase_briefs: Mapping[str, PhaseBrief] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         for target in self.tool_servers:

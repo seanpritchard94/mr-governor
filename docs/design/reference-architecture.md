@@ -271,20 +271,20 @@ Jev and decision models from several other vendors serve this API. agentgateway 
 |-----|--------|------------------|----------------------|---------------------------|
 | Guard classifier (G1, G3) | guard-service | predicate: does this text contain instructions aimed at the assistant? Does it disclose a secret? | Block above the threshold; send the uncertain band to the LLM judge | Fail closed |
 | Risky tool calls | guard-service, through agentgateway's MCP guardrail hook | predicate or score on the call and its arguments | Deny, or hold for human review once a review path exists | Fail closed |
-| Transition check | engine | predicate: did the phase meet its exit criteria? Was the backtrack directive applied? | Advisory at first (flag on the phase span); later, reject a `success` signal and re-prompt | Accept and flag |
-| Memory triage | memory-service | predicate: is this item durable and specific? (G5 has already redacted personal data, section 7.5.) | Store or drop | Return an error, so the engine's outbox retries later |
+| Transition check | engine | predicate: does the phase's work support the transition it ended with (for success, its exit criteria)? After a backtrack, was the directive applied? | Advisory at first (flag on the phase span, `governor.phase.transition_check`); later, reject a `success` signal and re-prompt | Accept and flag |
+| Memory triage | memory-service | predicate: is this item durable and specific? (G5 has already redacted personal data, section 7.5.) | Store or drop (advisory first: flag and store) | Enforcing: return an error, so the engine's outbox retries later. Advisory or shadow: store and record it |
 | Model routing | engine | choice over model tiers for the next phase visit | Bind the phase's tier | Use the lifecycle default |
 | Online evals | Phoenix eval jobs | predicate or score, mirroring GOVERNOR's judge prompts | Annotate spans | Skip |
 
 **Design**
 
 - **Port.** `DecisionClient.decide(input, questions) -> answers`, in mr-governor's own types: `Predicate`, `Choice` and `Score` questions; `Probability`, `Distribution` and `Refused` answers. A call that gets no answers raises `DecisionRequestError` (the request or configuration is wrong; it does not trip the breaker) or `DecisionUnavailableError` (the dependency could not answer; it trips the breaker and takes the fallback) ([decision 0015](../decisions/0015-decisions-api-adapter.md)). Adapters:
-  - `DecisionsApiClient` calls the Decisions API through the LLM gateway. Which model answers (Jev, or another vendor's decision model) is a configuration binding, in the same way that chat models are bound to tiers.
+  - `DecisionsApiClient` calls the Decisions API through the LLM gateway. Which model answers (Jev, or another vendor's decision model) is a configuration binding, in the same way that chat models are bound to tiers. A second binding, `jev-1.14.0`, takes only a catalog entry, a gateway route and its own calibration records ([decision 0025](../decisions/0025-second-decision-binding.md)); a second vendor's, Google's Gemini Decision 2 through OpenRouter, takes the same plus the `decisions-keys` adapter in its selection, because it takes no dot in a question key ([decision 0032](../decisions/0032-second-vendor-decision-model.md)).
   - `LlmJudgeDecisionClient` emulates a decision with any chat model and structured output. It is slower and more expensive, but it works with every gateway and provider, and it is the fallback when no decision model is available.
   - `StubDecisionClient` returns scripted answers for tests.
-- **Questions are data.** Each question has a name, a type, instructions, its choices or levels, and a version. Generic questions live in the core and domain questions in the domain pack. They are versioned and reviewed like prompts.
-- **Policies turn probabilities into actions.** agentgateway deliberately does not turn a probability into allow or deny, and callers should not do it inline either. A `DecisionPolicy` (Strategy) for each use holds the thresholds, the uncertain band, the action on refusal and the escalation path.
-- **Calibration is a gate.** Probabilities differ between models, so each threshold is calibrated for a (question version, model) pair, using Phoenix datasets built from traces. Binding a model to a question that has no calibration record fails at startup, with one exception: a use in advisory or shadow mode may run on a provisional record (thresholds from the vendor's guidance or a small labelled set), so that its `DECISION` spans can supply the calibration data. A use cannot block or deny until it has a real record.
+- **Questions are data.** Each question has a name, a type, instructions, its choices or levels, and a version. Generic questions live in the core and domain questions in the domain pack (named `<domain>.<question>`, served by `DomainPack.questions()`). They are versioned and reviewed like prompts: each version's content is pinned by a digest in its catalog file, so a change needs a new version and cannot silently inherit the old one's calibration (`governor_core.questions`).
+- **Policies turn probabilities into actions.** agentgateway deliberately does not turn a probability into allow or deny, and callers should not do it inline either. A `DecisionPolicy` (Strategy) for each use holds the thresholds, the uncertain band, the action on refusal and the escalation path. The thresholds and band come from the calibration record of the model that answered (`governor_core.decisions`).
+- **Calibration is a gate.** Probabilities differ between models, so each threshold is calibrated for a (question version, model) pair, using Phoenix datasets built from traces. A record pins the question's digest and an exact model version, never an alias, and the judge has its own records ([decision 0018](../decisions/0018-decision-policies-and-calibration.md)). Binding a model to a question that has no calibration record fails at startup, with one exception: a use in advisory or shadow mode may run on a provisional record (thresholds from the vendor's guidance or a small labelled set), so that its `DECISION` spans can supply the calibration data. A use cannot block or deny until it has a real record.
 - **Decisions never grant.** A decision can deny, escalate or advise. It runs only on actions the role policy already allows, and it cannot override a denial (principle 3).
 - **Observability.** Each call is a `DECISION` span that records the question, the model, the probabilities, the threshold and the resulting action. These spans are the raw material for calibration and for reviewing false positives in Phoenix.
 - **Resilience.** Calls get tight timeouts, because they sit on hot paths, plus a circuit breaker and a fallback chain: the decision model, then the LLM judge, then the use's fail mode. A link that is unavailable (or whose breaker is open) passes the question on; a `DecisionRequestError` does not, and a refusal is an answer. Failing closed raises; failing open answers `Refused` with a fail-open reason ([decision 0017](../decisions/0017-llm-judge-and-fallback-chain.md)).
@@ -319,7 +319,7 @@ There are three kinds of state. Only the third one is new:
 **memory-service** is its own container. It is an MCP server behind the gateway, with a stable tool contract that mr-governor defines:
 
 - `recall_memory(query, kinds?, k?)` returns relevant items. Most agent roles get it.
-- `remember(content, kind, evidence)` stores an item. Only the engine role holds it, because writes are riskier than reads, so every write goes through the engine's distillation and outbox.
+- `remember(content, kind, evidence, idempotency_key, source_hash?)` stores an item. Only the engine role holds it, because writes are riskier than reads, so every write goes through the engine's distillation and outbox. The idempotency key is the outbox's (`run_id/phase/seq`), and memory-service accepts only keys under the token's own run (decision record 0018).
 
 Inside the service, a `MemoryStore` strategy talks to the backing store: filesystem first, then Mem0, then Zep/Graphiti. A `CompositeMemoryStore` dual-writes during migration. The service validates the forwarded phase token itself and takes the scope from the token's `mem_scope` claim, ignoring any scope the agent tries to pass. An agent can therefore only read memories in its own scope. For data science, the scope is the dataset's schema hash, as in GOVERNOR's `designs/cross-run-memory.md`:
 
@@ -332,11 +332,11 @@ Inside the service, a `MemoryStore` strategy talks to the backing store: filesys
 **Two ways to recall.**
 
 - **Engine priming.** At phase start, the engine recalls through the gateway under its engine role and adds the results to the phase prompt as a labelled section. Priming is deterministic, and the recalled items show up in the phase span input.
-- **Agent recall.** During the phase, the agent calls `recall_memory` when it needs history, under the phase's role. The lifecycle decides which phases may recall.
+- **Agent recall.** During the phase, the agent calls `recall_memory` when it needs history, under the phase's role. The lifecycle decides which phases may recall. memory-service joins every run's endpoint as a shared target, and the gateway drops a target that is down from a session rather than failing the endpoint, so a memory outage fails only the memory call (decision record 0029).
 
 **Write path.** After each phase and each run, the engine distills facts (by way of the domain's `MemoryPolicy`) and writes them through a local outbox (SQLite on a volume). A background publisher retries with idempotency keys (`run_id/phase/seq`), so a memory outage never fails a run. The memory service writes to its backing store synchronously and returns an error when the store is unavailable, so the engine's outbox is the only queue and retry loop.
 
-**Domain policy.** The domain's `MemoryPolicy` decides what to distill, how to derive the memory scope and how recalled items render in a prompt. The core owns storage and timing, and the domain owns meaning.
+**Domain policy.** The domain's `MemoryPolicy` decides what to distill, how to derive the memory scope and how recalled items render in a prompt. The core owns storage and timing, and the domain owns meaning. The policy's methods are pure; the scope comes back from the engine policy's preflight on `Proceed.memory_scope`, because only preflight sees the run's inputs, and a run with no scope gets no memory (decision record 0019).
 
 **Safety.** Memories are untrusted input, because earlier model output produced them. On write (G5), deterministic rules (Presidio) redact personal data, and then a classifier screens the item for poisoning. On read they are screened as part of the LLM request (G1), and prompts present them as data, never as instructions. After G5, the service triages each write with a decision-model question (is it durable and specific), as described in section 7.3.
 
@@ -346,12 +346,12 @@ Every guard point is enforced outside the agent worker:
 
 | Point | Threat | Enforced at |
 |-------|--------|-------------|
-| G1 Inbound context (README, tool results, recalled memory) | Indirect prompt injection | LLM-gateway request guard (all of it reaches the model inside the next request), which screens each item once, using cached verdicts |
-| G2 LLM request | Secrets and PII leaving the system | LLM-gateway request guard |
+| G1 Inbound context (README, tool results, recalled memory) | Indirect prompt injection | LLM-gateway request guard (all of it reaches the model inside the next request), which screens each item once, using cached verdicts; tool results (and memory recalls) at the MCP guardrail hook, because the request webhook does not see tool results on every wire ([decision 0018](../decisions/0018-guard-service.md)) |
+| G2 LLM request | Secrets and PII leaving the system | LLM-gateway request guard; tool-call arguments at the MCP guardrail hook, which alone sees them ([decision 0002](../decisions/0002-spike-s2-agentgateway-llm.md)), and tool results there too, after G1 ([decision 0020](../decisions/0020-deterministic-guards.md)) |
 | G3 LLM response | Unsafe content, out-of-policy tool arguments | LLM-gateway response guard, then the role policy, then Pydantic schemas in the tool server |
 | G4 Tool authorization | Calling tools outside the role | MCP gateway role policy (section 7.1); risky calls also get a decision-model check through the MCP guardrail hook |
 | G5 Memory write | Memory poisoning, personal data kept across runs | memory-service: redaction, then screening (section 7.5) |
-| G6 Final outputs | Data leaking into reports or artifacts | Engine (domain output guard) |
+| G6 Final outputs | Data leaking into reports or artifacts | Engine (domain output guard): the domain outcome and the artifacts the domain names, screened through guard-service before `summary.json` is written; what is blocked is withheld to the run's records, which are never served ([decision 0028](../decisions/0028-memory-and-output-guards.md)) |
 | G7 Tool supply chain | Tool poisoning, changed third-party tool definitions | Pinned tool catalog, checked at engine preflight and, for third-party targets, at the start of every phase visit (section 7.2) |
 
 **Port and chain.** `Guard.check(GuardInput) -> Verdict` (`allow`, `redact(content)` or `block(reason)`). A `GuardChain` (Chain of Responsibility) orders guards from cheap to expensive: deterministic rules (regex, allowlists, size limits), then classifiers (a decision model through the gateway, or a local model such as Prompt Guard 2), then an LLM judge for the uncertain band. The first `block` short-circuits.
@@ -362,7 +362,7 @@ Every guard point is enforced outside the agent worker:
 - **Provenance.** For each visit, the engine registers with the guard service, under the visit's `sub`, the text of each instruction section that it writes from trusted inputs: the domain's prompts, goal and metric lines, data-size guidance, and the fixed frame of a backtrack directive (its trigger and its required and forbidden tools, checked against the lifecycle). The guard service removes registered sections from the system text wherever they appear, so a harness that joins sections still matches. It screens everything else as untrusted, in system and user turns alike: README text, primed memory, tool results, anything a model or tool wrote (a directive's hypothesis and rationale, attempt history, open findings), and gate messages. The verdict cache makes repeated text cheap. Assistant turns are left to G3, which screened them when they were generated. Labels that the worker's prompt assembly adds are only hints.
 - **Presentation.** Prompt assembly in the core still presents README text, tool results and recalled memory as data, so the model can tell them apart from instructions.
 
-**guard-service** is its own container. It hosts the chain and implements agentgateway's guardrail webhook, which the gateway calls before a prompt goes to the model and before a response comes back. It also serves agentgateway's MCP guardrail hook, which sends it the tool name and arguments of calls to tools marked risky. The memory service and the engine call the same service for G5 and G6. Gateway-native integrations (regex guards, Bedrock Guardrails) can be configured as further links. The worker may run the chain too, for faster feedback, but no control depends on it.
+**guard-service** is its own container. It hosts the chain and implements agentgateway's guardrail webhook, which the gateway calls before a prompt goes to the model and before a response comes back. It also serves agentgateway's MCP guardrail hook, which sends it the tool name and arguments of calls to tools marked risky. The memory service and the engine call the same service for G5 and G6, through its screening API (`POST /v1/screen`, decision 0028). Gateway-native integrations (regex guards, Bedrock Guardrails) can be configured as further links. The worker may run the chain too, for faster feedback, but no control depends on it.
 
 **Third-party options.** Suitable services exist. None of them covers every guard point, which is why a chain makes sense:
 
@@ -455,7 +455,7 @@ A **domain pack** is a package that provides:
 | `GoalConfig`, `report_metrics` | `data-science` `domain_config` |
 | `best_config`, `target_metric_ever_computed` in `WorkflowResult` | `domain_outcome` |
 | Phase tool lists | `data-science` roles, compiled into gateway policy |
-| Silence, error-loop and invalid-trigger gates | Core generic gates (kept) |
+| Silence, error-loop and invalid-trigger gates | Core generic gates (kept), with a rejected-finish gate added (record 0027) |
 | Max-call gate, with its forced non-success exit | Budget breaker (section 8), with the budget-exhausted exit in section 7.7 |
 | `LoopGuard` | Backtrack cap in the engine |
 
@@ -493,7 +493,8 @@ mr-governor/
   adapters/
     monitor-phoenix/  llm-anthropic/  llm-openai/  runtime-pydantic-ai/
     memory-mem0/  memory-zep/  guard-presidio/  guard-promptguard/  guard-bedrock/
-    decisions-api/  decisions-llm-judge/
+    guard-rules/  guard-remote/  # deterministic guards; the client of guard-service's screening API (G5, G6)
+    decisions-api/  decisions-llm-judge/  decisions-keys/
     gateway-agentgateway/   # PolicyCompiler (lifecycle roles to agentgateway CEL) and CallLog
     identity-local/         # engine-local signing key and JWKS
     launcher-docker/        # ToolServerLauncher over the Docker Engine API

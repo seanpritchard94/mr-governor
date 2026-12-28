@@ -65,5 +65,6 @@ class DsRunParameters(_Strict):
     metric: str | None = Field(default=None, min_length=1)
     target_score: float | None = None
     group_col: str | None = Field(default=None, min_length=1)
-    dataset_id: str | None = Field(default=None, min_length=1)
-    """Overrides the memory scope, as GOVERNOR's ``--dataset-id`` design says."""
+    dataset_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._-]{1,128}$")
+    """Overrides the memory scope (the schema hash), as GOVERNOR's ``--dataset-id``
+    design says, to carry history across a schema change (plan 4.2)."""

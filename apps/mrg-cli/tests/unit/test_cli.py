@@ -11,14 +11,17 @@ from __future__ import annotations
 import asyncio
 import io
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx2
 import pytest
+from pydantic import SecretStr
 
 from governor_core.engine import FAILED, TERMINAL_SUCCESS, RunRequest, RunResult
 from governor_core.events import EventBus, Origin, PhaseStarted, RunFinished
+from governor_core.output_guard import CLEARED_ENTRY
+from governor_core.ports.call_log import InMemoryCallLog
 from governor_core.ports.run_store import InMemoryRunStore, StoredRef, StoreTree
 from governor_engine.api import build_app
 from governor_engine.records import AuditRecorder
@@ -27,15 +30,26 @@ from governor_mrg_cli.cli import CliSettings, run
 from governor_mrg_cli.client import EngineClient
 
 NOW = datetime(2026, 12, 27, tzinfo=UTC)
-SETTINGS = CliSettings(engine_url="https://engine.invalid")
+OPERATOR_KEY = "operator-test-key"
+
+
+@pytest.fixture(autouse=True)
+def operator_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The operator's key, which every call to the engine presents (record 0030)."""
+    path = tmp_path / "operator.key"
+    path.write_text(OPERATOR_KEY + "\n")
+    monkeypatch.setenv("MRG_OPERATOR_KEY_FILE", str(path))
+    return path
 
 
 class FakeEngine:
-    def __init__(self, bus: EventBus, store: InMemoryRunStore) -> None:
+    def __init__(self, bus: EventBus, store: InMemoryRunStore, *, clears_artifacts: bool) -> None:
+        self.clears_artifacts = clears_artifacts
         self.bus = bus
         self.store = store
         self.requests: list[RunRequest] = []
         self.reason = TERMINAL_SUCCESS
+        self.records_error: str | None = None
 
     async def run(self, request: RunRequest, cancel: asyncio.Event | None = None) -> RunResult:
         self.requests.append(request)
@@ -47,6 +61,10 @@ class FakeEngine:
             StoredRef(run_id=run_id, tree=StoreTree.ARTIFACTS, name="out/submission.csv"),
             b"id,y\n1,0\n",
         )
+        if self.clears_artifacts:  # as the engine's output guard does (G6, plan 6.5)
+            await self.store.write(
+                StoredRef(run_id=run_id, tree=StoreTree.RECORDS, name=CLEARED_ENTRY), b"{}"
+            )
         self.bus.publish(
             RunFinished(
                 run_id=run_id, origin=Origin.ENGINE, occurred_at=NOW, termination_reason=self.reason
@@ -58,28 +76,34 @@ class FakeEngine:
             domain_outcome={"score": 1.0},
             started_at=NOW,
             finished_at=NOW,
+            records_error=self.records_error,
         )
 
 
 class Engine:
     """The engine's API over a fake workflow, and a client factory for ``mrg``."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, clears_artifacts: bool = True) -> None:
         bus = EventBus()
         self.store = InMemoryRunStore()
-        recorder = AuditRecorder(self.store)
+        recorder = AuditRecorder(self.store, InMemoryCallLog(), settle=timedelta(0))
         recorder.attach(bus)
-        self.workflow = FakeEngine(bus, self.store)
+        self.workflow = FakeEngine(bus, self.store, clears_artifacts=clears_artifacts)
         self.app = build_app(
-            RunManager(self.workflow, bus, recorder, self.store, clock=lambda: NOW)
+            RunManager(self.workflow, bus, recorder, self.store, clock=lambda: NOW),
+            operator_key=SecretStr(OPERATOR_KEY),
         )
         self.verify: list[str | bool] = []
 
-    def client(self, base_url: str, verify: str | bool) -> EngineClient:
+    def client(self, base_url: str, verify: str | bool, key: SecretStr | None) -> EngineClient:
         self.verify.append(verify)
-        return EngineClient(base_url, transport=httpx2.ASGITransport(app=self.app))
+        return EngineClient(
+            base_url, operator_key=key, transport=httpx2.ASGITransport(app=self.app)
+        )
 
-    def mrg(self, *argv: str, settings: CliSettings = SETTINGS) -> tuple[int, str, str]:
+    def mrg(self, *argv: str, settings: CliSettings | None = None) -> tuple[int, str, str]:
+        # Built per call, so it reads the operator key's path from the fixture's environment.
+        settings = settings or CliSettings(engine_url="https://engine.invalid")
         out, err = io.StringIO(), io.StringIO()
         code = run(argv, out=out, err=err, settings=settings, client_factory=self.client)
         return code, out.getvalue(), err.getvalue()
@@ -145,6 +169,31 @@ def test_results_fetches_the_records_and_artifacts(engine: Engine, tmp_path: Pat
     run_dir = tmp_path / "run-4"
     assert (run_dir / "artifacts" / "out" / "submission.csv").read_bytes() == b"id,y\n1,0\n"
     assert (run_dir / "records" / "audit.jsonl").exists()
+
+
+def test_results_fetch_the_records_when_the_output_guard_has_not_cleared_the_artifacts(
+    tmp_path: Path,
+) -> None:
+    """G6 (plan 6.5): the fake run writes no clearance, so its artifacts are refused."""
+    engine = Engine(clears_artifacts=False)
+    assert engine.mrg("submit", "--run-id", "run-6", "--follow")[0] == 0
+    code, out, _ = engine.mrg("results", "run-6", "--output", str(tmp_path))
+    assert code == 0
+    assert "artifacts not fetched" in out and "not cleared" in out
+    assert (tmp_path / "run-6" / "records" / "audit.jsonl").exists()
+    assert not (tmp_path / "run-6" / "artifacts").exists()
+
+
+def test_a_run_whose_records_were_not_written_exits_1(engine: Engine, tmp_path: Path) -> None:
+    """A lost record is visible (record 0031): ``--follow``, ``status`` and ``results`` say so."""
+    engine.workflow.records_error = "OSError: disk full"
+    code, out, _ = engine.mrg("submit", "--run-id", "run-6", "--follow")
+    assert code == 1
+    assert "run run-6: terminal_success" in out
+    assert "records not written: records: OSError: disk full" in out
+    assert engine.mrg("status", "run-6")[0] == 1
+    code, out, _ = engine.mrg("results", "run-6", "--output", str(tmp_path))
+    assert code == 1 and "records not written" in out
 
 
 def test_status_and_events_of_a_finished_run(engine: Engine) -> None:
@@ -219,3 +268,21 @@ def test_a_missing_ca_file_is_an_error_not_a_traceback(tmp_path: Path) -> None:
     code = run(("status", "r"), out=out, err=err, settings=settings)
     assert code == 2
     assert err.getvalue().startswith("mrg: cannot load the CA file")
+
+
+def test_every_command_presents_the_operator_key(
+    engine: Engine, operator_key: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Record 0030: the engine answers its run routes only to the operator's key."""
+    assert engine.mrg("submit", "--run-id", "run-1", "--follow")[0] == 0
+    argv: tuple[str, ...]
+    for argv in (("status", "run-1"), ("events", "run-1"), ("results", "run-1")):
+        assert engine.mrg(*argv)[0] == 0, argv
+    operator_key.write_text("someone-else")
+    for argv in (("status", "run-1"), ("cancel", "run-1"), ("submit", "--run-id", "run-2")):
+        code, _, err = engine.mrg(*argv)
+        assert code == 2 and "HTTP 401" in err, (argv, err)
+    monkeypatch.delenv("MRG_OPERATOR_KEY_FILE")
+    code, _, err = engine.mrg("status", "run-1")
+    assert code == 2 and "MRG_OPERATOR_KEY_FILE" in err
+    assert engine.verify == [True] * 7  # the last one never connected

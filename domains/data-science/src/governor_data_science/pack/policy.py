@@ -62,6 +62,7 @@ from governor_data_science.pack.context import (
 )
 from governor_data_science.pack.directives import apply_resample_rule
 from governor_data_science.pack.gates import SCORED_PHASES
+from governor_data_science.pack.memory import memory_scope
 from governor_data_science.pack.metrics import better
 from governor_data_science.pack.outcome import DsOutcome, best_seen_metrics
 from governor_data_science.pack.progress import DsProgressSignal
@@ -274,9 +275,11 @@ class DataScienceEnginePolicy:
         seeded = await tools.call(Tool.SEED_RUN_CONFIG, config.as_arguments())
         if seeded.is_error:
             return Halt(reason="seeding_failed", detail={"message": seeded.text[:500]})
-        # The memory scope (``dataset_id``, else the schema hash) waits for
-        # Phase 4, which adds it to ``Proceed``.
-        return Proceed(goal=goal, fingerprint=run_fingerprint(inspection.fingerprint, config))
+        return Proceed(
+            goal=goal,
+            fingerprint=run_fingerprint(inspection.fingerprint, config),
+            memory_scope=memory_scope(inspection, params.dataset_id),
+        )
 
     # ----- phase start ------------------------------------------------------------
 

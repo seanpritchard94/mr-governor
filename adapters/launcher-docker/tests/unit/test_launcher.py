@@ -9,8 +9,15 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import SecretStr
 
-from governor_core.ports.launcher import ImageRef, LaunchedTarget, LaunchError, LaunchRequest
+from governor_core.ports.launcher import (
+    ImageRef,
+    LaunchedTarget,
+    LaunchError,
+    LaunchRequest,
+    ProbeTokens,
+)
 from governor_core.registry import AdapterOptionsError
 from governor_core.types.json import JsonObject
 from governor_launcher_docker import DockerLauncher, container_name, network_alias
@@ -488,6 +495,62 @@ def test_another_runs_network_by_that_name_is_never_reclaimed(tmp_path: Path) ->
     assert world.docker.networks["mrg-ds-tools-run-1"].labels[LABEL_LAUNCH] == "x"
 
 
+# ----- the two-token readiness probe (plan 2.3) ---------------------------------------
+
+PROBE = ProbeTokens(own=SecretStr("own-token"), foreign=SecretStr("foreign-token"))
+
+
+def probed(run_id: str = "run-1") -> LaunchRequest:
+    return request(run_id).model_copy(update={"probe": PROBE})
+
+
+def _token_world(tmp_path: Path, **overrides: Any) -> World:
+    world = World(tmp_path, **overrides)
+    world.gateway.tokens = {"own-token": "run-1", "foreign-token": "probe-elsewhere"}
+    return world
+
+
+def test_ready_means_the_runs_token_is_served_and_another_runs_is_refused(
+    tmp_path: Path,
+) -> None:
+    world = _token_world(tmp_path)
+    target = world.launch(probed())
+    assert str(target.endpoint) == "https://agentgateway:8443/runs/run-1/mcp"
+    sent = [t for t in world.gateway.authorizations if t is not None]
+    assert sent[-1] == "foreign-token", "the foreign probe runs once the run's token is served"
+    assert "own-token" in sent
+    assert None not in world.gateway.authorizations, "every probe carries a token"
+
+
+def test_a_gateway_that_serves_another_runs_token_fails_the_launch_at_once(
+    tmp_path: Path,
+) -> None:
+    world = _token_world(tmp_path)
+    world.gateway.enforce_binding = False
+    world.gateway.routable_after = 0
+    with pytest.raises(LaunchError, match="accepted another run's token"):
+        world.launch(probed())
+    assert world.docker.containers == {}
+    assert world.gateway.targets == {}, "the target was deregistered again"
+    assert 0.2 not in world.time.slept, "no gateway poll: the binding is missing, not late"
+
+
+def test_without_probe_tokens_a_token_checking_gateway_never_reports_ready(
+    tmp_path: Path,
+) -> None:
+    world = _token_world(
+        tmp_path,
+        gateway={
+            "admin_url": "http://agentgateway:15000",
+            "mcp_url": "https://agentgateway:8443",
+            "ready_timeout_seconds": 2,
+        },
+    )
+    with pytest.raises(LaunchError, match=r"not routable after 2s \(last probe: HTTP 401\)"):
+        world.launch()
+    assert world.docker.containers == {}
+
+
 # ----- shared targets (plan 8.2, decision record 0019) ------------------------------
 
 FETCH_POLICIES: JsonObject = {
@@ -525,6 +588,22 @@ def test_shared_targets_join_each_runs_endpoint_with_their_own_policies(tmp_path
         assert "policies" not in memory
         launched = world.gateway.targets[f"/runs/{run_id}/mcp:ds-tools"]
         assert launched["policies"] == {"backendTLS": {"root": "/certs/ca/ca.crt"}}
+
+
+def test_ready_needs_the_launched_targets_tools_listed_not_only_initialize(
+    tmp_path: Path,
+) -> None:
+    """Plan 4.4: the gateway fails open, so with shared targets on the endpoint
+    initialize answers 200 while the launched target is unreachable. The probe
+    waits until its tools are listed, and fails the launch if they never are."""
+    world = shared_world(tmp_path, ready_timeout_seconds=2)
+    world.gateway.unreachable = {"ds-tools"}
+    with pytest.raises(LaunchError, match="no tool of ds-tools listed"):
+        world.launch()
+    assert world.gateway.targets == {}, "the targets were deregistered again"
+    # Unreachable shared targets do not hold a launch back.
+    world.gateway.unreachable = {"memory", "fetch"}
+    world.launch()
 
 
 def test_shared_targets_are_registered_in_the_same_admin_write(tmp_path: Path) -> None:

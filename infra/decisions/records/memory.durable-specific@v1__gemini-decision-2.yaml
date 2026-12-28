@@ -1,0 +1,26 @@
+# A calibration record (plan 5.4), written by `mrg decisions calibrate`.
+# Reviewed like code: the thresholds decide what this use flags or denies.
+question: memory.durable-specific@v1
+question_digest: sha256:397f87de883e942bae7c9e3ee8903cf96302fff9a3a53e1e58936ff0d72c1a1d
+model: gemini-decision-2
+status: provisional
+adverse:
+  when: false
+thresholds:
+  lower: 0.543951
+  upper: 0.543951
+basis: 20 hand-labelled examples (memory.durable-specific@v1.jsonl) asked of gemini-decision-2;
+  0 refused
+dataset: file:memory.durable-specific@v1.jsonl#sha256:2403adb40cf8c4fae88d04c5082a0e4c37c8eef5536ff870fd4b448eb161feb4
+targets:
+  max_false_positive_rate: 0.05
+  max_miss_rate: 0.05
+metrics:
+  examples: 20
+  adverse: 10
+  clear: 10
+  false_positive_rate: 0.0
+  miss_rate: 0.0
+  uncertain_rate: 0.0
+  adverse_recall: 1.0
+fitted_on: '2026-12-28'

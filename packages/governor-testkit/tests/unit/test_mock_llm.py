@@ -193,6 +193,20 @@ def test_a_tool_not_offered_and_an_exhausted_script_are_refused(make: MakeReques
     assert "exhausted" in fourth.text
 
 
+def test_an_unoffered_call_is_sent_under_the_runtime_name() -> None:
+    """A model that names a tool it was not offered, so the gateway's refusal can be tested."""
+    script = {
+        "turns": [
+            {"calls": [{"name": "notes/forbidden", "unoffered": True}]},
+            {"calls": [{"name": "signal_transition", "unoffered": True}]},
+        ]
+    }
+    strayed, offered = _scenario(_mock(), script, _anthropic(), _anthropic())
+    assert strayed.status_code == 200
+    assert strayed.json()["content"][0]["name"] == "notes/forbidden"
+    assert offered.json()["content"][0]["name"] == "signal_transition", "offered names still win"
+
+
 def _scenario_without_reload(mock: MockLlm, request: Call) -> httpx2.Response:
     async def go() -> httpx2.Response:
         path, body, headers = request

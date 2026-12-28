@@ -14,7 +14,12 @@ import hashlib
 import re
 from collections.abc import Iterable
 
-__all__ = ["ToolNames"]
+__all__ = ["QUALIFIED_NAME", "ToolNames"]
+
+QUALIFIED_NAME = "mr_governor_tool"
+"""The tool definition's metadata key that holds the tool's qualified name
+(``target/tool``), so a model adapter can map a wire name back without
+guessing. Pydantic AI never sends a tool's metadata to a model."""
 
 _WIRE_NAME_MAX = 128
 _NOT_WIRE = re.compile(r"[^A-Za-z0-9_-]")

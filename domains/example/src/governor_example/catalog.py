@@ -11,19 +11,23 @@
   ``tool_servers``. Its one tool's name and the arguments the prompts name
   are from its documentation (``url``, ``max_length``, ``start_index``,
   ``raw``).
+- ``memory`` is memory-service's, which the engine role holds for priming
+  and the outbox (plan 4.1) and Gather for recall (4.4).
 """
 
 from __future__ import annotations
 
 from functools import cache
 
+from governor_core.memory import with_memory
 from governor_core.policy.catalog import CatalogTool, ToolCatalog
 from governor_core.policy.names import QualifiedTool
 from governor_example.config import ResearchOptions
 from governor_example.corpus import Corpus
 from governor_example.library import TARGET, build_library
+from governor_mcp_kit.server import KitServer
 
-__all__ = ["FETCH", "FETCH_TARGET", "tool_catalog"]
+__all__ = ["FETCH", "FETCH_TARGET", "listing_server", "tool_catalog"]
 
 FETCH_TARGET = "fetch"
 FETCH = QualifiedTool(target=FETCH_TARGET, tool="fetch")
@@ -32,10 +36,15 @@ FETCH = QualifiedTool(target=FETCH_TARGET, tool="fetch")
 _CATALOG_CORPUS = "catalog"
 
 
+def listing_server() -> KitServer:
+    """The library as the list-tools entrypoint lists it (plan 6.6): its tools do
+    not depend on the corpus, so an empty placeholder corpus will do."""
+    return build_library(ResearchOptions(corpus=_CATALOG_CORPUS), Corpus(_CATALOG_CORPUS, ()))
+
+
 @cache
 def tool_catalog() -> ToolCatalog:
-    """The ``library`` server's listing, with its engine-only marks, plus ``fetch/fetch``."""
-    library = build_library(
-        ResearchOptions(corpus=_CATALOG_CORPUS), Corpus(_CATALOG_CORPUS, ())
-    ).catalog(TARGET)
-    return ToolCatalog(tools=(*library.tools, CatalogTool(name=FETCH)))
+    """The ``library`` server's listing, with its engine-only marks, plus
+    ``fetch/fetch`` and memory-service's tools."""
+    library = listing_server().catalog(TARGET)
+    return with_memory(ToolCatalog(tools=(*library.tools, CatalogTool(name=FETCH))))

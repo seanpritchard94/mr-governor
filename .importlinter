@@ -7,15 +7,25 @@ root_packages =
     governor_core
     governor_data_science
     governor_decisions_api
+    governor_decisions_keys
     governor_decisions_llm_judge
     governor_ds_tools
     governor_engine
     governor_example
     governor_gateway_agentgateway
+    governor_guard_presidio
+    governor_guard_promptguard
+    governor_guard_remote
+    governor_guard_rules
+    governor_guard_service
     governor_identity_local
     governor_launcher_docker
     governor_llm_anthropic
+    governor_llm_openai
     governor_mcp_kit
+    governor_memory_fs
+    governor_memory_mem0
+    governor_memory_service
     governor_monitor_phoenix
     governor_mrg_cli
     governor_runstore_fs
@@ -37,14 +47,24 @@ forbidden_modules =
     governor_agent_worker
     governor_data_science
     governor_decisions_api
+    governor_decisions_keys
     governor_decisions_llm_judge
     governor_ds_tools
     governor_engine
     governor_example
     governor_gateway_agentgateway
+    governor_guard_presidio
+    governor_guard_promptguard
+    governor_guard_remote
+    governor_guard_rules
+    governor_guard_service
     governor_identity_local
     governor_launcher_docker
     governor_llm_anthropic
+    governor_llm_openai
+    governor_memory_fs
+    governor_memory_mem0
+    governor_memory_service
     governor_monitor_phoenix
     governor_mrg_cli
     governor_runstore_fs
@@ -64,13 +84,21 @@ type = forbidden
 source_modules =
     governor_data_science
     governor_decisions_api
+    governor_decisions_keys
     governor_decisions_llm_judge
     governor_ds_tools
     governor_example
     governor_gateway_agentgateway
+    governor_guard_presidio
+    governor_guard_promptguard
+    governor_guard_remote
+    governor_guard_rules
     governor_identity_local
     governor_launcher_docker
     governor_llm_anthropic
+    governor_llm_openai
+    governor_memory_fs
+    governor_memory_mem0
     governor_monitor_phoenix
     governor_runstore_fs
     governor_runtime_pydantic_ai
@@ -78,14 +106,24 @@ forbidden_modules =
     governor_agent_worker
     governor_data_science
     governor_decisions_api
+    governor_decisions_keys
     governor_decisions_llm_judge
     governor_ds_tools
     governor_engine
     governor_example
     governor_gateway_agentgateway
+    governor_guard_presidio
+    governor_guard_promptguard
+    governor_guard_remote
+    governor_guard_rules
+    governor_guard_service
     governor_identity_local
     governor_launcher_docker
     governor_llm_anthropic
+    governor_llm_openai
+    governor_memory_fs
+    governor_memory_mem0
+    governor_memory_service
     governor_monitor_phoenix
     governor_mrg_cli
     governor_runstore_fs

@@ -32,7 +32,7 @@ from governor_core.hooks import (
     PhaseHooks,
     RuntimeCapability,
 )
-from governor_core.ports.runtime import AgentRuntime, PhaseOutcome, PhaseSpec
+from governor_core.ports.runtime import AgentRuntime, PhaseOutcome, PhaseSpec, refuse_before_gateway
 
 __all__ = ["DispatchError", "EventCallback", "InProcessDispatcher", "PhaseDispatcher"]
 
@@ -82,6 +82,7 @@ class _EventTap(BaseGate):
                 structured_content=event.result.structured_content,
                 # As the worker reports it, so on_phase_end can match on it.
                 refusal_code=event.result.refusal_code,
+                reached_gateway=refuse_before_gateway(event.call, self._spec.directive) is None,
                 arguments_preview=json.dumps(event.call.arguments, sort_keys=True, default=str),
                 result_preview=event.result.text,
             )
