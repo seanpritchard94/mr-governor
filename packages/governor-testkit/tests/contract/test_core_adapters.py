@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
+from governor_core.engine.outbox import InMemoryOutbox, MemoryOutbox
 from governor_core.engine.profile import EngineProfile
 from governor_core.engine_policy import NullEnginePolicy
 from governor_core.lifecycle import parse_lifecycle
@@ -41,6 +42,7 @@ from governor_testkit.contracts.launcher import ToolServerLauncherContract
 from governor_testkit.contracts.memory import RefusingMemoryStoreContract
 from governor_testkit.contracts.model import CONTRACT_TOOL, ModelClientContract
 from governor_testkit.contracts.monitor import MonitorContract
+from governor_testkit.contracts.outbox import MemoryOutboxContract
 from governor_testkit.contracts.policy_compiler import PolicyCompilerContract
 from governor_testkit.contracts.run_store import RunStoreContract
 from governor_testkit.contracts.runtime import AgentRuntimeContract
@@ -205,3 +207,9 @@ class TestStubDomainPack(DomainPackContract):
     @pytest.fixture
     def tool_catalog(self) -> ToolCatalog:
         return _stub_pack_catalog()
+
+
+class TestInMemoryOutbox(MemoryOutboxContract):
+    @pytest.fixture
+    def outbox(self) -> MemoryOutbox:
+        return InMemoryOutbox()

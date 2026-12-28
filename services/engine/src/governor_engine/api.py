@@ -101,6 +101,7 @@ def build_app(
     manager: RunManager | None,
     *,
     unavailable: str = "",
+    on_startup: Callable[[], Awaitable[None]] | None = None,
     on_shutdown: Callable[[], Awaitable[None]] | None = None,
     issuer: CredentialIssuer | None = None,
     tokens: VisitTokens | None = None,
@@ -108,6 +109,8 @@ def build_app(
 ) -> Starlette:
     """The API over ``manager``; ``None`` serves only health and answers 503 elsewhere.
 
+    ``on_startup`` runs as the app starts (the composition root starts the
+    memory outbox's publisher there), ``on_shutdown`` as it stops.
     ``issuer`` serves the JWKS and ``tokens`` the refresh endpoint; each
     answers 503 without one. ``access_log`` serves ``POST /v1/logs``, which
     is not routed without one.
@@ -299,6 +302,8 @@ def build_app(
     @asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncIterator[None]:
         try:
+            if on_startup is not None:
+                await on_startup()
             yield
         finally:
             if on_shutdown is not None:

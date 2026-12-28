@@ -406,6 +406,100 @@ def test_an_example_run_passes_through_compose(tmp_path: Path) -> None:
     assert {"list_facts", "add_note", "write_draft", "score_draft"} <= names  # worker spans
 
 
+def _stored_memories(key: str, timeout: float = 60.0) -> list[Json]:
+    """memory-service's stored items whose idempotency key is ``key``, once there are any."""
+    deadline = time.monotonic() + timeout
+    while True:
+        stored = _docker("exec", f"{STACK}-memory-service-1", "cat", "/memory/items.jsonl")
+        mine = [
+            json.loads(line)
+            for line in stored.splitlines()
+            if line.strip() and json.loads(line)["item"]["idempotency_key"] == key
+        ]
+        if mine or time.monotonic() > deadline:
+            return mine
+        time.sleep(1.0)
+
+
+def _example_run(run_id: str, topic: str, out_dir: Path) -> list[Json]:
+    """One example run on ``topic`` to the end; its audit log's entries."""
+    _load_script("example.json")
+    launch = {"topic": topic, "facts": ["The moon pulls the sea.", "Tides come twice a day."]}
+    code, out = _mrg(
+        "submit", "--run-id", run_id, "--launch", json.dumps(launch), "--no-resume", "--follow"
+    )
+    assert code == 0, out
+    assert f"run {run_id}: terminal_success" in out
+    # The audit is written once the gateway's last export has arrived (up to 15 s).
+    audit = out_dir / run_id / "records" / "audit.jsonl"
+    deadline = time.monotonic() + 45
+    while not audit.exists() and time.monotonic() < deadline:
+        code, out = _mrg("results", run_id, "--output", str(out_dir))
+        assert code == 0, out
+        if not audit.exists():
+            time.sleep(2.0)
+    return [json.loads(line) for line in audit.read_text().splitlines() if line.strip()]
+
+
+@pytest.mark.skipif(DOMAIN != "example", reason="the stack serves another domain")
+def test_a_second_run_is_primed_with_the_first_runs_memory(tmp_path: Path) -> None:
+    """Plan 4.3, Phase 4's priming exit: through the gateway, with the engine's own tokens.
+
+    Run 1's distilled fact goes through the engine's SQLite outbox to
+    memory-service on the gateway's shared endpoint, under a memory token for
+    the run's scope; run 2's phases are primed with it, recalled on the same
+    endpoint under the engine's own sub.
+    """
+    from governor_example.memory import memory_scope
+
+    topic = f"Tides {time.time_ns()}"  # a scope of its own, so earlier runs are not recalled
+    scope = "example:" + memory_scope(topic, "unused").key
+    first, second = _run_id("mem-one"), _run_id("mem-two")
+
+    entries = _example_run(first, topic, tmp_path)
+    # Priming recalled through the gateway under the engine's sub; nothing was there yet.
+    recalls = [e for e in entries if e["kind"] == "gateway_call" and e.get("tool") == RECALL]
+    assert recalls and {e["sub"] for e in recalls} == {f"{first}/engine"}
+    assert all(e["status"] == "ok" for e in recalls), recalls
+    [stored] = _stored_memories(f"{first}/run/0")
+    assert stored["item"]["scope"] == scope
+    assert stored["item"]["kind"] == "example.outcome"
+    assert first in stored["item"]["content"]
+
+    _example_run(second, topic, tmp_path)
+    spans = _spans(second, {"phase.Collect", "phase.Write"})
+    for name in ("phase.Collect", "phase.Write"):
+        [phase] = [s for s in spans if s["name"] == name]
+        assert phase["attributes"]["governor.phase.recalled_memories"] >= 1, name
+        assert first in str(phase["attributes"].get("input.value", "")), name
+    # Run 2's own fact is delivered too, in its own key.
+    assert _stored_memories(f"{second}/run/0")
+
+
+RECALL = "memory/recall_memory"
+
+
+@pytest.mark.skipif(DOMAIN != "example", reason="the stack serves another domain")
+def test_a_run_survives_a_memory_outage_and_its_fact_is_delivered_later(tmp_path: Path) -> None:
+    """Plan 4.3: memory fails open. With memory-service stopped the run still
+    succeeds (priming finds nothing), its fact waits in the engine's outbox
+    volume, and it is delivered once the service is back."""
+    from governor_example.memory import memory_scope
+
+    topic = f"Tides {time.time_ns()}"
+    run_id = _run_id("mem-down")
+    service = f"{STACK}-memory-service-1"
+    _docker("stop", service)
+    try:
+        entries = _example_run(run_id, topic, tmp_path)
+        recalls = [e for e in entries if e["kind"] == "gateway_call" and e.get("tool") == RECALL]
+        assert all(e["status"] != "ok" for e in recalls), recalls
+    finally:
+        _docker("start", service)
+    [stored] = _stored_memories(f"{run_id}/run/0", timeout=420)
+    assert stored["item"]["scope"] == "example:" + memory_scope(topic, "unused").key
+
+
 @pytest.mark.skipif(DOMAIN != "data-science", reason="the stack serves another domain")
 def test_a_data_science_run_passes_through_compose(tmp_path: Path) -> None:
     _load_script("data-science.json")

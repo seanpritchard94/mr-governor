@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import ssl
 from contextlib import AbstractAsyncContextManager
@@ -15,6 +16,7 @@ from starlette.applications import Starlette
 
 from governor_core.composition import Resolver, StartupReport, compose
 from governor_core.engine import ToolSessionFactory, WorkflowEngine
+from governor_core.engine.outbox import OutboxError
 from governor_core.errors import ConfigurationError
 from governor_core.events import EventBus
 from governor_core.fail_mode import FailMode
@@ -37,6 +39,7 @@ from governor_core.ports.tools import ToolSession
 from governor_core.registry import AdapterOptions, Port, Registry, parse_options
 from governor_engine.api import AccessLogReceiver, build_app
 from governor_engine.dispatcher import HttpPhaseDispatcher
+from governor_engine.outbox import SqliteOutbox
 from governor_engine.records import AuditRecorder
 from governor_engine.runs import RunManager
 from governor_engine.settings import EngineSettings
@@ -168,6 +171,16 @@ def access_log_receiver(key_file: str, call_log: CallLog) -> AccessLogReceiver:
     return AccessLogReceiver(key=SecretStr(key), ingest=ingest)
 
 
+def _outbox(settings: EngineSettings) -> SqliteOutbox | None:
+    """The memory outbox the settings name (plan 4.3); a file it cannot open stops the engine."""
+    if settings.outbox_path is None:
+        return None
+    try:
+        return SqliteOutbox(settings.outbox_path)
+    except OutboxError as exc:
+        raise ConfigurationError(f"cannot open the memory outbox: {exc}") from exc
+
+
 def wire(
     settings: EngineSettings, adapters: Resolver, registries: Registries | None = None
 ) -> EngineService:
@@ -199,6 +212,7 @@ def wire(
     client = httpx2.AsyncClient(
         base_url=str(settings.worker_url).rstrip("/"), verify=_ssl_context(settings)
     )
+    outbox = _outbox(settings)
     engine = WorkflowEngine(
         domain=domain,
         dispatcher=HttpPhaseDispatcher(client),
@@ -217,17 +231,33 @@ def wire(
         max_iterations=settings.max_iterations,
         token_ttl=timedelta(seconds=settings.token_ttl_seconds),
         engine_token_ttl=timedelta(seconds=settings.engine_token_ttl_seconds),
+        outbox=outbox,
     )
     manager = RunManager(engine, bus, recorder, run_store)
+    publisher = engine.memory_publisher
+    background: list[asyncio.Task[None]] = []
+
+    async def startup() -> None:
+        if publisher is not None:
+            # Delivers what an earlier engine left in the outbox, then new facts.
+            background.append(asyncio.create_task(publisher.run(), name="memory-outbox"))
 
     async def shutdown() -> None:
         try:
+            for task in background:
+                task.cancel()
+            await asyncio.gather(*background, return_exceptions=True)
             await client.aclose()
         finally:
             monitor.shutdown()
 
     app = build_app(
-        manager, on_shutdown=shutdown, issuer=issuer, tokens=engine.tokens, access_log=access_log
+        manager,
+        on_startup=startup,
+        on_shutdown=shutdown,
+        issuer=issuer,
+        tokens=engine.tokens,
+        access_log=access_log,
     )
     return EngineService(settings, app, manager)
 

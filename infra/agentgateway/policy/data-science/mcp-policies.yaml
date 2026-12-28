@@ -6,7 +6,7 @@
 # `mcp.policies`, beside the deployment's `jwtAuth`.
 authorization:
   rules:
-  - require: request.path == "/runs/" + jwt.run_id + "/mcp" || (jwt.role == "catalog" && request.path == "/mcp")
+  - require: request.path == "/runs/" + jwt.run_id + "/mcp" || (jwt.role in ["catalog", "ds.engine"] && request.path == "/mcp")
 mcpAuthorization:
   rules:
   - allow: jwt.role == "ds.cleaning" && (mcp.tool.target + "/" + mcp.tool.name) in ["ds-tools/add_missing_indicator", "ds-tools/add_percentile_indicator", "ds-tools/aggregate_dataset", "ds-tools/augment_with_external", "ds-tools/binarize_target", "ds-tools/cast_dtype", "ds-tools/concat_train_test", "ds-tools/detect_sentinels", "ds-tools/drop_columns", "ds-tools/get_job_status", "ds-tools/get_stats", "ds-tools/impute_knn", "ds-tools/impute_nulls", "ds-tools/list_datasets", "ds-tools/log_transform", "ds-tools/merge_datasets", "ds-tools/replace_values", "ds-tools/winsorize_columns"]

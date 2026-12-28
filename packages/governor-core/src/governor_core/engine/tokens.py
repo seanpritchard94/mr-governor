@@ -13,8 +13,12 @@ to ask for and when.
   reports). Job-status polls are not counted (:func:`spend_of`).
   :meth:`VisitTokens.close` stops refresh when the visit ends, so its last
   token dies within its lifetime.
-- **The engine token.** One per run, for the control-plane tools, memory
-  recall and memory writes, with the run's ``run_id`` and ``mem_scope``.
+- **The engine token.** One per run, for the control-plane tools. It is
+  minted before preflight finds the memory scope, so it carries none.
+- **Memory tokens.** The engine's memory calls (priming at phase start, and
+  each outbox delivery) each use a short-lived engine token minted for that
+  use, with the engine's ``sub``, the engine role and the memory scope
+  (:meth:`VisitTokens.memory_token`, decision record 0018 item 5).
 - **The catalog token.** The ``catalog`` role, living seconds, held only by
   the engine to list tools (architecture 6.6, 7.2), never sent to a worker.
 - **Probe tokens.** For the launcher's readiness probe (plan 2.3): the run's
@@ -51,6 +55,7 @@ from governor_core.types.base import FrozenModel
 __all__ = [
     "CATALOG_TOKEN_TTL",
     "ENGINE_AUDIENCE",
+    "MEMORY_TOKEN_TTL",
     "PHASE_AUDIENCE",
     "PROBE_TOKEN_TTL",
     "RefreshRefusal",
@@ -67,6 +72,8 @@ PHASE_AUDIENCE = ("mcp-gateway", "llm-gateway")
 ENGINE_AUDIENCE = ("mcp-gateway",)
 """The engine makes no model calls of its own (decision questions go through 7.3's client)."""
 CATALOG_TOKEN_TTL = timedelta(seconds=30)
+MEMORY_TOKEN_TTL = timedelta(minutes=2)
+"""One memory use: a priming recall, or one batch of outbox deliveries."""
 PROBE_TOKEN_TTL = timedelta(minutes=10)
 """Long enough for a launch's health wait and readiness probe (minutes, not seconds)."""
 
@@ -256,6 +263,26 @@ class VisitTokens:
         self, *, run_id: str, role: str, mem_scope: str | None, ttl: timedelta
     ) -> IssuedToken:
         """The run's engine token, for control-plane tools and memory."""
+        return await self.issuer.mint(
+            TokenRequest(
+                run_id=run_id,
+                sub=engine_sub(run_id),
+                role=role,
+                mem_scope=mem_scope,
+                audience=ENGINE_AUDIENCE,
+                ttl=ttl,
+            )
+        )
+
+    async def memory_token(
+        self, *, run_id: str, role: str, mem_scope: str, ttl: timedelta = MEMORY_TOKEN_TTL
+    ) -> IssuedToken:
+        """A short-lived engine token for one memory use, scoped to ``mem_scope``.
+
+        memory-service takes the scope from it and accepts a write only from
+        the run's engine ``sub`` (decision record 0018). It lives minutes, so
+        the outbox mints one per delivery batch, also after the run has ended.
+        """
         return await self.issuer.mint(
             TokenRequest(
                 run_id=run_id,

@@ -29,12 +29,14 @@
 #    across `up`s, so tokens and the JWKS survive an engine restart;
 # 7. prepares memory-service's store volume (memory-fs, plan 4.1), owned by
 #    its user and closed to everyone else. Memories persist across `up`s.
-# 7. writes the gateway's trust bundle (the system CAs and the stack's CA),
+# 8. writes the gateway's trust bundle (the system CAs and the stack's CA),
 #    which it uses for the engine's JWKS (SSL_CERT_FILE, plan 2.3), so a
 #    live provider's public certificate still verifies;
-# 8. prepares the engine's call-log volume (plan 2.4): the gateway's record
+# 9. prepares the engine's call-log volume (plan 2.4): the gateway's record
 #    of every tool call, which the engine keeps across restarts, owned by the
-#    engine's user and closed to everyone else.
+#    engine's user and closed to everyone else;
+# 10. prepares the engine's memory-outbox volume (plan 4.3) the same way:
+#    facts waiting for memory-service survive an engine restart.
 set -eu
 
 /seed/certs/generate.sh /certs /host-ca
@@ -95,6 +97,11 @@ chmod 700 /memory
 mkdir -p /call-log
 chown 10001:10001 /call-log
 chmod 700 /call-log
+
+# The engine's memory outbox (plan 4.3), the engine's alone.
+mkdir -p /outbox
+chown 10001:10001 /outbox
+chmod 700 /outbox
 mkdir -p /certs/gateway-trust
 cat /etc/ssl/certs/ca-certificates.crt /certs/ca/ca.crt >/certs/gateway-trust/bundle.pem
 chmod 644 /certs/gateway-trust/bundle.pem

@@ -19,7 +19,10 @@ SDK, with every message put through JSON (:class:`WireTransport`):
   cannot probe for tools.
 - **Run binding.** A target mounted for a run is reached only through that
   run's endpoint (``/runs/<run_id>/mcp``), and only with a token for that
-  run. A token for another run gets HTTP 403 on every request.
+  run. A token for another run gets HTTP 403 on every request. The shared
+  endpoint (``/mcp``, ``shared=True``) routes only the shared targets, and
+  only for the ``catalog`` role and engine roles (the outbox delivers there,
+  plan 4.3); any other role gets HTTP 403.
 - **Denials are classified on the wire shape.** The gateway builds the
   reply agentgateway would send (:class:`RpcErrorReply`) and the session
   turns it into an exception with
@@ -55,7 +58,7 @@ from mcp.types import CallToolResult, TextContent
 from pydantic import SecretStr
 
 from governor_core.budget import utc_now
-from governor_core.policy.model import Action, PolicyModel
+from governor_core.policy.model import CATALOG_ROLE, Action, PolicyModel, RoleKind
 from governor_core.policy.names import TARGET_PATTERN, QualifiedTool
 from governor_core.ports.call_log import CallKind, CallRecord, CallStatus
 from governor_core.ports.tools import (
@@ -170,15 +173,25 @@ class FakeGateway:
         token: SecretStr | str | TokenClaims,
         *,
         endpoint: str | None = None,
+        shared: bool = False,
     ) -> AsyncIterator[FakeToolSession]:
         """A ``ToolSession`` for ``token`` on the endpoint of run ``endpoint``.
 
         ``endpoint`` defaults to the token's own run, as a worker connects to
         its run's endpoint. Pass another run's id to test the run binding.
+        ``shared`` opens the shared endpoint (``/mcp``) instead.
         """
         claims = self._claims(token)
-        endpoint_run = endpoint if endpoint is not None else claims.run_id
-        bound = endpoint_run == claims.run_id
+        endpoint_run: str | None
+        if shared:
+            endpoint_run = None
+            role = self.policy.roles.get(claims.role)
+            bound = claims.role == CATALOG_ROLE or (
+                role is not None and role.kind is RoleKind.ENGINE
+            )
+        else:
+            endpoint_run = endpoint if endpoint is not None else claims.run_id
+            bound = endpoint_run == claims.run_id
         try:
             async with AsyncExitStack() as stack:
                 clients: dict[str, Client] = {}

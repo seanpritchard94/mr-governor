@@ -64,10 +64,15 @@ def test_the_catalog_role_lists_and_the_overlay_requires() -> None:
 
 
 def test_the_run_binding_is_a_static_path_rule() -> None:
-    assert _compiled()["authorization"] == {"rules": [{"require": run_binding()}]}
+    """The shared endpoint admits the catalog role and the engine roles (plan 4.3)."""
+    assert _compiled()["authorization"] == {"rules": [{"require": run_binding(["x.engine"])}]}
+    assert run_binding(["x.engine"]) == (
+        'request.path == "/runs/" + jwt.run_id + "/mcp" '
+        '|| (jwt.role in ["catalog", "x.engine"] && request.path == "/mcp")'
+    )
     assert run_binding() == (
         'request.path == "/runs/" + jwt.run_id + "/mcp" '
-        '|| (jwt.role == "catalog" && request.path == "/mcp")'
+        '|| (jwt.role in ["catalog"] && request.path == "/mcp")'
     )
 
 

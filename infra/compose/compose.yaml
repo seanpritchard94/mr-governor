@@ -71,6 +71,7 @@ services:
       - engine-keys:/engine-keys
       - memory:/memory
       - call-log:/call-log
+      - outbox:/outbox
     environment:
       MRG_GATEWAY_CONTROL_IP: *gateway-control-ip
       # Picks the compiled policy the gateway enforces (plan 2.3).
@@ -195,6 +196,11 @@ services:
       # The audit log takes its tool calls from it.
       GOVERNOR_CALL_LOG: '{"adapter": "agentgateway", "options": {"path": "/call-log/calls.jsonl"}}'
       GOVERNOR_RUN_STORE: '{"adapter": "fs", "options": {"root": "/runstore"}}'
+      # The memory outbox (plan 4.3): distilled facts wait here, on the
+      # engine's own volume, until memory-service has them. They are
+      # delivered on the gateway's shared endpoint, which outlives each run's.
+      GOVERNOR_OUTBOX_PATH: /outbox/outbox.sqlite3
+      GOVERNOR_GATEWAY_MCP_URL: https://agentgateway:3443/mcp
       GOVERNOR_TOOL_SESSIONS: '{"adapter": "mcp", "options": {"ca_file": "/certs/ca/ca.crt"}}'
       GOVERNOR_MONITOR: '{"adapter": "phoenix", "options": {"endpoint": "https://phoenix:6006/v1/traces", "ca_file": "/certs/ca/ca.crt"}}'
       # The only images the launcher starts: the ids of the images just built.
@@ -232,6 +238,8 @@ services:
       - engine-keys:/keys
       # The gateway's call records (the CallLog): the engine's alone too.
       - call-log:/call-log
+      # The memory outbox (plan 4.3): the engine's alone.
+      - outbox:/outbox
       - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: engine}}
       - *ca-cert
     # The run API, for mrg-cli: the host's loopback only. Docker publishes a
@@ -240,7 +248,6 @@ services:
       - "127.0.0.1:${MRG_ENGINE_PORT:-8443}:8443"
     # memory: so memory-service can fetch the JWKS from the engine.
     networks: [control, telemetry, engine-edge, memory]
-    networks: [control, telemetry, engine-edge]
     # First of the three: the gateway needs its JWKS, and the worker the
     # gateway. The engine reaches neither until a run starts.
     depends_on:
@@ -325,3 +332,5 @@ volumes:
   # memory-service's store (memory-fs), its alone.
   memory:
   call-log:
+  # The engine's memory outbox (SQLite, plan 4.3).
+  outbox:

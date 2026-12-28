@@ -86,9 +86,9 @@ def gateway_for(*roles: Role, clock: Clock, run_id: str | None = RUN) -> FakeGat
     return gateway
 
 
-def listed(gateway: FakeGateway, token: TokenClaims, **kwargs: str) -> list[str]:
+def listed(gateway: FakeGateway, token: TokenClaims, endpoint: str | None = None) -> list[str]:
     async def go() -> list[str]:
-        async with gateway.session(token, **kwargs) as session:
+        async with gateway.session(token, endpoint=endpoint) as session:
             return sorted(spec.name for spec in await session.list_tools())
 
     return run(go())
@@ -161,6 +161,28 @@ def test_a_token_for_another_run_gets_403(clock: Clock) -> None:
 def test_a_shared_target_is_reachable_from_every_run(clock: Clock) -> None:
     gateway = gateway_for(role("r", "contract/echo"), clock=clock, run_id=None)
     assert listed(gateway, claims("r", run_id="run-7")) == ["contract/echo"]
+
+
+def test_the_shared_endpoint_serves_shared_targets_to_engine_and_catalog_roles_only(
+    clock: Clock,
+) -> None:
+    """``/mcp`` (plan 4.3): the outbox's engine token and the catalog token, and no agent role."""
+    gateway = gateway_for(
+        role("r", "contract/echo"),
+        role("e", "contract/echo", kind=RoleKind.ENGINE),
+        clock=clock,
+        run_id=None,
+    )
+    gateway.mount("contract", sample_server(), run_id=RUN)
+
+    async def shared(token: TokenClaims) -> list[str]:
+        async with gateway.session(token, shared=True) as session:
+            return sorted(spec.name for spec in await session.list_tools())
+
+    assert run(shared(claims("e"))) == ["contract/echo"]
+    assert "contract/echo" in run(shared(claims(CATALOG_ROLE)))
+    with pytest.raises(ToolSessionError, match="403"):
+        run(shared(claims("r")))
 
 
 def test_an_expired_token_is_unauthenticated_not_denied(clock: Clock) -> None:
