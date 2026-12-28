@@ -98,6 +98,7 @@ __all__ = [
     "KitServer",
     "ToolContext",
     "ToolFn",
+    "call_result",
     "catalog_from_listing",
     "control_plane_tools",
 ]
@@ -164,8 +165,12 @@ def _result(result: JobResult) -> types.CallToolResult:
     )
 
 
-def _output(output: ToolOutput) -> types.CallToolResult:
+def call_result(output: ToolOutput) -> types.CallToolResult:
+    """A tool's output as an MCP ``tools/call`` result (for servers not built on ``KitServer``)."""
     return _result(render(output))
+
+
+_output = call_result
 
 
 def _error(message: str, code: ErrorCode, **data: JsonValue) -> types.CallToolResult:

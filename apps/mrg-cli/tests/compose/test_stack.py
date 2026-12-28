@@ -204,8 +204,10 @@ from governor_core.ports.credentials import TokenRequest
 from governor_identity_local import LocalCredentialIssuer, RotationPolicy
 
 run, scope, other = sys.argv[1], sys.argv[2], sys.argv[3]
+# A policy that never rotates: the probe only signs with the key the engine
+# already has, and never writes to the engine's key volume.
 issuer = LocalCredentialIssuer(Path("/keys"), issuer="https://engine:8443", policy=RotationPolicy(
-    rotate_every=timedelta(days=7), publish_ahead=timedelta(minutes=10),
+    rotate_every=timedelta(days=36500), publish_ahead=timedelta(minutes=10),
     max_token_ttl=timedelta(hours=13)))
 
 async def mint(sub, mem_scope, audience):

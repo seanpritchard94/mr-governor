@@ -124,13 +124,14 @@ def test_a_jwks_that_cannot_be_read_refuses_every_token(tokens: Tokens) -> None:
         verify(tokens.verifier(), tokens.mint())
 
 
-def test_a_jwks_that_is_not_json_refuses_every_token(tokens: Tokens) -> None:
+@pytest.mark.parametrize("body", ["[]", '"keys"', "<html>"])
+def test_a_jwks_that_is_not_a_json_object_refuses_every_token(tokens: Tokens, body: str) -> None:
     verifier = JwksVerifier(
         jwks_url=JWKS_URL,
         issuer=ISSUER,
         audience="mcp-gateway",
         client=httpx2.AsyncClient(
-            transport=httpx2.MockTransport(lambda r: httpx2.Response(200, text="<html>"))
+            transport=httpx2.MockTransport(lambda r: httpx2.Response(200, text=body))
         ),
         clock=lambda: 0.0,
     )

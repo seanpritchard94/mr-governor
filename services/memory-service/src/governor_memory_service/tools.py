@@ -51,7 +51,8 @@ from governor_core.ports.memory import (
     MemoryUnavailableError,
 )
 from governor_core.types.json import JsonObject, JsonValue
-from governor_mcp_kit.schemas import ToolOutput, ToolParams, render
+from governor_mcp_kit.schemas import ToolOutput, ToolParams
+from governor_mcp_kit.server import call_result
 from governor_memory_service.auth import (
     MemoryClaims,
     TokenError,
@@ -136,16 +137,7 @@ _DESCRIPTIONS = {
 
 
 def _error(message: str, code: MemoryRefusal, **data: JsonValue) -> types.CallToolResult:
-    return _result(ToolOutput.error(message, code, **data))
-
-
-def _result(output: ToolOutput) -> types.CallToolResult:
-    rendered = render(output)
-    return types.CallToolResult(
-        content=[types.TextContent(type="text", text=rendered.text)],
-        structured_content=rendered.structured_content,
-        is_error=rendered.is_error,
-    )
+    return call_result(ToolOutput.error(message, code, **data))
 
 
 def _hit(hit: MemoryHit) -> JsonObject:
@@ -207,9 +199,9 @@ class MemoryTools:
             return _error(f"Invalid arguments for {name}: {exc}", MemoryRefusal.INVALID_PARAMS)
         try:
             if isinstance(params, RecallParams):
-                return _result(await self._recall(claims, claims.mem_scope, params))
+                return call_result(await self._recall(claims, claims.mem_scope, params))
             assert isinstance(params, RememberParams)
-            return _result(await self._remember(claims, claims.mem_scope, params))
+            return call_result(await self._remember(claims, claims.mem_scope, params))
         except _Refused as refused:
             return _error(str(refused), refused.code)
         except MemoryUnavailableError as exc:

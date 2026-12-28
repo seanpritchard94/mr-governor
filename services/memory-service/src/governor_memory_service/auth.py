@@ -28,7 +28,6 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 
 from governor_core.ports.credentials import JWKS_MAX_AGE_SECONDS
 from governor_core.types.ids import RunId
-from governor_core.types.json import JsonObject
 
 __all__ = [
     "ALGORITHM",
@@ -166,7 +165,9 @@ class JwksVerifier:
         try:
             response = await self._client.get(self._url)
             response.raise_for_status()
-            body: JsonObject = response.json()
+            body = response.json()
+            if not isinstance(body, dict):
+                raise ValueError("the JWKS is not a JSON object")
             jwk_set = jwt.PyJWKSet.from_dict(body)
         except (httpx2.HTTPError, ValueError, jwt.PyJWTError) as exc:
             # Fail closed: no key set, no verified token.
