@@ -96,8 +96,6 @@ class DockerLauncherOptions(BaseModel):
     """1.45 is the first Engine API with volume subpaths, which the run-store mounts use."""
     network: str = Field(min_length=1)
     """The Docker network the gateway reaches launched containers on."""
-    host_template: str = "{target}-{run_id}"
-    """The container's DNS alias on ``network`` (decision record 0001 names it so)."""
     scheme: str = Field(default="https", pattern=r"^https?$")
     port: int = Field(default=8443, ge=1, le=65535)
     mcp_path: str = Field(default="/mcp", pattern=_ABSOLUTE)
@@ -109,13 +107,3 @@ class DockerLauncherOptions(BaseModel):
     health_timeout_seconds: PositiveFloat = 120.0
     poll_interval_seconds: PositiveFloat = 0.5
     stop_timeout_seconds: int = Field(default=10, ge=0)
-
-    @model_validator(mode="after")
-    def _template_names_only_target_and_run(self) -> Self:
-        try:
-            self.host_template.format(target="t", run_id="r")
-        except (KeyError, IndexError, ValueError) as exc:
-            raise ValueError(
-                f"host_template may use only {{target}} and {{run_id}}: {exc}"
-            ) from exc
-        return self

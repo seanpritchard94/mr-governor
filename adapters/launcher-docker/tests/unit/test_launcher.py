@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +13,7 @@ import pytest
 from governor_core.ports.launcher import ImageRef, LaunchedTarget, LaunchError, LaunchRequest
 from governor_core.registry import AdapterOptionsError
 from governor_core.types.json import JsonObject
-from governor_launcher_docker import DockerLauncher, container_name
+from governor_launcher_docker import DockerLauncher, container_name, network_alias
 from governor_launcher_docker.fakes import FakeAgentgateway, FakeDocker, FakeTime, build_launcher
 from governor_launcher_docker.launcher import (
     ENV_LAUNCH_OPTIONS,
@@ -72,16 +73,16 @@ def test_launch_starts_registers_and_returns_the_runs_gateway_endpoint(tmp_path:
     assert container.spec["Image"] == IMAGE_ID
     assert container.spec["Labels"][LABEL_RUN_ID] == "run-1"
     assert container.spec["HostConfig"]["NetworkMode"] == "mrg"
-    assert container.spec["NetworkingConfig"]["EndpointsConfig"]["mrg"]["Aliases"] == [
-        "ds-tools-run-1"
-    ]
+    alias = network_alias("ds-tools", "run-1")
+    assert alias.startswith("ds-tools-run-1-")
+    assert container.spec["NetworkingConfig"]["EndpointsConfig"]["mrg"]["Aliases"] == [alias]
     env = env_of(container.spec)
     assert env[ENV_RUN_ID] == "run-1"
     assert json.loads(env[ENV_LAUNCH_OPTIONS]) == OPTIONS
     assert env[ENV_RUN_STORE_ROOT] == "/runstore"
     assert env["MRG_MCP_TLS_CERT_FILE"] == "/certs/tls.crt"
     target = world.gateway.targets["/runs/run-1/mcp:ds-tools"]
-    assert target["mcp"] == {"host": "https://ds-tools-run-1:8443/mcp"}
+    assert target["mcp"] == {"host": f"https://{alias}:8443/mcp"}
     # It waited for the health check, then for the gateway's reload.
     assert world.time.slept
 
@@ -249,7 +250,8 @@ def test_the_loader_validates_its_options(tmp_path: Path) -> None:
                 "network": "mrg",
                 "run_store": {"volume": "v", "local_root": str(tmp_path)},
                 "gateway": {"admin_url": "http://a:1", "mcp_url": "https://a:2"},
-                "host_template": "{target}-{nope}",
+                # The alias is derived (network_alias), never configured.
+                "host_template": "{target}-{run_id}",
             }
         )
     launcher = load(
@@ -311,3 +313,49 @@ def test_a_cancelled_create_never_removes_another_launchs_container(tmp_path: Pa
     assert world.docker.by_name("mrg-ds-tools-run-1") is not None
     assert world.docker.removed == []
     assert world.gateway.deleted == []
+
+
+_DNS_LABEL = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
+LONGEST_RUN_ID = "R" + "un.id_" * 21 + "x"  # 128 characters, the most the core accepts
+
+
+def test_a_128_character_run_id_gets_a_dns_safe_alias_the_gateway_uses(tmp_path: Path) -> None:
+    assert len(LONGEST_RUN_ID) == 128
+    world = World(tmp_path)
+    world.launch(request(run_id=LONGEST_RUN_ID))
+    container = world.docker.by_name(container_name("ds-tools", LONGEST_RUN_ID))
+    assert container is not None and container.status == "running"
+    (alias,) = container.spec["NetworkingConfig"]["EndpointsConfig"]["mrg"]["Aliases"]
+    assert _DNS_LABEL.fullmatch(alias) and len(alias) <= 63
+    assert alias.startswith("ds-tools-r")
+    # The gateway is registered against exactly the alias the container answers to.
+    target = world.gateway.targets[f"/runs/{LONGEST_RUN_ID}/mcp:ds-tools"]
+    assert target["mcp"] == {"host": f"https://{alias}:8443/mcp"}
+    # The run id itself is carried whole where the container needs it.
+    assert env_of(container.spec)[ENV_RUN_ID] == LONGEST_RUN_ID
+    assert container.spec["Labels"][LABEL_RUN_ID] == LONGEST_RUN_ID
+
+
+@pytest.mark.parametrize(
+    ("target", "run_id"),
+    [("ds-tools", "run-1"), ("ds-tools", LONGEST_RUN_ID), ("a.b", "_"), ("...", "9")],
+)
+def test_every_alias_is_one_dns_label(target: str, run_id: str) -> None:
+    alias = network_alias(target, run_id)
+    assert _DNS_LABEL.fullmatch(alias), alias
+    assert network_alias(target, run_id) == alias
+
+
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        (("ds-tools", "Run-A"), ("ds-tools", "run-a")),
+        (("ds-tools", "a.b"), ("ds-tools", "a-b")),
+        (("ds-tools", "a_b"), ("ds-tools", "a-b")),
+        (("ds-tools", LONGEST_RUN_ID), ("ds-tools", LONGEST_RUN_ID[:-1] + "y")),
+        (("ds-tools", "run-1"), ("notes", "run-1")),
+        (("ds", "tools-run"), ("ds-tools", "run")),
+    ],
+)
+def test_aliases_differ_per_run_and_target(one: tuple[str, str], other: tuple[str, str]) -> None:
+    assert network_alias(*one) != network_alias(*other)

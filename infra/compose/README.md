@@ -44,7 +44,7 @@ Volumes: `mrg-certs` (the CA and one directory per service; each service mounts 
 
 ## TLS
 
-Every hop between containers is HTTPS and verified against the development CA. The launched tool servers share one certificate, for `tool-server.mrg.internal`, and the gateway verifies them against that name (`backendTLS.hostname` in the launcher's `target_policies`) rather than against each container's alias `<target>-<run_id>`, so the certificate does not depend on the run id. The engine's certificate also covers `localhost`, for `mrg-cli` on the host, which trusts `infra/certs/out/ca.crt` (copied there by `init`).
+Every hop between containers is HTTPS and verified against the development CA. The launched tool servers share one certificate, for `tool-server.mrg.internal`, and the gateway verifies them against that name (`backendTLS.hostname` in the launcher's `target_policies`) rather than against each container's network alias (a DNS label derived from `<target>-<run_id>` and a hash of both, so it fits DNS for any run id), so the certificate does not depend on the run id. The engine's certificate also covers `localhost`, for `mrg-cli` on the host, which trusts `infra/certs/out/ca.crt` (copied there by `init`).
 
 ## Settings
 
