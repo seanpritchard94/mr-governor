@@ -195,3 +195,27 @@ def test_an_unsafe_entry_name_from_the_engine_is_refused(tmp_path: Path) -> None
     for name in ("../x", "/etc/passwd", "a/../../x", ""):
         with pytest.raises(EngineError):
             _safe_path(tmp_path, name)
+
+
+def test_results_of_a_run_an_earlier_engine_finished_come_from_the_store(
+    engine: Engine, tmp_path: Path
+) -> None:
+    asyncio.run(
+        engine.store.write(
+            StoredRef(run_id="old-run", tree=StoreTree.RECORDS, name="summary.json"), b"{}"
+        )
+    )
+    code, out, _ = engine.mrg("results", "old-run", "--output", str(tmp_path))
+    assert code == 0
+    assert "not in this engine's memory" in out
+    assert (tmp_path / "old-run" / "records" / "summary.json").read_bytes() == b"{}"
+    code, _, err = engine.mrg("results", "old-run")
+    assert code == 2 and "HTTP 404" in err
+
+
+def test_a_missing_ca_file_is_an_error_not_a_traceback(tmp_path: Path) -> None:
+    out, err = io.StringIO(), io.StringIO()
+    settings = CliSettings(ca_file=str(tmp_path / "missing.crt"))
+    code = run(("status", "r"), out=out, err=err, settings=settings)
+    assert code == 2
+    assert err.getvalue().startswith("mrg: cannot load the CA file")

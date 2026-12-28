@@ -23,9 +23,10 @@ engine on the host's loopback) and ``MRG_CA_FILE`` (the CA that signed the
 engine's certificate: the compose stack's ``infra/certs/out/ca.crt``; the
 system store when unset).
 
-Exit codes: 0 when the command worked (for ``--follow`` and ``results``, when
-the run ended in success), 1 when the run did not succeed, 2 for a usage
-error or when the engine refused or could not be reached.
+Exit codes: 0 when the command worked (for ``--follow``, ``status`` and
+``results``, when the run, if it has ended, ended in success), 1 when the run
+did not succeed (or, for ``results``, is still running), 2 for a usage error
+or when the engine refused or could not be reached.
 """
 
 from __future__ import annotations
@@ -225,6 +226,30 @@ async def _download(client: EngineClient, run_id: str, output: Path, out: TextIO
             print(f"wrote {target}", file=out)
 
 
+async def _results(client: EngineClient, run_id: str, output: str | None, out: TextIO) -> int:
+    """The run's summary, and its files under ``output``.
+
+    The engine knows only the runs its own process ran; a run an earlier
+    engine process finished is still on the run store, so with ``output`` its
+    files are fetched without the summary.
+    """
+    try:
+        view = await client.status(run_id)
+    except EngineError as exc:
+        if exc.status != 404 or not output:
+            raise
+        print(f"run {run_id} is not in this engine's memory; fetching its files", file=out)
+        await _download(client, run_id, Path(output), out)
+        return EXIT_OK
+    if view.status is RunStatus.RUNNING or view.result is None:
+        print(f"run {view.run_id} is still running", file=out)
+        return EXIT_RUN_FAILED
+    print(_summary(view.result), file=out)
+    if output:
+        await _download(client, view.run_id, Path(output), out)
+    return _exit_for(view)
+
+
 async def _command(args: argparse.Namespace, client: EngineClient, out: TextIO) -> int:
     async with client:
         match args.command:
@@ -247,14 +272,7 @@ async def _command(args: argparse.Namespace, client: EngineClient, out: TextIO) 
                 print(f"cancelling {view.run_id}", file=out)
                 return EXIT_OK
             case "results":
-                view = await client.status(args.run_id)
-                if view.status is RunStatus.RUNNING or view.result is None:
-                    print(f"run {view.run_id} is still running", file=out)
-                    return EXIT_RUN_FAILED
-                print(_summary(view.result), file=out)
-                if args.output:
-                    await _download(client, view.run_id, Path(args.output), out)
-                return _exit_for(view)
+                return await _results(client, args.run_id, args.output, out)
     raise UsageError(f"unknown command {args.command!r}")
 
 

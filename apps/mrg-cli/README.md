@@ -22,8 +22,8 @@ uv run mrg results RUN_ID --output results/   # records/ and artifacts/ under re
 | `--restart-from PHASE` | Restart from that phase's boundary. |
 | `--follow` | Print each event (`<kind> <json>`) until the run ends, then its summary. |
 
-Settings: `MRG_ENGINE_URL` (default `https://localhost:8443`) and `MRG_CA_FILE`, overridden by `--engine` and `--ca-file`. Exit codes: 0 when the command worked (and, for `--follow`, `status` and `results`, the run ended in success), 1 when the run did not succeed or is still running, 2 for a usage error or an engine that refused or could not be reached.
+Settings: `MRG_ENGINE_URL` (default `https://localhost:8443`) and `MRG_CA_FILE`, overridden by `--engine` and `--ca-file`. Exit codes: 0 when the command worked (and, for `--follow`, `status` and `results`, a run that has ended ended in success; `status` of a running run is 0), 1 when the run did not succeed or, for `results`, is still running, 2 for a usage error, a CA file that cannot be loaded, or an engine that refused or could not be reached.
 
-Results come from the engine's `GET /runs/{run_id}/files/{records|artifacts}`, read from the run store, so a run an earlier engine process finished can still be fetched. Checkpoints are never served.
+Results come from the engine's `GET /runs/{run_id}/files/{records|artifacts}`, read from the run store, so `mrg results RUN_ID --output DIR` still fetches a run an earlier engine process finished (without its summary, which only the process that ran it holds). Checkpoints are never served.
 
 Tests: `tests/unit/` drives `mrg` against the engine's real run API in process; `tests/compose/` (marked `compose`, run by `make stack-test`) drives it against the compose stack.

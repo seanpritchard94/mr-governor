@@ -118,9 +118,14 @@ class EngineClient:
         timeout: float = 30.0,
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
-        context: ssl.SSLContext | bool = (
-            ssl.create_default_context(cafile=verify) if isinstance(verify, str) else verify
-        )
+        context: ssl.SSLContext | bool
+        if not isinstance(verify, str):
+            context = verify
+        else:
+            try:
+                context = ssl.create_default_context(cafile=verify)
+            except (OSError, ssl.SSLError) as exc:
+                raise EngineError(f"cannot load the CA file {verify}: {exc}") from exc
         self._http = httpx2.AsyncClient(
             base_url=base_url.rstrip("/"),
             verify=context,
