@@ -1009,3 +1009,84 @@ def test_the_worker_gets_no_catalog_listing_from_the_engine(mint: Mint) -> None:
         _docker("exec", f"{STACK}-agent-worker-1", "python", "-c", _CATALOG_PROBE, token)
     )
     assert out == {"none": 401, "phase": 401, "key_mounted": False}, out
+
+
+# Run inside the agent-worker's container: call each operator route in the JSON
+# list argv[1] ([method, path] pairs) with no token, the phase token in argv[2]
+# and a guessed key, then the two routes the worker does need. Prints the
+# statuses, and the refresh refusal's error (which must be the token's own).
+_OPERATOR_PROBE = """
+import json, ssl, sys, urllib.error, urllib.request
+ctx = ssl.create_default_context(cafile="/certs/ca/ca.crt")
+def call(method, path, token):
+    headers = {"authorization": "Bearer " + token} if token else {}
+    data = b"{}" if method == "POST" else None
+    if data is not None:
+        headers["content-type"] = "application/json"
+    request = urllib.request.Request("https://engine:8443" + path, data=data,
+                                     method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(request, context=ctx, timeout=30) as response:
+            return response.status, response.read().decode()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode()
+routes, phase = json.loads(sys.argv[1]), sys.argv[2]
+refused = {f"{m} {p}": [call(m, p, t)[0] for t in ("", phase, "0" * 64)] for m, p in routes}
+refresh = call("POST", "/tokens/refresh", "not-a-token")
+print(json.dumps({"refused": refused, "jwks": call("GET", "/.well-known/jwks.json", "")[0],
+                  "refresh": [refresh[0], json.loads(refresh[1])["error"]]}))
+"""
+
+
+def _until_running(run_id: str, timeout: float = 120.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        code, out = _mrg("status", run_id)
+        if code == 0 and f"run {run_id}: running" in out:
+            return
+        time.sleep(0.5)
+    raise AssertionError(f"run {run_id} was not running after {timeout:g}s")
+
+
+def test_the_worker_is_refused_every_operator_route(mint: Mint) -> None:
+    """Record 0030: the worker reaches the engine's whole API, so every route but
+    health, the JWKS, refresh and the access log must refuse it, against a real run
+    that is going: it can neither cancel, watch, read nor start one. ``mrg``, with the
+    operator's key, still can."""
+    run_id, argv = _held_run()
+    outcome: list[tuple[int, str]] = []
+    thread = threading.Thread(target=lambda: outcome.append(_mrg(*argv)))
+    thread.start()
+    try:
+        _until_running(run_id)
+        routes = [
+            ["POST", "/runs"],
+            ["GET", f"/runs/{run_id}"],
+            ["DELETE", f"/runs/{run_id}"],
+            ["GET", f"/runs/{run_id}/events"],
+            ["GET", f"/runs/{run_id}/files/records"],
+            ["GET", f"/runs/{run_id}/files/artifacts"],
+            ["GET", f"/runs/{run_id}/files/records/audit.jsonl"],
+            ["GET", "/catalog/tools"],
+        ]
+        token = _phase_token(mint, name="operator")
+        out = json.loads(
+            _docker(
+                "exec", f"{STACK}-agent-worker-1",
+                "python", "-c", _OPERATOR_PROBE, json.dumps(routes), token,
+            )
+        )  # fmt: skip
+        assert out["refused"] == {f"{m} {p}": [401, 401, 401] for m, p in routes}, out
+        # The routes the worker needs still answer it, each on its own terms.
+        assert out["jwks"] == 200, out
+        assert out["refresh"][0] == 401 and "operator" not in out["refresh"][1], out
+        # The worker's DELETE did not cancel the run; the operator's does.
+        code, status = _mrg("status", run_id)
+        assert code == 0 and f"run {run_id}: running" in status, status
+        code, cancelled = _mrg("cancel", run_id)
+        assert code == 0 and f"cancelling {run_id}" in cancelled, cancelled
+    finally:
+        thread.join(timeout=HOLD_SECONDS + 300)
+    assert outcome and f"run {run_id}: cancelled" in outcome[0][1], outcome
+    code, results = _mrg("results", run_id)
+    assert code == 1 and "cancelled" in results, results

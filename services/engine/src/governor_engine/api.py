@@ -1,5 +1,14 @@
 """The engine's run API (plan 1.4): submit, status, cancel and an event stream.
 
+Every route is an operator route, which answers only the operator's key as
+its bearer token (``401`` otherwise, and for every caller when no key is
+configured), except the four that other containers need and that check their
+own credential or serve nothing secret: ``/healthz``, the JWKS, token refresh
+(the phase token) and ``/v1/logs`` (the access-log key). The worker reaches
+this API and holds no operator key, so one run's worker cannot submit,
+cancel, watch or read another run (record 0030). :data:`PUBLIC_ROUTES` names
+the four; a route added without being listed there is an operator route.
+
 - ``GET /healthz``: liveness for the container's health check.
 - ``POST /runs``: submit a run (:class:`~governor_engine.runs.SubmitRequest`).
   ``201`` with the run's view; ``409`` while another run is active;
@@ -24,12 +33,10 @@
 - ``GET /catalog/tools``: every tool the gateway's shared endpoint lists,
   with qualified names (:class:`~governor_core.policy.pinned.ToolListing`),
   listed with a catalog token, for ``mrg catalog approve`` to pin the
-  targets the engine does not launch (plan 6.6). The caller must present the
-  operator key as its bearer token (``401`` otherwise, and always without
-  one configured): the listing is one guard-service's G7 does not compare
-  (the engine's own token), and the worker reaches this API, so only the
-  operator may have it (record 0028). ``502`` when the gateway cannot list;
-  ``503`` without a domain or a shared gateway endpoint.
+  targets the engine does not launch (plan 6.6). The listing is one
+  guard-service's G7 does not compare (the engine's own token), which is why
+  it was the first operator route (record 0028). ``502`` when the gateway
+  cannot list; ``503`` without a domain or a shared gateway endpoint.
 - ``POST /v1/logs``: the gateway's access log, as an OTLP/HTTP protobuf
   logs export (plan 2.3), served only with an :class:`AccessLogReceiver`.
   The export must carry the receiver's key as its bearer token (``401``
@@ -75,11 +82,23 @@ from governor_engine.runs import (
     UnknownRunError,
 )
 
-__all__ = ["MAX_EXPORT_BYTES", "AccessLogReceiver", "build_app"]
+__all__ = ["MAX_EXPORT_BYTES", "PUBLIC_ROUTES", "AccessLogReceiver", "build_app"]
 
 MAX_EXPORT_BYTES = 8 * 1024 * 1024
 """The largest access-log export the engine takes (the gateway batches its records)."""
 _PROTOBUF = "application/x-protobuf"
+
+PUBLIC_ROUTES = frozenset(
+    {
+        ("GET", "/healthz"),
+        ("GET", "/.well-known/jwks.json"),
+        ("POST", "/tokens/refresh"),
+        ("POST", "/v1/logs"),
+    }
+)
+"""The routes that do not need the operator key: health, public keys, and two
+that check their own credential (a phase token, the access-log key). Every
+other route the engine serves is an operator route."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +118,7 @@ _log = logging.getLogger(__name__)
 _RUN_ID: TypeAdapter[str] = TypeAdapter(RunId)
 _UNAUTHENTICATED = frozenset({RefreshRefusal.UNKNOWN_TOKEN, RefreshRefusal.EXPIRED})
 _BEARER = "bearer "
+type _Handler = Callable[[Request], Awaitable[Response]]
 
 
 def _json(model_json: str, status: int = 200) -> Response:
@@ -124,10 +144,11 @@ def build_app(
     """The API over ``manager``; ``None`` serves only health and answers 503 elsewhere.
 
     ``issuer`` serves the JWKS, ``tokens`` the refresh endpoint and
-    ``shared_tools`` the catalog listing; each answers 503 without one. The
-    catalog listing also needs ``operator_key`` as the caller's bearer token,
-    and refuses every caller without one. ``access_log`` serves ``POST /v1/logs``, which
-    is not routed without one.
+    ``shared_tools`` the catalog listing; each answers 503 without one.
+    Every route outside :data:`PUBLIC_ROUTES` needs ``operator_key`` as the
+    caller's bearer token, checked before anything else, and refuses every
+    caller without one (fails closed). ``access_log`` serves ``POST /v1/logs``,
+    which is not routed without one.
     """
 
     async def healthz(request: Request) -> Response:
@@ -267,9 +288,6 @@ def build_app(
         )
 
     async def catalog_tools(request: Request) -> Response:
-        if operator_key is None or not _bearer_is(request, operator_key):
-            _log.warning("Refused a catalog listing: no valid operator key")
-            return _unauthenticated("the operator key is required")
         if shared_tools is None:
             return _error(503, "the engine has no domain configured")
         try:
@@ -312,20 +330,35 @@ def build_app(
         # An empty ExportLogsServiceResponse: every record was accepted.
         return Response(b"", media_type=_PROTOBUF)
 
+    def route(method: str, path: str, handler: _Handler) -> Route:
+        """``handler`` at ``path``, behind the operator key unless the route is public."""
+        if (method, path) in PUBLIC_ROUTES:
+            return Route(path, handler, methods=[method])
+
+        async def operator_only(request: Request) -> Response:
+            if operator_key is None or not _bearer_is(request, operator_key):
+                # Logged: a refusal here is a caller without the key trying an
+                # operator route, the worker included.
+                _log.warning("Refused %s %s: no valid operator key", method, path)
+                return _unauthenticated("the operator key is required")
+            return await handler(request)
+
+        return Route(path, operator_only, methods=[method])
+
     routes = [
-        Route("/healthz", healthz, methods=["GET"]),
-        Route("/.well-known/jwks.json", jwks, methods=["GET"]),
-        Route("/tokens/refresh", refresh, methods=["POST"]),
-        Route("/catalog/tools", catalog_tools, methods=["GET"]),
-        Route("/runs", submit, methods=["POST"]),
-        Route("/runs/{run_id}", status, methods=["GET"]),
-        Route("/runs/{run_id}", cancel, methods=["DELETE"]),
-        Route("/runs/{run_id}/events", events, methods=["GET"]),
-        Route("/runs/{run_id}/files/{tree}", list_files, methods=["GET"]),
-        Route("/runs/{run_id}/files/{tree}/{name:path}", read_file, methods=["GET"]),
+        route("GET", "/healthz", healthz),
+        route("GET", "/.well-known/jwks.json", jwks),
+        route("POST", "/tokens/refresh", refresh),
+        route("GET", "/catalog/tools", catalog_tools),
+        route("POST", "/runs", submit),
+        route("GET", "/runs/{run_id}", status),
+        route("DELETE", "/runs/{run_id}", cancel),
+        route("GET", "/runs/{run_id}/events", events),
+        route("GET", "/runs/{run_id}/files/{tree}", list_files),
+        route("GET", "/runs/{run_id}/files/{tree}/{name:path}", read_file),
     ]
     if access_log is not None:
-        routes.append(Route("/v1/logs", access_logs, methods=["POST"]))
+        routes.append(route("POST", "/v1/logs", access_logs))
 
     @asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncIterator[None]:

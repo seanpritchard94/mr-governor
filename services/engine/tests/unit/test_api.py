@@ -8,19 +8,29 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx2
+import pytest
+from pydantic import SecretStr
+from starlette.applications import Starlette
+from starlette.routing import Route
 
 from governor_core.composition import Resolver
 from governor_core.engine import CANCELLED, TERMINAL_SUCCESS, RunRequest, RunResult
+from governor_core.errors import ConfigurationError
 from governor_core.events import EventBus, Origin, PhaseStarted, RunFinished, ToolCalled
 from governor_core.ports.call_log import InMemoryCallLog
+from governor_core.ports.launcher import ImageRef
 from governor_core.ports.run_store import InMemoryRunStore, StoredRef, StoreTree
-from governor_engine.api import build_app
+from governor_engine.api import PUBLIC_ROUTES, AccessLogReceiver, build_app
 from governor_engine.records import AUDIT_ENTRY, AuditRecorder
 from governor_engine.runs import RunManager
 from governor_engine.settings import EngineSettings
 from governor_engine.wiring import Registries, wire
+from governor_example.tools import listing_server
+from governor_testkit.catalog import approve_kits, write_catalog
 
 NOW = datetime(2026, 12, 27, tzinfo=UTC)
+OPERATOR_KEY = "operator-test-key"
+OPERATOR = {"authorization": f"Bearer {OPERATOR_KEY}"}
 
 
 class FakeEngine:
@@ -69,7 +79,11 @@ def _service() -> tuple[FakeEngine, InMemoryRunStore, httpx2.AsyncClient]:
     engine = FakeEngine(bus)
     manager = RunManager(engine, bus, recorder, store, clock=lambda: NOW)
     client = httpx2.AsyncClient(
-        transport=httpx2.ASGITransport(app=build_app(manager)), base_url="http://engine.invalid"
+        transport=httpx2.ASGITransport(
+            app=build_app(manager, operator_key=SecretStr(OPERATOR_KEY))
+        ),
+        base_url="http://engine.invalid",
+        headers=OPERATOR,
     )
     return engine, store, client
 
@@ -205,7 +219,8 @@ def test_without_a_domain_only_health_answers() -> None:
             transport=httpx2.ASGITransport(app=service.app), base_url="http://engine.invalid"
         )
         assert (await client.get("/healthz")).status_code == 200
-        assert (await client.post("/runs", json={})).status_code == 503
+        # No key configured: every operator route refuses, before it says why it cannot serve.
+        assert (await client.post("/runs", json={})).status_code == 401
 
     asyncio.run(scenario())
 
@@ -270,3 +285,134 @@ def test_a_runs_records_and_artifacts_are_served_from_the_store() -> None:
         assert old.content == b"{}"
 
     asyncio.run(scenario())
+
+
+def _all_routes_app(manager: RunManager | None) -> Starlette:
+    """Every route the engine can serve, ``POST /v1/logs`` included."""
+    return build_app(
+        manager,
+        operator_key=SecretStr(OPERATOR_KEY),
+        access_log=AccessLogReceiver(key=SecretStr("log-key"), ingest=lambda body: 0),
+    )
+
+
+def _operator_routes(app: Starlette) -> list[tuple[str, str]]:
+    found = [
+        (method, route.path)
+        for route in app.routes
+        if isinstance(route, Route)
+        for method in sorted(route.methods or ())
+        if method != "HEAD"
+    ]
+    assert set(PUBLIC_ROUTES) <= set(found)
+    return [r for r in found if r not in PUBLIC_ROUTES]
+
+
+def _concrete(path: str) -> str:
+    return (
+        path.replace("{run_id}", "run-1").replace("{tree}", "records").replace("{name:path}", "a")
+    )
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"authorization": "Bearer someone-else"},
+        {"authorization": "Bearer log-key"},  # another credential the engine knows
+        {"authorization": OPERATOR_KEY},  # not as a bearer token
+    ],
+    ids=["no token", "wrong key", "access-log key", "no scheme"],
+)
+def test_every_operator_route_refuses_a_caller_without_the_operator_key(
+    headers: dict[str, str],
+) -> None:
+    """Record 0030: the worker reaches this API, so every route outside the
+    public four (health, JWKS, refresh, access log) answers only the key. The
+    routes are read from the app itself, so a new route cannot skip the check."""
+    app = _all_routes_app(_manager())
+    routes = _operator_routes(app)
+    assert {path for _, path in routes} >= {
+        "/runs",
+        "/runs/{run_id}",
+        "/runs/{run_id}/events",
+        "/runs/{run_id}/files/{tree}",
+        "/runs/{run_id}/files/{tree}/{name:path}",
+        "/catalog/tools",
+    }
+
+    async def scenario() -> None:
+        async with httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app), base_url="http://engine.invalid"
+        ) as bare:
+            for method, path in routes:
+                reply = await bare.request(method, _concrete(path), headers=headers, json={})
+                assert reply.status_code == 401, (method, path, reply.status_code)
+                assert reply.headers["www-authenticate"] == "Bearer"
+
+    asyncio.run(scenario())
+
+
+def _manager() -> RunManager:
+    bus = EventBus()
+    store = InMemoryRunStore()
+    recorder = AuditRecorder(store, InMemoryCallLog(), settle=timedelta(0))
+    return RunManager(FakeEngine(bus), bus, recorder, store, clock=lambda: NOW)
+
+
+def test_without_an_operator_key_every_operator_route_refuses_everyone() -> None:
+    manager = _manager()
+    app = build_app(manager)
+
+    async def scenario() -> None:
+        async with httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app), base_url="http://engine.invalid"
+        ) as client:
+            for method, path in _operator_routes(_all_routes_app(manager)):
+                if path == "/v1/logs":
+                    continue
+                for headers in ({}, OPERATOR):
+                    reply = await client.request(method, _concrete(path), headers=headers)
+                    assert reply.status_code == 401, (method, path)
+
+    asyncio.run(scenario())
+
+
+def test_the_public_routes_need_no_operator_key() -> None:
+    async def scenario() -> None:
+        async with httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=_all_routes_app(None)),
+            base_url="http://engine.invalid",
+        ) as client:
+            assert (await client.get("/healthz")).status_code == 200
+            # Each answers for its own reason (no issuer, no tokens, no log key), never 401
+            # for want of the operator key.
+            assert (await client.get("/.well-known/jwks.json")).status_code == 503
+            assert (await client.post("/tokens/refresh")).status_code == 503
+            assert (await client.post("/v1/logs")).status_code == 401  # the log key's own check
+            refused = await client.post("/v1/logs", headers={"authorization": "Bearer log-key"})
+            assert refused.status_code == 415
+
+    asyncio.run(scenario())
+
+
+def test_the_wired_engine_needs_an_operator_key(tmp_path: Path) -> None:
+    notes = ImageRef(repository="mr-governor/example", digest="sha256:" + "0" * 64)
+    settings = {
+        "domain": {"adapter": "example"},
+        "worker_url": "https://worker.invalid",
+        "tool_catalog": write_catalog(
+            tmp_path / "catalog.json", approve_kits({"notes": (listing_server(), notes)}).catalog
+        ),
+    }
+    with pytest.raises(ConfigurationError, match="GOVERNOR_OPERATOR_KEY_FILE"):
+        wire(EngineSettings.model_validate(settings), Resolver(), Registries())
+    (tmp_path / "empty.key").write_text("\n")
+    with pytest.raises(ConfigurationError, match="is empty"):
+        wire(
+            EngineSettings.model_validate(
+                {**settings, "operator_key_file": str(tmp_path / "empty.key")}
+            ),
+            Resolver(),
+            Registries(),
+        )

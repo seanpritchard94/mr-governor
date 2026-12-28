@@ -281,6 +281,14 @@ def wire(
     # domain, stops the engine at start rather than failing every run.
     engine.check_catalog(catalog.read())
     manager = RunManager(engine, bus, recorder, run_store)
+    if settings.operator_key_file is None:
+        # Every run route needs the operator's key (record 0030): an engine
+        # without one would refuse every caller, so refuse to start instead.
+        raise ConfigurationError(
+            "GOVERNOR_OPERATOR_KEY_FILE is required when a domain is configured: "
+            "the run API answers only the operator's key"
+        )
+    operator_key = read_key(settings.operator_key_file, "the operator key")
     writer = (
         DecisionTokenWriter(issuer, settings.decision_tokens)
         if settings.decision_tokens is not None
@@ -310,11 +318,7 @@ def wire(
         tokens=engine.tokens,
         access_log=access_log,
         shared_tools=engine.list_shared_tools,
-        operator_key=(
-            read_key(settings.operator_key_file, "the operator key")
-            if settings.operator_key_file is not None
-            else None
-        ),
+        operator_key=operator_key,
     )
     return EngineService(settings, app, manager)
 

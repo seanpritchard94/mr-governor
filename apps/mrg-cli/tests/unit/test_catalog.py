@@ -76,9 +76,11 @@ def mrg(*argv: str, docker: FakeDocker | None = None) -> tuple[int, str, str]:
     async def shared() -> tuple[ToolSpec, ...]:
         return tuple(SHARED)
 
-    def client(base_url: str, verify: str | bool) -> EngineClient:
+    def client(base_url: str, verify: str | bool, key: SecretStr | None) -> EngineClient:
         app = build_app(None, shared_tools=shared, operator_key=SecretStr(OPERATOR_KEY))
-        return EngineClient("https://engine.invalid", transport=httpx2.ASGITransport(app=app))
+        return EngineClient(
+            "https://engine.invalid", operator_key=key, transport=httpx2.ASGITransport(app=app)
+        )
 
     out, err = io.StringIO(), io.StringIO()
     code = run(list(argv), out=out, err=err, client_factory=client, docker=docker)

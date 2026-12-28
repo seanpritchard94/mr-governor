@@ -26,8 +26,9 @@ Settings (``MRG_*`` environment variables, overridden by the options):
 engine on the host's loopback), ``MRG_CA_FILE`` (the CA that signed the
 engine's certificate: the compose stack's ``infra/certs/out/ca.crt``; the
 system store when unset) and ``MRG_OPERATOR_KEY_FILE`` (the operator's key,
-which ``catalog approve --live`` needs: the compose stack's
-``infra/compose/operator/<stack>/operator.key``).
+which every command that calls the engine presents, because the engine's run
+API answers no one else: the compose stack's
+``infra/compose/operator/<stack>/operator.key``, records 0028 and 0030).
 
 ``mrg policy compile`` needs no engine: it compiles each installed domain's
 gateway policy offline (:mod:`governor_mrg_cli.policy`, plan 2.2).
@@ -83,7 +84,8 @@ EXIT_OK = 0
 EXIT_RUN_FAILED = 1
 EXIT_USAGE = 2
 
-type ClientFactory = Callable[[str, str | bool], EngineClient]
+type ClientFactory = Callable[[str, str | bool, SecretStr | None], EngineClient]
+"""Builds the engine client from the base URL, the CA to verify against and the operator key."""
 
 
 class CliSettings(BaseSettings):
@@ -92,7 +94,7 @@ class CliSettings(BaseSettings):
     engine_url: str = Field(default="https://localhost:8443", min_length=1)
     ca_file: str | None = Field(default=None, min_length=1)
     operator_key_file: str | None = Field(default=None, min_length=1)
-    """The operator's key, which ``catalog approve --live`` presents to the engine."""
+    """The operator's key, which every call to the engine presents (record 0030)."""
 
 
 class UsageError(Exception):
@@ -314,7 +316,7 @@ def _policy(args: argparse.Namespace, out: TextIO) -> int:
 
 def _approve(
     args: argparse.Namespace,
-    client: EngineClient,
+    connect: Callable[[SecretStr | None], EngineClient],
     out: TextIO,
     docker: catalog.DockerCli | None,
     operator_key_file: str | None,
@@ -322,14 +324,11 @@ def _approve(
     images = [catalog.parse_image(text) for text in args.image]
     if args.first_party and not args.live:
         raise catalog.ApprovalError("--first-party applies only with --live")
+    # Only --live calls the engine, so only it needs the operator's key.
+    client = connect(_operator_key(operator_key_file) if args.live else None)
     live: Callable[[], Awaitable[tuple[ToolSpec, ...]]] | None = None
     if args.live:
-        key = _operator_key(operator_key_file)
-
-        async def shared() -> tuple[ToolSpec, ...]:
-            return await client.shared_tools(key)
-
-        live = shared
+        live = client.shared_tools
 
     async def go() -> bool:
         async with client:
@@ -348,9 +347,9 @@ def _approve(
 
 
 def _operator_key(path: str | None) -> SecretStr:
-    """The operator's key for the engine's catalog listing (record 0028)."""
+    """The operator's key, which the engine's run API requires (records 0028 and 0030)."""
     if path is None:
-        raise UsageError("--live needs the operator's key: set MRG_OPERATOR_KEY_FILE")
+        raise UsageError("calling the engine needs the operator's key: set MRG_OPERATOR_KEY_FILE")
     try:
         key = Path(path).read_text("utf-8").strip()
     except OSError as exc:
@@ -466,8 +465,10 @@ async def _command(args: argparse.Namespace, client: EngineClient, out: TextIO) 
     raise UsageError(f"unknown command {args.command!r}")
 
 
-def _default_client(base_url: str, verify: str | bool) -> EngineClient:
-    return EngineClient(base_url, verify=verify)
+def _default_client(
+    base_url: str, verify: str | bool, operator_key: SecretStr | None
+) -> EngineClient:
+    return EngineClient(base_url, verify=verify, operator_key=operator_key)
 
 
 def run(
@@ -505,7 +506,7 @@ def run(
         try:
             return _approve(
                 args,
-                client_factory(base_url, ca_file or True),
+                lambda key: client_factory(base_url, ca_file or True, key),
                 out,
                 docker,
                 settings.operator_key_file,
@@ -516,7 +517,8 @@ def run(
     try:
         if args.command == "submit":
             submit_body(args)  # refuse bad options before connecting
-        return asyncio.run(_command(args, client_factory(base_url, ca_file or True), out))
+        key = _operator_key(settings.operator_key_file)
+        return asyncio.run(_command(args, client_factory(base_url, ca_file or True, key), out))
     except UsageError as exc:
         print(f"mrg: {exc}", file=err)
         return EXIT_USAGE

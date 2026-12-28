@@ -89,9 +89,10 @@ class EngineSettings(GovernorSettings):
     """
 
     operator_key_file: str | None = Field(default=None, min_length=1)
-    """The operator's key, which ``GET /catalog/tools`` requires (``mrg catalog
-    approve --live``, record 0028). The worker reaches the engine's API but never
-    holds the key. Without it the route refuses every caller.
+    """The operator's key, which every route of the run API requires but health,
+    the JWKS, token refresh and the access log (``mrg`` presents it, records 0028
+    and 0030). The worker reaches the engine's API but never holds the key.
+    Required whenever a domain is configured.
     """
 
     audit_settle_seconds: NonNegativeFloat = 15.0

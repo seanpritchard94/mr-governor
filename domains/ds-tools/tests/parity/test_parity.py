@@ -1127,7 +1127,13 @@ def _mock(method: str, path: str, body: bytes | None = None) -> Any:
 def _mrg(*argv: str) -> tuple[int, str]:
     root = Path(__file__).parents[4]
     engine = f"https://localhost:{os.environ.get('MRG_ENGINE_PORT', '8443')}"
-    settings = CliSettings(engine_url=engine, ca_file=str(root / "infra/certs/out/ca.crt"))
+    stack = os.environ.get("MRG_STACK", "mrg")
+    settings = CliSettings(
+        engine_url=engine,
+        ca_file=str(root / "infra/certs/out/ca.crt"),
+        # The run API answers only the operator's key, which init copies out (record 0030).
+        operator_key_file=str(root / "infra/compose/operator" / stack / "operator.key"),
+    )
     out, err = io.StringIO(), io.StringIO()
     code = mrg(argv, out=out, err=err, settings=settings)
     return code, out.getvalue() + err.getvalue()

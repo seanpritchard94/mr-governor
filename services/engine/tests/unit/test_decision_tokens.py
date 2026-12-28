@@ -103,6 +103,7 @@ def test_the_wired_engine_writes_a_signed_token_while_it_serves(tmp_path: Path) 
     path = tmp_path / "tokens" / "token"
     path.parent.mkdir()
     (tmp_path / "keys").mkdir(mode=0o700)
+    (tmp_path / "operator.key").write_text("operator-test-key\n")
     settings = EngineSettings.model_validate(
         {
             "domain": {"adapter": "example"},
@@ -116,6 +117,7 @@ def test_the_wired_engine_writes_a_signed_token_while_it_serves(tmp_path: Path) 
                 "options": {"key_dir": str(tmp_path / "keys"), "issuer": iss},
             },
             "decision_tokens": {"path": str(path), "models": ["jev-1.16.0"]},
+            "operator_key_file": str(tmp_path / "operator.key"),
         }
     )
     service = wire(settings, Resolver(), Registries())

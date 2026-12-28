@@ -77,7 +77,12 @@ type Json = Any
 
 def _mrg(*argv: str) -> tuple[int, str]:
     out, err = io.StringIO(), io.StringIO()
-    settings = CliSettings(engine_url=ENGINE, ca_file=str(CA_FILE))
+    settings = CliSettings(
+        engine_url=ENGINE,
+        ca_file=str(CA_FILE),
+        # The stack's operator key, which init copies out: the run API answers no one else.
+        operator_key_file=str(ROOT / "infra" / "compose" / "operator" / STACK / "operator.key"),
+    )
     code = run(argv, out=out, err=err, settings=settings)
     return code, out.getvalue() + err.getvalue()
 

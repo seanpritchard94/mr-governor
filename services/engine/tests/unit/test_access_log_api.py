@@ -79,6 +79,7 @@ def _service(tmp_path: Path, log: InMemoryCallLog) -> httpx2.AsyncClient:
             "tool_catalog": write_catalog(tmp_path / "catalog.json", NOTES_CATALOG),
             "call_log": {"adapter": "test"},
             "access_log_key_file": str(key_file),
+            "operator_key_file": str(key_file),  # any key: these tests send none
         }
     )
     service = wire(settings, Resolver(), registries)
@@ -163,11 +164,13 @@ def test_a_body_that_is_no_export_or_too_large_is_refused(tmp_path: Path) -> Non
 
 def test_without_a_key_file_the_endpoint_is_not_served(tmp_path: Path) -> None:
     registries = Registries()
+    (tmp_path / "operator.key").write_text("operator-test-key\n")
     settings = EngineSettings.model_validate(
         {
             "domain": {"adapter": "example"},
             "worker_url": "https://worker.invalid",
             "tool_catalog": write_catalog(tmp_path / "catalog.json", NOTES_CATALOG),
+            "operator_key_file": str(tmp_path / "operator.key"),
         }
     )
     service = wire(settings, Resolver(), registries)

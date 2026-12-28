@@ -316,12 +316,16 @@ def test_the_engine_finds_the_local_issuer_and_serves_its_jwks(tmp_path: Path) -
     assert type(issuer.instance).__name__ == "LocalCredentialIssuer" and not issuer.degraded
     assert type(call_log.instance).__name__ == "InMemoryCallLog"
 
+    operator_key = tmp_path / "operator" / "operator.key"
+    operator_key.parent.mkdir()
+    operator_key.write_text("operator-test-key\n")
     settings = EngineSettings.model_validate(
         {
             "domain": {"adapter": "example"},
             "worker_url": "https://worker.invalid",
             "public_url": "https://engine.invalid:8443/",
             "tool_catalog": write_catalog(tmp_path / "catalog" / "catalog.json", NOTES_CATALOG),
+            "operator_key_file": str(operator_key),
             "credential_issuer": {
                 "adapter": "local",
                 "options": {"key_dir": str(tmp_path), "issuer": ISS},

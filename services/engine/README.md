@@ -8,6 +8,16 @@ phases by sending each visit's `PhaseSpec` to the agent-worker.
 
 ## Run API
 
+Every route but `/healthz`, the JWKS, `POST /tokens/refresh` and `POST /v1/logs` is an
+operator route: it answers only the operator's key as the bearer token
+(`GOVERNOR_OPERATOR_KEY_FILE`, which a configured domain requires), and `401` to
+anyone else, checked before anything else ([record 0030](../../docs/decisions/0030-engine-api-operator-key.md)).
+The worker reaches this API for token refresh and holds no operator key, so one
+run's worker cannot submit, cancel, watch or read another run. The four public
+routes serve nothing secret or check their own credential (the phase token, the
+access-log key); `governor_engine.api.PUBLIC_ROUTES` lists them, and a route added
+without being listed there is an operator route.
+
 | Method and path | What it does |
 | --- | --- |
 | `GET /healthz` | Liveness, for the container's health check |
@@ -21,8 +31,8 @@ phases by sending each visit's `PhaseSpec` to the agent-worker.
 | `POST /tokens/refresh` | Renew a phase token, sent as the bearer token: `200` with `{token, expires_at}`; `401` for a missing, unknown or expired token; `403` with a `reason` once the visit has ended or its budget is spent (decision record 0011) |
 
 Phase 1 runs one run at a time. The API is served over HTTPS when
-`GOVERNOR_TLS` names a certificate and key. It does not authenticate its
-callers yet: in compose it is published only on the host's loopback.
+`GOVERNOR_TLS` names a certificate and key. In compose it is published only on
+the host's loopback.
 
 ## Configuration
 
@@ -50,10 +60,9 @@ start of every phase visit. The engine reads it at start and at every run's
 start; a configured domain needs it, and the engine refuses to start on one
 that does not approve the domain's role tools and tool-server images.
 `GET /catalog/tools` lists the shared endpoint with a catalog token, for
-approval (503 without `GOVERNOR_GATEWAY_MCP_URL`). It answers only the operator's key
-as the bearer token (`GOVERNOR_OPERATOR_KEY_FILE`; 401 otherwise, and for everyone
-without one), since the worker reaches this API and guard-service leaves catalog-token
-listings to the engine (record 0028). `GOVERNOR_MODELS` binds tiers to model
+approval (503 without `GOVERNOR_GATEWAY_MCP_URL`). Like every operator route it
+answers only the operator's key; it was the first (record 0028), since
+guard-service leaves catalog-token listings to the engine. `GOVERNOR_MODELS` binds tiers to model
 ids (a run's request may rebind them). The model catalog
 (`governor_core.model_catalog`) is the only price list: the core's default,
 or the file `GOVERNOR_MODEL_CATALOG` names. Before any paid call the engine
