@@ -527,10 +527,11 @@ def assert_expectations(outcome: Outcome) -> None:
     scenario = outcome.scenario
     where = f"[{scenario.id}]"
     exp = scenario.expect
+    # The run's own checks first: a failed run reports its error, not the scripts it left.
+    assert_run(scenario, outcome.result, outcome.records)
     assert not outcome.scripts.remaining(), (
         f"{where} scripted visits never ran: {outcome.scripts.remaining()}"
     )
-    assert_run(scenario, outcome.result, outcome.records)
     for inbound in exp.inbound_directives:
         spec = _nth_visit(outcome, inbound.phase, inbound.nth)
         received = (
