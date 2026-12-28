@@ -64,12 +64,15 @@ class _Vendor(BaseModel):
 
 
 class WebhookMessage(_Vendor):
-    role: str = ""
+    role: str
+    # Empty when a turn has no text part (an answer that only calls tools).
     content: str = ""
 
 
 class PromptMessages(_Vendor):
-    messages: tuple[WebhookMessage, ...] = ()
+    # Required and non-empty: a shape this service does not know must not pass
+    # as "nothing to screen" (fail closed).
+    messages: tuple[WebhookMessage, ...] = Field(min_length=1)
 
 
 class PromptRequest(_Vendor):
@@ -81,7 +84,7 @@ class ResponseChoice(_Vendor):
 
 
 class ResponseChoices(_Vendor):
-    choices: tuple[ResponseChoice, ...] = ()
+    choices: tuple[ResponseChoice, ...] = Field(min_length=1)
 
 
 class ResponseRequest(_Vendor):
@@ -155,15 +158,22 @@ class GuardService:
     async def check_request(self, request: PromptRequest, sub: str | None) -> WebhookAnswer:
         """G1 for every untrusted fragment, then G2 for every fragment, of every turn.
 
-        Registered sections are cut out of every turn. An assistant turn whose
+        Registered sections are cut out of every turn but the assistant's. An assistant turn whose
         text G3 let through for this ``sub`` skips G1 (it was screened when it
         was generated) but not G2.
         """
+        if not any(m.content.strip() for m in request.body.messages):
+            # Every request has some text; none at all means a shape we cannot read.
+            return _failure("the request has no text to screen")
         sections = self._provenance.sections(sub)
         items: list[Item] = []
         for message in request.body.messages:
-            screened = message.role == "assistant" and self._ledger.screened(sub, message.content)
-            for fragment in untrusted_fragments(message.content, sections):
+            assistant = message.role == "assistant"
+            screened = assistant and self._ledger.screened(sub, message.content)
+            # The engine's sections are never cut from an assistant turn: text
+            # the model or worker wrote around one is screened whole.
+            trusted = () if assistant else sections
+            for fragment in untrusted_fragments(message.content, trusted):
                 if not screened:
                     items.append(Item(GuardPoint.INBOUND_CONTEXT, fragment.text))
                 items.append(Item(GuardPoint.LLM_REQUEST, fragment.text))
