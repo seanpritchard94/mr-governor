@@ -182,6 +182,8 @@ def test_results_fetch_the_records_when_the_output_guard_has_not_cleared_the_art
     assert "artifacts not fetched" in out and "not cleared" in out
     assert (tmp_path / "run-6" / "records" / "audit.jsonl").exists()
     assert not (tmp_path / "run-6" / "artifacts").exists()
+
+
 def test_a_run_whose_records_were_not_written_exits_1(engine: Engine, tmp_path: Path) -> None:
     """A lost record is visible (record 0031): ``--follow``, ``status`` and ``results`` say so."""
     engine.workflow.records_error = "OSError: disk full"

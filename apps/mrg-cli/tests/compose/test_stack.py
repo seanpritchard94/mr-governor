@@ -671,7 +671,6 @@ def test_an_example_run_passes_through_compose(tmp_path: Path) -> None:
     outputs = summary["outputs"]
     assert outputs["withheld"] == [] and outputs["failed"] == 0 and outputs["artifacts_cleared"]
 
-
     _check_audit(tmp_path / run_id / "records" / "audit.jsonl")
 
     spans = _spans(run_id, {"governor.workflow", "phase.Collect", "phase.Write", "add_note"})
@@ -711,7 +710,6 @@ def test_a_data_science_run_passes_through_compose(tmp_path: Path) -> None:
     # G6 (plan 6.5): the output guard ran, in shadow mode, failed on nothing and cleared the run.
     outputs = summary["outputs"]
     assert outputs["withheld"] == [] and outputs["failed"] == 0 and outputs["artifacts_cleared"]
-
 
     _check_audit(tmp_path / run_id / "records" / "audit.jsonl")
 
