@@ -7,32 +7,21 @@ reaches the gateway.
 
 :func:`finish_tool_spec` builds the schema the engine sends in
 ``PhaseSpec.finish_tool``, with the phase's triggers as an enum. The runtime
-parses a call with :class:`SignalTransition` whatever schema the spec
-carried, so a malformed call is rejected back to the model, not trusted.
+parses a call with :class:`SignalTransition` (from the core, so other
+runtimes parse it the same way) whatever schema the spec carried, so a
+malformed call is rejected back to the model, not trusted.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
-from pydantic import BaseModel, ConfigDict
-
 from governor_core.gates import FINISH_TOOL
-from governor_core.types.directives import BacktrackDirective
+from governor_core.types.finish import SignalTransition
 from governor_core.types.json import JsonObject
 from governor_core.types.tools import ToolSpec
 
 __all__ = ["SignalTransition", "finish_tool_spec"]
-
-
-class SignalTransition(BaseModel):
-    """The finish tool's arguments. Model-generated, so unknown fields are refused."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    trigger: str
-    reasoning: str = ""
-    directive: BacktrackDirective | None = None
 
 
 _DESCRIPTION = (
