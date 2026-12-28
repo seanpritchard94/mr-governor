@@ -20,8 +20,8 @@ runs the loop (architecture 7.7, plan 7.3):
 - a visit ends with a trigger the phase declares, a gate's exit or a spent
   budget, and reports its cost and counts;
 - tool calls reach the session one at a time, their results (and failures,
-  and denials) reach the model as tool results, and each call is published
-  as a ``ToolCalled`` event;
+  and denials, even of a tool the visit was not given) reach the model as
+  tool results, and each call is published as a ``ToolCalled`` event;
 - the runtime rejects a finish call whose trigger the phase does not
   declare, or whose success comes before the directive's required tools,
   and asks again; :class:`~governor_core.gates.InvalidTriggerGate` only
@@ -260,14 +260,26 @@ class AgentLoopContract(AgentRuntimeContract):
     ) -> None:
         outcome, visit = self._run(
             build_runtime,
-            [call("contract/missing"), finish("data_issue")],
+            [call("contract/missing"), call(str(ECHO), {"text": "hello"}), finish("data_issue")],
             strict_tools=False,
         )
         assert outcome.trigger == "data_issue"
+        # The model sees the gateway's denial, whoever's loop it runs in, and
+        # still sees it in the requests after.
         (result,) = _results(visit.model.requests[1])
-        assert result.is_error
+        assert result.is_error and "denied" in result.text
+        later = [
+            b.result
+            for m in visit.model.requests[2].messages
+            for b in m.content
+            if isinstance(b, ToolResultBlock)
+        ]
+        assert later[0] == result
         assert outcome.stats.tool_errors == 1
-        assert [(e.tool, e.is_error) for e in visit.events] == [("contract/missing", True)]
+        assert [(e.tool, e.is_error) for e in visit.events] == [
+            ("contract/missing", True),
+            (str(ECHO), False),
+        ]
 
     def test_a_tool_the_directive_forbids_never_reaches_the_session(
         self, build_runtime: RuntimeFactory

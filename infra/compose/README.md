@@ -10,6 +10,13 @@ make stack-test MRG_DOMAIN=data-science
 make stack-down
 ```
 
+`MRG_RUNTIME` picks the agent worker's runtime: `reference` (the default) or `pydantic-ai`, which adds `runtime-pydantic-ai.yaml` to the stack and sets the worker's `GOVERNOR_RUNTIME` (plans 7.2 and 7.3). Give the same value to `stack-up` and `stack-test`; the parity suite's compose layer checks the worker runs it, and on `pydantic-ai` that the worker's tool spans nest under the engine's phase spans in Phoenix.
+
+```sh
+make stack-up MRG_DOMAIN=data-science MRG_RUNTIME=pydantic-ai
+make stack-test MRG_DOMAIN=data-science MRG_RUNTIME=pydantic-ai
+```
+
 `make stack-up` builds every image (the tool servers' too), then starts the stack and waits until every health check passes. It passes the engine the ids of the tool-server images it has just built (`docker image inspect --format '{{.Id}}'`), and the launcher starts only those images (review queue, 1.9 item 5). Plain `docker compose up` works too once `MRG_DS_TOOLS_IMAGE` and `MRG_NOTES_IMAGE` hold those ids.
 
 ## Services
@@ -32,7 +39,7 @@ flowchart LR
 |---|---|---|
 | `init` | One shot, as root, before everything else (`init.sh`): the development CA and certificates (`infra/certs`), the run-store and dataset volumes, and the gateway's configuration with a fresh session key. | nothing |
 | `engine` | The run API, the workflow engine and the Docker launcher (`services/engine`). It alone holds the Docker socket, the run-store volume and the gateway's admin socket. | `https://localhost:8443` on the host's loopback |
-| `agent-worker` | The phase-run API and the reference runtime (`services/agent-worker`). It holds no provider key and no other credential. | the `control` network |
+| `agent-worker` | The phase-run API and the runtime `MRG_RUNTIME` selects, the reference runtime by default (`services/agent-worker`). It holds no provider key and no other credential. | the `control` network |
 | `agentgateway` | MCP on 3443 (one endpoint per run, `/runs/<run_id>/mcp`) and the LLM listener on 4443 (Anthropic's Messages API and OpenAI's Chat Completions API), with the provider keys (`infra/agentgateway`). Both listen only on its fixed `control` address; the admin API is a Unix socket. | `control`, `provider`, and each run's own network |
 | `mock-llm` | The default model provider: Anthropic's Messages API and OpenAI's Chat Completions API, answered from one script (`infra/mock-llm`, plan 3.6). The gateway sends it `claude-*` and `gpt-*` models. Its control API is for the tests. | `provider`; control on `127.0.0.1:18080` |
 | `phoenix` | Traces and evaluations (`infra/phoenix`). | `telemetry`; UI on `https://localhost:6006` |

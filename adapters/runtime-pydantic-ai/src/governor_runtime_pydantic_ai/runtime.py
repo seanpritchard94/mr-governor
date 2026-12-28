@@ -84,8 +84,15 @@ from pydantic_ai.exceptions import (
     ToolRetriesExceeded,
     UnexpectedModelBehavior,
 )
+from pydantic_ai.messages import (
+    ModelMessage,
+    RetryPromptPart,
+    TextPart,
+    ToolCallPart,
+    ToolReturnPart,
+)
+from pydantic_ai.messages import ModelRequest as PaiRequest
 from pydantic_ai.messages import ModelResponse as PaiResponse
-from pydantic_ai.messages import TextPart, ToolCallPart
 from pydantic_ai.models import Model, ModelRequestContext
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset
@@ -230,6 +237,9 @@ class _Visit:
     called: set[QualifiedTool] = field(default_factory=set)
     pending: list[Block] = field(default_factory=list)
     """Blocks for the next user turn: tool results, rejections and injected sections."""
+    unlisted: dict[str, str] = field(default_factory=dict)
+    """The result text of each call to a tool the visit did not list, by call id,
+    to show the model in place of Pydantic AI's own retry text."""
     charge: Decimal | None = None
     """The cost of the model response the budget breaker has yet to charge."""
     outcome: PhaseOutcome | None = None
@@ -380,6 +390,7 @@ class _GateCapability(AbstractCapability[_Visit]):
     ) -> ModelRequestContext:
         visit = ctx.deps
         visit.flush()
+        _show_unlisted(visit, request_context.messages)
         decision, gate = _ask(
             visit.gates,
             lambda g: g.before_model(
@@ -466,6 +477,41 @@ class _GateCapability(AbstractCapability[_Visit]):
             stats=visit.stats(),
         )
         return output
+
+
+def _show_unlisted(visit: _Visit, messages: Sequence[ModelMessage]) -> None:
+    """Show the model the result of each call to a tool the visit did not list.
+
+    Pydantic AI answers such a call with its own retry prompt ("Unknown tool
+    name"). The call has already run through the toolset's path
+    (:meth:`_GatewayToolset.unlisted`), so the prompt becomes a failed tool
+    return with that path's text: the gateway's denial, or the local refusal
+    of a name that is not ``target/tool``, as the reference runtime shows it.
+    The messages are Pydantic AI's history, shared with this request, so the
+    replacement lasts for the rest of the visit.
+    """
+    if not visit.unlisted:
+        return
+    for message in messages:
+        if not isinstance(message, PaiRequest):
+            continue
+        parts = list(message.parts)
+        for index, part in enumerate(parts):
+            # Pydantic AI 2.84 answers with a retried tool return; older ones with a retry prompt.
+            if isinstance(part, ToolReturnPart) and part.outcome == "success":
+                continue
+            if not isinstance(part, ToolReturnPart | RetryPromptPart) or part.tool_name is None:
+                continue
+            text = visit.unlisted.pop(part.tool_call_id, None)
+            if text is not None:
+                parts[index] = ToolReturnPart(
+                    tool_name=part.tool_name,
+                    content=text,
+                    tool_call_id=part.tool_call_id,
+                    outcome="failed",
+                )
+        # The message object is the history's own, so this lasts past this request.
+        message.parts = parts
 
 
 def _model_spend(visit: _Visit) -> Spend:
@@ -580,12 +626,14 @@ class _GatewayToolset(AbstractToolset[_Visit]):
         denies it. Either way it is counted as a tool error and published as a
         ``ToolCalled`` event, so ``ConsecutiveErrorsGate`` and the engine see the
         same visit on both runtimes. Its result goes to the gates' view of the
-        conversation; the model sees Pydantic AI's own retry text for it.
+        conversation, and the model sees it too: the next request shows it in
+        place of Pydantic AI's own retry text (:func:`_show_unlisted`).
         """
         try:
-            await self._run(ctx, part.tool_name, part.args_as_dict(), part.tool_call_id)
-        except ToolFailed:
-            pass
+            text = await self._run(ctx, part.tool_name, part.args_as_dict(), part.tool_call_id)
+        except ToolFailed as failed:
+            text = failed.message
+        ctx.deps.unlisted[part.tool_call_id] = text
 
     async def _run(
         self, ctx: RunContext[_Visit], name: str, tool_args: dict[str, Any], call_id: str | None
