@@ -94,6 +94,7 @@ def _spans(run_id: str, wanted: set[str], timeout: float = 60.0) -> list[Json]:
     gateway's spans. Traces are found by the run id on any of their spans.
     """
     deadline = time.monotonic() + timeout
+    settled = -1
     while True:
         try:
             data = _http(f"{PHOENIX}/v1/projects/governor/spans?limit=1000")["data"]
@@ -108,8 +109,12 @@ def _spans(run_id: str, wanted: set[str], timeout: float = 60.0) -> list[Json]:
             if s.get("attributes", {}).get("governor.workflow_id") == run_id
         }
         mine = [s for s in data if s["context"]["trace_id"] in traces]
-        if wanted <= {s["name"] for s in mine} or time.monotonic() > deadline:
+        complete = wanted <= {s["name"] for s in mine}
+        # Each service exports in batches, the gateway too: once every wanted
+        # span is in, wait until a poll brings no more of the run's spans.
+        if (complete and len(mine) == settled) or time.monotonic() > deadline:
             return mine
+        settled = len(mine) if complete else -1
         time.sleep(2)
 
 
@@ -164,7 +169,7 @@ print(json.dumps([messages, chat, translated]))
 
 def test_both_wire_protocols_reach_the_mock_through_the_gateway() -> None:
     _load_script("wire-protocols.json")
-    out = _docker("exec", "mrg-agent-worker-1", "python", "-c", _WIRE_PROBE)
+    out = _docker("exec", f"{STACK}-agent-worker-1", "python", "-c", _WIRE_PROBE)
     messages, chat, translated = json.loads(out)
     assert messages["content"][1] == {
         "type": "tool_use",
@@ -221,7 +226,10 @@ def test_an_example_run_passes_through_compose(tmp_path: Path) -> None:
     assert summary["termination_reason"] == "terminal_success"
     assert (tmp_path / run_id / "records" / "audit.jsonl").exists()
 
-    spans = _spans(run_id, {"governor.workflow", "phase.Collect", "phase.Write", "add_note"})
+    spans = _spans(
+        run_id,
+        {"governor.workflow", "phase.Collect", "phase.Write", "add_note", "POST /v1/messages"},
+    )
     names = {s["name"] for s in spans}
     assert {"governor.workflow", "phase.Collect", "phase.Write"} <= names  # engine spans
     assert {"list_facts", "add_note", "write_draft", "score_draft"} <= names  # worker spans
@@ -289,7 +297,9 @@ def test_a_data_science_run_passes_through_compose(tmp_path: Path) -> None:
     summary = json.loads((tmp_path / run_id / "records" / "summary.json").read_text())
     assert summary["termination_reason"] == "terminal_success"
 
-    spans = _spans(run_id, {"governor.workflow", "grid_search", "phase.Evaluation"})
+    spans = _spans(
+        run_id, {"governor.workflow", "grid_search", "phase.Evaluation", "POST /v1/messages"}
+    )
     by_name = {s["name"]: s for s in spans}
     assert {"governor.workflow", "phase.EDA", "phase.Tuning", "get_stats"} <= set(by_name)
     # grid_search is a job tool: its span records the polled final result, the
