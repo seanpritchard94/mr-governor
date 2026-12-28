@@ -108,7 +108,7 @@ mcp:
   # never renames tools (decision record 0001).
   prefixMode: always
   # A target that is down drops out of the session instead of failing it
-  # (plan 4.4, record 0025). memory-service joins every run's endpoint beside
+  # (plan 4.4, record 0027). memory-service joins every run's endpoint beside
   # the run's tool server, so agents can call memory/recall_memory; with the
   # default, failClosed, stopping memory-service made agentgateway answer 500
   # for the whole run endpoint (record 0024). With failOpen a memory outage

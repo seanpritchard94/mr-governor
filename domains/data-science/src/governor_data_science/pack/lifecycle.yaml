@@ -27,7 +27,7 @@ budget_exhausted_triggers: [data_issue, below_threshold]
 # handles slow tools return (the testkit's job convention, until 1.1).
 #
 # The roles that choose what to change (Cleaning, FeatureEngineering,
-# Modeling, Tuning) also hold memory/recall_memory (plan 4.4, record 0025),
+# Modeling, Tuning) also hold memory/recall_memory (plan 4.4, record 0027),
 # served on the run's endpoint by memory-service, so the agent can look up
 # what earlier runs on a dataset with this schema learned beyond what the
 # engine primed. EDA reads the data as it is and Evaluation reports on this

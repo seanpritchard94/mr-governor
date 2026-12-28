@@ -5,7 +5,7 @@ domain. Its contract is mr-governor's, so the core names it once:
 
 - ``memory/recall_memory``: any role may get it; from 4.4 agent roles that
   hold it call it on their run's endpoint, where memory-service is a shared
-  target (decision record 0025);
+  target (decision record 0027);
 - ``memory/remember``: engine-only, so the policy model refuses it in any
   agent role and every write goes through the engine's outbox (4.3).
 
@@ -75,7 +75,7 @@ def is_memory_tool(tool: QualifiedTool) -> bool:
 
     Memory fails open (architecture 7.5): the gateway drops memory-service
     from a session while it is down (``failureMode: failOpen``, decision
-    record 0025), so a check that every role's tool is listed must not
+    record 0027), so a check that every role's tool is listed must not
     require these.
     """
     return tool.target == MEMORY_TARGET
