@@ -41,6 +41,7 @@ from governor_core.phase_runs import (
     PhaseRunState,
     PhaseRunStatus,
 )
+from governor_core.ports.monitor import Monitor, NoopMonitor
 from governor_core.ports.runtime import AgentRuntime, PhaseOutcome, PhaseSpec
 
 __all__ = [
@@ -55,8 +56,8 @@ __all__ = [
 
 _log = logging.getLogger(__name__)
 
-type RuntimeFactory = Callable[[EventBus], AgentRuntime]
-"""Builds the runtime for one visit, publishing to that visit's bus."""
+type RuntimeFactory = Callable[[EventBus, PhaseSpec], AgentRuntime]
+"""Builds the runtime for one visit (its spec), publishing to that visit's bus."""
 
 type HooksFactory = Callable[[PhaseSpec], PhaseHooks]
 """Builds a fresh gate chain for one visit."""
@@ -108,10 +109,18 @@ class _Run:
 class PhaseRunService:
     """Starts, tracks and cancels phase runs."""
 
-    def __init__(self, runtime: RuntimeFactory, hooks: HooksFactory, *, keep: int = 100) -> None:
+    def __init__(
+        self,
+        runtime: RuntimeFactory,
+        hooks: HooksFactory,
+        *,
+        keep: int = 100,
+        monitor: Monitor | None = None,
+    ) -> None:
         self._runtime = runtime
         self._hooks = hooks
         self._keep = keep
+        self._monitor: Monitor = monitor or NoopMonitor()
         self._runs: OrderedDict[str, _Run] = OrderedDict()
 
     def start(self, spec: PhaseSpec) -> _Run:
@@ -123,7 +132,7 @@ class PhaseRunService:
         run = _Run(id=uuid.uuid4().hex, spec=spec)
         bus = EventBus()
         bus.subscribe(ToolCalled, run.add)
-        runtime = self._runtime(bus)
+        runtime = self._runtime(bus, spec)
         self._runs[run.id] = run
         run.task = asyncio.create_task(self._drive(run, runtime, hooks), name=f"phase-run-{run.id}")
         self._forget_old()
@@ -150,7 +159,11 @@ class PhaseRunService:
     async def _drive(self, run: _Run, runtime: AgentRuntime, hooks: PhaseHooks) -> None:
         spec = run.spec
         try:
-            outcome = await runtime.run_phase(spec, hooks)
+            # The visit continues the engine's phase span (plan 3.4), so its
+            # model, tool and HTTP spans nest under it in the engine's trace.
+            # The context is this task's own: concurrent visits never share it.
+            with self._monitor.attach(spec.span_context):
+                outcome = await runtime.run_phase(spec, hooks)
         except asyncio.CancelledError:
             run.end(PhaseRunCancelled())
             raise
