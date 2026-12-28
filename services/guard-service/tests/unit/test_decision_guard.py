@@ -585,6 +585,15 @@ def test_windows_with_a_head_cover_the_text_and_stay_within_size() -> None:
     assert joined == text
 
 
+def test_a_head_that_leaves_no_room_for_the_cut_marker_stops_startup() -> None:
+    clients = Clients(jev=ScriptedDecisionClient(), judge=ScriptedDecisionClient())
+    link = decision_link(INJECTION, window_chars=4000, overlap_chars=200, head_chars=3797)
+    with pytest.raises(ConfigurationError, match="leave room"):
+        service(clients, {GuardPoint.INBOUND_CONTEXT: (link,)}, decisions())
+    # A little more room and every long item can be windowed.
+    assert len(windows("x" * 5000, 4000, 200, 3794)) > 1
+
+
 def test_a_refit_record_changes_the_links_cache_key(tmp_path: Path) -> None:
     keys = []
     for upper in (0.5, 0.6):

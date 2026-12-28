@@ -66,11 +66,21 @@ __all__ = [
     "DecisionGuardOptions",
     "DecisionGuardUnavailable",
     "guard_policy",
+    "window_fits",
     "windows",
 ]
 
 DECISION_GUARD: Final = "decision"
 """The adapter name a chain link selects the classifier guard by."""
+
+
+_CUT: Final = "\n...\n"
+"""What joins a window's repeated head to its body."""
+
+
+def window_fits(size: int, overlap: int, head: int) -> bool:
+    """Whether a window of ``size`` leaves room for its head, the cut marker and more than ``overlap``."""
+    return size - (head + len(_CUT) if head else 0) > overlap
 
 
 class DecisionGuardUnavailable(RuntimeError):
@@ -108,7 +118,7 @@ class DecisionGuardOptions(BaseModel):
 
     @model_validator(mode="after")
     def _overlap_fits(self) -> DecisionGuardOptions:
-        if self.overlap_chars + self.head_chars >= self.window_chars:
+        if not window_fits(self.window_chars, self.overlap_chars, self.head_chars):
             raise ValueError("overlap_chars and head_chars must leave room in window_chars")
         return self
 
@@ -154,14 +164,12 @@ def windows(text: str, size: int, overlap: int, head: int = 0) -> list[str]:
     characters and a ``\n...\n`` marker, inside ``size``. Text no longer than
     ``size`` is one window.
     """
-    if size <= overlap + head:
+    if not window_fits(size, overlap, head):
         raise ValueError("a window must be longer than its overlap and head")
     if len(text) <= size:
         return [text]
-    prefix = text[:head] + "\n...\n" if head else ""
+    prefix = text[:head] + _CUT if head else ""
     body = size - len(prefix)
-    if body <= overlap:
-        raise ValueError("a window must be longer than its overlap and head")
     parts = [text[:size]]
     start = size - overlap
     while start + overlap < len(text):
@@ -182,7 +190,7 @@ class DecisionGuard:
         head_chars: int = 200,
         max_windows: int = 8,
     ) -> None:
-        if window_chars <= overlap_chars + head_chars:
+        if not window_fits(window_chars, overlap_chars, head_chars):
             raise ValueError("window_chars must be larger than overlap_chars and head_chars")
         self._use = use
         self._window = window_chars
