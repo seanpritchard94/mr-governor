@@ -218,6 +218,52 @@ class EngineMemory:
             return next_seq
         return await self._store(context.run_id, RUN_FACTS_LABEL, facts, scope, next_seq)
 
+    @property
+    def domain(self) -> str:
+        return self._domain
+
+    @property
+    def writes(self) -> bool:
+        """Whether facts can be stored: the engine has an outbox."""
+        return self._outbox is not None
+
+    async def enqueue(
+        self,
+        run_id: str,
+        label: str,
+        facts: Sequence[MemoryFact],
+        scope: MemoryScope,
+        first_seq: int,
+    ) -> tuple[str, ...]:
+        """Store ``facts`` in the outbox under ``<run_id>/<label>/<seq>`` and kick the publisher.
+
+        Returns their keys. Unlike the run's own writes this raises: an
+        import (plan 4.6) reports a failure rather than going on without it.
+        A key the outbox already holds is left as it is.
+        """
+        if self._outbox is None:
+            raise RuntimeError("the engine has no memory outbox")
+        if not facts:
+            return ()
+        claim = scope.claim(self._domain)
+        now = self._clock()
+        items = [
+            OutboxItem.of(
+                fact,
+                key=idempotency_key(run_id, label, first_seq + offset),
+                run_id=run_id,
+                role=self._role,
+                mem_scope=claim,
+                source_hash=scope.source_hash,
+                created_at=now,
+            )
+            for offset, fact in enumerate(facts)
+        ]
+        await self._outbox.add(items)
+        if self._publisher is not None:
+            self._publisher.kick()
+        return tuple(item.idempotency_key for item in items)
+
     async def _store(
         self,
         run_id: str,
@@ -226,30 +272,10 @@ class EngineMemory:
         scope: MemoryScope,
         next_seq: int,
     ) -> int:
-        if not facts:
-            return next_seq
-        assert self._outbox is not None
-        now = self._clock()
         try:
-            claim = scope.claim(self._domain)
-            items = [
-                OutboxItem.of(
-                    fact,
-                    key=idempotency_key(run_id, label, next_seq + offset),
-                    run_id=run_id,
-                    role=self._role,
-                    mem_scope=claim,
-                    source_hash=scope.source_hash,
-                    created_at=now,
-                )
-                for offset, fact in enumerate(facts)
-            ]
-            await self._outbox.add(items)
+            await self.enqueue(run_id, label, facts, scope, next_seq)
         except Exception:
             _log.exception(
                 "Could not store %d memories of run %s in the outbox", len(facts), run_id
             )
-            return next_seq + len(facts)
-        if self._publisher is not None:
-            self._publisher.kick()
-        return next_seq + len(items)
+        return next_seq + len(facts)

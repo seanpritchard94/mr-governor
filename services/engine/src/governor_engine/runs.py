@@ -20,7 +20,9 @@ from pydantic import Field
 
 from governor_core.budget import utc_now
 from governor_core.engine import FAILED, RunRequest, RunResult
+from governor_core.engine.backfill import inspection_run_id
 from governor_core.events import DomainEvent, EventBus, RunFinished
+from governor_core.memory_import import ImportReport, ImportRequest
 from governor_core.ports.run_store import RunStoreReader, StoredRef, StoreTree
 from governor_core.types.base import FrozenModel
 from governor_core.types.ids import RunId
@@ -29,6 +31,8 @@ from governor_engine.records import AuditRecorder
 
 __all__ = [
     "Engine",
+    "ImportUnavailableError",
+    "Importer",
     "RunBusyError",
     "RunExistsError",
     "RunManager",
@@ -82,6 +86,10 @@ class UnknownRunError(KeyError):
     pass
 
 
+class ImportUnavailableError(Exception):
+    """The engine cannot import history: no memory outbox, or a domain with no history reader."""
+
+
 @dataclass(slots=True)
 class _Run:
     request: RunRequest
@@ -99,6 +107,12 @@ class Engine(Protocol):
     async def run(self, request: RunRequest, cancel: asyncio.Event | None = None) -> RunResult: ...
 
 
+class Importer(Protocol):
+    """What the manager needs of :class:`~governor_core.engine.backfill.HistoryImporter`."""
+
+    async def run(self, request: ImportRequest, *, run_id: str | None = None) -> ImportReport: ...
+
+
 def new_run_id(clock: Callable[[], datetime] = utc_now) -> str:
     return f"run-{clock():%Y%m%d-%H%M%S}-{secrets.token_hex(2)}"
 
@@ -113,9 +127,11 @@ class RunManager:
         recorder: AuditRecorder,
         store: RunStoreReader,
         *,
+        importer: Importer | None = None,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self._engine = engine
+        self._importer = importer
         self._recorder = recorder
         self._store = store
         self._clock = clock
@@ -184,6 +200,33 @@ class RunManager:
             _log.exception("Could not write the audit log of %s", run_id)
         run.changed.set()
         return result
+
+    @property
+    def imports(self) -> bool:
+        """Whether this manager can import history (plan 4.6)."""
+        return self._importer is not None
+
+    async def import_history(self, request: ImportRequest) -> ImportReport:
+        """Import another system's runs (plan 4.6), holding the active slot while it inspects.
+
+        The import launches the domain's tool servers as a run does, so it
+        waits its turn like one: ``RunBusyError`` while a run is active.
+        Raises ``ImportUnavailableError`` without an importer, and the
+        importer's ``ImportRefusedError`` for a request it cannot import.
+        """
+        if self._importer is None:
+            raise ImportUnavailableError(
+                "this engine cannot import history: it needs a memory outbox and a domain "
+                "whose memory policy reads history"
+            )
+        if self._active is not None:
+            raise RunBusyError(f"run {self._active} is still running")
+        run_id = inspection_run_id(self._clock)
+        self._active = run_id
+        try:
+            return await self._importer.run(request, run_id=run_id)
+        finally:
+            self._active = None
 
     def _get(self, run_id: str) -> _Run:
         try:

@@ -233,7 +233,7 @@ def wire(
         engine_token_ttl=timedelta(seconds=settings.engine_token_ttl_seconds),
         outbox=outbox,
     )
-    manager = RunManager(engine, bus, recorder, run_store)
+    manager = RunManager(engine, bus, recorder, run_store, importer=engine.history_importer)
     publisher = engine.memory_publisher
     background: list[asyncio.Task[None]] = []
 

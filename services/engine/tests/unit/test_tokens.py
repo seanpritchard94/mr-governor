@@ -33,6 +33,7 @@ from governor_core.policy.names import QualifiedTool
 from governor_core.ports.call_log import CallKind, CallRecord, CallStatus
 from governor_core.ports.credentials import JWKS_MAX_AGE_SECONDS
 from governor_engine.api import build_app
+from governor_engine.runs import RunManager
 from governor_engine.settings import EngineSettings
 from governor_engine.wiring import Registries, wire
 from governor_identity_local import LocalCredentialIssuer, RotationPolicy
@@ -405,3 +406,25 @@ def test_an_outbox_that_cannot_be_opened_is_a_configuration_error(tmp_path: Path
     )
     with pytest.raises(ConfigurationError, match="memory outbox"):
         wire(settings, Resolver(), Registries())
+
+
+def test_the_engine_imports_history_only_with_an_outbox_and_a_domain_that_reads_it(
+    tmp_path: Path,
+) -> None:
+    """Plan 4.6, on the real wiring: the data-science pack reads GOVERNOR's runs; the
+    example pack reads none; without an outbox nothing could be stored."""
+    shared = {"gateway_mcp_url": "https://gateway.invalid:3443/mcp"}
+    ds_images = {"ds-tools": {"repository": "mr-governor/ds-tools", "digest": "sha256:" + "0" * 64}}
+
+    def manager(**extra: object) -> RunManager:
+        service = wire(EngineSettings.model_validate(extra), Resolver(), Registries())
+        assert service.manager is not None
+        return service.manager
+
+    base = {"worker_url": "https://worker.invalid"}
+    data_science = {**base, "domain": {"adapter": "data-science"}, "images": ds_images}
+    assert manager(**data_science, outbox_path=str(tmp_path / "a.sqlite3"), **shared).imports
+    assert not manager(**data_science).imports
+    example = _example_settings(tmp_path, outbox_path=str(tmp_path / "b.sqlite3"), **shared)
+    service = wire(example, Resolver(), Registries())
+    assert service.manager is not None and not service.manager.imports

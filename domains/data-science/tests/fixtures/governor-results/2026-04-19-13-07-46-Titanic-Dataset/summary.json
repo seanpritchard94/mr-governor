@@ -1,0 +1,35 @@
+{
+  "dataset": "data/Titanic-Dataset.csv",
+  "target_column": "Survived",
+  "model": "claude-sonnet-4-6",
+  "goal": "classification",
+  "metrics": {
+    "accuracy": 0.8659217877094972,
+    "balanced_accuracy": 0.8422924901185771,
+    "precision": 0.8687560553549825,
+    "recall": 0.8659217877094972,
+    "f1": 0.8630046509067892,
+    "per_class_recall": {
+      "0": {
+        "recall": 0.9454545454545454,
+        "count": 110,
+        "pct": 61.5
+      },
+      "1": {
+        "recall": 0.7391304347826086,
+        "count": 69,
+        "pct": 38.5
+      }
+    }
+  },
+  "total_tool_calls": 42,
+  "phases_visited": [
+    "EDA",
+    "Cleaning",
+    "FeatureEngineering",
+    "Modeling",
+    "Tuning",
+    "Evaluation"
+  ],
+  "total_cost_usd": 0.615534
+}

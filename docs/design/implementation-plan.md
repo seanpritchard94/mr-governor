@@ -404,6 +404,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 
 **4.6 Backfill** (S, optional)
 - An `mrg memory import` command, run by the engine, so mr-governor starts with history. It reads GOVERNOR `results/` directories, and for each dataset gets the scope from the DS `MemoryPolicy` (4.2), using ds-tools' inspection tools on a launched instance. It then sends the distilled facts through the engine's outbox under an engine token for that scope, so every item passes redaction and triage like any other write.
+- Built (record 0029): the scope comes from the domain's preflight on the launched instance, so imported facts land where a new run on that data recalls; each source's facts are filed under `governor-<run>` with keys `<run_id>/import/<n>`, so an import repeated stores nothing new.
 
 **4.7 Zep/Graphiti** (M, can come after Phase 8)
 - A `memory-zep` adapter and an `infra/zep` project, to prove that the port fits a graph store.

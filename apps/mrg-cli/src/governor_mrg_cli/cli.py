@@ -11,6 +11,7 @@ run API over HTTPS::
     mrg events RUN_ID
     mrg cancel RUN_ID
     mrg results RUN_ID --output results/
+    mrg memory import RESULTS_DIR... --launch '{"data_path": "/datasets/titanic"}'
     mrg policy compile [--check] [--domain NAME] [--out DIR]
     mrg decisions calibrate --question REF --model MODEL --adverse READING --out DIR \\
         (--labels FILE --client JSON | --phoenix URL --use USE)
@@ -25,6 +26,11 @@ Settings (``MRG_*`` environment variables, overridden by the options):
 engine on the host's loopback) and ``MRG_CA_FILE`` (the CA that signed the
 engine's certificate: the compose stack's ``infra/certs/out/ca.crt``; the
 system store when unset).
+
+``mrg memory import`` sends finished GOVERNOR runs (their ``results/<run>/``
+directories) to the engine, which imports their facts as memories for the
+data the launch options name (:mod:`governor_mrg_cli.memory`, plan 4.6). It
+exits 1 when an inspection halted or found no memory scope.
 
 ``mrg policy compile`` needs no engine: it compiles each installed domain's
 gateway policy offline (:mod:`governor_mrg_cli.policy`, plan 2.2).
@@ -55,7 +61,7 @@ from governor_core.decisions import FitTargets
 from governor_core.engine import TERMINAL_SUCCESS, RunResult
 from governor_core.errors import StartupError
 from governor_core.types.json import JsonObject, JsonValue
-from governor_mrg_cli import decisions, policy
+from governor_mrg_cli import decisions, memory, policy
 from governor_mrg_cli.client import (
     EngineClient,
     EngineError,
@@ -114,8 +120,8 @@ def _param_value(text: str) -> JsonValue:
     return value
 
 
-def submit_body(args: argparse.Namespace) -> SubmitBody:
-    """The run request the options describe."""
+def _launch_and_parameters(args: argparse.Namespace) -> tuple[JsonObject, JsonObject]:
+    """The ``--launch``/``--launch-file`` options and the ``--params``/``--param`` parameters."""
     if args.launch is not None and args.launch_file is not None:
         raise UsageError("give --launch or --launch-file, not both")
     launch: JsonObject = {}
@@ -130,6 +136,12 @@ def submit_body(args: argparse.Namespace) -> SubmitBody:
     parameters = _json_object(args.params, "--params") if args.params else {}
     for key, value in _pairs(args.param, "--param"):
         parameters[key] = _param_value(value)
+    return launch, parameters
+
+
+def submit_body(args: argparse.Namespace) -> SubmitBody:
+    """The run request the options describe."""
+    launch, parameters = _launch_and_parameters(args)
     models = dict(_pairs(args.model, "--model"))
     if args.no_resume and args.restart_from:
         raise UsageError("--restart-from already starts from a named phase; drop --no-resume")
@@ -179,6 +191,19 @@ def _parser() -> argparse.ArgumentParser:
     results.add_argument("run_id")
     results.add_argument(
         "--output", help="download the run's records and artifacts under OUTPUT/<run_id>/"
+    )
+
+    memory_parser = commands.add_parser("memory", help="learned memory")
+    memory_commands = memory_parser.add_subparsers(dest="memory_command", required=True)
+    imp = memory_commands.add_parser(
+        "import", help="import finished GOVERNOR runs (results directories) as memories"
+    )
+    imp.add_argument("directories", nargs="+", metavar="RESULTS_DIR")
+    imp.add_argument("--launch", help="launch options naming the runs' data, a JSON object")
+    imp.add_argument("--launch-file", help="launch options from a JSON file")
+    imp.add_argument("--params", help="run parameters for the inspection, a JSON object")
+    imp.add_argument(
+        "--param", action="append", default=[], metavar="KEY=VALUE", help="one run parameter"
     )
 
     policy_parser = commands.add_parser("policy", help="the gateway's compiled policy")
@@ -341,6 +366,23 @@ async def _results(client: EngineClient, run_id: str, output: str | None, out: T
     return _exit_for(view)
 
 
+async def _memory_import(client: EngineClient, args: argparse.Namespace, out: TextIO) -> int:
+    launch, parameters = _launch_and_parameters(args)
+    try:
+        stored = await memory.import_history(
+            client,
+            [Path(d) for d in args.directories],
+            launch_options=launch,
+            parameters=parameters,
+            out=out,
+        )
+    except memory.SourceError as exc:
+        raise UsageError(str(exc)) from exc
+    except ValidationError as exc:
+        raise UsageError(f"the directories cannot be imported together: {exc}") from exc
+    return EXIT_OK if stored else EXIT_RUN_FAILED
+
+
 async def _command(args: argparse.Namespace, client: EngineClient, out: TextIO) -> int:
     async with client:
         match args.command:
@@ -364,6 +406,8 @@ async def _command(args: argparse.Namespace, client: EngineClient, out: TextIO) 
                 return EXIT_OK
             case "results":
                 return await _results(client, args.run_id, args.output, out)
+            case "memory":
+                return await _memory_import(client, args, out)
     raise UsageError(f"unknown command {args.command!r}")
 
 
@@ -399,6 +443,8 @@ def run(
     try:
         if args.command == "submit":
             submit_body(args)  # refuse bad options before connecting
+        elif args.command == "memory":
+            _launch_and_parameters(args)
         return asyncio.run(_command(args, client_factory(base_url, ca_file or True), out))
     except UsageError as exc:
         print(f"mrg: {exc}", file=err)

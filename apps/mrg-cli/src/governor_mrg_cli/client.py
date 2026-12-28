@@ -21,6 +21,7 @@ import httpx2
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from governor_core.engine import RunResult
+from governor_core.memory_import import ImportReport, ImportRequest
 from governor_core.types.json import JsonObject
 
 __all__ = [
@@ -218,3 +219,11 @@ class EngineClient:
     async def read_file(self, run_id: str, tree: Tree, name: str) -> bytes:
         path = f"/runs/{quote(run_id, safe='')}/files/{tree.value}/{quote(name, safe='/')}"
         return (await self._send("GET", path)).content
+
+    async def import_history(self, request: ImportRequest) -> ImportReport:
+        """``POST /memory/imports``: one import, which waits while the engine inspects the data."""
+        response = await self._send("POST", "/memory/imports", json=request.model_dump(mode="json"))
+        try:
+            return ImportReport.model_validate_json(response.content)
+        except ValidationError as exc:
+            raise EngineError(f"unreadable import report: {exc}") from exc

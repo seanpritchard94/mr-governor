@@ -14,6 +14,14 @@
   fetch a run's results (plan 1.7). ``GET /runs/{run_id}/files/{tree}/{name}``
   returns one entry's bytes. Checkpoints are never served. ``400`` for a bad
   run id, tree or name; ``404`` for a missing entry.
+- ``POST /memory/imports``: import another system's finished runs as
+  memories (plan 4.6, :class:`~governor_core.memory_import.ImportRequest`).
+  ``200`` with the :class:`~governor_core.memory_import.ImportReport` (a
+  halted inspection is a ``200`` too: the report says why nothing was
+  stored); ``409`` while a run is active; ``422`` for an invalid body or a
+  request the domain cannot import; ``503`` when the engine cannot import
+  (no domain, no memory outbox, or a domain whose memory policy reads no
+  history).
 - ``GET /.well-known/jwks.json``: the public keys the gateway verifies
   tokens against (architecture 7.1), with a short ``max-age`` so a new key
   reaches every gateway before it signs (``JWKS_MAX_AGE_SECONDS``).
@@ -46,17 +54,20 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
+from governor_core.engine.backfill import ImportRefusedError
 from governor_core.engine.tokens import (
     RefreshRefusal,
     TokenRefreshError,
     TokenRefreshResponse,
     VisitTokens,
 )
+from governor_core.memory_import import ImportRequest
 from governor_core.ports.credentials import JWKS_MAX_AGE_SECONDS, CredentialIssuer
 from governor_core.ports.run_store import EntryNotFoundError, RunStoreError, StoreTree
 from governor_core.types.ids import RunId
 from governor_engine.runs import (
     SHARED_TREES,
+    ImportUnavailableError,
     RunBusyError,
     RunManager,
     SubmitRequest,
@@ -144,6 +155,31 @@ def build_app(
         except RunBusyError as exc:
             return _error(409, str(exc))
         return _json(view.model_dump_json(), 201)
+
+    async def import_history(request: Request) -> Response:
+        try:
+            runs = _manager()
+        except _Unavailable:
+            return _error(503, unavailable or "the engine has no domain configured")
+        try:
+            body = ImportRequest.model_validate_json(await request.body() or b"{}")
+        except ValidationError as exc:
+            return JSONResponse(
+                {
+                    "error": "invalid import request",
+                    "detail": exc.errors(include_url=False, include_context=False),
+                },
+                status_code=422,
+            )
+        try:
+            report = await runs.import_history(body)
+        except ImportUnavailableError as exc:
+            return _error(503, str(exc))
+        except RunBusyError as exc:
+            return _error(409, str(exc))
+        except ImportRefusedError as exc:
+            return _error(422, str(exc))
+        return _json(report.model_dump_json())
 
     async def status(request: Request) -> Response:
         try:
@@ -290,6 +326,7 @@ def build_app(
         Route("/.well-known/jwks.json", jwks, methods=["GET"]),
         Route("/tokens/refresh", refresh, methods=["POST"]),
         Route("/runs", submit, methods=["POST"]),
+        Route("/memory/imports", import_history, methods=["POST"]),
         Route("/runs/{run_id}", status, methods=["GET"]),
         Route("/runs/{run_id}", cancel, methods=["DELETE"]),
         Route("/runs/{run_id}/events", events, methods=["GET"]),
