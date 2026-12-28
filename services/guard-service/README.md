@@ -26,7 +26,7 @@ Both listeners serve the certificate in `GOVERNOR_TLS`. In the compose stack onl
 ## What it answers
 
 - Webhook: pass, or reject with HTTP 403 and `blocked by guard-service (<point>)` (the guard's reason goes in `reason`, which the gateway logs). **An enforced redaction rejects**: in agentgateway v1.8.1 a mask rebuilds the provider request from plain role and text pairs and drops tool calls, tool results and cache marks. Any failure rejects with 503, and so does a body this service cannot read (no messages or choices, or a request with no text at all), so a payload shape that drifts from v1.8.1's never passes as "nothing to screen".
-- MCP hook: pass; the params or result with each redacted string replaced in place; or an `AuthorizationError` with the reason, which the client gets as a JSON-RPC error. A `tools/call` with no `risky` metadata counts as risky. Any failure refuses.
+- MCP hook: pass; the params or result with each redacted string replaced in place; or an `AuthorizationError` with the reason, which the client gets as a JSON-RPC error. A `tools/call` with no `risky` metadata counts as risky. G4's item names the tool by the `tool` metadata (`target/tool`), falling back to the params' bare name. The policy compiler emits both keys from the domain's risky marks (`mcp-guardrails.yaml`, plan 6.7, record 0025). Any failure refuses.
 
 ## Configuration
 
@@ -68,7 +68,7 @@ The guard adapters installed in the image: `size-limit` and `regex` ([`guard-rul
 | G1 | `size` (200,000 characters), `injection-markers` (regex) | block an oversized item, chat template tokens, `[INST]` and "ignore previous instructions" |
 | G2 | `size` (200,000), `secrets` (regex), `pii` (Presidio, 2 s timeout) | redact keys and personal data: in place in tool arguments and results (MCP hook), as a 403 on a model request (the webhook never masks) |
 | G3 | `size` (100,000), `secrets` (regex) | reject a model answer that holds a key (403) |
-| G4 | none in the stack yet (the classifier guard needs the gateway's LLM listener, record 0021) | a risky call is refused |
+| G4 | none in the stack yet (the classifier guard needs the gateway's LLM listener, record 0021) | a risky call (`fetch/fetch`; `ds-tools/create_formula_column` and `generate_submission`, record 0025) is refused |
 
 G6 (final outputs) takes the same `secrets` and `pii` links; 6.5 gives it a caller. `tests/unit/test_reference_chains.py` wires the stack's own setting with the real adapters and shows what each point catches once its links enforce (6.4 promotes them).
 

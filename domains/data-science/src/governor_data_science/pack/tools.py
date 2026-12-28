@@ -22,6 +22,7 @@ __all__ = [
     "CONTROL_PLANE_TOOLS",
     "DS_TOOLS_CATALOG",
     "ENGINE_ONLY_TOOLS",
+    "RISKY_TOOLS",
     "TARGET",
     "Tool",
     "bare_name",
@@ -69,6 +70,9 @@ class Tool:
     GET_JOB_STATUS: Final = qualify("get_job_status")
     GET_STATS: Final = qualify("get_stats")
     DROP_COLUMNS: Final = qualify("drop_columns")
+    # Risky (plan 6.7).
+    CREATE_FORMULA_COLUMN: Final = qualify("create_formula_column")
+    GENERATE_SUBMISSION: Final = qualify("generate_submission")
 
 
 ENGINE_ONLY_TOOLS: Final[frozenset[QualifiedTool]] = frozenset(
@@ -181,6 +185,20 @@ _AGENT_TOOL_NAMES = (
 AGENT_TOOLS: Final[frozenset[QualifiedTool]] = frozenset(qualify(n) for n in _AGENT_TOOL_NAMES)
 """Tools an agent role may hold."""
 
+RISKY_TOOLS: Final[frozenset[QualifiedTool]] = frozenset(
+    {
+        # Evaluates a model-written expression inside the tool server: the
+        # one code-evaluation surface ds-tools has, guarded only by the
+        # tool's own token scan.
+        Tool.CREATE_FORMULA_COLUMN,
+        # Writes the run's deliverable, under a file name the model picks.
+        Tool.GENERATE_SUBMISSION,
+    }
+)
+"""Tools whose every call gets G4's decision-model check (plan 6.7): the
+ones that run model-written code or write the run's output. The role policy
+still decides who may call them."""
+
 DS_TOOLS_CATALOG: Final = ToolCatalog(
     tools=(
         *(CatalogTool(name=t) for t in sorted(AGENT_TOOLS, key=str)),
@@ -189,4 +207,4 @@ DS_TOOLS_CATALOG: Final = ToolCatalog(
             for t in sorted(ENGINE_ONLY_TOOLS | CONTROL_PLANE_TOOLS, key=str)
         ),
     )
-)
+).marked_risky(RISKY_TOOLS)

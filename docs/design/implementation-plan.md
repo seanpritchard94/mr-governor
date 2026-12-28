@@ -484,6 +484,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 
 **6.7 Risky tool calls (G4)** (S)
 - Each domain pack marks its risky tools. The MCP guardrail hook sends calls to them to the guard service for a decision-model check.
+- Built (2026-12-28, decision record 0025): the mark is in each pack's tool catalog, and the policy compiler writes it into the hook's metadata (`mcp-guardrails.yaml`), with the qualified tool name G4 screens.
 
 **6.8 Bedrock Guardrails** (S, optional)
 - For teams that want a managed service, add Bedrock Guardrails as an extra link. It can be the `guard-bedrock` adapter or the gateway's native integration.
@@ -535,7 +536,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 
 **8.3 Domain pack** (M)
 - Lifecycle, roles, prompts, gates, engine policy, progress signal, memory policy, output guard and Phoenix evals.
-- Built in `domains/example` (lifecycle, roles, prompts, gates, engine policy, progress signal, outcome telemetry and Phoenix evals); the memory policy, the output guard, the domain question and the risky-tool mark wait for 4.2, 6.5, 5.3 and 6.7 (review queue, Phase 8.3).
+- Built in `domains/example` (lifecycle, roles, prompts, gates, engine policy, progress signal, outcome telemetry and Phoenix evals); the memory policy, the output guard and the domain question wait for 4.2, 6.5 and 5.3 (review queue, Phase 8.3); 6.7 marks `fetch/fetch` risky.
 
 **8.4 Leak review** (S)
 - Any change this domain needs in `governor-core` counts as a leak. For each one: fix it properly in the core, record it, and add a test that would have caught it.

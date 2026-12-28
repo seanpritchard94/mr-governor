@@ -232,7 +232,7 @@ def resolve_lifecycle(
     _check_tools(roles, catalog, engine, problems)
     if problems:
         raise LifecycleError(problems)
-    policy = PolicyModel(roles=roles, catalog=catalog.names())
+    policy = PolicyModel(roles=roles, catalog=catalog.names(), risky=catalog.risky())
     return ResolvedLifecycle(schema=schema, policy=policy, goals=goals)
 
 

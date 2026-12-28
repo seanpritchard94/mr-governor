@@ -9,7 +9,9 @@ its guardrails on:
   testkit's mock provider, on Anthropic's Messages wire and OpenAI's Chat
   Completions wire;
 - the MCP listener's ``mcpGuardrails`` remote processor (gRPC ``ExtMcp``) on
-  ``tools/call`` requests and responses, in front of a stub MCP server.
+  ``tools/call`` requests and responses, in front of a stub MCP server, with
+  the policy compiler's methods, failure mode and ``tool`` and ``risky``
+  metadata (plan 6.7).
 
 What it shows: which text of a request the webhook actually receives on each
 wire (decision record 0018), that a reject stops the call before the
@@ -57,7 +59,10 @@ from mcp_types import (
 )
 
 from governor_core.guard_chain import GuardMode
+from governor_core.policy.model import PolicyModel
+from governor_core.policy.names import QualifiedTool
 from governor_core.ports.guard import Allow, Block, GuardInput, GuardPoint, Redact, Verdict
+from governor_gateway_agentgateway.compiler import guardrail_processor
 from governor_guard_service.server import grpc_server
 from governor_guard_service.settings import TlsSettings
 from governor_guard_service.wiring import GuardServiceRuntime
@@ -250,18 +255,25 @@ def gateway_config(provider: int, target: int, served: Served) -> Json:
                             "kind": "remote",
                             "host": f"{HOST_ALIAS}:{served.grpc_port}",
                             "policies": {"backendTLS": tls},
-                            "methods": {"tools/call": "full"},
-                            "metadata": {
-                                "sub": f'request.headers["{TEST_SUB_HEADER}"]',
-                                "risky": 'mcp.tool.target + "/" + mcp.tool.name in ["tools/key"]',
-                            },
-                            "failureMode": "failClosed",
+                            **compiled_processor(),
                         }
                     ]
                 }
             },
         },
     }
+
+
+def compiled_processor() -> Json:
+    """The policy compiler's ``mcpGuardrails`` part (plan 6.7), with ``tools/key``
+    marked risky, as a domain pack's catalog marks it. With no jwtAuth here,
+    a test header stands in for ``jwt.sub``; ``tool`` and ``risky`` are as compiled."""
+    tools = frozenset(QualifiedTool.parse(f"tools/{t}") for t in ("echo", "readme", "key"))
+    policy = PolicyModel(roles={}, catalog=tools, risky={QualifiedTool.parse("tools/key")})
+    processor = guardrail_processor(policy)
+    assert processor["metadata"]["sub"] == "jwt.sub"
+    processor["metadata"]["sub"] = f'request.headers["{TEST_SUB_HEADER}"]'
+    return processor
 
 
 @dataclass
@@ -573,7 +585,8 @@ def test_a_risky_call_is_screened_at_g4_and_its_result_redacted(stack: Stack) ->
     stack.guard.seen.clear()
     reply = stack.mcp_call("key", {})
     g4 = stack.guard.texts(GuardPoint.TOOL_AUTHORIZATION)
-    assert [json.loads(t)["tool"] for t in g4] == ["key"]
+    # The gateway evaluated the compiled ``tool`` and ``risky`` expressions.
+    assert [json.loads(t)["tool"] for t in g4] == ["tools/key"]
     assert reply["result"]["content"][0]["text"] == f"the key is {MASK}"
     stack.guard.seen.clear()
     stack.mcp_call("echo", {})

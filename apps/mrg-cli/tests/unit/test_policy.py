@@ -5,12 +5,14 @@ from __future__ import annotations
 import io
 from pathlib import Path
 
+import pytest
 import yaml
 
 from governor_core.engine import resolve_domain
 from governor_core.ports.domain import DOMAIN_PORT
 from governor_core.registry import Registry
-from governor_gateway_agentgateway import POLICIES_FILE
+from governor_gateway_agentgateway import GUARDRAILS_FILE, POLICIES_FILE
+from governor_gateway_agentgateway.cel import QUALIFIED_TOOL, list_of
 from governor_gateway_agentgateway.compiler import RUN_ENDPOINT_PREFIX, RUN_ENDPOINT_SUFFIX
 from governor_launcher_docker.gateway import run_endpoint_path
 from governor_mrg_cli.cli import run
@@ -74,6 +76,26 @@ def test_the_compiled_rules_come_from_the_engines_resolved_roles() -> None:
     assert any(name.startswith("ds.modeling.") for name in named)
     engine = next(r for r in rules if '"ds.engine"' in r)
     assert '"ds-tools/cancel_jobs"' in engine and '"ds-tools/open_visit"' in engine
+
+
+@pytest.mark.parametrize(
+    ("domain", "risky"),
+    [
+        ("example", ["fetch/fetch"]),
+        ("data-science", ["ds-tools/create_formula_column", "ds-tools/generate_submission"]),
+    ],
+)
+def test_the_checked_in_hook_metadata_names_each_domains_risky_tools(
+    domain: str, risky: list[str]
+) -> None:
+    """Plan 6.7: the pack's marks, through the engine's resolution and the
+    compiler, reach the ``risky`` expression the gateway evaluates."""
+    pack = Registry(DOMAIN_PORT).create(domain)
+    assert sorted(str(t) for t in resolve_domain(pack).policy.risky) == risky
+    text = (ROOT / DEFAULT_OUT / domain / GUARDRAILS_FILE).read_text("utf-8")
+    metadata = yaml.safe_load(text)["metadata"]
+    assert metadata["risky"] == f"({QUALIFIED_TOOL}) in {list_of(risky)}"
+    assert metadata["tool"] == QUALIFIED_TOOL
 
 
 def test_a_file_no_domain_produces_is_stale_and_removed(tmp_path: Path) -> None:

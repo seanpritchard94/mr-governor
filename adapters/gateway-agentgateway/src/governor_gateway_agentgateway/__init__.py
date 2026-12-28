@@ -3,6 +3,7 @@
 from importlib.metadata import version
 
 from governor_gateway_agentgateway.compiler import (
+    GUARDRAILS_FILE,
     POLICIES_FILE,
     AgentgatewayPolicyCompiler,
     PolicyCompileError,
@@ -13,6 +14,7 @@ __version__ = version("governor-gateway-agentgateway")
 
 __all__ = [
     "AGENTGATEWAY_DENIALS",
+    "GUARDRAILS_FILE",
     "POLICIES_FILE",
     "AgentgatewayPolicyCompiler",
     "PolicyCompileError",

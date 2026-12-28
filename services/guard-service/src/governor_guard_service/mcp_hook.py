@@ -3,10 +3,11 @@
 The contract is decision record 0002's: ``CheckRequest(McpRequest)`` before a
 call reaches its target and ``CheckResponse(McpResponse)`` before its result
 reaches the client. ``metadata_context`` holds the CEL values the gateway
-configuration names: ``sub`` (``jwt.sub``) and ``risky``
-(``mcp.tool.target + "/" + mcp.tool.name in [...]``, which plan 6.7's
-compiler emits). Every call to the configured methods arrives here, risky or
-not, so guard-service is on the path of every tool call.
+configuration names, which the policy compiler emits from the domain's
+marks (plan 6.7, ``mcp-guardrails.yaml``): ``sub`` (``jwt.sub``), ``tool``
+(the qualified ``target/tool``) and ``risky`` (``mcp.tool.target + "/" +
+mcp.tool.name in [...]``). Every call to the configured methods arrives here,
+risky or not, so guard-service is on the path of every tool call.
 
 ``tools/call`` requests:
 
@@ -16,7 +17,10 @@ not, so guard-service is on the path of every tool call.
   and the call goes on with the mutated params.
 - **G4** screens a risky call (the tool's name and its arguments). A call
   whose ``risky`` flag is missing counts as risky: the gateway drops a
-  metadata key whose expression fails.
+  metadata key whose expression fails. The name is the qualified ``tool``
+  from the metadata, the form the domain marks and G4's question is
+  calibrated on; without it, the params' name (which the gateway has
+  stripped of its target prefix).
 
 ``tools/call`` responses: **G1**, then **G2**, screen every string of every
 content block (text, an embedded resource's text, a link's name and
@@ -109,17 +113,31 @@ def _setter(container: Json, key: Json) -> Callable[[str], None]:
     return put
 
 
-def _metadata(context: struct_pb2.Struct) -> tuple[str | None, bool]:
-    """The call's ``sub`` and whether it is risky (a missing or non-boolean flag is risky)."""
+@dataclass(frozen=True, slots=True)
+class _Metadata:
+    sub: str | None
+    tool: str | None
+    risky: bool
+
+
+def _string_field(context: struct_pb2.Struct, key: str) -> str | None:
     fields = context.fields
-    sub = fields["sub"].string_value if "sub" in fields else None
+    if key not in fields or fields[key].WhichOneof("kind") != "string_value":
+        return None
+    return fields[key].string_value or None
+
+
+def _metadata(context: struct_pb2.Struct) -> _Metadata:
+    """The call's ``sub``, qualified ``tool`` and whether it is risky (a
+    missing or non-boolean flag is risky)."""
+    fields = context.fields
     risky_value = fields["risky"] if "risky" in fields else None
     risky = (
         True
         if risky_value is None or risky_value.WhichOneof("kind") != "bool_value"
         else risky_value.bool_value
     )
-    return sub or None, risky
+    return _Metadata(_string_field(context, "sub"), _string_field(context, "tool"), risky)
 
 
 class McpHook:
@@ -155,7 +173,8 @@ class McpHook:
     async def _request(self, request: pb.McpRequest) -> bytes | None:
         if request.method != TOOLS_CALL:
             return None
-        sub, risky = _metadata(request.metadata_context)
+        meta = _metadata(request.metadata_context)
+        sub, risky = meta.sub, meta.risky
         params = _parse(request.mcp_request if request.HasField("mcp_request") else b"")
         if not isinstance(params, dict):
             raise _Refused("guard-service: tools/call without params")
@@ -168,7 +187,7 @@ class McpHook:
             # windows sees the tool in each one (decision_guard's ``head_chars``);
             # the arguments sorted, so one call always hashes the same.
             call = (
-                f'{{"tool": {json.dumps(name)}, '
+                f'{{"tool": {json.dumps(meta.tool or name)}, '
                 f'"arguments": {json.dumps(arguments, sort_keys=True)}}}'
             )
             items.append(Item(GuardPoint.TOOL_AUTHORIZATION, call))
@@ -182,7 +201,7 @@ class McpHook:
     async def _response(self, request: pb.McpResponse) -> bytes | None:
         if request.method != TOOLS_CALL:
             return None
-        sub, _ = _metadata(request.metadata_context)
+        sub = _metadata(request.metadata_context).sub
         result = _parse(request.mcp_response)
         if not isinstance(result, dict):
             raise _Refused("guard-service: tools/call result is not an object")
