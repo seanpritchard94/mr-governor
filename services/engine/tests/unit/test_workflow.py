@@ -571,6 +571,44 @@ async def _ret(value: PhaseOutcome) -> PhaseOutcome:
     return value
 
 
+def test_a_directive_reaches_its_phase_cut_to_the_tools_that_phase_can_call(lab: Lab) -> None:
+    # Record 0027: a required tool the re-entered phase cannot call (one of
+    # another phase's, or no tool at all) would make every success fail, so
+    # the engine drops it before the visit starts and keeps the rest.
+    directive = BacktrackDirective(
+        hypothesis="look again",
+        required_tools=frozenset(
+            {
+                QualifiedTool.parse("lab/get"),
+                QualifiedTool.parse("lab/score"),
+                QualifiedTool.parse("cleaning/replace_values"),
+            }
+        ),
+        forbidden_tools=frozenset({QualifiedTool.parse("lab/put")}),
+    )
+    received: list[BacktrackDirective | None] = []
+
+    async def reentered(spec: PhaseSpec, session: Any) -> PhaseOutcome:
+        received.append(spec.directive)
+        return outcome("success")
+
+    script = sequence(
+        "success",
+        lambda spec, session: _ret(outcome("below_threshold", directive=directive)),
+        reentered,
+        "success",
+        "success",
+    )
+    result = run(lab, LabPolicy(), script)
+
+    assert result.termination_reason == TERMINAL_SUCCESS
+    assert received == [
+        directive.model_copy(update={"required_tools": frozenset({QualifiedTool.parse("lab/get")})})
+    ]
+    # The emitting visit's record keeps the directive as the model wrote it.
+    assert result.attempts[1].directive == directive
+
+
 def test_a_self_loop_is_a_backtrack_that_carries_its_directive(lab: Lab) -> None:
     directive = BacktrackDirective(
         hypothesis="check again", required_tools=frozenset({QualifiedTool.parse("lab/get")})

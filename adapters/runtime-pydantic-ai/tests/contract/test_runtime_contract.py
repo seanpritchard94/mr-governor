@@ -1,27 +1,26 @@
 """``PydanticAIRuntime`` against the ``AgentRuntime`` contract.
 
-The model is Pydantic AI's ``FunctionModel``, scripted to call the
-contract's tool and then finish; the session is the core's stub. The
-contract's model id is not in the default catalog, so the runtime gets a
-catalog that prices it.
+The contract's scripted ``ModelClient`` drives Pydantic AI's loop through
+:func:`~governor_runtime_pydantic_ai.client_models`, so both runtimes run the
+same scripts. The contract's model id is not in the default catalog, so the
+runtime gets a catalog that prices it.
 """
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from decimal import Decimal
 
 import pytest
-from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
-from pydantic_ai.models import Model
-from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from governor_core.events import EventBus
 from governor_core.model_catalog import ModelCatalog, ModelEntry, ModelPrice
-from governor_core.ports.runtime import AgentRuntime, PhaseSpec
-from governor_core.ports.tools import StubToolSession, ToolSession
-from governor_runtime_pydantic_ai import PydanticAIRuntime
-from governor_testkit.contracts.runtime import AgentRuntimeContract, contract_spec
-from governor_testkit.contracts.tools import stub_results
+from governor_core.ports.model import ModelClient
+from governor_core.ports.runtime import AgentRuntime
+from governor_runtime_pydantic_ai import PydanticAIRuntime, client_models
+from governor_testkit.contracts.runtime import (
+    AgentLoopContract,
+    RuntimeFactory,
+    SessionOpener,
+    contract_spec,
+)
 
 CATALOG = ModelCatalog(
     as_of="2026-12-27",
@@ -36,23 +35,11 @@ CATALOG = ModelCatalog(
 )
 
 
-def _script(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-    if len([m for m in messages if isinstance(m, ModelResponse)]) == 0:
-        return ModelResponse(parts=[ToolCallPart("contract__echo", {"text": "hello"})])
-    return ModelResponse(parts=[ToolCallPart("signal_transition", {"trigger": "success"})])
+def _pydantic_ai(model: ModelClient, open_session: SessionOpener, bus: EventBus) -> AgentRuntime:
+    return PydanticAIRuntime(client_models(model), open_session, bus, catalog=CATALOG)
 
 
-@asynccontextmanager
-async def _model(spec: PhaseSpec, entry: ModelEntry) -> AsyncIterator[Model]:
-    yield FunctionModel(_script, model_name=entry.id)
-
-
-@asynccontextmanager
-async def _stub_session(spec: PhaseSpec) -> AsyncIterator[ToolSession]:
-    yield StubToolSession(stub_results())
-
-
-class TestPydanticAIRuntime(AgentRuntimeContract):
+class TestPydanticAIRuntime(AgentLoopContract):
     @pytest.fixture
-    def runtime(self) -> AgentRuntime:
-        return PydanticAIRuntime(_model, _stub_session, EventBus(), catalog=CATALOG)
+    def build_runtime(self) -> RuntimeFactory:
+        return _pydantic_ai

@@ -9,6 +9,14 @@ Ported from GOVERNOR's ``Specialist`` loop, where they were inline counters:
 - :class:`InvalidTriggerGate`: the model kept finishing with a trigger the
   phase does not declare (``_MAX_CONSECUTIVE_INVALID_TRIGGERS``).
 
+One is new in mr-governor (decision record 0027):
+
+- :class:`RejectedFinishGate`: the runtime kept rejecting the model's finish
+  calls, for any reason, with no successful tool call in between. GOVERNOR
+  had no such counter: its model could fall silent, which ``SilenceGate``
+  caught, but a runtime that forces a tool call on every turn leaves it no
+  way out but the finish call it keeps resending.
+
 GOVERNOR's fourth counter, the per-phase tool-call limit, is not a gate: it
 is the budget breaker over ``PhaseSpec.budgets``, which the runtime runs.
 
@@ -16,12 +24,14 @@ A gate keeps per-visit counters, so build a fresh set for every visit
 (:func:`generic_gates`). The gates steer workflow quality only; none is a
 security control (principle 1).
 
-**Who rejects an invalid trigger.** A gate cannot refuse one call (a
+**Who rejects a finish call.** A gate cannot refuse one call (a
 decision is ``Continue``, ``Inject`` or ``Exit``), so the runtime rejects a
 finish call whose trigger the phase does not declare and asks the model
 again, and :class:`InvalidTriggerGate` only counts those calls and exits on
 the last one (decision record 0003, note 2). The runtime calls
-``before_tool`` for the finish tool and never ``after_tool``.
+``before_tool`` for the finish tool and never ``after_tool``; it counts the
+finish calls it rejects in :attr:`GateContext.finish_rejections`, which
+:class:`RejectedFinishGate` reads.
 """
 
 from __future__ import annotations
@@ -34,6 +44,7 @@ from governor_core.hooks import (
     AfterModel,
     AfterTool,
     BaseGate,
+    BeforeModel,
     BeforeTool,
     Exit,
     GateDecision,
@@ -45,9 +56,11 @@ __all__ = [
     "FINISH_TOOL",
     "MAX_CONSECUTIVE_ERRORS",
     "MAX_CONSECUTIVE_INVALID_TRIGGERS",
+    "MAX_CONSECUTIVE_REJECTED_FINISHES",
     "MAX_CONSECUTIVE_SILENT_RESPONSES",
     "ConsecutiveErrorsGate",
     "InvalidTriggerGate",
+    "RejectedFinishGate",
     "SilenceGate",
     "generic_gates",
 ]
@@ -59,6 +72,7 @@ serves it, not the gateway."""
 MAX_CONSECUTIVE_SILENT_RESPONSES = 3
 MAX_CONSECUTIVE_ERRORS = 5
 MAX_CONSECUTIVE_INVALID_TRIGGERS = 3
+MAX_CONSECUTIVE_REJECTED_FINISHES = 3
 
 _TRIGGER = re.compile(r"^[a-z][a-z0-9_]*$")
 _EXIT_ONLY: frozenset[RuntimeCapability] = frozenset({RuntimeCapability.FORCED_EXIT})
@@ -173,15 +187,59 @@ class InvalidTriggerGate(BaseGate):
         )
 
 
-def generic_gates(stuck_trigger: str, *, finish_tool: str = FINISH_TOOL) -> tuple[PhaseGate, ...]:
+class RejectedFinishGate(BaseGate):
+    """Exit with ``trigger`` once ``limit`` finish calls in a row were rejected.
+
+    The runtime rejects a finish call whose arguments do not parse, whose
+    trigger the phase does not declare, or whose success comes before the
+    inbound directive's required tools, and asks the model again. A model
+    that cannot satisfy the rule (a directive naming a tool the phase lacks,
+    say) resends the call; under forced tool use it cannot even fall silent
+    for :class:`SilenceGate` to notice (decision record 0024). This gate
+    reads the runtime's count (:attr:`GateContext.finish_rejections`) before
+    the next model call, so the visit ends without paying for another turn.
+
+    It runs after :class:`InvalidTriggerGate`, which still decides a run of
+    undeclared triggers on the call that completes it.
+    """
+
+    emits: ClassVar[frozenset[RuntimeCapability]] = _EXIT_ONLY
+
+    def __init__(self, trigger: str, *, limit: int = MAX_CONSECUTIVE_REJECTED_FINISHES) -> None:
+        self._trigger = trigger
+        self._limit = limit
+
+    def before_model(self, event: BeforeModel) -> GateDecision:
+        rejected = event.context.finish_rejections
+        if rejected < self._limit:
+            return CONTINUE
+        return Exit(
+            trigger=self._trigger,
+            reason=(
+                f"{rejected} finish calls in a row were rejected with no successful tool call "
+                "between them: the phase cannot finish the way the model is trying to."
+            ),
+        )
+
+
+def generic_gates(
+    stuck_trigger: str,
+    *,
+    finish_tool: str = FINISH_TOOL,
+    rejected_finish_trigger: str | None = None,
+) -> tuple[PhaseGate, ...]:
     """A fresh set of the core's gates for one visit, in the order they run.
 
     ``stuck_trigger`` is the trigger a stuck visit exits with: the phase's
     budget-exhausted trigger (``LifecycleSchema.budget_exhausted_trigger``),
-    GOVERNOR's ``_choose_stuck_exit_trigger``.
+    GOVERNOR's ``_choose_stuck_exit_trigger``. ``rejected_finish_trigger`` is
+    the one :class:`RejectedFinishGate` exits with
+    (``LifecycleSchema.rejected_finish_trigger``, which a domain may set);
+    without one it is ``stuck_trigger``.
     """
     return (
         SilenceGate(stuck_trigger),
         ConsecutiveErrorsGate(stuck_trigger),
         InvalidTriggerGate(stuck_trigger, finish_tool=finish_tool),
+        RejectedFinishGate(rejected_finish_trigger or stuck_trigger),
     )
