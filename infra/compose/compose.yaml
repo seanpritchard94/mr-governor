@@ -522,6 +522,7 @@ networks:
     internal: true
   # fetch and corpus-web, the only host it may fetch from. Internal.
   sources:
+    internal: true
   # guard-service, the gateway (its webhook and MCP hook) and the engine (its
   # provenance registrations and G6). Not the worker, so the worker can
   # neither register provenance nor ask for a verdict (plan 6.1).
