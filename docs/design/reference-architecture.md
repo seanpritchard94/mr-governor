@@ -271,7 +271,7 @@ Jev and decision models from several other vendors serve this API. agentgateway 
 |-----|--------|------------------|----------------------|---------------------------|
 | Guard classifier (G1, G3) | guard-service | predicate: does this text contain instructions aimed at the assistant? Does it disclose a secret? | Block above the threshold; send the uncertain band to the LLM judge | Fail closed |
 | Risky tool calls | guard-service, through agentgateway's MCP guardrail hook | predicate or score on the call and its arguments | Deny, or hold for human review once a review path exists | Fail closed |
-| Transition check | engine | predicate: did the phase meet its exit criteria? Was the backtrack directive applied? | Advisory at first (flag on the phase span); later, reject a `success` signal and re-prompt | Accept and flag |
+| Transition check | engine | predicate: does the phase's work support the transition it ended with (for success, its exit criteria)? After a backtrack, was the directive applied? | Advisory at first (flag on the phase span, `governor.phase.transition_check`); later, reject a `success` signal and re-prompt | Accept and flag |
 | Memory triage | memory-service | predicate: is this item durable and specific? (G5 has already redacted personal data, section 7.5.) | Store or drop | Return an error, so the engine's outbox retries later |
 | Model routing | engine | choice over model tiers for the next phase visit | Bind the phase's tier | Use the lifecycle default |
 | Online evals | Phoenix eval jobs | predicate or score, mirroring GOVERNOR's judge prompts | Annotate spans | Skip |

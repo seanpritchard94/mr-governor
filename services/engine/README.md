@@ -49,6 +49,38 @@ phase's tier unbound, or bind a tier the lifecycle does not declare. The
 worker's model adapter must read the same catalog (its `model_catalog`
 option).
 
+`GOVERNOR_TRANSITION_CHECK` turns on the advisory transition check (plan
+5.5; unset, the engine asks nothing after a visit). After every visit the
+engine asks `transition.justified@v1` and, for a visit entered with a
+backtrack's directive, `transition.directive-applied@v1`, then flags the phase
+span (`governor.phase.transition_check*`) and blocks nothing. `sources` lists
+the decision sources in fallback order, each a name, an exact model and a
+`governor.decisions` adapter selection pointed at the gateway's LLM listener
+(the engine adds the model to the adapter's options; it holds no provider
+key); `escalation` is where an uncertain or refused answer goes, a plain
+client such as the LLM judge. `justified` and `directive` may name a domain's
+question instead (for example `data-science.transition-justified@v1` with
+`adverse: options:unsupported,weak`), and `calibration_dir` adds records to
+the core's; every source needs a record for its question, or start-up stops.
+The input text and its layout are in `governor_core.engine.transition_check`.
+
+```json
+{"sources": [
+   {"name": "decisions-api", "model": "jev-1.16.0",
+    "client": {"adapter": "decisions-api", "options": {"base_url": "https://agentgateway:4443"}}},
+   {"name": "llm-judge", "model": "claude-haiku-5-5",
+    "client": {"adapter": "llm-judge", "options": {"client": {"adapter": "anthropic",
+      "options": {"base_url": "https://agentgateway:4443"}}}}}],
+ "escalation": {"name": "llm-judge", "model": "claude-haiku-5-5",
+   "client": {"adapter": "llm-judge", "options": {"client": {"adapter": "anthropic",
+     "options": {"base_url": "https://agentgateway:4443"}}}}}}
+```
+
+`tests/live/test_live_transition_check.py` runs it on Jev in a real example
+run in process (paid, about five calls; skipped unless
+`MRG_TRANSITION_LIVE_URL` names a loopback gateway started as in
+`packages/governor-core/calibration/README.md`).
+
 ## Build and check
 
 ```sh

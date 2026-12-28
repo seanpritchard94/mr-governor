@@ -18,7 +18,8 @@ worker can refresh through the engine until the visit ends,
 :class:`~governor_core.engine.tokens.VisitTokens`), open the visit on every tool server (``open_visit``, the visit fence),
 dispatch the :class:`PhaseSpec` to the worker (cancelling it when the
 deadline passes), close the visit on every tool server (``cancel_jobs``), ``on_phase_end``,
-close the phase span, then the state machine: open findings, stagnation,
+the advisory transition check (plan 5.5, which flags the phase span and
+blocks nothing), close the phase span, then the state machine: open findings, stagnation,
 the transition, the backtrack cap and pruning, the checkpoint commit and
 ``should_halt``. ``finalize`` builds the domain's outcome. Every policy hook
 runs through :func:`~governor_core.engine_tools.run_policy_hook`, and every
@@ -84,6 +85,11 @@ from governor_core.engine.run import (
     RunResult,
 )
 from governor_core.engine.tokens import VisitTokens
+from governor_core.engine.transition_check import (
+    TransitionCheck,
+    TransitionVerdict,
+    TransitionVisit,
+)
 from governor_core.engine.transitions import InvalidTransitionError, resolve_transition
 from governor_core.engine_policy import (
     FinalizeContext,
@@ -133,6 +139,7 @@ from governor_core.ports.tools import ToolSession
 from governor_core.telemetry import (
     RUN_SPAN_NAME,
     OutcomeTelemetry,
+    PhaseAttr,
     RunAttr,
     phase_end_telemetry,
     phase_span_name,
@@ -194,6 +201,25 @@ def _phase_end(context: PhaseEndContext, result: PhaseEndResult) -> PhaseEnd:
         widened = replace(context, triggers=(*context.triggers, context.trigger))
         return resolve_phase_end(widened, result)
     return resolve_phase_end(context, result)
+
+
+def _verdict_attributes(verdict: TransitionVerdict) -> dict[str, JsonValue]:
+    """The phase span's ``governor.phase.transition_check*`` attributes for ``verdict``."""
+    attributes: dict[str, JsonValue] = {
+        PhaseAttr.TRANSITION_CHECK: "flag" if verdict.flagged else "proceed",
+        PhaseAttr.TRANSITION_CHECK_FLAGS: list(verdict.flags),
+        PhaseAttr.TRANSITION_CHECK_JUSTIFIED_OUTCOME: verdict.justified.outcome.value,
+        PhaseAttr.TRANSITION_CHECK_JUSTIFIED_SOURCE: verdict.justified.source,
+    }
+    if verdict.justified.risk is not None:
+        attributes[PhaseAttr.TRANSITION_CHECK_JUSTIFIED_RISK] = verdict.justified.risk
+    applied = verdict.directive_applied
+    if applied is not None:
+        attributes[PhaseAttr.TRANSITION_CHECK_DIRECTIVE_OUTCOME] = applied.outcome.value
+        attributes[PhaseAttr.TRANSITION_CHECK_DIRECTIVE_SOURCE] = applied.source
+        if applied.risk is not None:
+            attributes[PhaseAttr.TRANSITION_CHECK_DIRECTIVE_RISK] = applied.risk
+    return attributes
 
 
 def resolve_domain(domain: DomainPack) -> ResolvedLifecycle:
@@ -288,6 +314,7 @@ class WorkflowEngine:
         # token_ttl is a phase token's lifetime; the worker refreshes it at
         # refresh_url (the engine's refresh endpoint) until the visit ends.
         engine_token_ttl: timedelta = timedelta(hours=12),
+        transition_check: TransitionCheck | None = None,
         clock: Callable[[], datetime] = utc_now,
         sleep: Sleep = asyncio.sleep,
     ) -> None:
@@ -320,6 +347,10 @@ class WorkflowEngine:
                 raise ConfigurationError(
                     f"goal {goal!r} overrides prompts of unknown phases {unknown}"
                 )
+        unknown_briefs = sorted(set(self._profile.phase_briefs) - phase_ids)
+        if unknown_briefs:
+            raise ConfigurationError(f"phase briefs name unknown phases {unknown_briefs}")
+        self._transition_check = transition_check
         self._dispatcher = dispatcher
         self._launcher = launcher
         self._sessions = sessions
@@ -791,6 +822,7 @@ class WorkflowEngine:
             end = _phase_end(end_context, override)
             signal = self._profile.progress_signal
             score = signal.score(events) if signal is not None else None
+            await self._check_transition(span, end_context, end, inbound)
             self._record_phase_end(span, end_context, end, inbound, role)
         record = VisitRecord(
             phase=phase,
@@ -880,6 +912,56 @@ class WorkflowEngine:
             if result.is_error:
                 raise RuntimeError(f"{target} could not close visit {visit}: {result.text[:300]}")
         ensure_no_denials(state.ledger, after=CANCEL_JOBS)
+
+    async def _check_transition(
+        self,
+        span: Span,
+        context: PhaseEndContext,
+        end: PhaseEnd,
+        inbound: BacktrackDirective | None,
+    ) -> None:
+        """Ask the transition check (plan 5.5) and flag the phase span. Never fails the run.
+
+        Advisory: the verdict goes on the span and nowhere else, so nothing
+        the check says can change the run's path.
+        """
+        check = self._transition_check
+        if check is None:
+            return
+        phase_def = self._schema.get_phase(context.phase)
+        declared = end.trigger in phase_def.triggers
+        outcome = context.outcome
+        visit = TransitionVisit(
+            phase=context.phase,
+            trigger=end.trigger,
+            target=resolve_transition(phase_def, end.trigger) if declared else None,
+            reasoning=outcome.summary,
+            tool_events=context.tool_events,
+            inbound=inbound,
+            brief=self._profile.phase_briefs.get(context.phase),
+            signalled=context.trigger if end.overridden else None,
+            override_reason=end.reason,
+            exhausted=outcome.exhausted.value if outcome.exhausted is not None else None,
+            exited_by=outcome.exited_by,
+            declared=declared,
+        )
+        try:
+            verdict = await check.check(visit)
+        except Exception as exc:
+            _log.warning(
+                "The transition check failed for phase %s visit %d",
+                context.phase,
+                context.visit,
+                exc_info=True,
+            )
+            span.set_attributes(
+                {
+                    PhaseAttr.TRANSITION_CHECK: "error",
+                    PhaseAttr.TRANSITION_CHECK_ERROR: f"{type(exc).__name__}: {exc}"[:300],
+                }
+            )
+            return
+        span.set_attributes(_verdict_attributes(verdict))
 
     def _record_phase_end(
         self,

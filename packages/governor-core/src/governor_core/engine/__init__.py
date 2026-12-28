@@ -33,6 +33,7 @@ from governor_core.engine.profile import (
     LOAD_CHECKPOINT,
     SAVE_CHECKPOINT,
     EngineProfile,
+    PhaseBrief,
     control_plane_tools,
 )
 from governor_core.engine.progress import (
@@ -65,6 +66,19 @@ from governor_core.engine.tokens import (
     TokenRefreshResponse,
     VisitTokens,
 )
+from governor_core.engine.transition_check import (
+    DIRECTIVE_QUESTION,
+    DIRECTIVE_USE,
+    JUSTIFIED_QUESTION,
+    JUSTIFIED_USE,
+    MAX_TOOL_LINES,
+    DecisionTransitionCheck,
+    TransitionCheck,
+    TransitionVerdict,
+    TransitionVisit,
+    advisory_policy,
+    transition_check_text,
+)
 from governor_core.engine.transitions import (
     Direction,
     InvalidTransitionError,
@@ -80,6 +94,18 @@ from governor_core.engine.workflow import (
 )
 
 __all__ = [
+    "DIRECTIVE_QUESTION",
+    "DIRECTIVE_USE",
+    "JUSTIFIED_QUESTION",
+    "JUSTIFIED_USE",
+    "MAX_TOOL_LINES",
+    "DecisionTransitionCheck",
+    "PhaseBrief",
+    "TransitionCheck",
+    "TransitionVerdict",
+    "TransitionVisit",
+    "advisory_policy",
+    "transition_check_text",
     "CANCELLED",
     "CANCEL_JOBS",
     "CATALOG_TOKEN_TTL",
