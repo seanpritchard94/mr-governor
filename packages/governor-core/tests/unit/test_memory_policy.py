@@ -6,7 +6,14 @@ import pytest
 from pydantic import ValidationError
 
 from governor_core.engine_policy import Proceed
-from governor_core.memory import MAX_MEM_SCOPE, MAX_MEMORY_CONTENT, MemoryScope
+from governor_core.memory import (
+    MAX_MEM_SCOPE,
+    MAX_MEMORY_CONTENT,
+    MAX_SCOPE_KEY,
+    MemoryScope,
+    check_evidence,
+    check_scope_domain,
+)
 from governor_core.memory_policy import (
     MemoryFact,
     MemoryPolicy,
@@ -38,9 +45,26 @@ def test_a_scope_key_is_a_short_identifier(key: str) -> None:
         MemoryScope(key=key)
 
 
-def test_a_claim_over_the_limit_is_refused() -> None:
-    with pytest.raises(ValueError, match="over"):
-        MemoryScope(key="x" * 200).claim("d" * (MAX_MEM_SCOPE - 200))
+def test_a_domain_too_long_for_any_claim_is_refused() -> None:
+    longest = "d" * (MAX_MEM_SCOPE - MAX_SCOPE_KEY - 1)
+    check_scope_domain(longest)
+    assert len(MemoryScope(key="x" * MAX_SCOPE_KEY).claim(longest)) == MAX_MEM_SCOPE
+    with pytest.raises(ValueError, match="too long"):
+        check_scope_domain(longest + "d")
+    with pytest.raises(ValueError, match="too long"):
+        MemoryScope(key="k").claim(longest + "d")
+
+
+@pytest.mark.parametrize(
+    "evidence", [{"bad key": 1}, {"ok": [{"bad key": 1}]}, {"big": "y" * 20_000}]
+)
+def test_check_evidence_refuses_what_memory_service_refuses(evidence: dict[str, object]) -> None:
+    with pytest.raises(ValueError):
+        check_evidence(evidence)  # type: ignore[arg-type]  # a test value
+
+
+def test_check_evidence_accepts_nested_identifiers() -> None:
+    check_evidence({"run_id": "r", "tools": ["a"], "nested": {"k.1": [1, None]}})
 
 
 def test_a_source_hash_fits_memory_services_pattern() -> None:

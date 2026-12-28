@@ -114,7 +114,7 @@ from governor_core.events import (
     ToolCalled,
 )
 from governor_core.lifecycle.loader import EngineGrants, ResolvedLifecycle, resolve_lifecycle
-from governor_core.memory import MemoryScope
+from governor_core.memory import MemoryScope, check_scope_domain
 from governor_core.model_catalog import ModelCatalog
 from governor_core.policy.model import RoleKind
 from governor_core.policy.names import QualifiedTool
@@ -308,6 +308,10 @@ class WorkflowEngine:
                 f"the lifecycle must declare exactly one engine role, found {engine_roles}"
             )
         self._engine_role = engine_roles[0]
+        try:
+            check_scope_domain(domain.name)
+        except ValueError as exc:
+            raise ConfigurationError(str(exc)) from exc
         missing_images = [t for t in self._profile.tool_servers if t not in images]
         if missing_images:
             raise ConfigurationError(f"no image configured for tool servers {missing_images}")

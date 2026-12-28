@@ -14,9 +14,11 @@ check that its listing matches this catalog.
 
 from __future__ import annotations
 
+import json
+import re
 from typing import Final
 
-from pydantic import Field
+from pydantic import Field, JsonValue
 
 from governor_core.policy.catalog import CatalogTool, ToolCatalog
 from governor_core.policy.names import QualifiedTool
@@ -27,6 +29,7 @@ __all__ = [
     "MAX_EVIDENCE_BYTES",
     "MAX_MEMORY_CONTENT",
     "MAX_MEM_SCOPE",
+    "MAX_SCOPE_KEY",
     "MEMORY_CATALOG",
     "MEMORY_KIND_PATTERN",
     "MEMORY_TARGET",
@@ -34,6 +37,8 @@ __all__ = [
     "RECALL_MEMORY",
     "REMEMBER",
     "SOURCE_HASH_PATTERN",
+    "check_evidence",
+    "check_scope_domain",
     "with_memory",
 ]
 
@@ -56,6 +61,43 @@ SOURCE_HASH_PATTERN: Final = r"^[A-Za-z0-9:_-]{1,128}$"
 """The content hash of the input a memory came from."""
 MAX_MEM_SCOPE: Final = 256
 """The longest ``mem_scope`` claim (``<domain>:<key>``)."""
+MAX_SCOPE_KEY: Final = 200
+"""The longest key a domain's memory scope may have."""
+
+_EVIDENCE_KEY: Final = re.compile(EVIDENCE_KEY_PATTERN)
+
+
+def check_evidence(evidence: JsonValue) -> None:
+    """Raise ``ValueError`` unless every key, at any depth, is a short
+    identifier and the whole is at most :data:`MAX_EVIDENCE_BYTES` as JSON."""
+    if len(json.dumps(evidence)) > MAX_EVIDENCE_BYTES:
+        raise ValueError(f"the evidence is larger than {MAX_EVIDENCE_BYTES} bytes as JSON")
+
+    def walk(value: JsonValue) -> None:
+        if isinstance(value, dict):
+            for name, inner in value.items():
+                if not _EVIDENCE_KEY.fullmatch(name):
+                    raise ValueError(f"evidence key {name[:40]!r} is not a short identifier")
+                walk(inner)
+        elif isinstance(value, list):
+            for inner in value:
+                walk(inner)
+
+    walk(evidence)
+
+
+def check_scope_domain(domain: str) -> None:
+    """Raise ``ValueError`` if ``<domain>:<key>`` could exceed :data:`MAX_MEM_SCOPE`.
+
+    The engine checks this when it starts, so no run fails mid-way on a claim
+    it cannot mint.
+    """
+    if len(domain) + 1 + MAX_SCOPE_KEY > MAX_MEM_SCOPE:
+        raise ValueError(
+            f"the domain name {domain[:40]!r} is too long for a memory scope "
+            f"(at most {MAX_MEM_SCOPE - MAX_SCOPE_KEY - 1} characters)"
+        )
+
 
 MEMORY_CATALOG: Final = ToolCatalog(
     tools=(CatalogTool(name=RECALL_MEMORY), CatalogTool(name=REMEMBER, engine_only=True))
@@ -78,14 +120,10 @@ class MemoryScope(FrozenModel):
     tell items from the same data from items that only share the key.
     """
 
-    key: str = Field(pattern=r"^[A-Za-z0-9._:-]{1,200}$")
+    key: str = Field(pattern=rf"^[A-Za-z0-9._:-]{{1,{MAX_SCOPE_KEY}}}$")
     source_hash: str | None = Field(default=None, pattern=SOURCE_HASH_PATTERN)
 
     def claim(self, domain: str) -> str:
-        """The ``mem_scope`` claim, ``<domain>:<key>``."""
-        claim = f"{domain}:{self.key}"
-        if len(claim) > MAX_MEM_SCOPE:
-            raise ValueError(
-                f"the memory scope {claim[:40]!r}... is over {MAX_MEM_SCOPE} characters"
-            )
-        return claim
+        """The ``mem_scope`` claim, ``<domain>:<key>``; ``domain`` must pass :func:`check_scope_domain`."""
+        check_scope_domain(domain)
+        return f"{domain}:{self.key}"

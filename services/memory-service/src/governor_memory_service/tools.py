@@ -31,8 +31,6 @@ Every outcome is a tool result: an error result carries a ``refusal_code``.
 
 from __future__ import annotations
 
-import json
-import re
 from collections.abc import Mapping
 from enum import StrEnum
 from typing import Any
@@ -42,13 +40,13 @@ from pydantic import Field, ValidationError
 
 from governor_core.engine.tokens import engine_subject
 from governor_core.memory import (
-    EVIDENCE_KEY_PATTERN,
     MAX_EVIDENCE_BYTES,
     MAX_MEMORY_CONTENT,
     MEMORY_KIND_PATTERN,
     RECALL_MEMORY,
     REMEMBER,
     SOURCE_HASH_PATTERN,
+    check_evidence,
 )
 from governor_core.ports.guard import Allow, Block, Guard, GuardInput, GuardPoint, Redact
 from governor_core.ports.memory import (
@@ -80,7 +78,6 @@ __all__ = [
 
 RECALL_TOOL = RECALL_MEMORY.tool
 REMEMBER_TOOL = REMEMBER.tool
-_EVIDENCE_KEY = re.compile(EVIDENCE_KEY_PATTERN)
 
 
 class MemoryRefusal(StrEnum):
@@ -267,26 +264,10 @@ class MemoryTools:
 
     @staticmethod
     def _check_evidence(evidence: JsonObject) -> None:
-        if len(json.dumps(evidence)) > MAX_EVIDENCE_BYTES:
-            raise _Refused(
-                f"The evidence is larger than {MAX_EVIDENCE_BYTES} bytes as JSON.",
-                MemoryRefusal.INVALID_PARAMS,
-            )
-
-        def walk(value: JsonValue) -> None:
-            if isinstance(value, dict):
-                for name, inner in value.items():
-                    if not _EVIDENCE_KEY.fullmatch(name):
-                        raise _Refused(
-                            f"Evidence key {name[:40]!r} is not a short identifier.",
-                            MemoryRefusal.INVALID_PARAMS,
-                        )
-                    walk(inner)
-            elif isinstance(value, list):
-                for inner in value:
-                    walk(inner)
-
-        walk(evidence)
+        try:
+            check_evidence(evidence)
+        except ValueError as exc:
+            raise _Refused(f"Invalid evidence: {exc}.", MemoryRefusal.INVALID_PARAMS) from exc
 
     async def _redact(self, text: str, sub: str) -> tuple[str, int]:
         """``text`` as the guard lets it be stored, and 1 if it changed it."""
