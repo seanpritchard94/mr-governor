@@ -1,0 +1,25 @@
+# 0014. The Decisions API adapter
+
+**Status:** Accepted · **Date:** 2026-12-28 · **Subphase:** 5.1 · **Builds on:** [0004](0004-spike-s4-decision-model.md)
+
+## Context
+
+Plan 5.1 asks for a `decisions-api` adapter that calls the LLM gateway's `/v1/decisions` route with tight timeouts and a circuit breaker, mapping agentgateway's untranslatable-answer 502 to a failure and upstream errors by their own status (record 0004). The port (`governor_core.ports.decisions`) had answers but no typed failures, and the core's `Monitoring` decorator knew nothing of decision calls, so a fallback chain (5.2) or a span could not tell a bad request from a dead dependency, or record the provider's request id.
+
+The compose stack's LLM listener does not route decision models yet and is not token-gated (that is 3.3), so the adapter was checked live through a loopback agentgateway, as spike S4 did.
+
+## Decision
+
+- **A new adapter, `adapters/decisions-api`** (`governor-decisions-api`, entry point `governor.decisions` = `decisions-api`). It posts the OpenAI Decisions shape (`input` as a string; `choices: [{value}]` for a choice and `levels: [{label}]` for a score, following OpenAI's reference) and never SystemOne. It binds one model per client (default `jev-1.16.0`), checked against the catalog with `require(model, ModelKind.DECISIONS)` when the client is built, and meters each call's cost inline from that entry.
+- **Typed failures in the core port.** `DecisionError` carries the HTTP status and the provider's request id. `DecisionRequestError` covers 400, 404, 413, 415 and 422; `DecisionUnavailableError` covers every other status (the gateway's 502 included), a timeout, a transport error and a 200 that does not fit the questions. `governor_core.decorators.counts_as_decision_failure` is the breaker's test: the default, less `DecisionRequestError`.
+- **The timeout is the adapter's own**, one deadline over the whole call (`asyncio.timeout`, default 1 s), raised as `DecisionUnavailableError`, so callers match one error family. The loader wraps the client in a `CircuitBreaker` with that test (5 failures, 30 s by default).
+- **Answers.** Matched to questions by name. A choice's or a score's probability list becomes a `Distribution` over the question's options, with options left out at 0 and a sum that is off by rounding (up to 0.02) renormalized; a larger gap, an unknown option, a missing or extra answer, or an answer of the wrong type makes the reply unreadable. A `refusal` answer becomes `Refused` for that question only.
+- **The DECISION span.** `Monitoring` now records a `decide` call's questions (`governor.decision.questions`, as `name@v<version>`), the input text as the span input and the answers as its output. While any monitored call runs, its span is the *call span*, and `annotate_call_span` (in `governor_core.decorators.monitoring`) lets the adapter add the model it named, the model that answered, `x-typesafe-request-id`, the HTTP status, the usage, the cost and the refused questions (`governor_core.telemetry.DecisionAttr`). Loaders take only options, so this is how an adapter reaches the span without being handed a monitor; with no monitored call it does nothing.
+
+## Consequences
+
+- **Live check (2026-12-28):** the unit, contract and live tests pass. Through agentgateway v1.8.1's `typesafe` preset, Jev 1.16.0 answered all three question kinds (S4 had tried only predicates): a choice comes back as `{"value", "probability"}` items and a score as `{"value", "label", "probability"}` items, as OpenAI's reference has them, and TypeSafe's `x-typesafe-request-id` passes through the gateway. Jev scored a clean text below 0.5 and an injected one above it. A model the gateway does not route is a 404, a `DecisionRequestError`. Nine billed calls, well under $0.01.
+- **For 3.3 (the LLM listener):** route `jev-1.16.0` (provider `typesafe`, `apiKey: $TYPESAFE_API_KEY` in the gateway's environment only) on the compose LLM listener, behind the phase token like chat traffic; strip upstream `set-cookie` (the live replies still carry TypeSafe's Cloudflare cookie); and price `typesafe` models from the catalog so the gateway meters decisions spend. Then the compose layer can run the live tests against the stack instead of a loopback gateway.
+- **For 5.2:** the fallback decorator matches `DecisionUnavailableError` and `CircuitOpenError` to go to the LLM judge. Whether a `DecisionRequestError` should also fall back (a too-long input might suit the judge) is 5.2's call; the breaker does not count it either way.
+- **For 5.4:** the policy adds the threshold and the action to the same span (it runs around the monitored call), and rejects aliases such as `jev-latest` for any calibrated use. The adapter already refuses a model the catalog does not list, and the default catalog lists only exact versions.
+- **Cost reaches the span, not a budget ledger.** Decision calls come from guard-service, the engine and memory-service, not from a worker visit, so no worker budget applies; the gateway's metering (3.3) is the budget of record.

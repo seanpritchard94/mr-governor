@@ -15,6 +15,7 @@ members = [
     "governor-agent-worker",
     "governor-core",
     "governor-data-science",
+    "governor-decisions-api",
     "governor-ds-tools",
     "governor-engine",
     "governor-example",
@@ -918,6 +919,31 @@ dev = [
     { name = "governor-runstore-fs", editable = "adapters/runstore-fs" },
     { name = "governor-testkit", editable = "packages/governor-testkit" },
 ]
+
+[[package]]
+name = "governor-decisions-api"
+version = "0.1.0"
+source = { editable = "adapters/decisions-api" }
+dependencies = [
+    { name = "governor-core" },
+    { name = "httpx2" },
+    { name = "pydantic" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "governor-testkit" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "governor-core", editable = "packages/governor-core" },
+    { name = "httpx2", specifier = ">=2.18.2,<3" },
+    { name = "pydantic", specifier = ">=2.14.4" },
+]
+
+[package.metadata.requires-dev]
+dev = [{ name = "governor-testkit", editable = "packages/governor-testkit" }]
 
 [[package]]
 name = "governor-ds-tools"

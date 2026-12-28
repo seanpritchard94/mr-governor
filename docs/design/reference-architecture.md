@@ -278,7 +278,7 @@ Jev and decision models from several other vendors serve this API. agentgateway 
 
 **Design**
 
-- **Port.** `DecisionClient.decide(input, questions) -> answers`, in mr-governor's own types: `Predicate`, `Choice` and `Score` questions; `Probability`, `Distribution` and `Refused` answers. Adapters:
+- **Port.** `DecisionClient.decide(input, questions) -> answers`, in mr-governor's own types: `Predicate`, `Choice` and `Score` questions; `Probability`, `Distribution` and `Refused` answers. A call that gets no answers raises `DecisionRequestError` (the request or configuration is wrong; it does not trip the breaker) or `DecisionUnavailableError` (the dependency could not answer; it trips the breaker and takes the fallback) ([decision 0014](../decisions/0014-decisions-api-adapter.md)). Adapters:
   - `DecisionsApiClient` calls the Decisions API through the LLM gateway. Which model answers (Jev, or another vendor's decision model) is a configuration binding, in the same way that chat models are bound to tiers.
   - `LlmJudgeDecisionClient` emulates a decision with any chat model and structured output. It is slower and more expensive, but it works with every gateway and provider, and it is the fallback when no decision model is available.
   - `StubDecisionClient` returns scripted answers for tests.

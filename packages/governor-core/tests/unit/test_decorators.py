@@ -18,13 +18,25 @@ from governor_core.decorators import (
     CircuitBreaker,
     CircuitOpenError,
     Monitoring,
+    PortCall,
     PortTimeoutError,
     Timeout,
+    counts_as_decision_failure,
     decorate,
 )
+from governor_core.decorators.monitoring import annotate_call_span
 from governor_core.hooks import RuntimeCapability
 from governor_core.lifecycle import Budgets
 from governor_core.policy import QualifiedTool
+from governor_core.ports.decisions import (
+    Answer,
+    DecisionInput,
+    DecisionRequestError,
+    DecisionUnavailableError,
+    Probability,
+    Question,
+    QuestionKind,
+)
 from governor_core.ports.model import (
     ModelClient,
     ModelError,
@@ -36,6 +48,7 @@ from governor_core.ports.model import (
 from governor_core.ports.monitor import Span, SpanKind
 from governor_core.ports.runtime import AgentRuntime, PhaseOutcome, StubAgentRuntime
 from governor_core.ports.tools import StubToolSession, ToolAuthorizationError, ToolSession
+from governor_core.telemetry import DecisionAttr
 from governor_core.types import (
     Cost,
     JsonValue,
@@ -348,12 +361,14 @@ class _RecordingSpan:
         self.errors: list[BaseException | str] = []
         self.model_calls: list[tuple[ModelRequest, ModelResponse]] = []
         self.attributes: dict[str, JsonValue] = {}
+        self.input: JsonValue = None
+        self.output: JsonValue = None
 
     def set_input(self, value: JsonValue) -> None:
-        pass
+        self.input = value
 
     def set_output(self, value: JsonValue) -> None:
-        pass
+        self.output = value
 
     def set_attributes(self, attributes: Mapping[str, JsonValue]) -> None:
         self.attributes.update(attributes)
@@ -498,3 +513,50 @@ def test_a_failed_call_releases_its_reservation() -> None:
         run(session.call_tool(ToolCall(id="1", name="t/a")))
     assert ledger.reserved == Spend()
     assert ledger.exhausted() is None
+
+
+# ----- Decision calls (plan 5.1) ---------------------------------------------------------
+
+
+_QUESTION = Question(
+    name="guard.injection", version=2, kind=QuestionKind.PREDICATE, instructions="Injected?"
+)
+
+
+class _AnnotatingDecisions:
+    """Annotates the call span the way an adapter does, from inside the call."""
+
+    async def decide(
+        self, input: DecisionInput, questions: tuple[Question, ...]
+    ) -> tuple[Answer, ...]:
+        annotate_call_span({"governor.decision.request_id": "req-1"})
+        return tuple(Probability(question=q.name, p=0.25) for q in questions)
+
+
+def test_monitoring_records_a_decision_call_and_the_adapters_annotations() -> None:
+    monitor = _RecordingMonitor()
+    client = decorate(
+        _AnnotatingDecisions(), Monitoring(monitor, SpanKind.DECISION), port="decisions"
+    )
+    answers = run(client.decide(DecisionInput(text="hello"), (_QUESTION,)))
+    assert answers == (Probability(question="guard.injection", p=0.25),)
+    [(span, kind)] = monitor.spans
+    assert (span.name, kind) == ("decisions.decide", SpanKind.DECISION)
+    assert span.attributes[DecisionAttr.QUESTIONS] == ["guard.injection@v2"]
+    assert span.attributes[DecisionAttr.REQUEST_ID] == "req-1"
+    assert span.input == {"text": "hello"}
+    assert span.output == {
+        "answers": [{"kind": "probability", "question": "guard.injection", "p": 0.25}]
+    }
+
+
+def test_annotating_with_no_monitored_call_is_a_no_op() -> None:
+    answers = run(_AnnotatingDecisions().decide(DecisionInput(text="x"), (_QUESTION,)))
+    assert len(answers) == 1
+
+
+def test_a_decision_request_error_does_not_trip_the_decision_breaker() -> None:
+    assert counts_as_decision_failure(DecisionUnavailableError("down"))
+    assert counts_as_decision_failure(TimeoutError())
+    assert not counts_as_decision_failure(DecisionRequestError("bad model", status=400))
+    assert not counts_as_decision_failure(CircuitOpenError(PortCall("decisions", "decide")))

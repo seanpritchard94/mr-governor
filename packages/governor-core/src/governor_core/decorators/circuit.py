@@ -18,9 +18,16 @@ from enum import StrEnum
 
 from governor_core.budget import BudgetExhaustedError
 from governor_core.decorators.base import CallNext, PortCall
+from governor_core.ports.decisions import DecisionRequestError
 from governor_core.ports.tools import ToolAuthorizationError
 
-__all__ = ["BreakerState", "CircuitBreaker", "CircuitOpenError", "counts_as_failure"]
+__all__ = [
+    "BreakerState",
+    "CircuitBreaker",
+    "CircuitOpenError",
+    "counts_as_decision_failure",
+    "counts_as_failure",
+]
 
 
 class BreakerState(StrEnum):
@@ -41,6 +48,16 @@ def counts_as_failure(error: BaseException) -> bool:
     """The default failure test: any exception but a deliberate refusal."""
     deliberate = (ToolAuthorizationError, BudgetExhaustedError, CircuitOpenError)
     return isinstance(error, Exception) and not isinstance(error, deliberate)
+
+
+def counts_as_decision_failure(error: BaseException) -> bool:
+    """The failure test for a ``DecisionClient``'s breaker (decision record 0004).
+
+    The default test, less :class:`~governor_core.ports.decisions.DecisionRequestError`:
+    a malformed request or an unknown model is a bug in the caller or its
+    configuration, not a sign that the decision model is down.
+    """
+    return counts_as_failure(error) and not isinstance(error, DecisionRequestError)
 
 
 class CircuitBreaker:
