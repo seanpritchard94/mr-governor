@@ -133,13 +133,17 @@ RULE_SETS: Mapping[str, tuple[Rule, ...]] = {
             "slack-token": _START + r"xox[abposr]-[A-Za-z0-9\-]{10,}",
             "google-api-key": _START + r"AIza[0-9A-Za-z_\-]{35}(?![0-9A-Za-z_\-])",
             "stripe-key": _START + r"(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}",
-            # Through the END line when there is one within a key's length;
-            # otherwise (truncated, or escaped inside JSON) the base64 body that
-            # follows the header, literal "\n" escapes included.
+            # Through the END line when there is one within a key's length.
+            # Otherwise (truncated, or escaped inside JSON) the lines after the
+            # header that are wholly base64 (or an encrypted key's Proc-Type
+            # and DEK-Info lines), with literal "\n" escapes as line breaks;
+            # the first line of anything else ends the match, so prose after
+            # a cut-off key is kept.
             "private-key": (
                 r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----"
                 r"(?:(?:(?!-----BEGIN )[\s\S]){0,16384}?-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----"
-                r"|(?:[A-Za-z0-9+/=:,\-\s]|\\[nr])*)"
+                r"|(?:(?:\s|\\[nr])+(?:[A-Za-z0-9+/=]++|(?:Proc-Type|DEK-Info):[^\r\n\\]*+)"
+                r"(?=[ \t]*(?:\r?\n|\\[nr]|[\"'`]|$)))*)"
             ),
             "jwt": _START + r"eyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}",
             "bearer-token": r"(?i:\bbearer)\s+[A-Za-z0-9._~+/\-]{20,}=*",

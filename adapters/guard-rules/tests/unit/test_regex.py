@@ -74,7 +74,7 @@ def test_each_secret_is_redacted_by_its_rule(secrets: RegexGuard, secret: str, r
     "text",
     [
         # Truncated: no END line.
-        "-----BEGIN PRIVATE KEY-----\nMIIEpAIBAAKCAQEAu1SU1LfV" + "x" * 40 + "\n",
+        "-----BEGIN PRIVATE KEY-----\nMIIEpAIBAAKCAQEAu1SU1LfV" + "x" * 40,
         # Inside JSON in a text block: newlines are literal backslash-n escapes.
         "-----BEGIN RSA PRIVATE KEY-----\\nMIIEpAIB"
         + "y" * 40
@@ -85,6 +85,28 @@ def test_each_secret_is_redacted_by_its_rule(secrets: RegexGuard, secret: str, r
 def test_a_private_keys_body_goes_with_its_header(secrets: RegexGuard, text: str) -> None:
     verdict = _verdict(secrets, f'{{"pem": "{text}"}}')
     assert verdict == Redact(content='{"pem": "<REDACTED:secrets.private-key>"}')
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        "\nThe model scored 0.91 on accuracy, with recall of 0, so we keep it. Done",
+        "\n\nNext steps for the team, owners and dates follow below",
+    ],
+)
+def test_prose_after_a_cut_off_private_key_is_kept(secrets: RegexGuard, after: str) -> None:
+    text = "-----BEGIN PRIVATE KEY-----\nMIIEpAIBAAKCAQEAu1SU1LfV" + "x" * 40 + "\nAB==" + after
+    assert _verdict(secrets, text) == Redact(content="<REDACTED:secrets.private-key>" + after)
+
+
+def test_an_encrypted_keys_header_lines_go_with_it(secrets: RegexGuard) -> None:
+    text = (
+        "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n"
+        "DEK-Info: AES-128-CBC,0123ABCD\n\nMIIE" + "q" * 60 + "\nso that is the key"
+    )
+    assert _verdict(secrets, text) == Redact(
+        content="<REDACTED:secrets.private-key>\nso that is the key"
+    )
 
 
 @pytest.mark.parametrize(
