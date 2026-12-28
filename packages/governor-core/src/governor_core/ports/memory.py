@@ -34,6 +34,7 @@ __all__ = [
     "MemoryHit",
     "MemoryItem",
     "MemoryQuery",
+    "MemoryStoreDownError",
     "MemoryStore",
     "MemoryUnavailableError",
     "NullMemoryStore",
@@ -76,6 +77,12 @@ class MemoryHit(FrozenModel):
 
 class MemoryUnavailableError(Exception):
     """The backing store cannot take the request now. The caller may retry later."""
+
+
+class MemoryStoreDownError(MemoryUnavailableError):
+    """The store cannot be reached at all (a refused connection, a timeout), as
+    opposed to refusing one request: a batch such as a migration's copy stops at
+    the first one instead of waiting it out item by item."""
 
 
 @runtime_checkable

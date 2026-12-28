@@ -12,6 +12,7 @@ from governor_core.ports.memory import (
     MEMORY_PORT,
     MemoryItem,
     MemoryQuery,
+    MemoryStoreDownError,
     MemoryUnavailableError,
     item_id,
 )
@@ -196,7 +197,7 @@ def test_an_unreachable_server_is_unavailable() -> None:
     store = Mem0MemoryStore(
         "http://mem0", httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
     )
-    with pytest.raises(MemoryUnavailableError, match="unreachable"):
+    with pytest.raises(MemoryStoreDownError, match="unreachable"):
         asyncio.run(store.add(item("x", "k")))
 
 

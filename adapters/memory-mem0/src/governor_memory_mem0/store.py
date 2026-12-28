@@ -31,7 +31,9 @@ over HTTPS (``wire`` has the shapes). Translation at the boundary:
 - **Failures.** A transport error, a timeout, any non-2xx status and an
   unreadable reply are :class:`~governor_core.ports.memory.MemoryUnavailableError`,
   so memory-service answers with an error and the engine's outbox retries.
-  The store does not retry (CLAUDE.md, Decorator).
+  A transport error or a timeout is its subtype ``MemoryStoreDownError``, so the
+  migration's copy stops its pass instead of waiting out every item. The store
+  does not retry (CLAUDE.md, Decorator).
 """
 
 from __future__ import annotations
@@ -47,6 +49,7 @@ from governor_core.ports.memory import (
     MemoryHit,
     MemoryItem,
     MemoryQuery,
+    MemoryStoreDownError,
     MemoryUnavailableError,
     item_id,
 )
@@ -146,7 +149,7 @@ class Mem0MemoryStore:
         try:
             response = await self._http.post(self._base + path, json=body.model_dump(mode="json"))
         except httpx2.HTTPError as exc:
-            raise MemoryUnavailableError(f"Mem0 is unreachable: {exc}") from exc
+            raise MemoryStoreDownError(f"Mem0 is unreachable: {exc}") from exc
         if not response.is_success:
             raise MemoryUnavailableError(
                 f"Mem0 answered {response.status_code} to {path}: {response.text[:200]}"

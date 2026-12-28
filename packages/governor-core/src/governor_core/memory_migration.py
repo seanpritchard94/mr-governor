@@ -37,6 +37,7 @@ from governor_core.ports.memory import (
     MemoryItem,
     MemoryQuery,
     MemoryStore,
+    MemoryStoreDownError,
     MemoryUnavailableError,
 )
 
@@ -101,7 +102,9 @@ class CompositeMemoryStore:
 
     async def copy_existing(self) -> CopyReport:
         """Write every item the primary holds to the secondary (idempotent). Every
-        item is tried; if any failed, :class:`MemoryUnavailableError` says how many."""
+        item is tried, unless the secondary is down (:class:`MemoryStoreDownError`),
+        which ends the pass at once; if any item failed,
+        :class:`MemoryUnavailableError` says how many."""
         if not isinstance(self._primary, MemoryExport):
             raise TypeError(f"{type(self._primary).__name__} cannot export its items")
         items = await self._primary.export()
@@ -110,6 +113,8 @@ class CompositeMemoryStore:
             # One item the secondary refuses must not keep the rest from moving.
             try:
                 await self._secondary.add(item)
+            except MemoryStoreDownError:
+                raise  # the store is down: the rest would only wait out timeouts
             except MemoryUnavailableError as exc:
                 failed.append(exc)
         if failed:

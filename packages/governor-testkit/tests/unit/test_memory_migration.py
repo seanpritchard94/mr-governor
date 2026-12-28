@@ -139,3 +139,21 @@ def test_one_refused_item_does_not_keep_the_rest_from_being_copied() -> None:
     with pytest.raises(MemoryUnavailableError, match="1 of 3 items"):
         asyncio.run(CompositeMemoryStore(fs, mem0).copy_existing())
     assert [i.idempotency_key for i in mem0.items.values()] == ["k0", "k2"]
+
+
+def test_a_secondary_that_is_down_ends_the_pass_at_once() -> None:
+    from governor_core.ports.memory import MemoryStoreDownError
+
+    tried: list[str] = []
+
+    class Down(InMemoryMemoryStore):
+        async def add(self, item: MemoryItem) -> str:
+            tried.append(item.idempotency_key)
+            raise MemoryStoreDownError("connection refused")
+
+    fs = InMemoryMemoryStore()
+    for n in range(3):
+        asyncio.run(fs.add(item(f"note {n}", f"k{n}")))
+    with pytest.raises(MemoryStoreDownError):
+        asyncio.run(CompositeMemoryStore(fs, Down()).copy_existing())
+    assert tried == ["k0"]
