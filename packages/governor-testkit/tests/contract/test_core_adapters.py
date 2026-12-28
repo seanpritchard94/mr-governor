@@ -12,6 +12,7 @@ from governor_core.engine.outbox import InMemoryOutbox, MemoryOutbox
 from governor_core.engine.profile import EngineProfile
 from governor_core.engine_policy import NullEnginePolicy
 from governor_core.lifecycle import parse_lifecycle
+from governor_core.memory_migration import CompositeMemoryStore, ReadFrom
 from governor_core.policy.catalog import ToolCatalog
 from governor_core.ports.call_log import CallLog, CallRecord, InMemoryCallLog
 from governor_core.ports.credentials import CredentialIssuer, StubCredentialIssuer
@@ -39,7 +40,7 @@ from governor_testkit.contracts.decisions import CONTRACT_QUESTIONS, DecisionCli
 from governor_testkit.contracts.domain import DomainPackContract
 from governor_testkit.contracts.guard import GuardContract
 from governor_testkit.contracts.launcher import ToolServerLauncherContract
-from governor_testkit.contracts.memory import RefusingMemoryStoreContract
+from governor_testkit.contracts.memory import MemoryStoreContract, RefusingMemoryStoreContract
 from governor_testkit.contracts.model import CONTRACT_TOOL, ModelClientContract
 from governor_testkit.contracts.monitor import MonitorContract
 from governor_testkit.contracts.outbox import MemoryOutboxContract
@@ -54,6 +55,7 @@ from governor_testkit.contracts.tools import (
     ToolSessionContract,
     stub_results,
 )
+from governor_testkit.memory import InMemoryMemoryStore
 
 # A goal role and an engine role, so the domain contract exercises expansion.
 CONTRACT_LIFECYCLE = """
@@ -180,6 +182,20 @@ class TestNullMemoryStore(RefusingMemoryStoreContract):
     @pytest.fixture
     def memory_store(self) -> MemoryStore:
         return NullMemoryStore()
+
+
+class TestCompositeMemoryStoreReadingThePrimary(MemoryStoreContract):
+    @pytest.fixture
+    def memory_store(self) -> MemoryStore:
+        return CompositeMemoryStore(InMemoryMemoryStore(), InMemoryMemoryStore())
+
+
+class TestCompositeMemoryStoreReadingTheSecondary(MemoryStoreContract):
+    @pytest.fixture
+    def memory_store(self) -> MemoryStore:
+        return CompositeMemoryStore(
+            InMemoryMemoryStore(), InMemoryMemoryStore(), read_from=ReadFrom.SECONDARY
+        )
 
 
 class TestStubGuard(GuardContract):

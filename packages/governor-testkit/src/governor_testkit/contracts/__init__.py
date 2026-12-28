@@ -25,7 +25,11 @@ from governor_testkit.contracts.decisions import DecisionClientContract
 from governor_testkit.contracts.domain import DomainPackContract
 from governor_testkit.contracts.guard import GuardContract
 from governor_testkit.contracts.launcher import ToolServerLauncherContract
-from governor_testkit.contracts.memory import MemoryStoreContract, RefusingMemoryStoreContract
+from governor_testkit.contracts.memory import (
+    MemoryExportContract,
+    MemoryStoreContract,
+    RefusingMemoryStoreContract,
+)
 from governor_testkit.contracts.model import ModelClientContract
 from governor_testkit.contracts.monitor import MonitorContract
 from governor_testkit.contracts.policy_compiler import PolicyCompilerContract
@@ -42,6 +46,7 @@ __all__ = [
     "DecisionClientContract",
     "DomainPackContract",
     "GuardContract",
+    "MemoryExportContract",
     "MemoryStoreContract",
     "ModelClientContract",
     "MonitorContract",

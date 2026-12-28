@@ -72,7 +72,15 @@ STACK = os.environ.get("MRG_STACK", "mrg")
 # The worker's wire protocol (Makefile MRG_WIRE, plan 3.1) and what the mock records for it.
 WIRE = os.environ.get("MRG_WIRE", "anthropic")
 WIRE_PROTOCOL = {"anthropic": "anthropic-messages", "openai": "openai-chat"}[WIRE]
-SERVICES = ("agentgateway", "agent-worker", "engine", "memory-service", "mock-llm", "phoenix")
+SERVICES = (
+    "agentgateway",
+    "agent-worker",
+    "engine",
+    "mem0",
+    "memory-service",
+    "mock-llm",
+    "phoenix",
+)
 
 # Any: JSON read back from the mock, Phoenix and docker inspect, checked field by field.
 type Json = Any
@@ -235,7 +243,7 @@ def test_both_wire_protocols_reach_the_mock_through_the_gateway(mint: Mint) -> N
 # calls memory-service directly over HTTPS, as the gateway will once 2.3
 # registers it as a target. What runs for real: the service's image, its
 # certificate, its JWKS fetch from the engine, Presidio and the store volume.
-_MEMORY_PROBE = """
+_PROBE_PRELUDE = """
 import asyncio, json, ssl, sys
 from datetime import timedelta
 from pathlib import Path
@@ -268,7 +276,11 @@ async def call(token, name, args):
         async with Client(streamable_http_client("https://memory-service:8443/mcp",
                                                  http_client=http)) as client:
             return (await client.call_tool(name, args)).structured_content
+"""
 
+_MEMORY_PROBE = (
+    _PROBE_PRELUDE
+    + """
 async def main():
     engine = await mint(engine_sub(run), scope, ENGINE_AUDIENCE)
     phase = await mint(run + "/phase-0", scope, PHASE_AUDIENCE)
@@ -288,6 +300,7 @@ async def main():
 
 asyncio.run(main())
 """
+)
 
 
 def test_memory_service_scopes_redacts_and_stores_in_its_container() -> None:
@@ -308,6 +321,111 @@ def test_memory_service_scopes_redacts_and_stores_in_its_container() -> None:
     mine = [json.loads(line) for line in stored.splitlines() if run_id in line]
     assert [m["item"]["scope"] for m in mine] == [scope]
     assert "maria" not in stored.casefold() and "555-0132" not in stored
+
+
+# Mem0 (plan 4.5): memory-service writes every item to Mem0 as well. Run in
+# memory-service's container, which alone reaches the Mem0 server: the adapter
+# searches Mem0 directly, so the test sees what Mem0 holds.
+_MEM0_SEARCH = """
+import asyncio, json, sys
+import httpx2
+from governor_core.ports.memory import MemoryQuery
+from governor_memory_mem0 import Mem0MemoryStore
+
+async def main():
+    http = httpx2.AsyncClient(verify="/certs/ca/ca.crt", trust_env=False, timeout=30)
+    store = Mem0MemoryStore("https://mem0:8443", http)
+    hits = await store.search(MemoryQuery(scope=sys.argv[1], text=sys.argv[2], k=10))
+    print(json.dumps([h.item.model_dump(mode="json") for h in hits]))
+
+asyncio.run(main())
+"""
+
+# One write and one recall through memory-service, from the engine's container.
+_REMEMBER_PROBE = (
+    _PROBE_PRELUDE
+    + """
+async def main():
+    content, key, query = sys.argv[4], sys.argv[5], sys.argv[6]
+    engine = await mint(engine_subject(run), scope, ENGINE_AUDIENCE)
+    phase = await mint(run + "/phase-0", scope, PHASE_AUDIENCE)
+    written = await call(engine, "remember", {
+        "content": content, "kind": "lesson", "idempotency_key": run + "/" + key})
+    recalled = await call(phase, "recall_memory", {"query": query})
+    print(json.dumps({"written": written, "recalled": recalled}))
+
+asyncio.run(main())
+"""
+)
+
+
+def _in_mem0(scope: str, text: str) -> list[Json]:
+    found = _docker("exec", f"{STACK}-memory-service-1", "python", "-c", _MEM0_SEARCH, scope, text)
+    return list(json.loads(found))
+
+
+def _remember(run_id: str, scope: str, content: str, key: str, query: str) -> Json:
+    engine = f"{STACK}-engine-1"
+    args = (run_id, scope, f"{scope}-other", content, key, query)
+    return json.loads(_docker("exec", engine, "python", "-c", _REMEMBER_PROBE, *args))
+
+
+def _wait_healthy(container: str, timeout: float = 120.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        status = _docker("inspect", "--format", "{{.State.Health.Status}}", container).strip()
+        if status == "healthy":
+            return
+        time.sleep(1)
+    raise AssertionError(f"{container} was not healthy after {timeout:g}s")
+
+
+def test_memory_reaches_mem0_redacted() -> None:
+    run_id = f"mem0-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+    scope = f"example:{run_id}"
+    content = "Ask Maria Garcia (maria.garcia@example.com): income has outliers above 1e6."
+    out = _remember(run_id, scope, content, "Collect/1", "income outliers")
+    assert not out["written"].get("refusal_code"), out
+    [stored] = _in_mem0(scope, "income outliers")
+    assert stored["idempotency_key"] == f"{run_id}/Collect/1"
+    assert "Maria" not in stored["content"] and "<PERSON>" in stored["content"]
+    # Nothing Mem0 keeps on its volume (Qdrant's files, its history) has the name.
+    raw = subprocess.run(
+        ["docker", "exec", f"{STACK}-mem0-1", "grep", "-rqi", "maria", "/data"],
+        capture_output=True,
+        timeout=60,
+    )
+    assert raw.returncode == 1, raw
+
+
+def test_memory_works_with_mem0_stopped_and_mem0_catches_up() -> None:
+    """The phase's exit criterion (plan 4.5): the run's memory still works with
+    Mem0 stopped. A write while Mem0 is down is an error (the engine's outbox
+    keeps it), the filesystem store still has it and recall still finds it; once
+    Mem0 is back, memory-service's one-time copy at start-up brings it over."""
+    run_id = f"mem0-down-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+    scope = f"example:{run_id}"
+    mem0, service = f"{STACK}-mem0-1", f"{STACK}-memory-service-1"
+    _docker("stop", mem0)
+    try:
+        out = _remember(run_id, scope, "age uses '?' for nulls", "EDA/1", "age nulls")
+        assert out["written"]["refusal_code"] == "memory_unavailable", out
+        [item] = out["recalled"]["items"]
+        assert item["content"] == "age uses '?' for nulls"
+    finally:
+        _docker("start", mem0)
+        _wait_healthy(mem0)
+    assert _in_mem0(scope, "age nulls") == []
+    _docker("restart", service)
+    _wait_healthy(service)
+    deadline = time.monotonic() + 60
+    while not (copied := _in_mem0(scope, "age nulls")) and time.monotonic() < deadline:
+        time.sleep(1)
+    assert [c["idempotency_key"] for c in copied] == [f"{run_id}/EDA/1"]
+    # The outbox's retry now completes the write, without a second copy in Mem0.
+    again = _remember(run_id, scope, "age uses '?' for nulls", "EDA/1", "age nulls")
+    assert not again["written"].get("refusal_code"), again
+    assert len(_in_mem0(scope, "age nulls")) == 1
 
 
 # Run inside the engine's container, which shares guard-service's network:
@@ -1013,6 +1131,8 @@ def _check_isolation(tool: str) -> None:
     guard_ip = _addresses(guard)[f"{STACK}_guard"]
     memory = f"{STACK}-memory-service-1"
     memory_ip = _addresses(memory)[f"{STACK}_memory"]
+    mem0 = f"{STACK}-mem0-1"
+    mem0_ip = _addresses(mem0)[f"{STACK}_mem0-store"]
     gateway_ips = _addresses(gateway)
     control_ip = gateway_ips[f"{STACK}_control"]
     gateway_guard_ip = gateway_ips[f"{STACK}_guard"]
@@ -1100,6 +1220,18 @@ def _check_isolation(tool: str) -> None:
         *((memory, ip, port, False) for ip in gateway_ips.values() for port in GATEWAY_PORTS),
         (memory, _addresses(mock)[f"{STACK}_provider"], 8443, False),
         (memory, *INTERNET, False),
+        # The Mem0 server (plan 4.5): memory-service reaches it, nothing else
+        # does, and it reaches nothing.
+        (memory, mem0_ip, 8443, True),
+        *(
+            (source, mem0_ip, 8443, False)
+            for source in (gateway, worker, engine, tool, mock, phoenix)
+        ),
+        (mem0, memory_ip, 8443, False),
+        (mem0, _addresses(engine)[f"{STACK}_control"], 8443, False),
+        *((mem0, ip, port, False) for ip in gateway_ips.values() for port in GATEWAY_PORTS),
+        (mem0, _addresses(mock)[f"{STACK}_provider"], 8443, False),
+        (mem0, *INTERNET, False),
     ]
     with ThreadPoolExecutor(max_workers=12) as pool:
         results = list(pool.map(lambda p: _reachable(p[0], p[1], p[2]), paths))
@@ -1112,14 +1244,21 @@ def _check_isolation(tool: str) -> None:
 
     # The admin API is a Unix socket: only the gateway and the engine mount its
     # volume, and only the span exporters join the telemetry network.
-    # memory-service is only on its own network and guard-service's, both internal.
-    assert sorted(_addresses(memory)) == sorted([f"{STACK}_memory", f"{STACK}_memory-guard"])
+    # memory-service is only on its own network, guard-service's and Mem0's, all
+    # internal, and Mem0's network holds only the two of them.
+    assert sorted(_addresses(memory)) == sorted(
+        [f"{STACK}_memory", f"{STACK}_memory-guard", f"{STACK}_mem0-store"]
+    )
+    assert list(_addresses(mem0)) == [f"{STACK}_mem0-store"]
+    mem0_net = json.loads(_docker("network", "inspect", f"{STACK}_mem0-store"))[0]
+    assert mem0_net["Internal"] is True
+    assert sorted(c["Name"] for c in mem0_net["Containers"].values()) == sorted([memory, mem0])
     memory_net = json.loads(_docker("network", "inspect", f"{STACK}_memory"))[0]
     assert memory_net["Internal"] is True
     assert sorted(c["Name"] for c in memory_net["Containers"].values()) == sorted(
         [engine, gateway, memory]
     )
-    for container in (gateway, worker, engine, mock, phoenix, tool, guard, memory):
+    for container in (gateway, worker, engine, mock, phoenix, tool, guard, memory, mem0):
         mounts = json.loads(_docker("inspect", "--format", "{{json .Mounts}}", container))
         has_admin = any(str(m.get("Name", "")).endswith("_gateway-admin") for m in mounts)
         assert has_admin is (container in (gateway, engine)), container
