@@ -1,4 +1,4 @@
-# 0013: The ModelClient Bridge and the OpenAI Chat protocol
+# 0014: The ModelClient Bridge and the OpenAI Chat protocol
 
 As of 2026-12-28. Subphase 3.1.
 
@@ -27,7 +27,11 @@ Architecture 7.4 separates `ModelClient` (the canonical request) from `WireProto
 
 4. **The worker depends on both adapters**, so `GOVERNOR_MODEL`'s `adapter` (`anthropic` or `openai`) picks the protocol, and the tier's model id picks the model. No code changes between providers.
 
+5. **Routing in the compose stack.** The gateway's OpenAI-wire route matches `anthropic/*`, OpenRouter's ids (the catalog's `anthropic/claude-haiku-5.5`), in place of 3.6's placeholder `gpt-*` (record 0013, item 5); a live run points that route's `baseUrl` at `https://openrouter.ai/api/v1`. `make stack-up MRG_WIRE=openai` selects the `openai` adapter and binds the standard tier to `anthropic/claude-haiku-5.5`; CI's compose job runs the data-science parity scenarios on both wires, and the compose tests check that every model call arrived over the configured wire.
+
 ## Evidence
+
+Both adapters pass the `ModelClient` contract twice: against canned replies, and over HTTP against the testkit's mock provider (`governor_testkit.mock_llm`, plan 3.6), a second reading of each wire.
 
 A live check (`services/agent-worker/tests/live`) ran one tool loop (call, result, answer) on Claude Haiku 5.5 through agentgateway v1.8.1, which held both keys: adapter `anthropic` with `claude-haiku-5-5` to Anthropic, and adapter `openai` with `anthropic/claude-haiku-5.5` to OpenRouter. Both passed. The gateway's access log showed the same token counts on both providers (397 and 460 input, 53 and 13 output tokens, no reasoning tokens) and, on the Anthropic route, a metered cost (`agw.ai.usage.cost.total`) equal to the adapter's catalog cost ($0.0001187 for the two calls). The OpenRouter route logged no cost: the gateway's built-in catalog does not price that model under the `openai` provider.
 
@@ -36,5 +40,4 @@ A live check (`services/agent-worker/tests/live`) ran one tool loop (call, resul
 - 3.3 configures the compose gateway's provider routes (an `openai` provider route to OpenRouter, as in the live check's `gateway.yaml`) and the cost catalog for every bound model, OpenRouter ids included, so the gateway meters both routes.
 - 3.3 adds the phase token to model calls. It should be a per-call bearer supplied to `BridgeModelClient` (as the tool session's `RefreshingBearer` is), not an `Endpoint` header, which refuses credentials.
 - 3.5's decorators wrap any `BridgeModelClient` alike, whatever its protocol.
-- 3.6's mock serves `/v1/chat/completions` in the shapes of `governor_llm_openai.wire`.
 - Replaying thinking or reasoning blocks still needs a canonical block type (review queue, 3.2 item 3); until then runs use models whose thinking the catalog turns off.

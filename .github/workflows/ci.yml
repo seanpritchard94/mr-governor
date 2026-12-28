@@ -139,6 +139,12 @@ jobs:
         run: |
           make stack-up MRG_DOMAIN=data-science
           make stack-test MRG_DOMAIN=data-science
+      # The same parity scenarios with the worker on OpenAI's Chat Completions
+      # wire (llm-openai): only the configuration differs (plan 3.1).
+      - name: A data-science run on the OpenAI wire
+        run: |
+          make stack-up MRG_DOMAIN=data-science MRG_WIRE=openai
+          make stack-test MRG_DOMAIN=data-science MRG_WIRE=openai
       - name: The stack's logs
         if: failure()
         run: docker compose -f infra/compose/compose.yaml logs --no-color --timestamps

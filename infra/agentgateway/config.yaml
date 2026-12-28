@@ -7,9 +7,10 @@
 # - mcp (3443): one endpoint per run, /runs/<run_id>/mcp, which the engine's
 #   launcher adds and removes through the admin API (decision record 0001).
 #   Nothing is routed until a run registers its tool server.
-# - llm (4443): Anthropic's Messages API for the agent-worker. The gateway
-#   holds the provider key, so the worker holds none. The key is in the
-#   gateway's environment (ANTHROPIC_API_KEY); this file names the variable,
+# - llm (4443): Anthropic's Messages API and OpenAI's Chat Completions API
+#   for the agent-worker. The gateway holds the provider keys, so the worker
+#   holds none. The keys are in the gateway's environment (ANTHROPIC_API_KEY,
+#   OPENAI_API_KEY); this file names the variables,
 #   which the gateway expands when it loads the file, and admin API writes
 #   keep the reference, never the value.
 #
@@ -68,6 +69,18 @@ llm:
       params:
         baseUrl: https://mock-llm:8443/v1
         apiKey: $ANTHROPIC_API_KEY
+      backendTLS:
+        root: /certs/ca/ca.crt
+    # OpenAI's Chat Completions protocol (plans 3.1 and 3.6): OpenRouter's
+    # model ids (`anthropic/claude-haiku-5.5` in the core's catalog), which a
+    # live run sends to https://openrouter.ai/api/v1 with a real key; the
+    # mock answers them from the same script. The gateway sends this key as a
+    # bearer token, so it is a separate variable from the Anthropic key.
+    - name: "anthropic/*"
+      provider: openai
+      params:
+        baseUrl: https://mock-llm:8443/v1
+        apiKey: $OPENAI_API_KEY
       backendTLS:
         root: /certs/ca/ca.crt
 

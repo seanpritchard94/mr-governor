@@ -113,7 +113,7 @@ from governor_testkit.credentials import FakeCredentialIssuer
 from governor_testkit.engine import GatewayLauncher, GatewaySessions
 from governor_testkit.gateway import FakeGateway, JobProtocol
 from governor_testkit.gateway.http import HttpGateway, serve_asgi, serve_http_gateway
-from governor_testkit.mock_anthropic import MockCall, MockScript, MockTurn
+from governor_testkit.mock_llm import MockCall, MockScript, MockTurn
 from governor_testkit.models import stub_model_catalog
 from governor_testkit.monitor import InMemoryMonitor
 from governor_testkit.scripted_llm import FINISH_TOOL, ScriptedModelClient, ScriptStep, call, finish
@@ -1070,6 +1070,11 @@ def test_scenario_through_compose(name: str, tmp_path: Path) -> None:
     assert_run(scenario, result, records)
     state = _mock("GET", "/_mock/state")
     assert state["remaining"] == 0, f"[{name}] the mock has turns left: {state['remaining']}"
+    # The worker spoke the wire it was configured for (Makefile MRG_WIRE, plan 3.1).
+    wire = {"anthropic": "anthropic-messages", "openai": "openai-chat"}[
+        os.environ.get("MRG_WIRE", "anthropic")
+    ]
+    assert {c["protocol"] for c in state["calls"]} == {wire}, name
 
 
 def _mock(method: str, path: str, body: bytes | None = None) -> Any:
