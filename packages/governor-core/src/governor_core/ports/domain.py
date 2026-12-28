@@ -3,9 +3,9 @@
 0.4 defined the lifecycle, the goals' tool lists, the engine policy and the
 phase gates. 1.4 adds :meth:`DomainPack.engine_profile`: the tool servers the
 engine launches, the tool catalog, the checkpoint target and restore skip
-list, the prompts and the progress signal. Phase 1 adds the rest (context
-providers, memory policy, output guard and outcome builder), so this protocol
-is **not** frozen yet.
+list, the prompts and the progress signal. 4.2 adds
+:meth:`DomainPack.memory_policy`. Later phases add the rest (output guard and
+the like), so this protocol is **not** frozen yet.
 
 ``phase_gates`` returns new gate instances on every call: domain gates may
 keep state across one visit (a scorecard, a baseline shape), so a worker calls
@@ -24,6 +24,7 @@ from governor_core.fail_mode import FailMode
 from governor_core.hooks import PhaseGate
 from governor_core.lifecycle.loader import GoalToolLists
 from governor_core.lifecycle.schema import LifecycleSchema
+from governor_core.memory_policy import MemoryPolicy, NullMemoryPolicy
 from governor_core.policy.catalog import ToolCatalog
 from governor_core.registry import Port
 from governor_core.telemetry import NoOutcomeTelemetry, OutcomeTelemetry
@@ -60,6 +61,10 @@ class DomainPack(Protocol):
         """The run-span attributes mapped from the domain's outcome (plan 1.6)."""
         ...
 
+    def memory_policy(self) -> MemoryPolicy:
+        """What the domain remembers across runs and how it reads it back (plan 4.2)."""
+        ...
+
 
 class StubDomainPack:
     """A domain pack assembled from given parts. ``phase_gates`` returns copies of the given gates."""
@@ -73,6 +78,7 @@ class StubDomainPack:
         goal_tools: GoalToolLists | None = None,
         profile: EngineProfile | None = None,
         telemetry: OutcomeTelemetry | None = None,
+        memory: MemoryPolicy | None = None,
     ) -> None:
         self._schema = schema
         self._policy = policy or NullEnginePolicy()
@@ -80,6 +86,7 @@ class StubDomainPack:
         self._goal_tools = goal_tools or {}
         self._profile = profile or EngineProfile(tool_catalog=ToolCatalog(tools=()))
         self._telemetry = telemetry or NoOutcomeTelemetry()
+        self._memory = memory or NullMemoryPolicy()
 
     @property
     def name(self) -> str:
@@ -102,6 +109,9 @@ class StubDomainPack:
 
     def outcome_telemetry(self) -> OutcomeTelemetry:
         return self._telemetry
+
+    def memory_policy(self) -> MemoryPolicy:
+        return self._memory
 
 
 DOMAIN_PORT = Port[DomainPack](name="domain", fail_mode=FailMode.CLOSED)

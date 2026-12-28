@@ -2,7 +2,7 @@
 
 ``DataSciencePack`` is the ``DomainPack`` for GOVERNOR's data-science
 workflow: the lifecycle (``lifecycle.yaml``), its prompts, the DS gates, the
-engine policy, the progress signal and the ds-tools catalog. Engines and
+engine policy, the progress signal, the memory policy and the ds-tools catalog. Engines and
 workers load it through the ``governor.domain`` entry point ``data-science``.
 
 ds-tools, the MCP server, lives beside the pack in this project (plan 1.2);
@@ -22,10 +22,12 @@ from governor_core.engine_policy import EnginePolicy
 from governor_core.hooks import PhaseGate
 from governor_core.lifecycle import GoalToolLists, LifecycleSchema, parse_lifecycle
 from governor_core.memory import with_memory
+from governor_core.memory_policy import MemoryPolicy
 from governor_core.registry import AdapterOptions, parse_options
 from governor_core.telemetry import OutcomeTelemetry
 from governor_data_science.pack.config import DsDomainConfig
 from governor_data_science.pack.gates import RunawayFeGate, ScorecardGate
+from governor_data_science.pack.memory import DsMemoryPolicy
 from governor_data_science.pack.policy import DataScienceEnginePolicy
 from governor_data_science.pack.progress import DsProgressSignal
 from governor_data_science.pack.tools import DS_TOOLS_CATALOG, TARGET
@@ -113,6 +115,9 @@ class DataSciencePack:
 
     def outcome_telemetry(self) -> OutcomeTelemetry:
         return DsOutcomeTelemetry()
+
+    def memory_policy(self) -> MemoryPolicy:
+        return DsMemoryPolicy()
 
     def prompt(self, phase: str, goal: str | None = None) -> str:
         """The phase's prompt, or the goal's override for it (GOVERNOR's ``specialist_prompts``).

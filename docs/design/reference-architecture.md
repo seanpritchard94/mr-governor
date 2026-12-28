@@ -336,7 +336,7 @@ Inside the service, a `MemoryStore` strategy talks to the backing store: filesys
 
 **Write path.** After each phase and each run, the engine distills facts (by way of the domain's `MemoryPolicy`) and writes them through a local outbox (SQLite on a volume). A background publisher retries with idempotency keys (`run_id/phase/seq`), so a memory outage never fails a run. The memory service writes to its backing store synchronously and returns an error when the store is unavailable, so the engine's outbox is the only queue and retry loop.
 
-**Domain policy.** The domain's `MemoryPolicy` decides what to distill, how to derive the memory scope and how recalled items render in a prompt. The core owns storage and timing, and the domain owns meaning.
+**Domain policy.** The domain's `MemoryPolicy` decides what to distill, how to derive the memory scope and how recalled items render in a prompt. The core owns storage and timing, and the domain owns meaning. The policy's methods are pure; the scope comes back from the engine policy's preflight on `Proceed.memory_scope`, because only preflight sees the run's inputs, and a run with no scope gets no memory (decision record 0019).
 
 **Safety.** Memories are untrusted input, because earlier model output produced them. On write (G5), deterministic rules (Presidio) redact personal data, and then a classifier screens the item for poisoning. On read they are screened as part of the LLM request (G1), and prompts present them as data, never as instructions. After G5, the service triages each write with a decision-model question (is it durable and specific), as described in section 7.3.
 

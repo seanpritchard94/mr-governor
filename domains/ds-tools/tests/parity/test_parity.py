@@ -48,6 +48,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import time
 import urllib.request
 from collections.abc import Callable, Iterator
@@ -888,6 +889,15 @@ def test_group_column(world: World) -> None:
     assert len(train) and len(test)
     shared = set(train["region_id"]) & set(test["region_id"])
     assert not shared, f"regions on both sides of the holdout split: {sorted(shared)}"
+
+
+def test_phase_tokens_carry_the_schema_hash_scope(world: World) -> None:
+    """Plan 4.2 on the real path: the DS memory scope, from ds-tools' schema hash, on every phase token."""
+    outcome = world.run(load_scenario("group_column"))
+    assert_expectations(outcome)
+    phase_scopes = {c.mem_scope for c in world.issuer.issued if "/phase-" in c.sub}
+    (scope,) = phase_scopes
+    assert scope is not None and re.fullmatch(r"data-science:schema\.[0-9a-f]{64}", scope), scope
 
 
 def engine_calls(outcome: Outcome) -> list[str]:

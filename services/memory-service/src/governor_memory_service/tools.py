@@ -41,7 +41,15 @@ import mcp_types as types
 from pydantic import Field, ValidationError
 
 from governor_core.engine.tokens import engine_subject
-from governor_core.memory import RECALL_MEMORY, REMEMBER
+from governor_core.memory import (
+    EVIDENCE_KEY_PATTERN,
+    MAX_EVIDENCE_BYTES,
+    MAX_MEMORY_CONTENT,
+    MEMORY_KIND_PATTERN,
+    RECALL_MEMORY,
+    REMEMBER,
+    SOURCE_HASH_PATTERN,
+)
 from governor_core.ports.guard import Allow, Block, Guard, GuardInput, GuardPoint, Redact
 from governor_core.ports.memory import (
     MemoryHit,
@@ -72,10 +80,7 @@ __all__ = [
 
 RECALL_TOOL = RECALL_MEMORY.tool
 REMEMBER_TOOL = REMEMBER.tool
-MAX_EVIDENCE_BYTES = 16_384
-"""The largest evidence object a write may carry, as JSON."""
-
-_EVIDENCE_KEY = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+_EVIDENCE_KEY = re.compile(EVIDENCE_KEY_PATTERN)
 
 
 class MemoryRefusal(StrEnum):
@@ -104,9 +109,11 @@ class RecallParams(ToolParams):
 
 
 class RememberParams(ToolParams):
-    content: str = Field(min_length=1, max_length=4000, description="The fact to keep.")
+    content: str = Field(
+        min_length=1, max_length=MAX_MEMORY_CONTENT, description="The fact to keep."
+    )
     kind: str = Field(
-        pattern=r"^[a-z][a-z0-9_.-]{0,63}$", description="What sort of fact (lesson, warning)."
+        pattern=MEMORY_KIND_PATTERN, description="What sort of fact (lesson, warning)."
     )
     evidence: JsonObject = Field(
         default_factory=dict,
@@ -118,7 +125,7 @@ class RememberParams(ToolParams):
     )
     source_hash: str | None = Field(
         default=None,
-        pattern=r"^[A-Za-z0-9:_-]{1,128}$",
+        pattern=SOURCE_HASH_PATTERN,
         description="The content hash of the dataset the fact came from.",
     )
 

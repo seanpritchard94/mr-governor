@@ -114,6 +114,7 @@ from governor_core.events import (
     ToolCalled,
 )
 from governor_core.lifecycle.loader import EngineGrants, ResolvedLifecycle, resolve_lifecycle
+from governor_core.memory import MemoryScope
 from governor_core.model_catalog import ModelCatalog
 from governor_core.policy.model import RoleKind
 from governor_core.policy.names import QualifiedTool
@@ -237,6 +238,7 @@ class _RunState:
     launched: list[LaunchedTarget] = field(default_factory=list)
     goal: str | None = None
     fingerprint: str | None = None
+    memory_scope: MemoryScope | None = None
     start: StartPoint | None = None
     others: dict[str, CheckpointIndex] = field(default_factory=dict)
     """Other runs' checkpoint indexes, read at the start and kept current by pruning."""
@@ -417,8 +419,9 @@ class WorkflowEngine:
             )
         endpoint = state.launched[0].endpoint if state.launched else self._gateway_mcp_url
         assert endpoint is not None  # checked in __init__
-        # Minted before preflight, which finds the dataset's fingerprint, so it
-        # carries no memory scope yet (review queue, Phase 2.1).
+        # Minted before preflight, which finds the memory scope, so it carries
+        # none: the engine's memory calls use short-lived tokens minted per use
+        # with the scope (record 0018, 4.3).
         token = await self._tokens.engine_token(
             run_id=request.run_id,
             role=self._engine_role,
@@ -442,6 +445,7 @@ class WorkflowEngine:
                 state.detail = dict(preflight.detail)
                 return
             state.goal, state.fingerprint = preflight.goal, preflight.fingerprint
+            state.memory_scope = preflight.memory_scope
             await self._start(state, tools)
             try:
                 await self._visits(state, tools, endpoint, models, cancel)
@@ -818,10 +822,13 @@ class WorkflowEngine:
         return _Visit(record, frozenset(e.tool for e in events), score)
 
     def _mem_scope(self, state: _RunState) -> str | None:
-        """The run's memory scope, ``<domain>:<fingerprint>``, once preflight found one."""
-        if state.fingerprint is None:
+        """The ``mem_scope`` claim, ``<domain>:<key>``, from the domain's memory scope (plan 4.2).
+
+        ``None`` (no memory for the run) when preflight returned no scope.
+        """
+        if state.memory_scope is None:
             return None
-        return f"{self._domain.name}:{state.fingerprint}"
+        return state.memory_scope.claim(self._domain.name)
 
     async def _dispatch(
         self,

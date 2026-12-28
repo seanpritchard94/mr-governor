@@ -55,6 +55,7 @@ from governor_core.engine_policy import (
 from governor_core.errors import ConfigurationError
 from governor_core.events import EventBus, PhaseFinished, PhaseStarted, RunFinished, ToolCalled
 from governor_core.lifecycle import parse_lifecycle
+from governor_core.memory import MemoryScope
 from governor_core.policy import QualifiedTool, ToolCatalog
 from governor_core.ports.credentials import IssuedToken
 from governor_core.ports.domain import StubDomainPack
@@ -173,6 +174,8 @@ class LabPolicy:
     seen: list[str] = field(default_factory=list)
     termination: str | None = None
     finalized: FinalizeContext | None = None
+    memory: bool = True
+    """Whether ``preflight`` returns a memory scope."""
 
     @property
     def declared_tools(self) -> frozenset[QualifiedTool]:
@@ -184,7 +187,10 @@ class LabPolicy:
         fingerprint = (inspected.structured_content or {}).get("fingerprint")
         await context.tools.call(SEED, {"goal": self.goal or ""})
         assert isinstance(fingerprint, str)
-        return Proceed(goal=self.run_goal, fingerprint=fingerprint)
+        scope = (
+            MemoryScope(key=f"key.{fingerprint}", source_hash=fingerprint) if self.memory else None
+        )
+        return Proceed(goal=self.run_goal, fingerprint=fingerprint, memory_scope=scope)
 
     async def on_phase_start(self, context: PhaseStartContext) -> PhaseStartResult:
         self.seen.append(f"start:{context.phase}")
@@ -622,10 +628,31 @@ def test_a_visits_token_is_renewed_only_while_the_visit_is_open(lab: Lab) -> Non
     assert spec.token_expires_at == first.expires_at
     assert (second.sub, second.role, second.run_id) == (first.sub, first.role, first.run_id)
     assert second.jti != first.jti
-    assert second.mem_scope == first.mem_scope == "lab:fp-1"
+    assert second.mem_scope == first.mem_scope == "lab:key.fp-1"
     with pytest.raises(TokenRefreshError) as closed:
         asyncio.run(engine.tokens.refresh(token.token))
     assert closed.value.reason is RefreshRefusal.VISIT_CLOSED
+
+
+@pytest.mark.parametrize(("memory", "expected"), [(True, "lab:key.fp-1"), (False, None)])
+def test_phase_tokens_carry_the_domains_memory_scope(
+    lab: Lab, memory: bool, expected: str | None
+) -> None:
+    """Plan 4.2: the claim is ``<domain>:<key>`` from ``Proceed.memory_scope``, and none without one."""
+    scopes: list[str | None] = []
+
+    async def explore(spec: PhaseSpec, session: Any) -> PhaseOutcome:
+        claims = lab.issuer.claims(spec.token)
+        assert claims is not None
+        scopes.append(claims.mem_scope)
+        return outcome("success")
+
+    engine, _, _ = lab.engine(
+        LabPolicy(memory=memory), sequence(explore, explore, explore, explore)
+    )
+    result = asyncio.run(engine.run(RunRequest(run_id="run-1")))
+    assert result.termination_reason == TERMINAL_SUCCESS
+    assert scopes and set(scopes) == {expected}
 
 
 def test_a_resumed_run_continues_and_keeps_its_own_configuration(lab: Lab) -> None:
