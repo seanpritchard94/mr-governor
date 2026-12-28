@@ -526,6 +526,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 
 **8.1 Domain spec** (S)
 - Choose and specify the domain (the architecture suggests document research): phases, roles, tools and a fitness measure.
+- Specified in [research-domain.md](research-domain.md) (document research, with the MCP `fetch` server as the third-party target, decision record 0018).
 
 **8.2 Tool servers** (M)
 - Grow the `example` MCP server into the domain's own server.
