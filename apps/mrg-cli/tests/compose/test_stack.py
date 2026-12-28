@@ -369,7 +369,7 @@ _REMEMBER_PROBE = (
     + """
 async def main():
     content, key, query = sys.argv[4], sys.argv[5], sys.argv[6]
-    engine = await mint(engine_subject(run), scope, ENGINE_AUDIENCE)
+    engine = await mint(engine_sub(run), scope, ENGINE_AUDIENCE)
     phase = await mint(run + "/phase-0", scope, PHASE_AUDIENCE)
     written = await call(engine, "remember", {
         "content": content, "kind": "lesson", "idempotency_key": run + "/" + key})
