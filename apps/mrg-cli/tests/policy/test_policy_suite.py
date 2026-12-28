@@ -393,6 +393,9 @@ def gw(
         )
         (work / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
         (work / "jwks.json").write_text(signer.jwks())
+        # The gateway runs as its own user (65532): on a Linux host it must be
+        # able to enter the directory, which pytest creates as 0700.
+        work.chmod(0o755)
         for name in ("config.yaml", "jwks.json"):
             (work / name).chmod(0o644)
 
@@ -423,17 +426,21 @@ def _container_url(host_url: str) -> str:
 
 
 def _wait_ready(http: httpx2.Client, container: str) -> None:
-    ready = f"http://127.0.0.1:{_published(container, 15021)}/healthz/ready"
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
+        if _docker("inspect", "--format", "{{.State.Running}}", container) != "true":
+            break
         try:
+            ready = f"http://127.0.0.1:{_published(container, 15021)}/healthz/ready"
             if http.get(ready).status_code == 200:
                 return
-        except httpx2.HTTPError:
+        except httpx2.HTTPError, RuntimeError:
             pass
         time.sleep(0.2)
-    logs = subprocess.run(["docker", "logs", container], capture_output=True, text=True).stderr
-    pytest.fail(f"agentgateway did not become ready:\n{logs[-3000:]}")
+    logs = subprocess.run(
+        ["docker", "logs", container], capture_output=True, text=True, check=False
+    )
+    pytest.fail(f"agentgateway did not become ready:\n{(logs.stdout + logs.stderr)[-3000:]}")
 
 
 # ----- helpers for the checks ---------------------------------------------------------
