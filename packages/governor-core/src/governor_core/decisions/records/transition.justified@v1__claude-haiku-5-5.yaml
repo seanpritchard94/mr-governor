@@ -1,0 +1,26 @@
+# A calibration record (plan 5.4), written by `mrg decisions calibrate`.
+# Reviewed like code: the thresholds decide what this use flags or denies.
+question: transition.justified@v1
+question_digest: sha256:b468ad58051426b804c6deb962f712640cadfffb1c5633affbbe3e6aa99a7168
+model: claude-haiku-5-5
+status: provisional
+adverse:
+  when: false
+thresholds:
+  lower: 0.49
+  upper: 0.49
+basis: 24 hand-labelled examples (transition.justified@v1.jsonl) asked of claude-haiku-5-5;
+  0 refused
+dataset: file:transition.justified@v1.jsonl#sha256:77ff0872f2276fd9a6f0432a1833f75baf4764410611dabba2129af81ae4176f
+targets:
+  max_false_positive_rate: 0.05
+  max_miss_rate: 0.05
+metrics:
+  examples: 24
+  adverse: 12
+  clear: 12
+  false_positive_rate: 0.0
+  miss_rate: 0.0
+  uncertain_rate: 0.0
+  adverse_recall: 1.0
+fitted_on: '2026-12-28'

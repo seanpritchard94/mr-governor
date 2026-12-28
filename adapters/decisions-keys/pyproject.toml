@@ -1,0 +1,27 @@
+[project]
+name = "governor-decisions-keys"
+version = "0.1.0"
+description = "mr-governor DecisionClient decorator that sends question names as vendor-safe keys."
+readme = "README.md"
+requires-python = ">=3.14"
+# Workspace dependencies also need an entry under [tool.uv.sources].
+dependencies = [
+    "governor-core",
+    "pydantic>=2.14.4",
+]
+
+[project.entry-points."governor.decisions"]
+decisions-keys = "governor_decisions_keys.loader:load"
+
+[dependency-groups]
+# The loader's tests wrap the real decisions-api adapter by name.
+dev = ["governor-decisions-api", "governor-testkit"]
+
+[tool.uv.sources]
+governor-core = { workspace = true }
+governor-decisions-api = { workspace = true }
+governor-testkit = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"

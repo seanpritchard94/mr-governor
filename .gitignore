@@ -238,7 +238,12 @@ catboost_info/
 # The compose stack's development CA certificate, copied out for mrg-cli
 # (infra/compose/init.sh), and datasets added locally for compose runs.
 /infra/certs/out/
+# Each compose stack's pinned tool catalog (plan 6.6), approved from local builds.
+/infra/compose/catalog/
+# Each compose stack's operator key (record 0028), copied out for mrg-cli.
+/infra/compose/operator/
 /infra/compose/datasets/*
 !/infra/compose/datasets/README.md
 !/infra/compose/datasets/sample-classification/
+!/infra/compose/datasets/titanic/
 !/infra/compose/datasets/research/

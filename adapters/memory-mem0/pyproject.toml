@@ -1,0 +1,48 @@
+[project]
+name = "governor-memory-mem0"
+version = "0.1.0"
+description = "mr-governor MemoryStore adapter for Mem0 (self-hosted, open source), and the Mem0 server the infra/mem0 image runs."
+readme = "README.md"
+requires-python = ">=3.14"
+# Workspace dependencies also need an entry under [tool.uv.sources].
+# The adapter (the client memory-service loads) needs only HTTP. The server
+# side, which hosts Mem0 itself, is the `server` extra: only the infra/mem0
+# image installs it.
+dependencies = [
+    "governor-core",
+    "httpx2>=2.18.2,<3",
+    "pydantic>=2.14.4,<3",
+]
+
+[project.optional-dependencies]
+server = [
+    # Pinned: the server reaches into Mem0's factories, and its REST shapes
+    # are Mem0 2.2.1's (decision record 0029).
+    "mem0ai==2.2.1",
+    # The local embedder (ONNX, no provider key) and Qdrant's BM25 encoder.
+    "fastembed>=0.10.0,<0.11",
+    "starlette>=1.11.2",
+    "uvicorn>=0.58.0",
+]
+
+[project.entry-points."governor.memory"]
+mem0 = "governor_memory_mem0.loader:load"
+
+[dependency-groups]
+# The server's tests run Mem0 in process with a local embedder and an
+# in-memory Qdrant; fastembed is left out, so no test downloads a model.
+dev = [
+    "governor-testkit",
+    "mem0ai==2.2.1",
+    "starlette>=1.11.2",
+    "trustme>=1.2",
+    "uvicorn>=0.58.0",
+]
+
+[tool.uv.sources]
+governor-core = { workspace = true }
+governor-testkit = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"

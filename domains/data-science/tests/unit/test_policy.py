@@ -34,6 +34,7 @@ from governor_core.engine_policy import (
 )
 from governor_core.engine_tools import EngineTools, MissingGrantError, verify_declared_tools
 from governor_core.events import ToolCalled
+from governor_core.memory import MemoryScope
 from governor_core.ports.runtime import PhaseOutcome
 from governor_core.types.directives import BacktrackDirective
 from governor_core.types.json import JsonObject, JsonValue
@@ -104,6 +105,25 @@ def test_explicit_metric_score_and_dataset_id_win(harness: EngineHarness, ds: Fa
     assert isinstance(result, Proceed)
     (seeded,) = ds.called("seed_run_config")
     assert (seeded["metric"], seeded["target_score"]) == ("roc_auc", 0.9)
+    assert result.memory_scope == MemoryScope(key="id.mine", source_hash="fp-123")
+
+
+def test_the_memory_scope_is_the_schema_hash(harness: EngineHarness) -> None:
+    """Plan 4.2: the schema hash, with the content fingerprint as each item's source hash."""
+    first = preflight(harness, target_col="target", metric="roc_auc")
+    other = preflight(harness, target_col="target", metric="balanced_accuracy")
+    assert isinstance(first, Proceed) and isinstance(other, Proceed)
+    assert first.memory_scope == MemoryScope(key="schema.schema-abc", source_hash="fp-123")
+    # The scope ignores the run's configuration (the fingerprint does not).
+    assert other.memory_scope == first.memory_scope
+    assert other.fingerprint != first.fingerprint
+
+
+@pytest.mark.parametrize("dataset_id", ["", "has space", "a/b", "x" * 129])
+def test_a_malformed_dataset_id_halts(harness: EngineHarness, dataset_id: str) -> None:
+    result = preflight(harness, target_col="target", dataset_id=dataset_id)
+    assert isinstance(result, Halt)
+    assert result.reason == "bad_parameters"
 
 
 def test_auto_goal_is_inferred(harness: EngineHarness, ds: FakeDsTools) -> None:

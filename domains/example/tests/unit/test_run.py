@@ -49,13 +49,14 @@ from governor_core.engine_policy import VisitRecord
 from governor_core.events import EventBus, ToolCalled
 from governor_core.gates import generic_gates
 from governor_core.hooks import PhaseGate
+from governor_core.policy.pinned import Trust
 from governor_core.ports.call_log import CallStatus
 from governor_core.ports.launcher import ImageRef, LaunchRequest
 from governor_core.ports.model import ModelClient
 from governor_core.ports.runtime import PhaseSpec
 from governor_core.ports.tools import ToolSession
 from governor_core.types.json import JsonObject
-from governor_example.catalog import FETCH_TARGET
+from governor_example.catalog import FETCH_TARGET, listing_server
 from governor_example.config import ResearchOptions
 from governor_example.corpus import Corpus, KeyPoint
 from governor_example.library import (
@@ -65,15 +66,18 @@ from governor_example.library import (
     WRITE_ANSWER,
     build_library,
 )
+from governor_example.memory import memory_scope
 from governor_example.pack import ExamplePack
 from governor_llm_anthropic.client import AnthropicMessagesClient
 from governor_mcp_kit.run_files import RunFiles
 from governor_mcp_kit.server import KitServer
 from governor_runtime.runtime import ReferenceRuntime
+from governor_testkit.catalog import ApprovingCatalog
 from governor_testkit.credentials import FakeCredentialIssuer
 from governor_testkit.engine import GatewayLauncher, GatewaySessions
 from governor_testkit.events import EventSink
 from governor_testkit.gateway import FakeGateway
+from governor_testkit.guards import AllowingGuard
 from governor_testkit.mock_llm import MockLlm, MockScript, mock_turns, serve_provider
 from governor_testkit.models import stub_model_catalog
 from governor_testkit.monitor import InMemoryMonitor
@@ -251,9 +255,15 @@ class World:
             pricing=stub_model_catalog({model_id: ModelPrice(input=Decimal(1), output=Decimal(2))}),
             monitor=InMemoryMonitor(),
             bus=self.bus,
-            images={TARGET: IMAGE},
+            # The library approved from its listing, as mrg catalog approve does
+            # from its image, and fetch as a live third-party target.
+            catalog=ApprovingCatalog(
+                {TARGET: (lambda _request: listing_server().server, IMAGE)},
+                live={FETCH_TARGET: (fetch_stand_in(CORPUS), Trust.THIRD_PARTY)},
+            ),
             # Both tiers on the one test model, as the compose stack binds them.
             default_models={"fast": model_id, "standard": model_id},
+            output_guard=AllowingGuard(),  # these tests are not about G6
         )
         return await engine.run(
             RunRequest(run_id=run_id, launch_options=options.model_dump(mode="json"), **request)
@@ -395,6 +405,15 @@ def test_a_fabricated_quote_is_refused_and_three_bring_the_nudge(world: World) -
     ]
     # Not before the third refusal; from the model call after it on.
     assert nudged and nudged[0] == 3
+
+
+def test_phase_tokens_carry_the_memory_policys_scope(world: World) -> None:
+    """Plan 4.2 on the real path: preflight's scope reaches every phase token's ``mem_scope``."""
+    world.run([*FULL_GATHER, *draft(CAUSE, PRICE), *review()])
+
+    expected = memory_scope(CORPUS.name, OPTIONS.question, CORPUS.fingerprint).claim("example")
+    claims = [world.issuer.claims(spec.token) for spec in world.specs]
+    assert claims and all(c is not None and c.mem_scope == expected for c in claims)
 
 
 def test_drafting_before_any_evidence_goes_back_to_gather(any_world: World) -> None:
@@ -574,7 +593,13 @@ def test_out_of_role_calls_are_denied_at_the_gateway(world: World) -> None:
     ]
     assert denied == [("Draft", "fetch/fetch"), ("Review", "library/write_answer")]
     assert world.gateway is not None
-    refused = {str(r.tool) for r in world.gateway.call_log.all if r.status is CallStatus.DENIED}
+    # The agents' calls: the engine's priming recalls are refused too, as this
+    # world serves no memory-service, and priming fails open (plan 4.3).
+    refused = {
+        str(r.tool)
+        for r in world.gateway.call_log.all
+        if r.status is CallStatus.DENIED and not r.sub.endswith("/engine")
+    }
     assert refused == {"fetch/fetch", "library/write_answer"}
     # The answer Review tried to overwrite is the one Draft wrote.
     assert result.domain_outcome["answer"] == [CAUSE, PRICE]

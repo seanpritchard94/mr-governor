@@ -92,15 +92,15 @@ class SharedTarget(BaseModel):
     """A long-lived MCP target that joins the endpoint of each run that names it (plan 8.2, records 0019 and 0026).
 
     The launcher starts nothing for it: the deployment runs it (the compose
-    stack runs ``fetch`` this way, and memory-service can be another). When a
-    run's launched target registers, every shared target the launch request
-    names (``LaunchRequest.shared_targets``: the targets the run's domain
-    calls, decision record 0026) is registered on the same endpoint, in the
-    same admin write, and when the run's last launched target is removed,
-    they are removed too. A shared target the request does not name never
-    joins, so one deployment can run shared targets for several domains and
-    each domain's runs see only their own. Which roles may call its tools is
-    still the domain's compiled policy, as for any target.
+    stack runs memory-service this way, plan 4.4, and the research domain's
+    ``fetch``). When a run's launched target registers, every shared target
+    the launch request names (``LaunchRequest.shared_targets``: the targets
+    the run's domain calls, decision record 0026) is registered on the same
+    endpoint, in the same admin write, and when the run's last launched target
+    is removed, they are removed too. A shared target the request does not
+    name never joins, so one deployment can run shared targets for several
+    domains and each domain's runs see only their own. Which roles may call
+    its tools is still the domain's compiled policy, as for any target.
 
     ``policies`` are the target's own agentgateway policies, such as its
     ``backendTLS`` and a ``backendAuth`` that brokers its credential (a file

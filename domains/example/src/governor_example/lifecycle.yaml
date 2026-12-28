@@ -28,6 +28,9 @@ roles:
       - library/save_evidence
       - library/list_evidence
       - fetch/fetch
+      # What earlier runs on the corpus learned (plan 4.4); the engine already
+      # primes every phase, so this is for a closer look.
+      - memory/recall_memory
   example.draft:
     tools: [library/list_evidence, library/write_answer, library/read_answer]
   # Read-only by design: it cannot change the answer it judges.
@@ -37,6 +40,10 @@ roles:
   # declares (inspect, seed, report).
   example.engine:
     kind: engine
+    # memory-service (plan 4.1): recall for priming and the outbox's writes
+    # (4.3). Only an engine role holds memory/remember (architecture 7.5);
+    # agent roles may hold memory/recall_memory (4.4).
+    tools: [memory/recall_memory, memory/remember]
 
 phases:
   - id: Gather

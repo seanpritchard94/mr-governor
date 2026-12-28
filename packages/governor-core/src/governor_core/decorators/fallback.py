@@ -62,6 +62,7 @@ __all__ = [
     "DecisionFallback",
     "DecisionFallbackExhaustedError",
     "FallbackLink",
+    "SourcedAnswers",
     "falls_back",
     "is_fail_open",
 ]
@@ -91,6 +92,20 @@ class FallbackLink:
 
     name: str
     client: DecisionClient
+
+
+@dataclass(frozen=True, slots=True)
+class SourcedAnswers:
+    """The chain's answers and the link that gave them (:data:`FAIL_MODE_SOURCE` if none did).
+
+    A ``DecisionPolicy`` needs the source to pick the calibration record for
+    the model that answered (plan 5.4): a judge's probabilities are not read
+    against a decision model's thresholds.
+    """
+
+    source: str
+    answers: tuple[Answer, ...]
+    fallback_from: tuple[str, ...] = ()
 
 
 class DecisionFallbackExhaustedError(DecisionUnavailableError):
@@ -137,8 +152,14 @@ class DecisionFallback:
     async def decide(
         self, input: DecisionInput, questions: tuple[Question, ...]
     ) -> tuple[Answer, ...]:
+        return (await self.decide_sourced(input, questions)).answers
+
+    async def decide_sourced(
+        self, input: DecisionInput, questions: tuple[Question, ...]
+    ) -> SourcedAnswers:
+        """As :meth:`decide`, and which link answered."""
         if not questions:
-            return ()
+            return SourcedAnswers(source=FAIL_MODE_SOURCE, answers=())
         failed: list[tuple[str, BaseException]] = []
         for link in self._links:
             try:
@@ -149,12 +170,20 @@ class DecisionFallback:
                 failed.append((link.name, exc))
                 continue
             self._annotate(link.name, failed)
-            return answers
+            return SourcedAnswers(
+                source=link.name,
+                answers=answers,
+                fallback_from=tuple(name for name, _ in failed),
+            )
         self._annotate(FAIL_MODE_SOURCE, failed)
         if self._fail_mode is FailMode.CLOSED:
             raise DecisionFallbackExhaustedError(failed)
-        return tuple(
-            Refused(question=q.name, reason=FAIL_OPEN_REASON, fail_open=True) for q in questions
+        return SourcedAnswers(
+            source=FAIL_MODE_SOURCE,
+            answers=tuple(
+                Refused(question=q.name, reason=FAIL_OPEN_REASON, fail_open=True) for q in questions
+            ),
+            fallback_from=tuple(name for name, _ in failed),
         )
 
     @staticmethod

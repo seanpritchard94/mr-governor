@@ -132,6 +132,8 @@ class MockLlm:
         calls: list[ResolvedCall] = []
         for call in turn.calls:
             wire_name = resolve_tool(call.name, request.tools)
+            if wire_name is None and call.unoffered:
+                wire_name = call.name
             if wire_name is None:
                 return self._error(
                     wire,

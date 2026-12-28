@@ -1,0 +1,765 @@
+{
+  "dataset": "kaggle/input/competitions/playground-series-s6e5-a",
+  "target_column": "PitNextLap",
+  "model": "claude-sonnet-4-6",
+  "goal": "classification",
+  "total_tool_calls": 158,
+  "phases_visited": [
+    "EDA",
+    "Cleaning",
+    "FeatureEngineering",
+    "Modeling",
+    "Tuning",
+    "FeatureEngineering",
+    "Modeling",
+    "Tuning",
+    "FeatureEngineering",
+    "Modeling",
+    "Tuning",
+    "FeatureEngineering",
+    "Modeling",
+    "Tuning"
+  ],
+  "total_cost_usd": 4.2583458,
+  "termination_reason": "plateau_ceiling",
+  "tool_requests": [],
+  "tokens": {
+    "input": 380935,
+    "output": 34786,
+    "cache_creation": 545048,
+    "cache_read": 1832736,
+    "cache_hit_ratio": 0.6643
+  },
+  "configured_target_metric": "roc_auc",
+  "effective_scoring_metric": "roc_auc",
+  "target_metric_ever_computed": true,
+  "best": {
+    "metrics": {
+      "roc_auc": 0.951164067275629
+    },
+    "target_metric": "roc_auc",
+    "target_score": 0.951164067275629,
+    "model": {
+      "class": "dict",
+      "module": "builtins",
+      "fit_tool": "rank_average_ensembles",
+      "fit_params": {
+        "ensembles": [
+          "logit_stack",
+          "hill_climb"
+        ]
+      }
+    },
+    "target_col": "PitNextLap",
+    "feature_columns": [],
+    "recipe": [
+      {
+        "tool": "concat_train_test",
+        "params": {
+          "train": "dataset",
+          "test": "test",
+          "target_col": "PitNextLap",
+          "output_name": "dataset"
+        },
+        "training_only": false
+      },
+      {
+        "tool": "augment_with_external",
+        "params": {
+          "dataset": "dataset",
+          "external": "f1_strategy_dataset_v4",
+          "target_col": "PitNextLap",
+          "add_indicator": true
+        },
+        "training_only": true
+      },
+      {
+        "tool": "drop_columns",
+        "params": {
+          "dataset": "dataset",
+          "columns": [
+            "id",
+            "Normalized_TyreLife"
+          ]
+        },
+        "training_only": false
+      },
+      {
+        "tool": "add_percentile_indicator",
+        "params": {
+          "dataset": "dataset",
+          "column": "LapTime (s)",
+          "quantile": 0.99,
+          "direction": "above",
+          "output_name": "safety_car_lap"
+        },
+        "training_only": false
+      },
+      {
+        "tool": "winsorize_columns",
+        "params": {
+          "dataset": "dataset",
+          "columns": [
+            "LapTime (s)",
+            "LapTime_Delta",
+            "Cumulative_Degradation"
+          ],
+          "upper_quantile": 0.99
+        },
+        "training_only": false
+      },
+      {
+        "tool": "impute_nulls",
+        "params": {
+          "dataset": "dataset",
+          "strategy": "mode",
+          "columns": [
+            "Compound"
+          ]
+        },
+        "training_only": false
+      },
+      {
+        "tool": "add_lag_features",
+        "params": {
+          "dataset": "dataset",
+          "column": "PitStop",
+          "lags": [
+            1,
+            2,
+            3
+          ],
+          "rolling_windows": [
+            5
+          ],
+          "time_col": "LapNumber",
+          "group_cols": [
+            "Driver",
+            "Race",
+            "Year"
+          ]
+        },
+        "training_only": false
+      },
+      {
+        "tool": "add_group_stats",
+        "params": {
+          "dataset": "dataset",
+          "group_cols": [
+            "Driver",
+            "Race",
+            "Year",
+            "Stint"
+          ],
+          "value_cols": [
+            "LapTime (s)",
+            "LapTime_Delta",
+            "Cumulative_Degradation"
+          ],
+          "aggs": [
+            "mean",
+            "std",
+            "max"
+          ],
+          "output_prefix": "grp_"
+        },
+        "training_only": false
+      },
+      {
+        "tool": "add_trend_features",
+        "params": {
+          "dataset": "dataset",
+          "group_cols": [
+            "Driver",
+            "Race",
+            "Year",
+            "Stint"
+          ],
+          "value_cols": [
+            "LapTime (s)"
+          ],
+          "order_col": "LapNumber",
+          "output_prefix": "trend_"
+        },
+        "training_only": false
+      },
+      {
+        "tool": "add_group_stats",
+        "params": {
+          "dataset": "dataset",
+          "group_cols": [
+            "Race",
+            "Year",
+            "LapNumber"
+          ],
+          "value_cols": [
+            "PitStop",
+            "LapTime_Delta",
+            "Position_Change"
+          ],
+          "aggs": [
+            "mean",
+            "std",
+            "sum"
+          ],
+          "output_prefix": "grp_"
+        },
+        "training_only": false
+      },
+      {
+        "tool": "add_group_stats",
+        "params": {
+          "dataset": "dataset",
+          "group_cols": [
+            "Driver",
+            "Race",
+            "Year"
+          ],
+          "value_cols": [
+            "Compound"
+          ],
+          "aggs": [
+            "nunique"
+          ],
+          "output_prefix": "grp_"
+        },
+        "training_only": false
+      },
+      {
+        "tool": "add_lag_features",
+        "params": {
+          "dataset": "dataset",
+          "column": "LapTime_Delta",
+          "lags": [
+            1,
+            2,
+            3
+          ],
+          "rolling_windows": [
+            5
+          ],
+          "time_col": "LapNumber",
+          "group_cols": [
+            "Driver",
+            "Race",
+            "Year"
+          ]
+        },
+        "training_only": false
+      },
+      {
+        "tool": "one_hot_encode",
+        "params": {
+          "dataset": "dataset",
+          "columns": [
+            "Compound"
+          ],
+          "max_cardinality": 20,
+          "override_cardinality_gate": false
+        },
+        "training_only": false
+      },
+      {
+        "tool": "add_lag_features",
+        "params": {
+          "dataset": "dataset",
+          "column": "Position_Change",
+          "rolling_windows": [
+            3,
+            5
+          ],
+          "time_col": "LapNumber",
+          "group_cols": [
+            "Driver",
+            "Race",
+            "Year"
+          ]
+        },
+        "training_only": false
+      },
+      {
+        "tool": "create_formula_column",
+        "params": {
+          "dataset": "dataset",
+          "output_name": "TyreLife_normalized",
+          "formula": "TyreLife / (20*Compound_SOFT + 30*Compound_MEDIUM + 42*(1 - Compound_SOFT - Compound_MEDIUM - Compound_INTERMEDIATE - Compound_WET) + 35*Compound_INTERMEDIATE + 15*Compound_WET)"
+        },
+        "training_only": false
+      },
+      {
+        "tool": "create_formula_column",
+        "params": {
+          "dataset": "dataset",
+          "output_name": "pit_window",
+          "formula": "(RaceProgress >= 0.25) * (RaceProgress <= 0.65)"
+        },
+        "training_only": false
+      },
+      {
+        "tool": "create_formula_column",
+        "params": {
+          "dataset": "dataset",
+          "output_name": "year_2023",
+          "formula": "(Year == 2023) * 1"
+        },
+        "training_only": false
+      },
+      {
+        "tool": "add_binned_feature",
+        "params": {
+          "dataset": "dataset",
+          "column": "RaceProgress",
+          "strategy": "uniform",
+          "n_bins": 5
+        },
+        "training_only": false
+      },
+      {
+        "tool": "frequency_encode",
+        "params": {
+          "dataset": "dataset",
+          "columns": [
+            "Driver",
+            "Race"
+          ],
+          "log1p": false
+        },
+        "training_only": false
+      },
+      {
+        "tool": "target_encode",
+        "params": {
+          "dataset": "dataset",
+          "columns": [
+            "Race"
+          ],
+          "target_col": "PitNextLap",
+          "max_cardinality": 20,
+          "override_cardinality_gate": true
+        },
+        "training_only": false
+      },
+      {
+        "tool": "create_interaction_term",
+        "params": {
+          "dataset": "dataset",
+          "col_a": "Race",
+          "col_b": "RaceProgress_binned",
+          "operation": "multiply"
+        },
+        "training_only": false
+      },
+      {
+        "tool": "create_formula_column",
+        "params": {
+          "dataset": "dataset",
+          "output_name": "mandatory_compound_pressure",
+          "formula": "(grp_Compound__Driver_Race_Year_nunique == 1) * RaceProgress"
+        },
+        "training_only": false
+      },
+      {
+        "tool": "target_encode",
+        "params": {
+          "dataset": "dataset",
+          "columns": [
+            "Race_multiply_RaceProgress_binned"
+          ],
+          "target_col": "PitNextLap",
+          "max_cardinality": 20,
+          "override_cardinality_gate": true
+        },
+        "training_only": false
+      },
+      {
+        "tool": "target_encode",
+        "params": {
+          "dataset": "dataset",
+          "columns": [
+            "Driver"
+          ],
+          "target_col": "PitNextLap",
+          "max_cardinality": 20,
+          "override_cardinality_gate": true
+        },
+        "training_only": false
+      },
+      {
+        "tool": "drop_columns",
+        "params": {
+          "dataset": "dataset",
+          "columns": [
+            "Race_multiply_RaceProgress_binned"
+          ]
+        },
+        "training_only": false
+      },
+      {
+        "tool": "impute_nulls",
+        "params": {
+          "dataset": "dataset",
+          "strategy": "constant",
+          "columns": [
+            "PitStop_lag_1",
+            "PitStop_lag_2",
+            "PitStop_lag_3",
+            "PitStop_roll_mean_5",
+            "LapTime_Delta_lag_1",
+            "LapTime_Delta_lag_2",
+            "LapTime_Delta_lag_3",
+            "LapTime_Delta_roll_mean_5",
+            "Position_Change_lag_1",
+            "Position_Change_lag_7",
+            "Position_Change_lag_14",
+            "Position_Change_roll_mean_3",
+            "Position_Change_roll_mean_5"
+          ],
+          "fill_value": 0
+        },
+        "training_only": false
+      },
+      {
+        "tool": "impute_nulls",
+        "params": {
+          "dataset": "dataset",
+          "strategy": "constant",
+          "columns": [
+            "trend_LapTime_s__Driver_Race_Year_Stint_slope_vs_LapNumber",
+            "grp_LapTime_s__Driver_Race_Year_Stint_std",
+            "grp_LapTime_Delta__Driver_Race_Year_Stint_std",
+            "grp_Cumulative_Degradation__Driver_Race_Year_Stint_std",
+            "grp_PitStop__Race_Year_LapNumber_std",
+            "grp_LapTime_Delta__Race_Year_LapNumber_std",
+            "grp_Position_Change__Race_Year_LapNumber_std"
+          ],
+          "fill_value": 0
+        },
+        "training_only": false
+      },
+      {
+        "tool": "drop_columns",
+        "params": {
+          "dataset": "dataset",
+          "columns": [
+            "Driver",
+            "Race"
+          ]
+        },
+        "training_only": false
+      },
+      {
+        "tool": "build_augmented_split",
+        "params": {
+          "dataset": "dataset",
+          "target_col": "PitNextLap",
+          "test_size": 0.2,
+          "unlabelled_output": "unlabelled_test"
+        },
+        "training_only": true
+      },
+      {
+        "tool": "create_interaction_term",
+        "params": {
+          "dataset": "dataset",
+          "col_a": "Race_freq",
+          "col_b": "RaceProgress_binned",
+          "operation": "multiply"
+        },
+        "training_only": false
+      },
+      {
+        "tool": "add_group_stats",
+        "params": {
+          "dataset": "dataset",
+          "group_cols": [
+            "Year",
+            "Stint"
+          ],
+          "value_cols": [
+            "LapTime (s)",
+            "LapTime_Delta",
+            "TyreLife"
+          ],
+          "aggs": [
+            "std",
+            "mean"
+          ],
+          "output_prefix": "grp_"
+        },
+        "training_only": false
+      },
+      {
+        "tool": "add_group_stats",
+        "params": {
+          "dataset": "dataset",
+          "group_cols": [
+            "Year",
+            "RaceProgress_binned"
+          ],
+          "value_cols": [
+            "PitStop",
+            "LapTime_Delta"
+          ],
+          "aggs": [
+            "mean",
+            "std"
+          ],
+          "output_prefix": "grp_"
+        },
+        "training_only": false
+      },
+      {
+        "tool": "add_trend_features",
+        "params": {
+          "dataset": "dataset",
+          "group_cols": [
+            "Year",
+            "Stint"
+          ],
+          "value_cols": [
+            "LapTime_Delta",
+            "LapTime (s)"
+          ],
+          "order_col": "LapNumber",
+          "output_prefix": "trend_"
+        },
+        "training_only": false
+      },
+      {
+        "tool": "target_encode",
+        "params": {
+          "dataset": "dataset",
+          "columns": [
+            "Race_freq_multiply_RaceProgress_binned"
+          ],
+          "target_col": "PitNextLap",
+          "max_cardinality": 20,
+          "override_cardinality_gate": true
+        },
+        "training_only": false
+      },
+      {
+        "tool": "impute_nulls",
+        "params": {
+          "dataset": "dataset",
+          "strategy": "constant",
+          "columns": [
+            "trend_LapTime_Delta__Year_Stint_slope_vs_LapNumber",
+            "trend_LapTime_s__Year_Stint_slope_vs_LapNumber"
+          ],
+          "fill_value": 0
+        },
+        "training_only": false
+      },
+      {
+        "tool": "build_augmented_split",
+        "params": {
+          "dataset": "dataset",
+          "target_col": "PitNextLap",
+          "test_size": 0.2,
+          "unlabelled_output": "unlabelled_test"
+        },
+        "training_only": true
+      },
+      {
+        "tool": "create_formula_column",
+        "params": {
+          "dataset": "dataset",
+          "output_name": "TyreLife_compound_ratio",
+          "formula": "TyreLife / (20*Compound_SOFT + 30*Compound_MEDIUM + 15*Compound_WET + 25*Compound_INTERMEDIATE + 42*(1 - Compound_SOFT - Compound_MEDIUM - Compound_WET - Compound_INTERMEDIATE))"
+        },
+        "training_only": false
+      },
+      {
+        "tool": "add_group_stats",
+        "params": {
+          "dataset": "dataset",
+          "group_cols": [
+            "Year",
+            "Stint"
+          ],
+          "value_cols": [
+            "LapTime (s)",
+            "LapTime_Delta"
+          ],
+          "aggs": [
+            "var",
+            "min"
+          ],
+          "output_prefix": "grp_"
+        },
+        "training_only": false
+      },
+      {
+        "tool": "add_lag_features",
+        "params": {
+          "dataset": "dataset",
+          "column": "TyreLife",
+          "lags": [
+            1,
+            2,
+            3
+          ],
+          "time_col": "LapNumber",
+          "group_cols": [
+            "Year",
+            "Stint"
+          ]
+        },
+        "training_only": false
+      },
+      {
+        "tool": "create_interaction_term",
+        "params": {
+          "dataset": "dataset",
+          "col_a": "Race_freq",
+          "col_b": "pit_window",
+          "operation": "multiply"
+        },
+        "training_only": false
+      },
+      {
+        "tool": "impute_nulls",
+        "params": {
+          "dataset": "dataset",
+          "strategy": "constant",
+          "columns": [
+            "TyreLife_lag_1",
+            "TyreLife_lag_2",
+            "TyreLife_lag_3",
+            "TyreLife_roll_mean_7",
+            "TyreLife_roll_mean_14"
+          ],
+          "fill_value": 0
+        },
+        "training_only": false
+      },
+      {
+        "tool": "target_encode",
+        "params": {
+          "dataset": "dataset",
+          "columns": [
+            "Race_freq_multiply_pit_window"
+          ],
+          "target_col": "PitNextLap",
+          "max_cardinality": 20,
+          "override_cardinality_gate": true
+        },
+        "training_only": false
+      },
+      {
+        "tool": "create_formula_column",
+        "params": {
+          "dataset": "dataset",
+          "output_name": "TyreLife_over_stint_mean",
+          "formula": "TyreLife / (grp_TyreLife__Year_Stint_mean + 1)"
+        },
+        "training_only": false
+      },
+      {
+        "tool": "create_formula_column",
+        "params": {
+          "dataset": "dataset",
+          "output_name": "degradation_acceleration",
+          "formula": "LapTime_Delta_lag_1 - LapTime_Delta_lag_2"
+        },
+        "training_only": false
+      },
+      {
+        "tool": "build_augmented_split",
+        "params": {
+          "dataset": "dataset",
+          "target_col": "PitNextLap",
+          "test_size": 0.2,
+          "unlabelled_output": "unlabelled_test"
+        },
+        "training_only": true
+      },
+      {
+        "tool": "add_group_stats",
+        "params": {
+          "dataset": "dataset",
+          "group_cols": [
+            "Year",
+            "Stint"
+          ],
+          "value_cols": [
+            "PitStop"
+          ],
+          "aggs": [
+            "max",
+            "sum"
+          ],
+          "output_prefix": "grp_"
+        },
+        "training_only": false
+      },
+      {
+        "tool": "frequency_encode",
+        "params": {
+          "dataset": "dataset",
+          "columns": [
+            "Compound_SOFT",
+            "Compound_MEDIUM",
+            "Compound_INTERMEDIATE",
+            "Compound_WET"
+          ],
+          "log1p": false
+        },
+        "training_only": false
+      },
+      {
+        "tool": "create_interaction_term",
+        "params": {
+          "dataset": "dataset",
+          "col_a": "year_2023",
+          "col_b": "TyreLife_normalized",
+          "operation": "multiply"
+        },
+        "training_only": false
+      },
+      {
+        "tool": "create_formula_column",
+        "params": {
+          "dataset": "dataset",
+          "output_name": "pit_already_observed",
+          "formula": "grp_PitStop__Year_Stint_max * 1"
+        },
+        "training_only": false
+      },
+      {
+        "tool": "create_interaction_term",
+        "params": {
+          "dataset": "dataset",
+          "col_a": "Race_freq",
+          "col_b": "year_2023",
+          "operation": "multiply"
+        },
+        "training_only": false
+      },
+      {
+        "tool": "target_encode",
+        "params": {
+          "dataset": "dataset",
+          "columns": [
+            "Race_freq_multiply_year_2023"
+          ],
+          "target_col": "PitNextLap",
+          "max_cardinality": 20,
+          "override_cardinality_gate": true
+        },
+        "training_only": false
+      },
+      {
+        "tool": "build_augmented_split",
+        "params": {
+          "dataset": "dataset",
+          "target_col": "PitNextLap",
+          "test_size": 0.2,
+          "unlabelled_output": "unlabelled_test"
+        },
+        "training_only": true
+      }
+    ]
+  }
+}

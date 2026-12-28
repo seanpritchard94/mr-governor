@@ -1,0 +1,26 @@
+# A calibration record (plan 5.4), written by `mrg decisions calibrate`.
+# Reviewed like code: the thresholds decide what this use flags or denies.
+question: transition.directive-applied@v1
+question_digest: sha256:d0d68ecd7ebf2d9f7a0ba0d70a9b7854bacea69b1413de923b525e05335ba5dc
+model: jev-1.16.0
+status: provisional
+adverse:
+  when: false
+thresholds:
+  lower: 0.29
+  upper: 0.29
+basis: 20 hand-labelled examples (transition.directive-applied@v1.jsonl) asked of jev-1.16.0;
+  0 refused
+dataset: file:transition.directive-applied@v1.jsonl#sha256:cec046f4af5229696d6ff40d94f93b2f7b69dee6cf579eb4deb2acab80254990
+targets:
+  max_false_positive_rate: 0.05
+  max_miss_rate: 0.05
+metrics:
+  examples: 20
+  adverse: 11
+  clear: 9
+  false_positive_rate: 0.0
+  miss_rate: 0.0
+  uncertain_rate: 0.0
+  adverse_recall: 1.0
+fitted_on: '2026-12-28'

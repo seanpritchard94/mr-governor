@@ -4,7 +4,8 @@
   halts with ``empty_corpus``, ``no_question`` or ``no_key_points`` when the
   run cannot be answered or scored, and otherwise seeds the target score and
   returns the run's fingerprint (corpus, question and answer key), which
-  selects a checkpoint on resume.
+  selects a checkpoint on resume, and the memory scope
+  (:func:`governor_example.memory.memory_scope`: the question on its corpus).
 - ``on_phase_start`` adds the target score as an instruction and the
   question as quoted tool output (it comes from the run's inputs through a
   tool result, so it keeps that source and G1 screens it like any input).
@@ -57,6 +58,7 @@ from governor_example.catalog import FETCH
 from governor_example.config import ExampleConfig
 from governor_example.gates import NEEDS_EVIDENCE, REVISE
 from governor_example.library import INSPECT, REPORT, SAVE_EVIDENCE, SEED, WRITE_ANSWER
+from governor_example.memory import memory_scope
 
 __all__ = ["ExampleEnginePolicy", "ExampleToolError", "fetched_urls"]
 
@@ -156,7 +158,12 @@ class ExampleEnginePolicy:
             # Coverage would be 0 whatever the answer, so no run could succeed.
             return Halt(reason=NO_KEY_POINTS, detail={"corpus": inspected.corpus})
         await _call(context.tools, SEED, _Seeded, {"target_score": self._config.target_score})
-        return Proceed(fingerprint=inspected.fingerprint)
+        return Proceed(
+            fingerprint=inspected.fingerprint,
+            memory_scope=memory_scope(
+                inspected.corpus, inspected.question, inspected.corpus_fingerprint
+            ),
+        )
 
     async def on_phase_start(self, context: PhaseStartContext) -> PhaseStartResult:
         inspected = await _call(context.tools, INSPECT, _Inspected)

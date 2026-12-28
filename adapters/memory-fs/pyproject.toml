@@ -1,0 +1,22 @@
+[project]
+name = "governor-memory-fs"
+version = "0.1.0"
+description = "mr-governor MemoryStore adapter: learned items as JSON lines on a volume (the reference store)."
+readme = "README.md"
+requires-python = ">=3.14"
+# Workspace dependencies also need an entry under [tool.uv.sources].
+dependencies = ["governor-core", "pydantic>=2.14.4,<3"]
+
+[project.entry-points."governor.memory"]
+fs = "governor_memory_fs.loader:load"
+
+[dependency-groups]
+dev = ["governor-testkit"]
+
+[tool.uv.sources]
+governor-core = { workspace = true }
+governor-testkit = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"

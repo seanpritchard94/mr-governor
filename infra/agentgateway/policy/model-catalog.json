@@ -1,0 +1,205 @@
+{
+  "providers": {
+    "anthropic": {
+      "models": {
+        "claude-haiku-4-5": {
+          "rates": {
+            "cacheRead": "0.1",
+            "cacheWrite": "1.25",
+            "input": "1",
+            "output": "5",
+            "reasoning": "5"
+          },
+          "tiers": [
+            {
+              "contextOver": 0,
+              "rates": {
+                "cacheRead": "0.1",
+                "cacheWrite": "1.25",
+                "input": "1",
+                "output": "5",
+                "reasoning": "5"
+              }
+            }
+          ]
+        },
+        "claude-haiku-5-5": {
+          "rates": {
+            "cacheRead": "0.01",
+            "cacheWrite": "0.125",
+            "input": "0.1",
+            "output": "0.5",
+            "reasoning": "0.5"
+          },
+          "tiers": [
+            {
+              "contextOver": 100000,
+              "rates": {
+                "cacheRead": "0.05",
+                "cacheWrite": "0.625",
+                "input": "0.5",
+                "output": "2.5",
+                "reasoning": "2.5"
+              }
+            }
+          ]
+        },
+        "claude-opus-5-5": {
+          "rates": {
+            "cacheRead": "0.2",
+            "cacheWrite": "5",
+            "input": "4",
+            "output": "20",
+            "reasoning": "20"
+          },
+          "tiers": [
+            {
+              "contextOver": 0,
+              "rates": {
+                "cacheRead": "0.2",
+                "cacheWrite": "5",
+                "input": "4",
+                "output": "20",
+                "reasoning": "20"
+              }
+            }
+          ]
+        },
+        "claude-opus-5-6": {
+          "rates": {
+            "cacheRead": "0.2",
+            "cacheWrite": "5",
+            "input": "4",
+            "output": "20",
+            "reasoning": "20"
+          },
+          "tiers": [
+            {
+              "contextOver": 0,
+              "rates": {
+                "cacheRead": "0.2",
+                "cacheWrite": "5",
+                "input": "4",
+                "output": "20",
+                "reasoning": "20"
+              }
+            }
+          ]
+        },
+        "claude-sonnet-4-6": {
+          "rates": {
+            "cacheRead": "0.3",
+            "cacheWrite": "3.75",
+            "input": "3",
+            "output": "15",
+            "reasoning": "15"
+          },
+          "tiers": [
+            {
+              "contextOver": 0,
+              "rates": {
+                "cacheRead": "0.3",
+                "cacheWrite": "3.75",
+                "input": "3",
+                "output": "15",
+                "reasoning": "15"
+              }
+            }
+          ]
+        },
+        "claude-sonnet-5-5": {
+          "rates": {
+            "cacheRead": "0.1",
+            "cacheWrite": "2.5",
+            "input": "2",
+            "output": "10",
+            "reasoning": "10"
+          },
+          "tiers": [
+            {
+              "contextOver": 0,
+              "rates": {
+                "cacheRead": "0.1",
+                "cacheWrite": "2.5",
+                "input": "2",
+                "output": "10",
+                "reasoning": "10"
+              }
+            }
+          ]
+        },
+        "claude-sonnet-5-6": {
+          "rates": {
+            "cacheRead": "0.1",
+            "cacheWrite": "2.5",
+            "input": "2",
+            "output": "10",
+            "reasoning": "10"
+          },
+          "tiers": [
+            {
+              "contextOver": 0,
+              "rates": {
+                "cacheRead": "0.1",
+                "cacheWrite": "2.5",
+                "input": "2",
+                "output": "10",
+                "reasoning": "10"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "openai": {
+      "models": {
+        "anthropic/claude-haiku-5.5": {
+          "rates": {
+            "cacheRead": "0.01",
+            "cacheWrite": "0.125",
+            "input": "0.1",
+            "output": "0.5",
+            "reasoning": "0.5"
+          },
+          "tiers": [
+            {
+              "contextOver": 100000,
+              "rates": {
+                "cacheRead": "0.05",
+                "cacheWrite": "0.625",
+                "input": "0.5",
+                "output": "2.5",
+                "reasoning": "2.5"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "typesafe": {
+      "models": {
+        "jev-1.16.0": {
+          "rates": {
+            "cacheRead": "0",
+            "cacheWrite": "0",
+            "input": "0.042",
+            "output": "0",
+            "reasoning": "0"
+          },
+          "tiers": [
+            {
+              "contextOver": 0,
+              "rates": {
+                "cacheRead": "0",
+                "cacheWrite": "0",
+                "input": "0.042",
+                "output": "0",
+                "reasoning": "0"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

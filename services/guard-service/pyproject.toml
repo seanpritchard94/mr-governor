@@ -1,0 +1,53 @@
+[project]
+name = "governor-guard-service"
+version = "0.1.0"
+description = "mr-governor guard-service: the guard chains, agentgateway's guardrail webhook and MCP guardrail hook."
+readme = "README.md"
+requires-python = ">=3.14"
+# Workspace dependencies also need an entry under [tool.uv.sources].
+dependencies = [
+    "governor-core",
+    # The decision adapters the classifier and judge guards call (plan 6.3),
+    # found by entry point and selected by GOVERNOR_DECISIONS; the judge's
+    # chat model goes through llm-anthropic to the gateway's LLM listener.
+    "governor-decisions-api",
+    "governor-decisions-llm-judge",
+    # The deterministic guards and Presidio (plan 6.2), found by entry point
+    # and selected by GOVERNOR_CHAINS.
+    "governor-guard-presidio",
+    "governor-guard-rules",
+    "governor-llm-anthropic",
+    "governor-monitor-phoenix",
+    # agentgateway's MCP guardrail hook is gRPC (ExtMcp, decision record 0002).
+    "grpcio>=1.76",
+    "protobuf>=6.33",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16",
+    "starlette>=1.11",
+    "uvicorn>=0.58",
+]
+
+[dependency-groups]
+# grpcio-tools regenerates the ExtMcp message module; a test checks it is current.
+# The typeshed stubs type the grpc and protobuf calls under mypy (strict).
+dev = [
+    "governor-testkit",
+    "grpcio-tools>=1.76",
+    "httpx2>=2.18.2",
+    "types-grpcio>=1.0",
+    "types-protobuf>=6.30",
+]
+
+[tool.uv.sources]
+governor-core = { workspace = true }
+governor-decisions-api = { workspace = true }
+governor-decisions-llm-judge = { workspace = true }
+governor-guard-presidio = { workspace = true }
+governor-guard-rules = { workspace = true }
+governor-llm-anthropic = { workspace = true }
+governor-monitor-phoenix = { workspace = true }
+governor-testkit = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"

@@ -54,6 +54,14 @@ class MockCall(BaseModel):
     name: str = Field(min_length=1)
     """The tool as the runtime names it: ``target/tool``, or the finish tool."""
     arguments: JsonObject = Field(default_factory=dict)
+    unoffered: bool = False
+    """Call it although the request did not offer it, under the runtime's name as it is.
+
+    A model that names a tool it was not given, as a confused or a hostile one
+    can: the client is not a security boundary, so the gateway must refuse the
+    call (plan 2.3). Without it, a call the request did not offer fails the
+    request with a 400, which catches a script that drifted from the tools.
+    """
 
 
 class MockError(BaseModel):

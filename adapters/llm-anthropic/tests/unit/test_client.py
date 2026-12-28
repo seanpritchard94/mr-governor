@@ -25,7 +25,7 @@ from governor_core.types.messages import (
     ToolUseBlock,
 )
 from governor_core.types.tools import ToolCall, ToolResult, ToolSpec
-from governor_llm_anthropic.client import ANTHROPIC_VERSION, AnthropicMessagesClient, ToolNames
+from governor_llm_anthropic.client import ANTHROPIC_VERSION, AnthropicMessagesClient
 
 MODEL = "claude-sonnet-5-5"
 STATS = ToolSpec(name="ds-tools/get_stats", input_schema={"type": "object"})
@@ -175,14 +175,6 @@ def test_an_unoffered_name_comes_back_as_written() -> None:
     assert response.message.tool_calls[0].name == "made_up"
 
 
-def test_names_that_collide_or_are_long_stay_distinct() -> None:
-    names = ToolNames(["a.b/c", "a-b/c", "a_b/c", "x/" + "t" * 140])
-    wires = [names.to_wire(n) for n in ("a.b/c", "a-b/c", "x/" + "t" * 140)]
-    assert len(set(wires)) == 3
-    assert all(len(w) <= 128 for w in wires)
-    assert names.from_wire(names.to_wire("a.b/c")) == "a.b/c"
-
-
 def test_cost_is_metered_from_the_catalog() -> None:
     endpoint = _Endpoint(
         _reply(
@@ -259,7 +251,7 @@ def test_an_error_reply_is_a_model_error_and_is_not_retried(status: int) -> None
 
 @pytest.mark.parametrize(
     ("status", "refused"),
-    [(400, True), (401, True), (429, True), (408, False), (500, False), (529, False)],
+    [(400, True), (401, True), (429, False), (408, False), (500, False), (529, False)],
 )
 def test_a_4xx_reply_but_408_is_a_refused_request(status: int, refused: bool) -> None:
     # A refused request says nothing about the listener's health, so the

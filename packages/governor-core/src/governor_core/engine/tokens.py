@@ -13,10 +13,17 @@ to ask for and when.
   reports). Job-status polls are not counted (:func:`spend_of`).
   :meth:`VisitTokens.close` stops refresh when the visit ends, so its last
   token dies within its lifetime.
-- **The engine token.** One per run, for the control-plane tools, memory
-  recall and memory writes, with the run's ``run_id`` and ``mem_scope``.
+- **The engine token.** One per run, for the control-plane tools. It is
+  minted before preflight finds the memory scope, so it carries none.
+- **Memory tokens.** The engine's memory calls (priming at phase start, and
+  each outbox delivery) each use a short-lived engine token minted for that
+  use, with the engine's ``sub``, the engine role and the memory scope
+  (:meth:`VisitTokens.memory_token`, decision record 0018 item 5).
 - **The catalog token.** The ``catalog`` role, living seconds, held only by
   the engine to list tools (architecture 6.6, 7.2), never sent to a worker.
+- **Probe tokens.** For the launcher's readiness probe (plan 2.3): the run's
+  engine token, which its endpoint must accept, and a ``catalog`` token for a
+  run that does not exist, which it must refuse (:meth:`VisitTokens.probe`).
 
 A refresh request presents the token it renews. The engine knows every
 token it minted for an open visit, so it recognises the token by a hash of
@@ -28,6 +35,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -41,23 +49,80 @@ from governor_core.policy.model import CATALOG_ROLE
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.call_log import CallLog, spend_of
 from governor_core.ports.credentials import CredentialIssuer, IssuedToken, TokenRequest
+from governor_core.ports.launcher import ProbeTokens
 from governor_core.types.base import FrozenModel
 
 __all__ = [
     "CATALOG_TOKEN_TTL",
+    "DECISION_AUDIENCE",
     "ENGINE_AUDIENCE",
+    "MEMORY_TOKEN_TTL",
     "PHASE_AUDIENCE",
+    "PROBE_TOKEN_TTL",
     "RefreshRefusal",
     "TokenRefreshError",
     "TokenRefreshResponse",
     "VisitTokens",
+    "catalog_sub",
+    "is_catalog_sub",
+    "decision_caller_sub",
+    "engine_sub",
+    "engine_subject",
+    "is_engine_sub",
+    "phase_sub",
 ]
 
 PHASE_AUDIENCE = ("mcp-gateway", "llm-gateway")
 """A phase token reaches both gateway listeners."""
 ENGINE_AUDIENCE = ("mcp-gateway",)
 """The engine makes no model calls of its own (decision questions go through 7.3's client)."""
+DECISION_AUDIENCE = ("llm-gateway",)
+"""A decision caller's token (guard-service's, plan 6.4) reaches the LLM listener only."""
 CATALOG_TOKEN_TTL = timedelta(seconds=30)
+MEMORY_TOKEN_TTL = timedelta(minutes=2)
+"""One memory use: a priming recall, or one batch of outbox deliveries."""
+PROBE_TOKEN_TTL = timedelta(minutes=10)
+"""Long enough for a launch's health wait and readiness probe (minutes, not seconds)."""
+
+
+def phase_sub(run_id: str, visit: int) -> str:
+    """The token subject of run ``run_id``'s phase visit ``visit``."""
+    return f"{run_id}/phase-{visit}"
+
+
+def engine_sub(run_id: str) -> str:
+    """The token subject of run ``run_id``'s engine tokens. memory-service accepts writes only from it."""
+    return f"{run_id}/engine"
+
+
+def catalog_sub(run_id: str) -> str:
+    """The token subject of run ``run_id``'s catalog tokens."""
+    return f"{run_id}/catalog"
+
+
+def is_engine_sub(sub: str) -> bool:
+    """Whether ``sub`` is a run's engine token subject (:func:`engine_sub`)."""
+    return _tail(sub) == "engine"
+
+
+def is_catalog_sub(sub: str) -> bool:
+    """Whether ``sub`` is a catalog token's subject (:func:`catalog_sub`)."""
+    return _tail(sub) == "catalog"
+
+
+def _tail(sub: str) -> str | None:
+    run_id, slash, tail = sub.rpartition("/")
+    return tail if slash and run_id else None
+
+
+def decision_caller_sub(caller: str) -> str:
+    """The token subject of a service that asks decision models through the gateway."""
+    return f"{caller}/decisions"
+
+
+def engine_subject(run_id: str) -> str:
+    """The ``sub`` of a run's engine tokens. memory-service accepts writes only from it."""
+    return engine_sub(run_id)
 
 
 class RefreshRefusal(StrEnum):
@@ -140,8 +205,13 @@ class VisitTokens:
         mem_scope: str | None,
         deadline: datetime | None,
         budgets: Budgets,
+        models: frozenset[str] = frozenset(),
     ) -> IssuedToken:
-        """Open a phase visit's refresh window and mint its first token."""
+        """Open a phase visit's refresh window and mint its first token.
+
+        ``models`` are the model ids the visit may call (its phase's bound
+        model), which the LLM listener checks (plan 3.3).
+        """
         self._forget_expired(self.clock())
         if sub in self._visits:
             raise ValueError(f"visit {sub} is already open")
@@ -154,6 +224,7 @@ class VisitTokens:
                 mem_scope=mem_scope,
                 audience=PHASE_AUDIENCE,
                 ttl=self.ttl,
+                models=models,
             ),
             deadline=deadline,
             budgets=budgets,
@@ -233,7 +304,27 @@ class VisitTokens:
         return await self.issuer.mint(
             TokenRequest(
                 run_id=run_id,
-                sub=f"{run_id}/engine",
+                sub=engine_sub(run_id),
+                role=role,
+                mem_scope=mem_scope,
+                audience=ENGINE_AUDIENCE,
+                ttl=ttl,
+            )
+        )
+
+    async def memory_token(
+        self, *, run_id: str, role: str, mem_scope: str, ttl: timedelta = MEMORY_TOKEN_TTL
+    ) -> IssuedToken:
+        """A short-lived engine token for one memory use, scoped to ``mem_scope``.
+
+        memory-service takes the scope from it and accepts a write only from
+        the run's engine ``sub`` (decision record 0018). It lives minutes, so
+        the outbox mints one per delivery batch, also after the run has ended.
+        """
+        return await self.issuer.mint(
+            TokenRequest(
+                run_id=run_id,
+                sub=engine_sub(run_id),
                 role=role,
                 mem_scope=mem_scope,
                 audience=ENGINE_AUDIENCE,
@@ -249,9 +340,29 @@ class VisitTokens:
         return await self.issuer.mint(
             TokenRequest(
                 run_id=run_id,
-                sub=f"{run_id}/catalog",
+                sub=catalog_sub(run_id),
                 role=CATALOG_ROLE,
                 audience=ENGINE_AUDIENCE,
                 ttl=CATALOG_TOKEN_TTL,
             )
         )
+
+    async def probe(self, own: IssuedToken) -> ProbeTokens:
+        """Tokens for a launch's readiness probe on ``own``'s run (plan 2.3).
+
+        ``own`` is the run's engine token, which the run's endpoint must serve.
+        The foreign token has the ``catalog`` role, which may call no tool,
+        for a fresh run id that names no run, so the binding must refuse it
+        on every run's endpoint. Only the engine and its launcher hold either.
+        """
+        nobody = f"mrg-probe-{secrets.token_hex(16)}"
+        foreign = await self.issuer.mint(
+            TokenRequest(
+                run_id=nobody,
+                sub=catalog_sub(nobody),
+                role=CATALOG_ROLE,
+                audience=ENGINE_AUDIENCE,
+                ttl=PROBE_TOKEN_TTL,
+            )
+        )
+        return ProbeTokens(own=own.token, foreign=foreign.token)
