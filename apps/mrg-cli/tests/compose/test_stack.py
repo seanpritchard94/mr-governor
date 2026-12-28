@@ -500,6 +500,102 @@ def test_a_run_survives_a_memory_outage_and_its_fact_is_delivered_later(tmp_path
     assert stored["item"]["scope"] == "example:" + memory_scope(topic, "unused").key
 
 
+def _wait_for_model_calls(count: int, timeout: float = 120.0) -> None:
+    deadline = time.monotonic() + timeout
+    while len(_http(f"{MOCK}/_mock/state")["calls"]) < count:
+        if time.monotonic() > deadline:
+            raise AssertionError(f"the mock never answered {count} model call(s)")
+        time.sleep(0.5)
+
+
+def _recall_results(run_id: str) -> list[str]:
+    """The worker's ``recall_memory`` tool spans' outputs, in order."""
+    spans = _spans(run_id, {"recall_memory", "phase.Write"})
+    recalls = sorted(
+        (s for s in spans if s["name"] == "recall_memory"), key=lambda s: s["start_time"]
+    )
+    return [str(s["attributes"].get("output.value", "")) for s in recalls]
+
+
+@pytest.mark.skipif(DOMAIN != "example", reason="the stack serves another domain")
+def test_an_agent_recalls_and_a_memory_outage_mid_run_fails_only_the_memory_call(
+    tmp_path: Path,
+) -> None:
+    """Plan 4.4, Phase 4's agent-recall exit, and the 4.3 open problem.
+
+    memory-service is a shared target of every run's endpoint (the launcher's
+    shared_targets), so the Collect agent calls memory/recall_memory there
+    under its own phase token and recalls run 1's fact. memory-service is then
+    stopped mid-run, while the mock holds the next model answer: the agent's
+    second recall fails, but the gateway (failureMode: failOpen) keeps the run
+    endpoint serving, so the notes tool still works, the Write visit's session
+    opens without memory, and the run succeeds. Before 4.4 a stopped target
+    made agentgateway answer 500 for the whole endpoint (record 0024).
+    """
+    topic = f"Tides {time.time_ns()}"
+    first, second = _run_id("recall-one"), _run_id("recall-two")
+    _example_run(first, topic, tmp_path)
+    assert _stored_memories(f"{first}/run/"), "run 1's fact was never delivered"
+
+    _load_script("example-recall.json")
+    launch = {"topic": topic, "facts": ["The moon pulls the sea.", "Tides come twice a day."]}
+    service = f"{STACK}-memory-service-1"
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        running = pool.submit(
+            _mrg,
+            "submit",
+            "--run-id",
+            second,
+            "--launch",
+            json.dumps(launch),
+            "--no-resume",
+            "--follow",
+        )
+        try:
+            # The first recall's answer has gone out; the second is held for 25 s.
+            _wait_for_model_calls(1)
+            time.sleep(3.0)
+            _docker("stop", "--time", "2", service)
+            code, out = running.result(timeout=600)
+        finally:
+            _docker("start", service)
+    assert code == 0, out
+    assert f"run {second}: terminal_success" in out
+
+    _check_model_calls(turns=8)
+    # Collect was offered recall_memory while memory-service was up, and Write
+    # (whose role does not hold it) never was.
+    calls = _http(f"{MOCK}/_mock/state")["calls"]
+    assert any(name.endswith("recall_memory") for name in calls[0]["tools"])
+    assert not any(name.endswith("recall_memory") for name in calls[-1]["tools"])
+
+    code, out = _mrg("results", second, "--output", str(tmp_path))
+    assert code == 0, out
+    audit = tmp_path / second / "records" / "audit.jsonl"
+    deadline = time.monotonic() + 45
+    while not audit.exists() and time.monotonic() < deadline:
+        time.sleep(2.0)
+        _mrg("results", second, "--output", str(tmp_path))
+    # The worker's events, the failed recall included, match the gateway's record.
+    _check_audit(audit)
+    entries = [json.loads(line) for line in audit.read_text().splitlines() if line.strip()]
+    agent_recalls = [
+        e
+        for e in entries
+        if e["kind"] == "gateway_call" and e.get("tool") == RECALL and "/phase-" in e["sub"]
+    ]
+    # Both agent recalls are in the gateway's record under the visit's sub:
+    # the first answered, the second did not.
+    assert [e["status"] == "ok" for e in agent_recalls] == [True, False], agent_recalls
+    assert all(e["sub"].startswith(f"{second}/phase-") for e in agent_recalls)
+    outputs = _recall_results(second)
+    assert first in outputs[0], outputs
+    assert first not in outputs[1], outputs
+    # The notes the agent took after the outage were written.
+    names = {s["name"] for s in _spans(second, {"add_note", "write_draft"})}
+    assert {"add_note", "write_draft", "score_draft"} <= names
+
+
 @pytest.mark.skipif(DOMAIN != "data-science", reason="the stack serves another domain")
 def test_a_data_science_run_passes_through_compose(tmp_path: Path) -> None:
     _load_script("data-science.json")

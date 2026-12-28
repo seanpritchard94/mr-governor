@@ -126,6 +126,19 @@ def test_verify_declared_tools_catches_a_stale_gateway_configuration() -> None:
     assert raised.value.missing == frozenset({SEED})
 
 
+def test_verify_declared_tools_returns_the_optional_tools_it_did_not_list() -> None:
+    """Optional tools (a target that fails open, plan 4.4) never fail the check."""
+    recall = QualifiedTool.parse("memory/recall_memory")
+    session = StubToolSession({}, specs=[ToolSpec(name="notes/inspect")])
+    assert run(verify_declared_tools(session, {INSPECT}, optional={recall})) == {recall}
+    listed = StubToolSession(
+        {}, specs=[ToolSpec(name="notes/inspect"), ToolSpec(name="memory/recall_memory")]
+    )
+    assert run(verify_declared_tools(listed, {INSPECT}, optional={recall})) == frozenset()
+    with pytest.raises(MissingGrantError):
+        run(verify_declared_tools(session, {INSPECT, SEED}, optional={recall}))
+
+
 @pytest.mark.parametrize(
     ("reply", "denied"),
     [

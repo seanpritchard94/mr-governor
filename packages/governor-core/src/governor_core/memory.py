@@ -3,7 +3,9 @@
 memory-service is a long-lived, first-party MCP target shared by every
 domain. Its contract is mr-governor's, so the core names it once:
 
-- ``memory/recall_memory``: most roles may get it (4.4 adds it to agent roles);
+- ``memory/recall_memory``: any role may get it; from 4.4 agent roles that
+  hold it call it on their run's endpoint, where memory-service is a shared
+  target (decision record 0025);
 - ``memory/remember``: engine-only, so the policy model refuses it in any
   agent role and every write goes through the engine's outbox (4.3).
 
@@ -39,6 +41,7 @@ __all__ = [
     "SOURCE_HASH_PATTERN",
     "check_evidence",
     "check_scope_domain",
+    "is_memory_tool",
     "with_memory",
 ]
 
@@ -65,6 +68,17 @@ MAX_SCOPE_KEY: Final = 200
 """The longest key a domain's memory scope may have."""
 
 _EVIDENCE_KEY: Final = re.compile(EVIDENCE_KEY_PATTERN)
+
+
+def is_memory_tool(tool: QualifiedTool) -> bool:
+    """Whether memory-service serves ``tool``.
+
+    Memory fails open (architecture 7.5): the gateway drops memory-service
+    from a session while it is down (``failureMode: failOpen``, decision
+    record 0025), so a check that every role's tool is listed must not
+    require these.
+    """
+    return tool.target == MEMORY_TARGET
 
 
 def check_evidence(evidence: JsonValue) -> None:

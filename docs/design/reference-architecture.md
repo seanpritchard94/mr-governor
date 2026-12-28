@@ -332,7 +332,7 @@ Inside the service, a `MemoryStore` strategy talks to the backing store: filesys
 **Two ways to recall.**
 
 - **Engine priming.** At phase start, the engine recalls through the gateway under its engine role and adds the results to the phase prompt as a labelled section. Priming is deterministic, and the recalled items show up in the phase span input.
-- **Agent recall.** During the phase, the agent calls `recall_memory` when it needs history, under the phase's role. The lifecycle decides which phases may recall.
+- **Agent recall.** During the phase, the agent calls `recall_memory` when it needs history, under the phase's role. The lifecycle decides which phases may recall. memory-service joins every run's endpoint as a shared target, and the gateway drops a target that is down from a session rather than failing the endpoint, so a memory outage fails only the memory call (decision record 0025).
 
 **Write path.** After each phase and each run, the engine distills facts (by way of the domain's `MemoryPolicy`) and writes them through a local outbox (SQLite on a volume). A background publisher retries with idempotency keys (`run_id/phase/seq`), so a memory outage never fails a run. The memory service writes to its backing store synchronously and returns an error when the store is unavailable, so the engine's outbox is the only queue and retry loop.
 

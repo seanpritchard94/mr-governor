@@ -116,7 +116,7 @@ from governor_core.events import (
     ToolCalled,
 )
 from governor_core.lifecycle.loader import EngineGrants, ResolvedLifecycle, resolve_lifecycle
-from governor_core.memory import MemoryScope, check_scope_domain
+from governor_core.memory import MemoryScope, check_scope_domain, is_memory_tool
 from governor_core.memory_policy import PhaseMemoryContext, RunMemoryContext
 from governor_core.model_catalog import ModelCatalog
 from governor_core.policy.model import RoleKind
@@ -322,9 +322,14 @@ class WorkflowEngine:
         except ValueError as exc:
             raise ConfigurationError(str(exc)) from exc
         # The agent roles' tools; the engine role's are checked with the engine token.
-        self._role_tools: frozenset[QualifiedTool] = frozenset().union(
+        # Memory tools fail open (plan 4.4): the gateway drops memory-service
+        # from a session while it is down, so they are checked but never
+        # required.
+        role_tools: frozenset[QualifiedTool] = frozenset().union(
             *(r.tools for r in self._resolved.policy.roles.values() if r.kind is RoleKind.AGENT)
         )
+        self._role_memory_tools = frozenset(t for t in role_tools if is_memory_tool(t))
+        self._role_tools = role_tools - self._role_memory_tools
         missing_images = [t for t in self._profile.tool_servers if t not in images]
         if missing_images:
             raise ConfigurationError(f"no image configured for tool servers {missing_images}")
@@ -533,8 +538,17 @@ class WorkflowEngine:
         """
         catalog = await self._tokens.catalog_token(run_id=run_id)
         async with self._sessions.open(endpoint, catalog.token) as session:
-            await verify_declared_tools(
-                session, self._role_tools, after="preflight catalog listing"
+            unlisted = await verify_declared_tools(
+                session,
+                self._role_tools,
+                after="preflight catalog listing",
+                optional=self._role_memory_tools,
+            )
+        if unlisted:
+            _log.warning(
+                "Run %s: memory is unavailable, so agents start without %s (it fails open)",
+                run_id,
+                ", ".join(sorted(str(t) for t in unlisted)),
             )
 
     def _check_cancel(self, cancel: asyncio.Event) -> None:

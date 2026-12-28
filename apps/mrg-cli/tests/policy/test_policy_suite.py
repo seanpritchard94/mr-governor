@@ -19,7 +19,10 @@ the gateway does with what the domain's resolved policy model says:
   and on the shared endpoint (which only the ``catalog`` role and the engine
   roles may use, plan 4.3);
 - the tool-call budget: a visit's ``sub`` gets its budget of calls and no
-  more, and job-status calls are not counted.
+  more, and job-status calls are not counted;
+- a target that is down (memory-service, on a third run's endpoint) drops
+  out of the session under ``failureMode: failOpen``: the endpoint still
+  serves the role's other tools and only the memory call fails (plan 4.4).
 
 From 2.6 it is also the security suite's real-gateway half (plan 2.6):
 
@@ -58,6 +61,7 @@ import json
 import os
 import secrets
 import shutil
+import socket
 import subprocess
 import time
 import uuid
@@ -81,6 +85,7 @@ from governor_core.engine import resolve_domain
 from governor_core.engine.tokens import ENGINE_AUDIENCE, PHASE_AUDIENCE, VisitTokens
 from governor_core.lifecycle.loader import ResolvedLifecycle
 from governor_core.lifecycle.schema import Budgets
+from governor_core.memory import MEMORY_TARGET, RECALL_MEMORY
 from governor_core.policy.model import CATALOG_ROLE, PolicyModel, RoleKind
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.credentials import TokenRequest
@@ -120,6 +125,8 @@ GATEWAY_BUILD = ROOT / "infra" / "agentgateway"
 GATEWAY_IMAGE = "mr-governor/agentgateway:policy-suite"
 DOMAINS = ("example", "data-science")
 RUNS = ("run-a", "run-b")
+DOWN_RUN = "run-down"
+"""A run whose memory-service is down: its endpoint must keep serving (plan 4.4)."""
 ISSUER = "https://engine:8443"
 """The engine's issuer in the compose stack (plan 2.1)."""
 RAW_KID = "policy-suite-raw"
@@ -384,6 +391,9 @@ def gateway_config(policies: Json, endpoints: dict[str, dict[str, str]], shared:
         "mcp": {
             "gateways": "mcp",
             "prefixMode": "always",
+            # As the deployed gateway (infra/agentgateway/config.yaml, plan 4.4):
+            # a target that is down drops out instead of failing the endpoint.
+            "failureMode": "failOpen",
             "policies": {
                 "jwtAuth": {
                     "mode": "strict",
@@ -509,12 +519,23 @@ def gw(
     signer = _signer(resolved, tmp_path_factory.mktemp(f"keys-{domain_name}"))
     with ExitStack() as stack:
         endpoints = _serve_stubs(stack, resolved)
+        # A run whose memory target is down (nothing listens on the port):
+        # its other targets are run-a's stubs.
+        endpoints[DOWN_RUN] = {**endpoints[RUNS[0]], MEMORY_TARGET: _unreachable_url()}
         config = gateway_config(policies, endpoints, _serve_shared(stack))
         work = tmp_path_factory.mktemp(f"policy-{domain_name}")
         base, http = _start_gateway(
             stack, gateway_image, work, config, {"jwks.json": signer.jwks()}
         )
         yield Gateway(domain_name, resolved, signer, base, http)
+
+
+def _unreachable_url() -> str:
+    """An MCP URL on a host port nothing listens on, as the gateway dials it."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    return f"http://{HOST_ALIAS}:{port}/mcp"
 
 
 def _container_url(host_url: str) -> str:
@@ -669,6 +690,31 @@ def test_only_the_catalog_and_engine_roles_may_use_the_shared_endpoint(gw: Gatew
         else:
             assert status == 403, name
     assert engine_roles == 1
+
+
+def test_a_target_that_is_down_fails_only_its_own_calls(gw: Gateway) -> None:
+    """Plan 4.4, settling 4.3's open problem: with memory-service down, a run's
+    endpoint still initializes, lists the role's other tools and serves them;
+    only the memory call fails. With agentgateway's default (failClosed) the
+    whole endpoint answered HTTP 500 (record 0024)."""
+    recallers = sorted(
+        name
+        for name, role in gw.policy.roles.items()
+        if role.kind is RoleKind.AGENT and RECALL_MEMORY in role.tools
+    )
+    assert recallers, "an agent role holds memory/recall_memory"
+    role = recallers[0]
+    session = gw.open(role, DOWN_RUN)
+    others = {t for t in gw.policy.visible_tools(role) if t.target != MEMORY_TARGET}
+    assert session.list_tools() == {wire(t) for t in others}
+    recall = session.call(wire(RECALL_MEMORY))
+    assert recall.status != 200 or recall.error is not None or recall.result.get("isError")
+    tool = sorted(others, key=str)[0]
+    assert _served(session.call(wire(tool)), gw, tool), tool
+    # The same role on a run whose memory is up lists and reaches it.
+    up = gw.open(role)
+    assert wire(RECALL_MEMORY) in up.list_tools()
+    assert _served(up.call(wire(RECALL_MEMORY)), gw, RECALL_MEMORY)
 
 
 def test_a_visit_gets_its_tool_call_budget_and_no_more(gw: Gateway) -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -75,7 +76,7 @@ from governor_core.memory_policy import (
 )
 from governor_core.policy import QualifiedTool, ToolCatalog
 from governor_core.policy.model import CATALOG_ROLE
-from governor_core.ports.call_log import CallRecord
+from governor_core.ports.call_log import CallRecord, CallStatus
 from governor_core.ports.credentials import IssuedToken
 from governor_core.ports.domain import StubDomainPack
 from governor_core.ports.launcher import ImageRef, LaunchRequest
@@ -115,7 +116,7 @@ budget_exhausted_triggers: [below_threshold]
 roles:
   lab.explore: { tools: [lab/get, lab/put] }
   lab.build: { tools: [lab/get, lab/put, lab/score] }
-  lab.check: { tools: [lab/get, lab/score] }
+  lab.check: { tools: [lab/get, lab/score, memory/recall_memory] }
   lab.engine: { kind: engine, tools: [memory/recall_memory, memory/remember] }
 phases:
   - id: Explore
@@ -321,6 +322,8 @@ class Lab:
     """Whether the lab server offers ``lab/score``, a tool only agent roles name."""
     memory_service: FakeMemoryService = field(default_factory=FakeMemoryService)
     """memory-service, shared by every engine's gateway, so a later run recalls an earlier one's facts."""
+    serves_memory: bool = True
+    """Whether memory-service is up: the gateway drops a target that is down (plan 4.4)."""
     gateways: list[FakeGateway] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -367,7 +370,8 @@ class Lab:
             policy, signal=signal, goal_prompts=goal_prompts, telemetry=telemetry, memory=memory
         )
         gateway = FakeGateway(resolve_domain(domain).policy, issuer=self.issuer)
-        gateway.mount(MEMORY_TARGET, self.memory_service.server())
+        if self.serves_memory:
+            gateway.mount(MEMORY_TARGET, self.memory_service.server())
         self.gateways.append(gateway)
         dispatcher = GatewayDispatcher(gateway, script)
         launcher = GatewayLauncher(gateway, self.server)
@@ -1525,3 +1529,61 @@ def test_an_agent_role_may_not_use_the_shared_endpoint(lab: Lab) -> None:
 
     memory_run(lab, sequence(explore, "success", "success"))
     assert refused == ["ToolAuthorizationError"]
+
+
+# ----- agent recall (plan 4.4) -----------------------------------------------------------
+
+
+def test_an_agent_recalls_on_its_runs_endpoint_under_its_own_token(lab: Lab) -> None:
+    """Plan 4.4: a role that holds memory/recall_memory calls it on the run's
+    endpoint with its visit token, whose mem_scope is the run's scope."""
+    memory = LabMemory()
+    _, _, engine = memory_run(lab, sequence("success", "success", "success"), memory=memory)
+    deliver(engine)
+    recalled: list[str] = []
+
+    async def check(spec: PhaseSpec, session: Any) -> PhaseOutcome:
+        result = await session.call("memory/recall_memory", {"query": "how did Build end"})
+        assert not result.is_error and result.structured_content is not None
+        recalled.append(json.dumps(result.structured_content["items"]))
+        return outcome("success")
+
+    second, _, _ = memory_run(
+        lab, sequence("success", "success", check), run_id="run-2", memory=memory
+    )
+    assert second.termination_reason == TERMINAL_SUCCESS
+    assert "In run-1, Build ended with success." in recalled[0]
+    [agent] = [
+        r for r in memory_calls(lab, "memory/recall_memory") if not r.sub.endswith("/engine")
+    ]
+    assert agent.sub.startswith("run-2/") and agent.status is CallStatus.OK
+    claims = {c.jti: c for c in lab.issuer.issued}[agent.jti]
+    assert (claims.role, claims.run_id, claims.mem_scope) == ("lab.check", "run-2", "lab:key.fp-1")
+
+
+def test_a_memory_outage_does_not_stop_a_run_whose_roles_hold_recall(
+    lab: Lab, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Plan 4.4: memory fails open. With memory-service down the gateway lists no
+    memory tool, and preflight's catalog check, which requires every other role
+    tool, lets the run start and logs what is missing."""
+    lab.serves_memory = False
+    with caplog.at_level(logging.WARNING):
+        result, dispatcher, _ = memory_run(lab, sequence("success", "success", "success"))
+    assert result.termination_reason == TERMINAL_SUCCESS, result.error
+    assert len(dispatcher.specs) == 3
+    assert any(
+        "memory is unavailable" in r.getMessage() and "memory/recall_memory" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+def test_a_missing_role_tool_on_another_target_still_stops_the_run(lab: Lab) -> None:
+    """Only memory tools are optional: with memory down, a missing lab tool still fails preflight."""
+    lab.serves_memory = False
+    lab.serves_score = False
+    result, dispatcher, _ = memory_run(lab, sequence("success", "success", "success"))
+    assert result.termination_reason == FAILED
+    assert result.error is not None and "lab/score" in result.error
+    assert "memory/recall_memory" not in result.error
+    assert dispatcher.specs == []

@@ -9,7 +9,7 @@ authorization:
   - require: request.path == "/runs/" + jwt.run_id + "/mcp" || (jwt.role in ["catalog", "example.engine"] && request.path == "/mcp")
 mcpAuthorization:
   rules:
-  - allow: jwt.role == "example.collect" && (mcp.tool.target + "/" + mcp.tool.name) in ["notes/add_note", "notes/list_facts", "notes/list_notes"]
+  - allow: jwt.role == "example.collect" && (mcp.tool.target + "/" + mcp.tool.name) in ["memory/recall_memory", "notes/add_note", "notes/list_facts", "notes/list_notes"]
   - allow: jwt.role == "example.engine" && (mcp.tool.target + "/" + mcp.tool.name) in ["memory/recall_memory", "memory/remember", "notes/cancel_jobs", "notes/inspect", "notes/load_checkpoint", "notes/open_visit", "notes/report", "notes/save_checkpoint", "notes/seed"]
   - allow: jwt.role == "example.write" && (mcp.tool.target + "/" + mcp.tool.name) in ["notes/list_notes", "notes/score_draft", "notes/write_draft"]
   - allow: jwt.role == "catalog" && mcp.methodName == "tools/list"

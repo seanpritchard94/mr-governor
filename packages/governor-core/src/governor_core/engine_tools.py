@@ -179,11 +179,17 @@ async def verify_declared_tools(
     declared: Iterable[QualifiedTool],
     *,
     after: str = "preflight tool listing",
-) -> None:
+    optional: Iterable[QualifiedTool] = (),
+) -> frozenset[QualifiedTool]:
     """Fail the run if the gateway does not list every declared tool to the session's token.
 
     The engine checks its own tools with the engine token, and every role's
     tools with a catalog token (plan 2.4). ``after`` names the check in the error.
+
+    ``optional`` tools are listed if their target is up but never fail the
+    run: they are served by a target that fails open (memory-service, plan
+    4.4), which the gateway leaves out of a session while it is down. The
+    ones not listed are returned, so the caller can log them.
     """
     listed: set[QualifiedTool] = set()
     for spec in await session.list_tools():
@@ -191,3 +197,4 @@ async def verify_declared_tools(
     missing = frozenset(declared) - listed
     if missing:
         raise MissingGrantError(after=after, missing=missing)
+    return frozenset(optional) - listed

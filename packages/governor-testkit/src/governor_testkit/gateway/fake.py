@@ -37,7 +37,9 @@ SDK, with every message put through JSON (:class:`WireTransport`):
   and ``jti``, as the access log the ``CallLog`` port reads.
 
 Simplifications: shared targets (mounted with no run) are reachable from
-every endpoint; tool-call limits keyed by ``sub`` are not enforced (the
+every endpoint, as the launcher's shared targets are (plan 4.4); a target
+that is down is modelled by not mounting it, which is what agentgateway's
+``failureMode: failOpen`` shows a session; tool-call limits keyed by ``sub`` are not enforced (the
 engine's own budget check reads the call log); ``tools/list`` requests are
 not logged.
 """

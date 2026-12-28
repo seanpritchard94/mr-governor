@@ -78,6 +78,9 @@ def test_the_mcp_listener_checks_tokens_and_enforces_the_compiled_policy(domain:
     }
     assert set(compiled) == {"authorization", "mcpAuthorization", "localRateLimit"}
     assert mcp["prefixMode"] == "always"
+    # A target that is down (memory-service) drops out of a run's endpoint
+    # instead of failing it (plan 4.4); the policy suite runs the same setting.
+    assert mcp["failureMode"] == "failOpen"
 
 
 @pytest.mark.parametrize("domain", DOMAINS)
