@@ -751,7 +751,7 @@ class WorkflowEngine:
                     # A self-loop (another pass of the same phase) is a backtrack too:
                     # it carries its directive and counts against the cap.
                     if record.directive is not None:
-                        inbound = record.directive
+                        inbound = self._directive_for(state, target, record.directive)
                     try:
                         cap.record(phase, target)
                     except BacktrackLimitError as exc:
@@ -774,6 +774,29 @@ class WorkflowEngine:
             assert target is not None
             phase = target
         state.termination = MAX_ITERATIONS
+
+    def _directive_for(
+        self, state: _RunState, target: str, directive: BacktrackDirective
+    ) -> BacktrackDirective:
+        """The directive as the phase it re-enters can honour it (decision record 0027).
+
+        A required tool the target phase's role cannot call (a tool of another
+        phase, or a name that is no tool at all) could never be called, so the
+        runtime would reject the visit's every success and the visit could not
+        finish. The engine cuts such tools before the visit starts and logs them.
+        """
+        role = self._resolved.phase_role(target, state.goal)
+        fitted = directive.required_within(self._resolved.role(role).tools)
+        if fitted is not directive:
+            dropped = sorted(str(t) for t in directive.required_tools - fitted.required_tools)
+            _log.warning(
+                "Run %s: the directive for %s requires tools that phase cannot call; "
+                "dropped them: %s",
+                state.request.run_id,
+                target,
+                dropped,
+            )
+        return fitted
 
     def _update_findings(self, state: _RunState, record: VisitRecord) -> None:
         directive = record.directive

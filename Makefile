@@ -95,7 +95,14 @@ images:
 
 # ----- The compose stack (plan 1.7; infra/compose/README.md) -----------------
 # MRG_DOMAIN picks the domain the stack serves: example or data-science.
-COMPOSE = docker compose -f infra/compose/compose.yaml
+# MRG_RUNTIME picks the agent worker's runtime: reference (the default) or
+# pydantic-ai, which adds infra/compose/runtime-pydantic-ai.yaml (plan 7.3).
+MRG_RUNTIME ?= reference
+ifeq ($(filter $(MRG_RUNTIME),reference pydantic-ai),)
+$(error MRG_RUNTIME must be reference or pydantic-ai, not "$(MRG_RUNTIME)")
+endif
+COMPOSE = docker compose -f infra/compose/compose.yaml \
+	$(if $(filter pydantic-ai,$(MRG_RUNTIME)),-f infra/compose/runtime-pydantic-ai.yaml)
 MRG_DOMAIN ?= example
 # The tag of the stack's images, so two stacks on one host need not share them.
 MRG_TAG ?= dev
@@ -137,9 +144,9 @@ stack-down:
 
 # The compose-layer tests (apps/mrg-cli/tests/compose and the parity
 # suite's compose layer), against the stack
-# that stack-up brought up for MRG_DOMAIN.
+# that stack-up brought up for MRG_DOMAIN and MRG_RUNTIME.
 stack-test:
-	MRG_COMPOSE=1 MRG_DOMAIN=$(MRG_DOMAIN) MRG_WIRE=$(MRG_WIRE) $(UV) run pytest -m compose apps/mrg-cli/tests/compose \
+	MRG_COMPOSE=1 MRG_DOMAIN=$(MRG_DOMAIN) MRG_RUNTIME=$(MRG_RUNTIME) MRG_WIRE=$(MRG_WIRE) $(UV) run pytest -m compose apps/mrg-cli/tests/compose \
 	  domains/ds-tools/tests/parity
 
 # ----- The live smoke test (plan 2.6; README.md, "Live smoke test") ----------
@@ -157,7 +164,7 @@ live-up: stack-build stack-catalog
 	$(STACK_ENV) $(LIVE_COMPOSE) up --detach --wait
 
 live-test:
-	env -u ANTHROPIC_API_KEY -u OPENROUTER_API_KEY -u TYPESAFE_API_KEY MRG_LIVE=1 MRG_DOMAIN=$(MRG_DOMAIN) \
+	env -u ANTHROPIC_API_KEY -u OPENROUTER_API_KEY -u TYPESAFE_API_KEY MRG_LIVE=1 MRG_DOMAIN=$(MRG_DOMAIN) MRG_RUNTIME=$(MRG_RUNTIME) \
 	  $(UV) run pytest -m live -s apps/mrg-cli/tests/live
 
 # The stack always comes down (its gateway holds the key), and a failed run
