@@ -25,6 +25,9 @@ roles:
   # engine policy declares (inspect, seed, report).
   example.engine:
     kind: engine
+    # memory-service (plan 4.1): recall for priming and the outbox's writes
+    # (4.3). Only an engine role holds memory/remember (architecture 7.5).
+    tools: [memory/recall_memory, memory/remember]
 
 phases:
   - id: Collect

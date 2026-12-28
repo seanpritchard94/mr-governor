@@ -17,3 +17,41 @@ services:
       # on /v1/decisions. Empty when unset, and the provider refuses the call.
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       TYPESAFE_API_KEY: ${TYPESAFE_API_KEY:-}
+  # guard-service's classifier (plan 6.4, record 0028): Jev through the
+  # gateway's decisions listener, which binds only on the guard network. The
+  # engine mints the caller's token (sub guard-service/decisions, audience
+  # llm-gateway, models [jev-1.16.0]) into a volume guard-service reads, and
+  # rotates it every 5 s: the LLM listener gives each non-phase token 30
+  # calls (plan 3.3), so a fresh jti every 5 s bounds guard-service at 6
+  # calls a second. No provider key leaves the gateway.
+  engine:
+    environment:
+      GOVERNOR_DECISION_TOKENS: '{"path": "/decision-token/token", "models": ["jev-1.16.0"], "ttl_seconds": 60, "rotate_seconds": 5}'
+    volumes:
+      - decision-token:/decision-token
+  guard-service:
+    environment:
+      GOVERNOR_DECISIONS: >-
+        {"sources": [{"name": "jev", "model": "jev-1.16.0", "client": {"adapter": "decisions-api",
+          "options": {"base_url": "https://agentgateway:5443", "ca_bundle": "/certs/ca/ca.crt",
+                      "token_file": "/decision-token/token"}}}]}
+      # compose.yaml's chains, with the classifier last at G1, in shadow
+      # mode: its calibration records are provisional, so it may not enforce
+      # (record 0028). guard-service's unit tests check the two agree.
+      GOVERNOR_CHAINS: >-
+        {"g1": [
+          {"name": "size", "guard": {"adapter": "size-limit", "options": {"max_chars": 200000}}, "mode": "enforce"},
+          {"name": "injection-markers", "guard": {"adapter": "regex", "options": {"rule_sets": ["injection-markers"]}}, "mode": "enforce"},
+          {"name": "injection", "guard": {"adapter": "decision", "options": {"question": "guard.injection@v1"}}, "timeout_seconds": 3.0}
+        ],
+        "g2": [
+          {"name": "size", "guard": {"adapter": "size-limit", "options": {"max_chars": 200000}}, "mode": "enforce"},
+          {"name": "secrets", "guard": {"adapter": "regex", "options": {"rule_sets": ["secrets"]}}, "mode": "enforce"},
+          {"name": "pii", "guard": {"adapter": "presidio"}, "timeout_seconds": 2.0}
+        ],
+        "g3": [
+          {"name": "size", "guard": {"adapter": "size-limit", "options": {"max_chars": 100000}}},
+          {"name": "secrets", "guard": {"adapter": "regex", "options": {"rule_sets": ["secrets"]}}}
+        ]}
+    volumes:
+      - {type: volume, source: decision-token, target: /decision-token, read_only: true}

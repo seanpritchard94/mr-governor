@@ -23,6 +23,7 @@ from governor_core.engine.profile import EngineProfile, PhaseBrief
 from governor_core.engine_policy import EnginePolicy
 from governor_core.hooks import PhaseGate
 from governor_core.lifecycle import GoalToolLists, LifecycleSchema, parse_lifecycle
+from governor_core.memory import with_memory
 from governor_core.questions import QuestionCatalog, parse_question_catalog
 from governor_core.registry import AdapterOptions, parse_options
 from governor_core.telemetry import OutcomeTelemetry
@@ -114,7 +115,8 @@ class DataSciencePack:
         self._schema = _schema()
         self._config = self._schema.domain_config_as(DsDomainConfig)
         self._profile = EngineProfile(
-            tool_catalog=DS_TOOLS_CATALOG,
+            # ds-tools, and memory-service, which the engine role uses (plan 4.1).
+            tool_catalog=with_memory(DS_TOOLS_CATALOG),
             tool_servers=(TARGET,),
             checkpoint_target=TARGET,
             restore_skip_keys=RESTORE_SKIP_KEYS,

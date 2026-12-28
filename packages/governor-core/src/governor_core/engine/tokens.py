@@ -50,6 +50,7 @@ from governor_core.types.base import FrozenModel
 
 __all__ = [
     "CATALOG_TOKEN_TTL",
+    "DECISION_AUDIENCE",
     "ENGINE_AUDIENCE",
     "PHASE_AUDIENCE",
     "PROBE_TOKEN_TTL",
@@ -58,7 +59,11 @@ __all__ = [
     "TokenRefreshResponse",
     "VisitTokens",
     "catalog_sub",
+    "is_catalog_sub",
+    "decision_caller_sub",
     "engine_sub",
+    "engine_subject",
+    "is_engine_sub",
     "phase_sub",
 ]
 
@@ -66,6 +71,8 @@ PHASE_AUDIENCE = ("mcp-gateway", "llm-gateway")
 """A phase token reaches both gateway listeners."""
 ENGINE_AUDIENCE = ("mcp-gateway",)
 """The engine makes no model calls of its own (decision questions go through 7.3's client)."""
+DECISION_AUDIENCE = ("llm-gateway",)
+"""A decision caller's token (guard-service's, plan 6.4) reaches the LLM listener only."""
 CATALOG_TOKEN_TTL = timedelta(seconds=30)
 PROBE_TOKEN_TTL = timedelta(minutes=10)
 """Long enough for a launch's health wait and readiness probe (minutes, not seconds)."""
@@ -84,6 +91,31 @@ def engine_sub(run_id: str) -> str:
 def catalog_sub(run_id: str) -> str:
     """The token subject of run ``run_id``'s catalog tokens."""
     return f"{run_id}/catalog"
+
+
+def is_engine_sub(sub: str) -> bool:
+    """Whether ``sub`` is a run's engine token subject (:func:`engine_sub`)."""
+    return _tail(sub) == "engine"
+
+
+def is_catalog_sub(sub: str) -> bool:
+    """Whether ``sub`` is a catalog token's subject (:func:`catalog_sub`)."""
+    return _tail(sub) == "catalog"
+
+
+def _tail(sub: str) -> str | None:
+    run_id, slash, tail = sub.rpartition("/")
+    return tail if slash and run_id else None
+
+
+def decision_caller_sub(caller: str) -> str:
+    """The token subject of a service that asks decision models through the gateway."""
+    return f"{caller}/decisions"
+
+
+def engine_subject(run_id: str) -> str:
+    """The ``sub`` of a run's engine tokens. memory-service accepts writes only from it."""
+    return engine_sub(run_id)
 
 
 class RefreshRefusal(StrEnum):

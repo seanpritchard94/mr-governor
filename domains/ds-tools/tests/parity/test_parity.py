@@ -97,7 +97,7 @@ from governor_data_science.pack.results import REFUSAL_STACK_ON_RESAMPLED
 from governor_data_science.pack.tools import TARGET
 from governor_ds_tools.registry import TOOLS as DS_TOOLS
 from governor_ds_tools.registry import DsTool
-from governor_ds_tools.server import build_server, load
+from governor_ds_tools.server import build_server, listing_server, load
 from governor_ds_tools.settings import LaunchOptions, LaunchSettings
 from governor_engine.dispatcher import HttpPhaseDispatcher
 from governor_engine.records import AUDIT_ENTRY, AuditRecorder
@@ -111,6 +111,7 @@ from governor_runstore_fs.store import FsRunStore
 from governor_runtime.jobs import JobPolling
 from governor_runtime.mcp_session import open_mcp_session
 from governor_runtime.runtime import ReferenceRuntime
+from governor_testkit.catalog import approve_kits
 from governor_testkit.credentials import FakeCredentialIssuer
 from governor_testkit.engine import GatewayLauncher, GatewaySessions
 from governor_testkit.gateway import FakeGateway, JobProtocol
@@ -475,7 +476,8 @@ class World:
             pricing=stub_model_catalog({MODEL: ModelPrice(input=Decimal(0), output=Decimal(0))}),
             monitor=InMemoryMonitor(),
             bus=bus,
-            images={TARGET: IMAGE},
+            # Approved from the image's offline listing, as mrg catalog approve does.
+            catalog=approve_kits({TARGET: (listing_server(), IMAGE)}),
             default_models={"standard": MODEL},
         )
         manager = RunManager(engine, bus, recorder, self.store)
@@ -1125,7 +1127,13 @@ def _mock(method: str, path: str, body: bytes | None = None) -> Any:
 def _mrg(*argv: str) -> tuple[int, str]:
     root = Path(__file__).parents[4]
     engine = f"https://localhost:{os.environ.get('MRG_ENGINE_PORT', '8443')}"
-    settings = CliSettings(engine_url=engine, ca_file=str(root / "infra/certs/out/ca.crt"))
+    stack = os.environ.get("MRG_STACK", "mrg")
+    settings = CliSettings(
+        engine_url=engine,
+        ca_file=str(root / "infra/certs/out/ca.crt"),
+        # The run API answers only the operator's key, which init copies out (record 0030).
+        operator_key_file=str(root / "infra/compose/operator" / stack / "operator.key"),
+    )
     out, err = io.StringIO(), io.StringIO()
     code = mrg(argv, out=out, err=err, settings=settings)
     return code, out.getvalue() + err.getvalue()

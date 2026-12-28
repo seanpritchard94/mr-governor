@@ -4,6 +4,7 @@ from importlib.metadata import version
 
 from governor_gateway_agentgateway.access_log import (
     ACCESS_LOG_FIELDS,
+    LLM_LISTENERS,
     AccessLogDecodeError,
     AccessLogEntry,
     call_record,
@@ -32,6 +33,7 @@ __all__ = [
     "AGENTGATEWAY_MODEL_LIMIT",
     "COST_CATALOG_FILE",
     "GATEWAY_PROVIDERS",
+    "LLM_LISTENERS",
     "LLM_POLICIES_FILE",
     "POLICIES_FILE",
     "AccessLogCallLog",

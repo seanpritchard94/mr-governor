@@ -50,11 +50,12 @@ from governor_core.ports.tools import ToolSession
 from governor_core.types.json import JsonObject
 from governor_example.config import LaunchOptions
 from governor_example.pack import ExamplePack
-from governor_example.tools import ADD_NOTE, TARGET, TARGET_SCORE_KEY, build_server
+from governor_example.tools import ADD_NOTE, TARGET, TARGET_SCORE_KEY, build_server, listing_server
 from governor_llm_anthropic.client import AnthropicMessagesClient
 from governor_mcp_kit.run_files import RunFiles
 from governor_mcp_kit.server import KitServer
 from governor_runtime.runtime import ReferenceRuntime
+from governor_testkit.catalog import approve_kits
 from governor_testkit.credentials import FakeCredentialIssuer
 from governor_testkit.engine import GatewayLauncher, GatewaySessions
 from governor_testkit.events import EventSink
@@ -186,7 +187,8 @@ class World:
             pricing=stub_model_catalog({model_id: ModelPrice(input=Decimal(1), output=Decimal(2))}),
             monitor=InMemoryMonitor(),
             bus=self.bus,
-            images={TARGET: IMAGE},
+            # Approved from the image's offline listing, as mrg catalog approve does.
+            catalog=approve_kits({TARGET: (listing_server(), IMAGE)}),
             default_models={"standard": model_id},
         )
         return await engine.run(

@@ -53,6 +53,7 @@ from governor_mcp_kit.protocol import JOB_STATUS_TOOL
 __all__ = [
     "ACCESS_LOG_FIELDS",
     "ACCESS_SCOPE",
+    "LLM_LISTENERS",
     "AccessLogDecodeError",
     "AccessLogEntry",
     "call_record",
@@ -92,7 +93,12 @@ _TOOLS_CALL = "tools/call"
 _DENIED_REASONS = frozenset({"Authorization"})
 _LIMITED_REASON = "RateLimit"
 _MCP_LISTENER = "mcp"
-_LLM_LISTENER = "llm"
+LLM_LISTENERS = frozenset({"llm", "decisions"})
+"""The gateway listeners that serve the LLM routes (``llm.gateways`` in the
+deployed configuration): the worker's (``llm``) and guard-service's
+(``decisions``, plan 6.4), which agentgateway names in each record's
+``listener``. A request on either is a model call; a unit test keeps this
+equal to the configuration, so a new listener's calls are never dropped."""
 
 
 class AccessLogDecodeError(ValueError):
@@ -173,8 +179,8 @@ def decode_export(body: bytes) -> tuple[AccessLogEntry, ...]:
 def call_record(entry: AccessLogEntry) -> CallRecord | None:
     """The tool or model call ``entry`` records, or ``None`` when it records none.
 
-    A request to the LLM listener with a token's ``sub`` and ``jti`` is a
-    model call (:func:`model_record`).
+    A request to a listener serving the LLM routes (:data:`LLM_LISTENERS`)
+    with a token's ``sub`` and ``jti`` is a model call (:func:`model_record`).
 
     Not a call: any method but ``tools/call`` (``initialize``, ``tools/list``)
     and a request without a token's ``sub`` and ``jti`` (refused before
@@ -185,7 +191,7 @@ def call_record(entry: AccessLogEntry) -> CallRecord | None:
     """
     if not entry.sub or not entry.jti:
         return None
-    if entry.listener == _LLM_LISTENER:
+    if entry.listener in LLM_LISTENERS:
         return model_record(entry)
     if (
         entry.reason == _LIMITED_REASON

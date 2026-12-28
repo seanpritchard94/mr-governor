@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import ssl
+from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -65,7 +66,10 @@ from governor_core.ports.tools import ToolSession
 from governor_core.questions import QuestionCatalog, core_question_catalog
 from governor_core.registry import AdapterOptions, Port, Registry, parse_options
 from governor_engine.api import AccessLogReceiver, build_app
+from governor_engine.catalog import FilePinnedCatalog
+from governor_engine.decision_tokens import DecisionTokenWriter
 from governor_engine.dispatcher import HttpPhaseDispatcher
+from governor_engine.provenance import HttpProvenanceRegistrar
 from governor_engine.records import AuditRecorder
 from governor_engine.runs import RunManager
 from governor_engine.settings import (
@@ -282,6 +286,16 @@ def unpriced(entry: AccessLogEntry, record: CallRecord) -> bool:
     )
 
 
+def _tool_catalog(settings: EngineSettings) -> FilePinnedCatalog:
+    """The pinned catalog's file. A domain's roles name tools, so it always needs one."""
+    if settings.tool_catalog is None:
+        raise ConfigurationError(
+            "a domain is configured: set GOVERNOR_TOOL_CATALOG to the pinned tool catalog "
+            "(mrg catalog approve)"
+        )
+    return FilePinnedCatalog(Path(settings.tool_catalog))
+
+
 def access_log_receiver(key_file: str, call_log: CallLog) -> AccessLogReceiver:
     """``POST /v1/logs`` for agentgateway's OTLP export: each tool call into ``call_log``."""
     if not isinstance(call_log, CallLogWriter):
@@ -289,12 +303,7 @@ def access_log_receiver(key_file: str, call_log: CallLog) -> AccessLogReceiver:
             "the gateway's access log needs a call log that accepts appends; "
             "select the agentgateway call log or unset GOVERNOR_ACCESS_LOG_KEY_FILE"
         )
-    try:
-        key = Path(key_file).read_text("utf-8").strip()
-    except OSError as exc:
-        raise ConfigurationError(f"cannot read the access-log key {key_file!r}: {exc}") from exc
-    if not key:
-        raise ConfigurationError(f"the access-log key {key_file!r} is empty")
+    key = read_key(key_file, "the access-log key")
     writer = call_log
 
     def ingest(body: bytes) -> int:
@@ -316,7 +325,18 @@ def access_log_receiver(key_file: str, call_log: CallLog) -> AccessLogReceiver:
             _log.info("Recorded %d tool calls from the gateway's access log", recorded)
         return recorded
 
-    return AccessLogReceiver(key=SecretStr(key), ingest=ingest)
+    return AccessLogReceiver(key=key, ingest=ingest)
+
+
+def read_key(path: str, what: str) -> SecretStr:
+    """A non-empty key from a file, at start-up (a missing or empty one stops it)."""
+    try:
+        key = Path(path).read_text("utf-8").strip()
+    except OSError as exc:
+        raise ConfigurationError(f"cannot read {what} {path!r}: {exc}") from exc
+    if not key:
+        raise ConfigurationError(f"{what} {path!r} is empty")
+    return SecretStr(key)
 
 
 def wire(
@@ -347,6 +367,16 @@ def wire(
         if settings.public_url is not None
         else None
     )
+    # Settings that stop the engine are checked before any client is opened.
+    catalog = _tool_catalog(settings)
+    if settings.operator_key_file is None:
+        # Every run route needs the operator's key (record 0030): an engine
+        # without one would refuse every caller, so refuse to start instead.
+        raise ConfigurationError(
+            "GOVERNOR_OPERATOR_KEY_FILE is required when a domain is configured: "
+            "the run API answers only the operator's key"
+        )
+    operator_key = read_key(settings.operator_key_file, "the operator key")
     transition_check = (
         build_transition_check(
             settings.transition_check, domain, adapters, registries.decisions, monitor
@@ -356,6 +386,15 @@ def wire(
     )
     client = httpx2.AsyncClient(
         base_url=str(settings.worker_url).rstrip("/"), verify=_ssl_context(settings)
+    )
+    guard_client = (
+        httpx2.AsyncClient(
+            base_url=str(settings.guard_service_url).rstrip("/"),
+            verify=_ssl_context(settings),
+            timeout=5.0,
+        )
+        if settings.guard_service_url is not None
+        else None
     )
     engine = WorkflowEngine(
         domain=domain,
@@ -368,7 +407,7 @@ def wire(
         pricing=_model_catalog(settings),
         monitor=monitor,
         bus=bus,
-        images=settings.images,
+        catalog=catalog,
         default_models=settings.models,
         gateway_mcp_url=settings.gateway_mcp_url,
         refresh_url=refresh_url,
@@ -376,17 +415,42 @@ def wire(
         token_ttl=timedelta(seconds=settings.token_ttl_seconds),
         engine_token_ttl=timedelta(seconds=settings.engine_token_ttl_seconds),
         transition_check=transition_check,
+        provenance=HttpProvenanceRegistrar(guard_client) if guard_client is not None else None,
     )
+    # Read and checked once now, so a bad catalog, or one for another
+    # domain, stops the engine at start rather than failing every run.
+    engine.check_catalog(catalog.read())
     manager = RunManager(engine, bus, recorder, run_store)
+    writer = (
+        DecisionTokenWriter(issuer, settings.decision_tokens)
+        if settings.decision_tokens is not None
+        else None
+    )
+    stops: list[Callable[[], Awaitable[None]]] = []
+
+    async def startup() -> None:
+        if writer is not None:
+            stops.append(writer.start())
 
     async def shutdown() -> None:
+        for stop in stops:
+            await stop()
         try:
             await client.aclose()
+            if guard_client is not None:
+                await guard_client.aclose()
         finally:
             monitor.shutdown()
 
     app = build_app(
-        manager, on_shutdown=shutdown, issuer=issuer, tokens=engine.tokens, access_log=access_log
+        manager,
+        on_shutdown=shutdown,
+        on_startup=startup,
+        issuer=issuer,
+        tokens=engine.tokens,
+        access_log=access_log,
+        shared_tools=engine.list_shared_tools,
+        operator_key=operator_key,
     )
     return EngineService(settings, app, manager)
 

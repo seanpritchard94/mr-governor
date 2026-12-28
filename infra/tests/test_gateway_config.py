@@ -21,6 +21,7 @@ SCRIPT = AGENTGATEWAY / "render-config.sh"
 TEMPLATE = AGENTGATEWAY / "config.yaml"
 DOMAINS = ("example", "data-science")
 IP = "10.231.0.10"
+GUARD_IP = "10.231.1.10"
 KEY = "ab" * 32
 
 # Any: YAML documents, read key by key.
@@ -40,6 +41,7 @@ def _render(
     key: str = KEY,
     models: Path | None = None,
     llm_policies: Path | None = None,
+    guard_ip: str = GUARD_IP,
 ) -> subprocess.CompletedProcess[str]:
     llm = llm_policies or policies.with_name("llm-policies.yaml")
     return subprocess.run(
@@ -52,6 +54,7 @@ def _render(
             key,
             str(models or _models("mock")),
             str(llm),
+            guard_ip,
         ],
         capture_output=True,
         text=True,
@@ -88,20 +91,41 @@ def test_the_mcp_listener_checks_tokens_and_enforces_the_compiled_policy(domain:
             "audiences": ["mcp-gateway"],
             "jwks": {"url": "https://engine:8443/.well-known/jwks.json"},
         },
+        "mcpGuardrails": GUARD_HOOK,
         **compiled,
     }
     assert set(compiled) == {"authorization", "mcpAuthorization", "localRateLimit"}
     assert mcp["prefixMode"] == "always"
 
 
+GUARD_HOOK = {
+    "processors": [
+        {
+            "kind": "remote",
+            "host": "guard-service:9443",
+            "policies": {"backendTLS": {"root": "/certs/ca/ca.crt"}},
+            "methods": {"tools/call": "full", "tools/list": "response"},
+            "metadata": {"sub": "jwt.sub", "risky": "false"},
+            "failureMode": "failClosed",
+        }
+    ]
+}
+"""guard-service's MCP hook (plan 6.4): every call both ways, every listing, failing closed."""
+
+
 @pytest.mark.parametrize("domain", DOMAINS)
 def test_every_listener_binds_to_the_control_address_only(domain: str) -> None:
+    """The MCP and LLM listeners on the control address; the decisions listener (plan
+    6.4) on the guard address alone, serving the same LLM routes and policies."""
     doc = _doc(domain)
     gateways = doc["gateways"]
     assert isinstance(gateways, dict) and gateways
+    assert set(gateways) == {"mcp", "llm", "decisions"}
     for name, listener in gateways.items():
-        assert listener["bindAddress"] == IP, name
+        assert listener["bindAddress"] == (GUARD_IP if name == "decisions" else IP), name
         assert listener["tls"]["cert"] == "/certs/self/tls.crt", name
+    llm = doc["llm"]
+    assert isinstance(llm, dict) and llm["gateways"] == ["llm", "decisions"]
     config = doc["config"]
     assert isinstance(config, dict)
     assert config["session"] == {"key": KEY}
@@ -158,6 +182,19 @@ def test_the_gateway_prices_calls_from_the_compiled_cost_catalog() -> None:
     assert config["modelCatalog"] == [{"file": "/gateway/model-catalog.json"}]
 
 
+_WEBHOOK = {
+    "webhook": {
+        "target": {
+            "host": "guard-service:8443",
+            "policies": {"backendTLS": {"root": "/certs/ca/ca.crt"}},
+        },
+        "headers": {"x-mrg-sub": "jwt.sub"},
+    }
+}
+GUARD_WEBHOOK = {"request": [_WEBHOOK], "response": [_WEBHOOK]}
+"""guard-service's webhook (plan 6.4) on every model the worker calls, with sub from the token."""
+
+
 def test_the_mock_upstream_sends_both_protocols_to_the_mock() -> None:
     llm = _doc("example", "mock")["llm"]
     assert isinstance(llm, dict)
@@ -166,6 +203,7 @@ def test_the_mock_upstream_sends_both_protocols_to_the_mock() -> None:
     for model in models.values():
         assert model["params"]["baseUrl"] == "https://mock-llm:8443/v1"
         assert model["backendTLS"] == {"root": "/certs/ca/ca.crt"}
+        assert model["guardrails"] == GUARD_WEBHOOK
     assert models["claude-*"]["params"]["apiKey"] == "$ANTHROPIC_API_KEY"
     assert models["anthropic/*"]["params"]["apiKey"] == "$OPENAI_API_KEY"
 
@@ -176,12 +214,20 @@ def test_the_live_upstream_sends_claude_models_to_anthropic_with_the_gateways_ke
     llm = _doc("example", "live")["llm"]
     assert isinstance(llm, dict)
     assert llm["models"] == [
-        {"name": "claude-*", "provider": "anthropic", "params": {"apiKey": "$ANTHROPIC_API_KEY"}},
+        {
+            "name": "claude-*",
+            "provider": "anthropic",
+            "params": {"apiKey": "$ANTHROPIC_API_KEY"},
+            "guardrails": GUARD_WEBHOOK,
+        },
         {
             "name": "anthropic/*",
             "provider": "openai",
             "params": {"baseUrl": "https://openrouter.ai/api/v1", "apiKey": "$OPENROUTER_API_KEY"},
+            "guardrails": GUARD_WEBHOOK,
         },
+        # No guardrails on the decision model: guard-service asks it, and
+        # would otherwise screen its own questions.
         {"name": "jev-1.16.0", "provider": "typesafe", "params": {"apiKey": "$TYPESAFE_API_KEY"}},
     ]
 
@@ -190,6 +236,8 @@ def test_the_live_upstream_sends_claude_models_to_anthropic_with_the_gateways_ke
     ("args", "message"),
     [
         ({"ip": "10.0.0.1; rm -rf /"}, "not an IPv4 address"),
+        ({"guard_ip": "10.0.0.1 x"}, "not an IPv4 address"),
+        ({"guard_ip": IP}, "must differ"),
         ({"key": "not hex"}, "must be hex"),
         ({"policies": "missing"}, "no compiled policy"),
         ({"models": "missing"}, "no models file"),
@@ -201,7 +249,12 @@ def test_bad_inputs_are_refused(args: dict[str, str], message: str, tmp_path: Pa
     models = tmp_path / "nope.yaml" if args.get("models") else None
     llm = tmp_path / "nope-llm.yaml" if args.get("llm_policies") else None
     done = _render(
-        policies, ip=args.get("ip", IP), key=args.get("key", KEY), models=models, llm_policies=llm
+        policies,
+        ip=args.get("ip", IP),
+        key=args.get("key", KEY),
+        models=models,
+        llm_policies=llm,
+        guard_ip=args.get("guard_ip", GUARD_IP),
     )
     assert done.returncode != 0
     assert message in done.stderr

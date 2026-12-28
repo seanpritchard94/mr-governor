@@ -22,6 +22,7 @@ from governor_core.policy.names import QualifiedTool
 from governor_core.ports.call_log import CallKind, CallStatus
 from governor_gateway_agentgateway import (
     ACCESS_LOG_FIELDS,
+    LLM_LISTENERS,
     AccessLogDecodeError,
     call_record,
     decode_export,
@@ -208,6 +209,16 @@ MODEL_OK: dict[str, str | int] = {
 }
 
 
+def test_a_call_on_the_decisions_listener_is_a_model_record() -> None:
+    """Measured on v1.8.1 (plan 6.4): a request on the decisions listener is logged
+    with ``listener: decisions``."""
+    decision = {**MODEL_OK, "listener": "decisions", "llm_model": "jev-1.16.0"}
+    (entry,) = decode_export(_export(_record(0, decision)))
+    record = call_record(entry)
+    assert record is not None
+    assert (record.kind, record.model) == (CallKind.MODEL, "jev-1.16.0")
+
+
 def test_a_model_call_is_a_model_record_with_the_gateways_usage_and_cost() -> None:
     (entry,) = decode_export(_export(_record(0, MODEL_OK)))
     record = call_record(entry)
@@ -273,3 +284,10 @@ def test_a_body_that_is_not_an_export_is_refused() -> None:
 def test_the_deployed_config_adds_every_field_the_decoder_reads() -> None:
     config = yaml.safe_load((ROOT / "infra/agentgateway/config.yaml").read_text("utf-8"))
     assert config["frontendPolicies"]["accessLog"]["add"] == ACCESS_LOG_FIELDS
+
+
+def test_every_listener_serving_the_llm_routes_is_read_for_model_calls() -> None:
+    """The decisions listener (plan 6.4) serves the same routes as the worker's, so
+    guard-service's calls on it are model calls in the call log, not dropped."""
+    config = yaml.safe_load((ROOT / "infra/agentgateway/config.yaml").read_text("utf-8"))
+    assert set(config["llm"]["gateways"]) == LLM_LISTENERS
