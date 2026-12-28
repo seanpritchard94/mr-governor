@@ -12,6 +12,11 @@ dependencies = [
     "governor-data-science",
     "governor-example",
     "governor-gateway-agentgateway",
+    # `mrg decisions calibrate` (plan 5.4): Phoenix's spans and datasets, and
+    # the decision adapters it asks a labelled set through.
+    "governor-decisions-api",
+    "governor-decisions-llm-judge",
+    "governor-monitor-phoenix",
     "httpx2>=2.18.2",
     "pydantic>=2.14.4,<3",
     "pydantic-settings>=2.16",
@@ -36,6 +41,9 @@ dev = [
 
 [tool.uv.sources]
 governor-core = { workspace = true }
+governor-decisions-api = { workspace = true }
+governor-decisions-llm-judge = { workspace = true }
+governor-monitor-phoenix = { workspace = true }
 governor-data-science = { workspace = true }
 governor-engine = { workspace = true }
 governor-example = { workspace = true }

@@ -12,6 +12,8 @@ run API over HTTPS::
     mrg cancel RUN_ID
     mrg results RUN_ID --output results/
     mrg policy compile [--check] [--domain NAME] [--out DIR]
+    mrg decisions calibrate --question REF --model MODEL --adverse READING --out DIR \\
+        (--labels FILE --client JSON | --phoenix URL --use USE)
 
 A submit resumes from a matching checkpoint unless ``--no-resume`` is given,
 as GOVERNOR's ``--resume`` default did; ``--restart-from PHASE`` restarts
@@ -26,6 +28,8 @@ system store when unset).
 
 ``mrg policy compile`` needs no engine: it compiles each installed domain's
 gateway policy offline (:mod:`governor_mrg_cli.policy`, plan 2.2).
+``mrg decisions calibrate`` needs no engine either: it fits a calibration
+record from labelled decisions (:mod:`governor_mrg_cli.decisions`, plan 5.4).
 
 Exit codes: 0 when the command worked (for ``--follow``, ``status`` and
 ``results``, when the run, if it has ended, ended in success), 1 when the run
@@ -47,10 +51,11 @@ from typing import TextIO
 from pydantic import Field, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from governor_core.decisions import FitTargets
 from governor_core.engine import TERMINAL_SUCCESS, RunResult
 from governor_core.errors import StartupError
 from governor_core.types.json import JsonObject, JsonValue
-from governor_mrg_cli import policy
+from governor_mrg_cli import decisions, policy
 from governor_mrg_cli.client import (
     EngineClient,
     EngineError,
@@ -192,7 +197,58 @@ def _parser() -> argparse.ArgumentParser:
     compile_.add_argument(
         "--check", action="store_true", help="write nothing; exit 1 if a file is stale"
     )
+
+    decisions_parser = commands.add_parser("decisions", help="decision-model calibration")
+    decisions_commands = decisions_parser.add_subparsers(dest="decisions_command", required=True)
+    cal = decisions_commands.add_parser(
+        "calibrate", help="fit a calibration record for one question version and model"
+    )
+    cal.add_argument("--question", required=True, help="the question version, NAME@vN")
+    cal.add_argument("--model", required=True, help="the exact model id the record is for")
+    cal.add_argument(
+        "--adverse", required=True, help="how answers read as adverse: when:false, options:A,B"
+    )
+    cal.add_argument("--out", required=True, help="the directory to write the record in")
+    cal.add_argument("--labels", help="a JSON-lines file of labelled examples (asks --client)")
+    cal.add_argument("--client", help="the decisions adapter for --labels, a JSON selection")
+    cal.add_argument("--phoenix", help="Phoenix's base URL, to read labelled decision spans")
+    cal.add_argument("--phoenix-ca", help="the CA bundle for --phoenix")
+    cal.add_argument("--project", default="governor", help="the Phoenix project")
+    cal.add_argument("--use", help="the use whose decision spans to read (with --phoenix)")
+    cal.add_argument("--label", default="adverse", help="the annotation name with the label")
+    cal.add_argument("--dataset-name", help="the Phoenix dataset to create")
+    cal.add_argument("--max-fpr", type=float, default=0.05, help="false positive rate target")
+    cal.add_argument("--max-miss", type=float, default=0.05, help="miss rate target")
+    cal.add_argument("--provisional", action="store_true", help="mark the record provisional")
+    cal.add_argument("--basis", help="the record's basis text (generated when omitted)")
     return parser
+
+
+def _calibrate(args: argparse.Namespace, out: TextIO) -> int:
+    try:
+        targets = FitTargets(max_false_positive_rate=args.max_fpr, max_miss_rate=args.max_miss)
+    except ValidationError as exc:
+        raise UsageError(str(exc)) from exc
+    client = _json_object(args.client, "--client") if args.client else None
+    request = decisions.CalibrateRequest(
+        question=args.question,
+        model=args.model,
+        adverse=args.adverse,
+        out=Path(args.out),
+        targets=targets,
+        provisional=args.provisional,
+        basis=args.basis,
+        labels=Path(args.labels) if args.labels else None,
+        client=client,
+        phoenix=args.phoenix,
+        project=args.project,
+        use=args.use,
+        label=args.label,
+        dataset_name=args.dataset_name,
+        phoenix_ca=args.phoenix_ca,
+    )
+    asyncio.run(decisions.run_calibrate(request, questions=decisions.all_questions(), out=out))
+    return EXIT_OK
 
 
 def _policy(args: argparse.Namespace, out: TextIO) -> int:
@@ -329,6 +385,12 @@ def run(
         try:
             return _policy(args, out)
         except (StartupError, ValueError) as exc:  # an unknown domain, an invalid lifecycle
+            print(f"mrg: {exc}", file=err)
+            return EXIT_USAGE
+    if args.command == "decisions":
+        try:
+            return _calibrate(args, out)
+        except (UsageError, decisions.CalibrateError, StartupError) as exc:
             print(f"mrg: {exc}", file=err)
             return EXIT_USAGE
     settings = settings or CliSettings()  # fields come from the environment

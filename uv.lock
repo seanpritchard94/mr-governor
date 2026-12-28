@@ -1342,6 +1342,7 @@ version = "0.1.0"
 source = { editable = "adapters/monitor-phoenix" }
 dependencies = [
     { name = "governor-core" },
+    { name = "httpx2" },
     { name = "openinference-semantic-conventions" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
@@ -1357,6 +1358,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "governor-core", editable = "packages/governor-core" },
+    { name = "httpx2", specifier = ">=2.18.2,<3" },
     { name = "openinference-semantic-conventions", specifier = ">=0.1.48,<0.2" },
     { name = "opentelemetry-api", specifier = ">=1.46.2,<2" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.46.2,<2" },
@@ -1374,8 +1376,11 @@ source = { editable = "apps/mrg-cli" }
 dependencies = [
     { name = "governor-core" },
     { name = "governor-data-science" },
+    { name = "governor-decisions-api" },
+    { name = "governor-decisions-llm-judge" },
     { name = "governor-example" },
     { name = "governor-gateway-agentgateway" },
+    { name = "governor-monitor-phoenix" },
     { name = "httpx2" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
@@ -1395,8 +1400,11 @@ dev = [
 requires-dist = [
     { name = "governor-core", editable = "packages/governor-core" },
     { name = "governor-data-science", editable = "domains/data-science" },
+    { name = "governor-decisions-api", editable = "adapters/decisions-api" },
+    { name = "governor-decisions-llm-judge", editable = "adapters/decisions-llm-judge" },
     { name = "governor-example", editable = "domains/example" },
     { name = "governor-gateway-agentgateway", editable = "adapters/gateway-agentgateway" },
+    { name = "governor-monitor-phoenix", editable = "adapters/monitor-phoenix" },
     { name = "httpx2", specifier = ">=2.18.2" },
     { name = "pydantic", specifier = ">=2.14.4,<3" },
     { name = "pydantic-settings", specifier = ">=2.16" },
