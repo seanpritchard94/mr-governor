@@ -15,10 +15,12 @@ from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from pydantic import ValidationError
 
+from governor_mcp_kit.fence import CALLER_SUB_HEADER
 from governor_mcp_kit.healthcheck import probe
 from governor_mcp_kit.http import ServeSettings, build_app, uvicorn_config
 from governor_mcp_kit.protocol import marks_of
-from governor_mcp_kit.server import KitServer
+from governor_mcp_kit.schemas import ToolOutput, ToolParams
+from governor_mcp_kit.server import KitServer, ToolContext
 
 
 def free_port() -> int:
@@ -111,3 +113,36 @@ def test_settings_require_tls_unless_plaintext_is_named(monkeypatch: pytest.Monk
     monkeypatch.setenv("MRG_MCP_PORT", "9443")
     monkeypatch.setenv("MRG_MCP_INSECURE_PLAINTEXT", "true")
     assert ServeSettings().port == 9443
+
+
+def test_the_fence_reads_the_caller_the_gateway_names_over_http(
+    tls: tuple[ServeSettings, trustme.CA],
+) -> None:
+    """The ``x-mrg-caller-sub`` header reaches the fence through the real HTTP transport."""
+    settings, _ = tls
+    kit = KitServer("example")
+
+    @kit.tool(params=ToolParams, description="Write one key.")
+    async def write(ctx: ToolContext, params: ToolParams) -> ToolOutput:
+        await ctx.ledger.put("written", True)
+        return ToolOutput(message="written")
+
+    context = ssl.create_default_context(cafile=str(settings.tls_ca_file))
+    url = f"https://127.0.0.1:{settings.port}/mcp"
+
+    async def as_caller(sub: str, tool: str, arguments: dict[str, object]) -> bool:
+        headers = {CALLER_SUB_HEADER: sub}
+        async with httpx2.AsyncClient(verify=context, headers=headers) as http:
+            async with Client(streamable_http_client(url, http_client=http)) as client:
+                result = await client.call_tool(tool, arguments)
+        return not result.is_error
+
+    async def body() -> None:
+        async with serving(kit, settings, [True]):
+            assert await as_caller(
+                "run-1/engine", "open_visit", {"visit": 1, "sub": "run-1/phase-1"}
+            )
+            assert not await as_caller("run-1/phase-0", "write", {}), "a stale visit's token"
+            assert await as_caller("run-1/phase-1", "write", {})
+
+    asyncio.run(body())

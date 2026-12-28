@@ -1,6 +1,6 @@
 # infra/compose
 
-The full mr-governor stack from one `compose.yaml` (plan 1.7, networks from 2.5), as of 2026-12-27. The gateway is still a pass-through: it checks no tokens and enforces no roles yet (2.3 adds both), so the stack runs scripted scenarios against a mock model only.
+The full mr-governor stack from one `compose.yaml` (plan 1.7, networks from 2.5, gateway enforcement from 2.3), as of 2026-12-27. The gateway checks every MCP request's token against the engine's JWKS and enforces the stack domain's compiled roles, run binding and tool-call limits (record 0017); the stack runs scripted scenarios against a mock model only.
 
 ```sh
 make stack-up                          # the example domain
@@ -30,8 +30,8 @@ flowchart LR
 
 | Service | What it is | Reached on |
 |---|---|---|
-| `init` | One shot, as root, before everything else (`init.sh`): the development CA and certificates (`infra/certs`), the run-store and dataset volumes, and the gateway's configuration with a fresh session key. | nothing |
-| `engine` | The run API, the workflow engine and the Docker launcher (`services/engine`). It alone holds the Docker socket, the run-store volume and the gateway's admin socket. | `https://localhost:8443` on the host's loopback |
+| `init` | One shot, as root, before everything else (`init.sh`): the development CA and certificates (`infra/certs`), the run-store and dataset volumes, the gateway's configuration rendered with a fresh session key and the domain's compiled policy (`MRG_DOMAIN`), the gateway's trust bundle (system CAs plus the stack CA, for the engine's JWKS), and a fresh access-log key that only the gateway and the engine can read. | nothing |
+| `engine` | The run API, the workflow engine and the Docker launcher (`services/engine`). It alone holds the Docker socket, the run-store volume and the gateway's admin socket. It serves the JWKS the gateway checks tokens against, and receives the gateway's access log (`POST /v1/logs`), which feeds its call log. | `https://localhost:8443` on the host's loopback |
 | `agent-worker` | The phase-run API and the reference runtime (`services/agent-worker`). It holds no provider key and no other credential. | the `control` network |
 | `agentgateway` | MCP on 3443 (one endpoint per run, `/runs/<run_id>/mcp`) and the LLM listener on 4443 (Anthropic's Messages API and OpenAI's Chat Completions API), with the provider keys (`infra/agentgateway`). Both listen only on its fixed `control` address; the admin API is a Unix socket. | `control`, `provider`, and each run's own network |
 | `mock-llm` | The default model provider: Anthropic's Messages API and OpenAI's Chat Completions API, answered from one script (`infra/mock-llm`, plan 3.6). The gateway sends it `claude-*` and `gpt-*` models. Its control API is for the tests. | `provider`; control on `127.0.0.1:18080` |
@@ -108,4 +108,4 @@ uv run mrg submit --launch '{"data_path": "/datasets/sample-classification"}' --
 
 Datasets go in `datasets/` (only the sample is tracked); `init` copies them into the datasets volume on each `up`, and a run names them under `/datasets`. The mock answers from the script loaded last (`PUT http://127.0.0.1:18080/_mock/script`, as `apps/mrg-cli/tests/compose/scenarios/` do), one turn per model call, on either wire protocol.
 
-`init` runs again on every `up` and rewrites the gateway's configuration, which drops any run registered on it, so do not `up` while a run is going.
+Start order: `init`, then the engine (healthy), then the gateway, which needs the engine's JWKS and access-log endpoint, then the worker. `init` runs again on every `up` and rewrites the gateway's configuration and the access-log key, which drops any run registered on it, so do not `up` while a run is going.

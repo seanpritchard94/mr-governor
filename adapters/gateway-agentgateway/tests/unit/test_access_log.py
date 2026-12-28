@@ -8,6 +8,7 @@ foreign-run token, a bad token, an ``initialize`` and a model call.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -39,7 +40,7 @@ TOKEN = {
 MCP = {"listener": "mcp", "protocol": "mcp", "jwt.sub": "run-a/phase-1"}
 
 
-def _record(offset_ms: int, attrs: dict[str, str | int]) -> LogRecord:
+def _record(offset_ms: int, attrs: Mapping[str, str | int]) -> LogRecord:
     values = [
         KeyValue(
             key=k,
@@ -145,7 +146,7 @@ def test_a_failed_call_is_an_error() -> None:
     [RATE_LIMITED, FOREIGN, BAD_TOKEN, INITIALIZE, MODEL, {**ALLOWED, "mcp_tool": "no-slash"}],
     ids=["rate-limited", "foreign-run", "bad-token", "initialize", "model", "unqualified"],
 )
-def test_other_requests_are_not_calls(attrs: dict[str, str | int]) -> None:
+def test_other_requests_are_not_calls(attrs: Mapping[str, str | int]) -> None:
     (entry,) = decode_export(_export(_record(0, attrs)))
     assert call_record(entry) is None
 

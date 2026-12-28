@@ -208,9 +208,15 @@ class Visit(_Strict):
         return (*turns, finish(self.trigger, arguments=self.finish_arguments()))
 
     def mock_turns(self) -> list[MockTurn]:
-        """The same turns for the compose stack's mock provider."""
+        """The same turns for the compose stack's mock provider.
+
+        A call the gateway must refuse is outside the phase's role, so the
+        gateway does not offer it (2.3): the mock names it anyway, as a model
+        that strays would, and the gateway refuses the call.
+        """
         turns = [
-            MockTurn(calls=(MockCall(name=c.qualified, arguments=c.args),)) for c in self.expanded()
+            MockTurn(calls=(MockCall(name=c.qualified, arguments=c.args, unoffered=c.denied),))
+            for c in self.expanded()
         ]
         done = {"trigger": self.trigger, **self.finish_arguments()}
         return [*turns, MockTurn(calls=(MockCall(name=FINISH_TOOL, arguments=done),))]

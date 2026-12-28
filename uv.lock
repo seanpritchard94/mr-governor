@@ -1031,6 +1031,7 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "governor-testkit" },
+    { name = "types-protobuf" },
 ]
 
 [package.metadata]
@@ -1051,7 +1052,10 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
-dev = [{ name = "governor-testkit", editable = "packages/governor-testkit" }]
+dev = [
+    { name = "governor-testkit", editable = "packages/governor-testkit" },
+    { name = "types-protobuf", specifier = ">=6.30" },
+]
 
 [[package]]
 name = "governor-example"
@@ -1106,6 +1110,7 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "governor-testkit" },
+    { name = "types-protobuf" },
     { name = "types-pyyaml" },
 ]
 
@@ -1122,6 +1127,7 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "governor-testkit", editable = "packages/governor-testkit" },
+    { name = "types-protobuf", specifier = ">=6.30" },
     { name = "types-pyyaml", specifier = ">=6.0" },
 ]
 
@@ -3552,6 +3558,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/ee/9f/c5201d42a484c061e528825fc8e2d565f5abd50a4ced6fb7d29c4ec99b2b/truststore-0.10.5.tar.gz", hash = "sha256:30d36967ccaded5cbb38d602c433f53600036c79d502f4533a49b60a03bbefcd", size = 28091, upload-time = "2026-10-12T22:27:31.808Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/51/e9/3a7820be2bb0fe53b6bc9c3be26d3d1158004e4c3ab953aa6840b955b1e9/truststore-0.10.5-py3-none-any.whl", hash = "sha256:9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c", size = 19017, upload-time = "2026-10-12T22:27:30.377Z" },
+]
+
+[[package]]
+name = "types-protobuf"
+version = "7.37.0.20261227"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/0d/6f/2e8a78fac77d9185baa38433f15d4882bc31c01377c5e873867764d6130f/types_protobuf-7.37.0.20261227.tar.gz", hash = "sha256:6d1478cd9d961d04e5933623f4f9d9f47076a88590e49ae34fcd7e4a36fb51ae", size = 72185, upload-time = "2026-12-27T07:55:31.168Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ff/9e/2ef8f0dbb720feb8878b72694b097822bc49213348ee2956e637c891e3d7/types_protobuf-7.37.0.20261227-py3-none-any.whl", hash = "sha256:1ee0f0ff11c320ee7427c581fd06fed15f88068518e6ec247f74524e47f36fb6", size = 90448, upload-time = "2026-12-27T07:55:29.894Z" },
 ]
 
 [[package]]

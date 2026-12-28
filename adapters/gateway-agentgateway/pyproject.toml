@@ -20,7 +20,7 @@ dependencies = [
 agentgateway = "governor_gateway_agentgateway.loader:load"
 
 [dependency-groups]
-dev = ["governor-testkit", "types-pyyaml>=6.0"]
+dev = ["governor-testkit", "types-protobuf>=6.30", "types-pyyaml>=6.0"]
 
 [tool.uv.sources]
 governor-core = { workspace = true }

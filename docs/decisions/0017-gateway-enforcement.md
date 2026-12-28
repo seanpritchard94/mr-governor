@@ -97,6 +97,16 @@ for the JWKS (2.1 item 4) and hybrid storage (1.7 item 4).
    reload still resets the gateway's tool-call buckets (record 0001); reloads
    are allowed mid-run, because every launch and removal is one, and the
    refresh check against the streamed call log stays the binding control.
+9. **The visit fence checks the caller's `sub`** (settles the 2.3 part of
+   open finding 10). The launcher's `target_policies` make the gateway set
+   `x-mrg-caller-sub` from the verified token on every request to a tool
+   server (measured: a value the client sent is overwritten). The MCP kit
+   refuses a fenced call whose caller is neither the open visit's `sub` nor
+   the caller that opened the visit (the engine's token), with
+   `visit_closed`, so a finished visit's token cannot change the next
+   visit's ledger. The header is trusted because only the gateway reaches a
+   tool server (record 0012). A call with no header (an in-process server)
+   is checked for an open visit only.
 
 ## Consequences
 
