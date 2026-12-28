@@ -521,7 +521,7 @@ def _worker(pack: DataSciencePack, scripts: VisitScripts) -> Iterator[str]:
     def open_session(spec: PhaseSpec) -> AbstractAsyncContextManager[ToolSession]:
         return open_mcp_session(str(spec.mcp_url), spec.token, jobs=HTTP_JOBS)
 
-    def runtime(bus: EventBus) -> AgentRuntime:
+    def runtime(bus: EventBus, spec: PhaseSpec) -> AgentRuntime:
         return ScriptedRuntime(scripts, _reference(open_session, bus))
 
     app = create_app(PhaseRunService(runtime, wiring.hooks))

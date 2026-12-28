@@ -16,6 +16,7 @@ from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import SpanKind as OtelSpanKind
+from pydantic import HttpUrl
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
@@ -24,6 +25,7 @@ from starlette.routing import Route
 from governor_core.ports.monitor import AsgiTracing, NoopMonitor, SpanKind
 from governor_monitor_phoenix.content import CaptureContent, ContentPolicy
 from governor_monitor_phoenix.monitor import PhoenixMonitor, instrument_http_clients
+from governor_monitor_phoenix.options import PhoenixOptions
 
 _TRACE = "4bf92f3577b34da6a3ce929d0e0e4736"
 _PARENT = "00f067aa0ba902b7"
@@ -182,3 +184,31 @@ def test_http_clients_carry_the_current_span(
     assert client_span.parent.span_id == tool_span.context.span_id
     assert client_span.context is not None
     assert seen == [f"00-{_TRACE}-{format(client_span.context.span_id, '016x')}-01"]
+
+
+def test_shutdown_undoes_the_http_instrumentation_it_made() -> None:
+    instrumentor = HTTPX2ClientInstrumentor()
+    if instrumentor.is_instrumented_by_opentelemetry:
+        instrumentor.uninstrument()
+    options = PhoenixOptions(endpoint=HttpUrl("http://127.0.0.1:9/v1/traces"))
+    first = PhoenixMonitor.from_options(options)
+    second = PhoenixMonitor.from_options(options)
+    assert instrumentor.is_instrumented_by_opentelemetry
+    second.shutdown()
+    assert instrumentor.is_instrumented_by_opentelemetry, (
+        "only the monitor that instrumented undoes it"
+    )
+    first.shutdown()
+    assert not instrumentor.is_instrumented_by_opentelemetry
+
+
+def test_an_empty_carrier_keeps_the_current_span(
+    monitor: PhoenixMonitor, exporter: InMemorySpanExporter
+) -> None:
+    with monitor.span("phase", SpanKind.PHASE), monitor.attach({}):
+        with monitor.span("tool", SpanKind.TOOL):
+            pass
+    spans = {s.name: s for s in exporter.get_finished_spans()}
+    assert spans["tool"].parent is not None
+    assert spans["phase"].context is not None
+    assert spans["tool"].parent.span_id == spans["phase"].context.span_id

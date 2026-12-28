@@ -171,6 +171,7 @@ def test_a_visits_spans_nest_under_the_engines_phase_span(
     assert llm[0].model_calls, "the call is recorded for evaluators"
     for span in (tool, *llm):
         assert isinstance(phase, RecordedSpan)
+        assert span.attributes["governor.workflow_id"] == RUN
         assert span.trace_id == phase.trace_id
         assert span.remote_parent_id == phase.span_id
 

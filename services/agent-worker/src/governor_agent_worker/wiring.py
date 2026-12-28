@@ -44,36 +44,39 @@ from governor_core.ports.runtime import AgentRuntime, PhaseSpec
 from governor_core.ports.tools import TOOL_SESSION_PORT, ToolSession
 from governor_core.registry import Registry
 from governor_core.telemetry import PHASE, RUN_ID, PhaseAttr
+from governor_core.types.json import JsonValue
 from governor_runtime.mcp_session import open_mcp_session
 from governor_runtime.runtime import REFERENCE_CAPABILITIES, ReferenceRuntime
 from governor_runtime.token_refresh import RefreshingBearer
 
-__all__ = ["VisitWiring", "build_app", "monitored_sessions", "phase_session", "wire"]
+__all__ = [
+    "VisitWiring",
+    "build_app",
+    "monitored_sessions",
+    "phase_session",
+    "visit_attributes",
+    "wire",
+]
 
 type SessionOpener = Callable[[PhaseSpec], AbstractAsyncContextManager[ToolSession]]
 
 
-def monitored_sessions(open_session: SessionOpener, monitor: Monitor) -> SessionOpener:
-    """``open_session`` with each session's tool calls wrapped in ``Monitoring``.
+def visit_attributes(spec: PhaseSpec) -> dict[str, JsonValue]:
+    """The run, phase and visit every worker span of ``spec``'s visit carries, so
+    its spans can be filtered by them (and Phoenix groups them by session)."""
+    return {RUN_ID: spec.run_id, PHASE: spec.phase, PhaseAttr.VISIT: spec.visit}
 
-    Each tool span carries the visit's run, phase and visit, so it can be
-    found by them while it is not yet nested under its phase span.
-    """
+
+def monitored_sessions(open_session: SessionOpener, monitor: Monitor) -> SessionOpener:
+    """``open_session`` with each session's tool calls wrapped in ``Monitoring``,
+    each tool span carrying :func:`visit_attributes`."""
 
     @asynccontextmanager
     async def opened(spec: PhaseSpec) -> AsyncIterator[ToolSession]:
         async with open_session(spec) as session:
             yield decorate(
                 session,
-                Monitoring(
-                    monitor,
-                    SpanKind.TOOL,
-                    attributes={
-                        RUN_ID: spec.run_id,
-                        PHASE: spec.phase,
-                        PhaseAttr.VISIT: spec.visit,
-                    },
-                ),
+                Monitoring(monitor, SpanKind.TOOL, attributes=visit_attributes(spec)),
                 port=TOOL_SESSION_PORT.name,
                 methods=("call_tool",),
             )
@@ -122,12 +125,7 @@ class VisitWiring:
         max_tokens: int = 4096,
     ) -> None:
         self.monitor: Monitor = monitor or NoopMonitor()
-        self._model: ModelClient = decorate(
-            model,
-            Monitoring(self.monitor, SpanKind.LLM),
-            port=MODEL_PORT.name,
-            methods=("complete",),
-        )
+        self._model = model
         self._domain = domain
         self._open_session = monitored_sessions(open_session, self.monitor)
         self._lifecycle = domain.lifecycle() if domain is not None else None
@@ -159,9 +157,17 @@ class VisitWiring:
             )
         )
 
-    def runtime(self, bus: EventBus) -> AgentRuntime:
-        return ReferenceRuntime(
+    def runtime(self, bus: EventBus, spec: PhaseSpec) -> AgentRuntime:
+        # Each visit's model calls get an LLM span carrying its run, phase and
+        # visit, as its tool spans do (plan 3.4).
+        model = decorate(
             self._model,
+            Monitoring(self.monitor, SpanKind.LLM, attributes=visit_attributes(spec)),
+            port=MODEL_PORT.name,
+            methods=("complete",),
+        )
+        return ReferenceRuntime(
+            model,
             self._open_session,
             bus,
             success_trigger=self._success,

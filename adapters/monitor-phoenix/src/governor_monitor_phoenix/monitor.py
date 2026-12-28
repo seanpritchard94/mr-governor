@@ -53,7 +53,7 @@ from opentelemetry.instrumentation.httpx import HTTPX2ClientInstrumentor
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
-from opentelemetry.trace import Status, StatusCode
+from opentelemetry.trace import Status, StatusCode, get_current_span
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 from opentelemetry.util.types import AttributeValue
 
@@ -266,12 +266,17 @@ class _PhoenixSpan:
 class PhoenixMonitor:
     """A ``Monitor`` that exports OpenInference-flavoured spans to Phoenix."""
 
-    def __init__(self, tracer_provider: TracerProvider, policy: ContentPolicy) -> None:
+    def __init__(
+        self, tracer_provider: TracerProvider, policy: ContentPolicy, *, traces_http: bool = False
+    ) -> None:
         self._provider = tracer_provider
         self._tracer: Tracer = tracer_provider.get_tracer("governor")
         self._policy = policy
         self._swallow = _Swallow()
         self._closed = False
+        # Whether this monitor instrumented the process's httpx2 clients, so
+        # shutdown undoes it and no client keeps tracing into a closed provider.
+        self._traces_http = traces_http
 
     @classmethod
     def from_options(cls, options: PhoenixOptions) -> PhoenixMonitor:
@@ -289,9 +294,8 @@ class PhoenixMonitor:
         # is not set as the global one, so other OpenTelemetry users in the
         # process (the MCP SDK, say) do not export into this project.
         provider.add_span_processor(BatchSpanProcessor(exporter))
-        if options.trace_http:
-            instrument_http_clients(provider)
-        return cls(provider, options.content_policy())
+        traces_http = bool(options.trace_http and instrument_http_clients(provider))
+        return cls(provider, options.content_policy(), traces_http=traces_http)
 
     def span(
         self,
@@ -354,9 +358,11 @@ class PhoenixMonitor:
     def _attach(self, carrier: Mapping[str, str]) -> Iterator[None]:
         token = None
         try:
-            # A malformed traceparent extracts to an empty context, so spans
-            # opened below start their own trace, as without a carrier.
-            token = otel_context.attach(_PROPAGATOR.extract(dict(carrier)))
+            extracted = _PROPAGATOR.extract(dict(carrier))
+            # An empty or malformed carrier attaches nothing (the port's
+            # contract): the current context, and any span in it, stays.
+            if get_current_span(extracted).get_span_context().is_valid:
+                token = otel_context.attach(extracted)
         except Exception:
             self._swallow("attach")
         try:
@@ -384,13 +390,18 @@ class PhoenixMonitor:
             return
         self._closed = True
         try:
+            if self._traces_http:
+                HTTPX2ClientInstrumentor().uninstrument()
+        except Exception:
+            self._swallow("uninstrument")
+        try:
             self._provider.force_flush()
             self._provider.shutdown()
         except Exception:
             self._swallow("shutdown")
 
 
-def instrument_http_clients(provider: TracerProvider) -> None:
+def instrument_http_clients(provider: TracerProvider) -> bool:
     """Trace every ``httpx2`` client in the process against ``provider``.
 
     Each request gets a client span and a W3C ``traceparent`` header naming
@@ -398,9 +409,12 @@ def instrument_http_clients(provider: TracerProvider) -> None:
     trace. The global propagator is set to W3C trace context only, whatever
     ``OTEL_PROPAGATORS`` says, so nothing else (baggage) leaves the process.
     Instrumenting is process-wide and happens once: a second monitor in the
-    same process keeps the first one's provider.
+    same process keeps the first one's provider. Returns whether this call
+    instrumented, so only that monitor's shutdown undoes it.
     """
     propagate.set_global_textmap(_PROPAGATOR)
     instrumentor = HTTPX2ClientInstrumentor()
-    if not instrumentor.is_instrumented_by_opentelemetry:
-        instrumentor.instrument(tracer_provider=provider)
+    if instrumentor.is_instrumented_by_opentelemetry:
+        return False
+    instrumentor.instrument(tracer_provider=provider)
+    return True

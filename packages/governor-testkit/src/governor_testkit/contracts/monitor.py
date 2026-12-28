@@ -97,6 +97,17 @@ class MonitorContract:
             with monitor.attach(carrier), monitor.span("tool", SpanKind.TOOL):
                 pass
 
+    def test_an_empty_or_malformed_carrier_keeps_the_current_span(self, monitor: Monitor) -> None:
+        for carrier in ({}, {"traceparent": "not a traceparent"}):
+            outer: dict[str, str] = {}
+            inner: dict[str, str] = {}
+            with monitor.span("phase", SpanKind.PHASE):
+                monitor.inject(outer)
+                with monitor.attach(carrier), monitor.span("tool", SpanKind.TOOL):
+                    monitor.inject(inner)
+            if "traceparent" in outer:
+                assert inner["traceparent"].split("-")[1] == outer["traceparent"].split("-")[1]
+
     def test_attach_continues_the_carriers_trace(self, monitor: Monitor) -> None:
         trace_id = "4bf92f3577b34da6a3ce929d0e0e4736"
         remote = {"traceparent": f"00-{trace_id}-00f067aa0ba902b7-01"}

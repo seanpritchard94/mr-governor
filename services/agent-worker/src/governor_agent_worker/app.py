@@ -48,8 +48,8 @@ __all__ = ["HooksFactory", "PhaseRunService", "RuntimeFactory", "UnknownPhaseErr
 
 _log = logging.getLogger(__name__)
 
-type RuntimeFactory = Callable[[EventBus], AgentRuntime]
-"""Builds the runtime for one visit, publishing to that visit's bus."""
+type RuntimeFactory = Callable[[EventBus, PhaseSpec], AgentRuntime]
+"""Builds the runtime for one visit (its spec), publishing to that visit's bus."""
 
 type HooksFactory = Callable[[PhaseSpec], PhaseHooks]
 """Builds a fresh gate chain for one visit."""
@@ -116,7 +116,7 @@ class PhaseRunService:
         run = _Run(id=uuid.uuid4().hex, spec=spec)
         bus = EventBus()
         bus.subscribe(ToolCalled, run.add)
-        runtime = self._runtime(bus)
+        runtime = self._runtime(bus, spec)
         self._runs[run.id] = run
         run.task = asyncio.create_task(self._drive(run, runtime, hooks), name=f"phase-run-{run.id}")
         self._forget_old()
