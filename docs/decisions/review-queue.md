@@ -755,3 +755,5 @@ memory-service triages each redacted write with `memory.durable-specific@v1` ([r
     - Fixed: a misleading log message.
     - Open, minor: one two-minute memory token covers a batch of up to 20 calls with 30 s timeouts each, so a very slow memory-service can see it expire mid-batch. The rest of the batch retries, and nothing is lost. Settle by minting per call or sizing the TTL to the batch.
     - Nothing touched the security boundary, run isolation or the audit record.
+15. **Review round 2** (inline, on the round-1 fix plus the wiring) found nothing new. After the fix: compose (example) 9 passed again, and the stack was taken down; the unit and contract suites passed.
+16. **Left open, not merged: CI blocked** (GitHub Actions billing); PR #55 carries `ci-blocked` and `compose`, and is stacked on #34, #42, #37, #43, #51, #39, #44 and #52. **For the person:** merge those first, then merge origin/main here (record numbers 0018 to 0023 may need renumbering on their branches), rerun CI and merge once green.
