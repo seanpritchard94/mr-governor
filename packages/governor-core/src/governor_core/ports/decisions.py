@@ -60,7 +60,10 @@ class QuestionKind(StrEnum):
 
 
 class Question(FrozenModel):
-    """One typed question. ``options`` are the choices or the levels, in order."""
+    """One typed question. ``options`` are the choices, or a score's levels from lowest to highest.
+
+    Questions are data, kept in a ``QuestionCatalog`` (``governor_core.questions``).
+    """
 
     name: str = Field(pattern=r"^[a-z][a-z0-9_.-]*$")
     version: PositiveInt
@@ -77,6 +80,11 @@ class Question(FrozenModel):
         if len(set(self.options)) != len(self.options):
             raise ValueError("a question's options must be distinct")
         return self
+
+    @property
+    def ref(self) -> str:
+        """``name@v<version>``: how spans and calibration records name this question."""
+        return f"{self.name}@v{self.version}"
 
 
 class DecisionInput(FrozenModel):
