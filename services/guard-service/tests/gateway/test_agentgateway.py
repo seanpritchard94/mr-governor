@@ -269,7 +269,9 @@ def compiled_processor() -> Json:
     marked risky, as a domain pack's catalog marks it. With no jwtAuth here,
     a test header stands in for ``jwt.sub``; ``tool`` and ``risky`` are as compiled."""
     tools = frozenset(QualifiedTool.parse(f"tools/{t}") for t in ("echo", "readme", "key"))
-    policy = PolicyModel(roles={}, catalog=tools, risky={QualifiedTool.parse("tools/key")})
+    policy = PolicyModel(
+        roles={}, catalog=tools, risky=frozenset({QualifiedTool.parse("tools/key")})
+    )
     processor = guardrail_processor(policy)
     assert processor["metadata"]["sub"] == "jwt.sub"
     processor["metadata"]["sub"] = f'request.headers["{TEST_SUB_HEADER}"]'
