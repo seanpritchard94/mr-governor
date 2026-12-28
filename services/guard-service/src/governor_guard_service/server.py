@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 from pathlib import Path
 
 import grpc
@@ -67,4 +68,8 @@ async def _serve(runtime: GuardServiceRuntime) -> None:
 
 
 def serve() -> None:
+    # Shadow verdicts are logged at info (``screening``): without this they
+    # would never reach the container's log, and shadow mode would record
+    # nothing.
+    logging.basicConfig(level=logging.INFO)
     asyncio.run(_serve(build()))
