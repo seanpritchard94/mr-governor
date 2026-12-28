@@ -12,7 +12,7 @@ Test support for mr-governor (plan 0.6). Only tests import it: a service or adap
 | `governor_testkit.engine` | The engine's ports wired to the fake gateway: `GatewayLauncher` (mounts a run's servers, from a sync or async factory), `GatewaySessions`, `GatewayDispatcher` and the stand-in `ledger_server`. |
 | `governor_testkit.gateway.http` | `HttpGateway`, the fake gateway served over HTTP in agentgateway's shape, and `serve_asgi` for any ASGI app on an ephemeral port. |
 | `governor_testkit.decisions` | `ScriptedDecisionClient`: answers by question name, checked against each question's kind and options. |
-| `governor_testkit.monitor` | `InMemoryMonitor`, ported from GOVERNOR, with `inject` writing a `traceparent`. |
+| `governor_testkit.monitor` | `InMemoryMonitor`, ported from GOVERNOR, with `inject` writing a `traceparent` and `attach` continuing one (`RecordedSpan.remote_parent_id`). |
 | `governor_testkit.events` | `EventSink`: records every event published on an `EventBus`. |
 | `governor_testkit.stores` | `FakeRunStore` (write log, failure injection, a read-only view) and `FakeCallLog` (spend by subject). |
 | `governor_testkit.credentials` | `FakeCredentialIssuer`, whose tokens the fake gateway reads, so a test can run the real mint-then-call path. |

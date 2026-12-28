@@ -371,7 +371,12 @@ class PhoenixMonitor:
     def trace_asgi(self, app: AsgiApp) -> AsgiApp:
         """``app`` with a server span per request, continuing the caller's ``traceparent``."""
         return OpenTelemetryMiddleware(
-            app, excluded_urls=_UNTRACED_PATHS, tracer_provider=self._provider
+            app,
+            excluded_urls=_UNTRACED_PATHS,
+            tracer_provider=self._provider,
+            # One span per request, not one per ASGI message (an event
+            # stream would otherwise add a span per event sent).
+            exclude_spans=["receive", "send"],
         )
 
     def shutdown(self) -> None:

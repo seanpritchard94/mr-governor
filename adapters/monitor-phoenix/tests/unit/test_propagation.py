@@ -131,8 +131,9 @@ def test_trace_asgi_continues_the_callers_traceparent(
             assert (await client.get("/healthz")).status_code == 200
 
     asyncio.run(call())
-    servers = [s for s in exporter.get_finished_spans() if s.kind is OtelSpanKind.SERVER]
-    assert len(servers) == 1, "the health probe gets no span"
+    spans = exporter.get_finished_spans()
+    assert len(spans) == 1, "one span per request, none per ASGI message or health probe"
+    servers = [s for s in spans if s.kind is OtelSpanKind.SERVER]
     (server,) = servers
     assert _hex_trace(server) == _TRACE
     assert _hex_parent(server) == _PARENT

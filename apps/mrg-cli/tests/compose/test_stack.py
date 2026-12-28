@@ -77,9 +77,9 @@ def _load_script(name: str) -> None:
 def _spans(run_id: str, wanted: set[str], timeout: float = 60.0) -> list[Json]:
     """The run's spans in Phoenix, once every name in ``wanted`` has arrived.
 
-    The engine's run and phase spans share the run span's trace; the worker's
-    tool spans start their own traces (until Phase 3 propagates the context)
-    and carry the run id as an attribute.
+    Every span of the run shares the run span's trace (plan 3.4): the
+    engine's run and phase spans, the worker's model and tool spans, and the
+    gateway's spans. Traces are found by the run id on any of their spans.
     """
     deadline = time.monotonic() + timeout
     while True:
@@ -159,6 +159,41 @@ def test_an_example_run_passes_through_compose(tmp_path: Path) -> None:
     names = {s["name"] for s in spans}
     assert {"governor.workflow", "phase.Collect", "phase.Write"} <= names  # engine spans
     assert {"list_facts", "add_note", "write_draft", "score_draft"} <= names  # worker spans
+    _check_nesting(spans, phases={"phase.Collect", "phase.Write"})
+
+
+def _check_nesting(spans: list[Json], *, phases: set[str]) -> None:
+    """Worker and gateway spans nest under the engine's phase spans (plan 3.4, M3 exit)."""
+    by_id = {s["context"]["span_id"]: s for s in spans}
+
+    def phase_of(span: Json) -> str | None:
+        while span is not None:
+            if span["name"] in phases:
+                return str(span["name"])
+            span = by_id.get(span.get("parent_id") or "")
+        return None
+
+    worker_tools = [
+        s for s in spans if s["span_kind"] == "TOOL" and "governor.tool.target" in s["attributes"]
+    ]
+    worker_llm = [s for s in spans if s["name"] == "model.complete"]
+    gateway_tools = [s for s in spans if s["name"].startswith("tools/call ")]
+    gateway_llm = [s for s in spans if s["name"] == "POST /v1/messages"]
+    for group in (worker_tools, worker_llm, gateway_llm):
+        assert group, "every kind of span arrived"
+        assert all(phase_of(s) is not None for s in group), [s["name"] for s in group]
+    # The gateway's span for each agent tool call is a descendant of the worker's tool span.
+    agent_calls = [s for s in gateway_tools if phase_of(s) is not None and _under(s, by_id, "TOOL")]
+    assert len(agent_calls) >= len(worker_tools)
+
+
+def _under(span: Json, by_id: dict[str, Json], kind: str) -> bool:
+    parent = by_id.get(span.get("parent_id") or "")
+    while parent is not None:
+        if parent["span_kind"] == kind and "governor.tool.target" in parent["attributes"]:
+            return True
+        parent = by_id.get(parent.get("parent_id") or "")
+    return False
 
 
 @pytest.mark.skipif(DOMAIN != "data-science", reason="the stack serves another domain")
@@ -197,3 +232,5 @@ def test_a_data_science_run_passes_through_compose(tmp_path: Path) -> None:
     assert "Test balanced_accuracy:" in output
     assert "CV mean:" in output
     assert "job_id" not in output
+    phases = ("EDA", "Cleaning", "FeatureEngineering", "Modeling", "Tuning", "Evaluation")
+    _check_nesting(spans, phases={f"phase.{p}" for p in phases})

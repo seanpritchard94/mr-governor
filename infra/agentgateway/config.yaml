@@ -53,6 +53,11 @@ frontendPolicies:
   # calls carry the gateway span as parent. Requests without one are not
   # sampled. OTLP over HTTPS to Phoenix, verified against the development
   # CA, into the same Phoenix project as the engine's and the worker's spans.
+  # The worker's own LLM span is the record evaluators score (architecture
+  # 7.4). The gateway's LLM span also carries OpenInference token counts,
+  # which agentgateway 1.8.1 adds at export, so `remove` cannot drop them:
+  # Phoenix's per-trace token and cost totals count each model call twice
+  # (review queue, 3.4).
   tracing:
     host: phoenix:6006
     protocol: http
