@@ -40,7 +40,7 @@ flowchart LR
 
 Networks: `control` (engine, worker, gateway), `tools` (`mrg-tools`: the gateway and the launched tool servers), `provider` (the gateway and the mock) and `telemetry` (Phoenix and the two span exporters, the engine and the worker; tool servers never join it, review queue 1.6 item 6). This is a first cut of 2.5's isolation, not its enforcement: the gateway's admin API listens on all of the gateway's networks, so the worker and the launched tool servers can reach it, and tool servers can reach the LLM listener, until 2.5 (review queue, 1.7 item 7).
 
-Volumes: `mrg-certs` (the CA and one directory per service; each service mounts only its own and `ca/`), `mrg-runstore` (`runstore-fs`'s three trees, owned by uid 10001), `mrg-datasets` (a copy of `datasets/`, mounted read-only at `/datasets` in each ds-tools container), the gateway's writable configuration, and Phoenix's data. The launcher mounts the first three into launched containers by name, so they have fixed names and one stack runs per Docker host.
+Volumes: `mrg-certs` (the CA and one directory per service; each service mounts only its own and `ca/`), `mrg-runstore` (`runstore-fs`'s three trees, owned by uid 10001), `mrg-datasets` (a copy of `datasets/`, mounted read-only at `/datasets` in each ds-tools container), the gateway's writable configuration, the engine's signing keys (`engine-keys`, mounted only by the engine, for `identity-local`, plan 2.1), and Phoenix's data. The launcher mounts the first three into launched containers by name, so they have fixed names and one stack runs per Docker host.
 
 ## TLS
 

@@ -176,6 +176,7 @@ class World:
             launcher=GatewayLauncher(gateway, self.server),
             sessions=sessions,
             issuer=self.issuer,
+            call_log=gateway.call_log,
             run_store=self.store,
             pricing=PriceTable({model_id: ModelPrice(input=1, output=2)}),
             monitor=InMemoryMonitor(),

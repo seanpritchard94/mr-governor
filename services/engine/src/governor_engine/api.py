@@ -14,6 +14,13 @@
   fetch a run's results (plan 1.7). ``GET /runs/{run_id}/files/{tree}/{name}``
   returns one entry's bytes. Checkpoints are never served. ``400`` for a bad
   run id, tree or name; ``404`` for a missing entry.
+- ``GET /.well-known/jwks.json``: the public keys the gateway verifies
+  tokens against (architecture 7.1), with a short ``max-age`` so a new key
+  reaches every gateway before it signs (``JWKS_MAX_AGE_SECONDS``).
+- ``POST /tokens/refresh``: renew a phase token, presented as the bearer
+  token (plan 2.1). ``200`` with ``{"token", "expires_at"}``; ``401`` for a
+  missing, unknown or expired token; ``403`` with a ``reason`` when the
+  visit has ended, its deadline has passed or its budget is spent.
 
 Served over HTTPS when the settings name a certificate (architecture 9).
 """
@@ -23,13 +30,20 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import SecretStr, TypeAdapter, ValidationError
 from sse_starlette import EventSourceResponse, ServerSentEvent
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
+from governor_core.engine.tokens import (
+    RefreshRefusal,
+    TokenRefreshError,
+    TokenRefreshResponse,
+    VisitTokens,
+)
+from governor_core.ports.credentials import JWKS_MAX_AGE_SECONDS, CredentialIssuer
 from governor_core.ports.run_store import EntryNotFoundError, RunStoreError, StoreTree
 from governor_core.types.ids import RunId
 from governor_engine.runs import (
@@ -43,6 +57,8 @@ from governor_engine.runs import (
 __all__ = ["build_app"]
 
 _RUN_ID: TypeAdapter[str] = TypeAdapter(RunId)
+_UNAUTHENTICATED = frozenset({RefreshRefusal.UNKNOWN_TOKEN, RefreshRefusal.EXPIRED})
+_BEARER = "bearer "
 
 
 def _json(model_json: str, status: int = 200) -> Response:
@@ -58,8 +74,14 @@ def build_app(
     *,
     unavailable: str = "",
     on_shutdown: Callable[[], Awaitable[None]] | None = None,
+    issuer: CredentialIssuer | None = None,
+    tokens: VisitTokens | None = None,
 ) -> Starlette:
-    """The API over ``manager``; ``None`` serves only health and answers 503 elsewhere."""
+    """The API over ``manager``; ``None`` serves only health and answers 503 elsewhere.
+
+    ``issuer`` serves the JWKS and ``tokens`` the refresh endpoint; each
+    answers 503 without one.
+    """
 
     async def healthz(request: Request) -> Response:
         return PlainTextResponse("ok\n")
@@ -167,6 +189,37 @@ def build_app(
             return _error(500, f"the run store could not read the entry: {exc}")
         return Response(data, media_type="application/octet-stream")
 
+    async def jwks(request: Request) -> Response:
+        if issuer is None:
+            return _error(503, "the engine has no token issuer configured")
+        return JSONResponse(
+            await issuer.jwks(),
+            headers={"Cache-Control": f"public, max-age={JWKS_MAX_AGE_SECONDS}"},
+        )
+
+    async def refresh(request: Request) -> Response:
+        if tokens is None:
+            return _error(503, "the engine issues no phase tokens")
+        header = request.headers.get("authorization", "")
+        presented = header[len(_BEARER) :].strip() if header.lower().startswith(_BEARER) else ""
+        if not presented:
+            return _unauthenticated("a bearer token is required")
+        try:
+            renewed = await tokens.refresh(SecretStr(presented))
+        except TokenRefreshError as exc:
+            if exc.reason in _UNAUTHENTICATED:
+                return _unauthenticated(str(exc))
+            body: dict[str, str] = {"error": str(exc), "reason": exc.reason.value}
+            if exc.dimension is not None:
+                body["dimension"] = exc.dimension.value
+            return JSONResponse(body, status_code=403)
+        reply = TokenRefreshResponse(token=renewed.token, expires_at=renewed.expires_at)
+        return Response(
+            reply.to_wire(),
+            media_type="application/json",
+            headers={"Cache-Control": "no-store"},
+        )
+
     @asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncIterator[None]:
         try:
@@ -179,6 +232,8 @@ def build_app(
         lifespan=lifespan,
         routes=[
             Route("/healthz", healthz, methods=["GET"]),
+            Route("/.well-known/jwks.json", jwks, methods=["GET"]),
+            Route("/tokens/refresh", refresh, methods=["POST"]),
             Route("/runs", submit, methods=["POST"]),
             Route("/runs/{run_id}", status, methods=["GET"]),
             Route("/runs/{run_id}", cancel, methods=["DELETE"]),
@@ -187,6 +242,10 @@ def build_app(
             Route("/runs/{run_id}/files/{tree}/{name:path}", read_file, methods=["GET"]),
         ],
     )
+
+
+def _unauthenticated(message: str) -> JSONResponse:
+    return JSONResponse({"error": message}, status_code=401, headers={"WWW-Authenticate": "Bearer"})
 
 
 class _Unavailable(Exception):
