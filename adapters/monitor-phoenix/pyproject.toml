@@ -12,6 +12,8 @@ dependencies = [
     "openinference-semantic-conventions>=0.1.48,<0.2",
     "opentelemetry-api>=1.46.2,<2",
     "opentelemetry-exporter-otlp-proto-http>=1.46.2,<2",
+    "opentelemetry-instrumentation-asgi>=0.67b2,<1",
+    "opentelemetry-instrumentation-httpx>=0.67b2,<1",
     "opentelemetry-sdk>=1.46.2,<2",
     "pydantic>=2.14.4,<3",
 ]
@@ -20,7 +22,11 @@ dependencies = [
 phoenix = "governor_monitor_phoenix.loader:load"
 
 [dependency-groups]
-dev = ["governor-testkit"]
+dev = [
+    "governor-testkit",
+    "httpx2>=2.18.2,<3",
+    "starlette>=0.50",
+]
 
 [tool.uv.sources]
 governor-core = { workspace = true }
