@@ -25,6 +25,7 @@ from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from governor_memory_service.auth import TokenError, TokenVerifier, bearer_token
+from governor_memory_service.background import BackgroundTask
 from governor_memory_service.tools import MemoryTools
 
 __all__ = ["HEALTH_PATH", "SERVER_NAME", "TokenGate", "build_app", "build_server"]
@@ -82,9 +83,11 @@ def build_app(
     verifier: TokenVerifier,
     mcp_path: str = "/mcp",
     version: str = "",
+    background: Callable[[], Awaitable[object]] | None = None,
     on_shutdown: Callable[[], Awaitable[None]] | None = None,
 ) -> Starlette:
-    """The service's app. The MCP SDK's session manager runs in its lifespan.
+    """The service's app. The MCP SDK's session manager runs in its lifespan, and
+    ``background`` (the one-time memory copy) starts once the app has started.
 
     ``on_shutdown`` runs when the lifespan ends, after the session manager
     stops (the composition root closes its clients and flushes spans there).
@@ -101,6 +104,8 @@ def build_app(
         custom_starlette_routes=[Route(HEALTH_PATH, health, methods=["GET"])],
     )
     app.add_middleware(TokenGate, verifier=verifier, path=mcp_path)
+    if background is not None:
+        app.add_middleware(BackgroundTask, start=background)
     if on_shutdown is not None:
         inner = app.router.lifespan_context
 
