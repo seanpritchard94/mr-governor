@@ -12,14 +12,20 @@ from governor_core.model_catalog import (
     UnknownModelError,
     default_model_catalog,
 )
-from governor_core.ports.model import ModelError, ModelRequest, ModelResponse
+from governor_core.ports.model import (
+    ModelError,
+    ModelRequest,
+    ModelRequestRefused,
+    ModelResponse,
+)
 from governor_core.types.cost import Cost
 
-__all__ = ["BridgeModelClient", "ModelCallError"]
+__all__ = ["BridgeModelClient", "ModelCallError", "ModelCallRefused", "is_refusal_status"]
 
 
 class ModelCallError(ModelError):
-    """A completion failed: refused before sending, no reply, a non-2xx reply or an unreadable one.
+    """A completion failed: no reply, a 5xx or 408 reply, or an unreadable one
+    (:class:`ModelCallRefused` for a request refused for its own sake).
 
     ``status`` is the HTTP status if a reply came; ``protocol`` names the wire protocol.
     """
@@ -28,6 +34,17 @@ class ModelCallError(ModelError):
         self.protocol = protocol
         self.status = status
         super().__init__(message)
+
+
+class ModelCallRefused(ModelCallError, ModelRequestRefused):
+    """The request was refused for its own sake: a 4xx reply other than 408, or a
+    model the catalog cannot price. The worker's circuit breaker does not count it
+    (plan 3.5), so one run's bad request cannot open the breaker for every run."""
+
+
+def is_refusal_status(status: int) -> bool:
+    """A 4xx reply but 408 (a timeout says nothing about the request itself)."""
+    return 400 <= status < 500 and status != 408
 
 
 class BridgeModelClient:
@@ -63,7 +80,7 @@ class BridgeModelClient:
         try:
             entry = self._catalog.require(request.model, ModelKind.CHAT)
         except UnknownModelError as exc:
-            raise ModelCallError(str(exc), protocol=name) from None
+            raise ModelCallRefused(str(exc), protocol=name) from None
         sent = self._protocol.encode(request, entry.capabilities)
         headers = {**self._endpoint.headers, **self._protocol.headers}
         body = json.dumps(sent.body, separators=(",", ":")).encode()
@@ -74,7 +91,8 @@ class BridgeModelClient:
                 f"the {name} call to {self._url} failed: {exc}", protocol=name
             ) from exc
         if reply.status // 100 != 2:
-            raise ModelCallError(
+            error = ModelCallRefused if is_refusal_status(reply.status) else ModelCallError
+            raise error(
                 f"the {name} call returned HTTP {reply.status}: "
                 f"{self._protocol.error_text(reply.content)}",
                 protocol=name,

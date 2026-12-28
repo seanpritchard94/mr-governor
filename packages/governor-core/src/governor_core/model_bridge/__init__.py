@@ -20,7 +20,12 @@ protocol with an ``HttpPost`` over its HTTP library, and its loader is the
 only place the three meet.
 """
 
-from governor_core.model_bridge.client import BridgeModelClient, ModelCallError
+from governor_core.model_bridge.client import (
+    BridgeModelClient,
+    ModelCallError,
+    ModelCallRefused,
+    is_refusal_status,
+)
 from governor_core.model_bridge.endpoint import Endpoint, HttpPost, HttpReply, TransportError
 from governor_core.model_bridge.names import ToolNames
 from governor_core.model_bridge.protocol import (
@@ -36,10 +41,12 @@ __all__ = [
     "HttpPost",
     "HttpReply",
     "ModelCallError",
+    "ModelCallRefused",
     "ToolNames",
     "TransportError",
     "WireFormatError",
     "WireProtocol",
     "WireReply",
     "WireRequest",
+    "is_refusal_status",
 ]

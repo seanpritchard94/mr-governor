@@ -27,18 +27,24 @@ loop itself:
   with :data:`REPROMPT`, so the conversation stays valid; the silence gate
   decides when to stop.
 - **Budgets.** A :class:`~governor_core.budget.BudgetLedger` over
-  ``spec.budgets`` and ``spec.deadline`` (the budget breaker). Turns are
-  model calls; tool calls are model-issued calls to the gateway, job-status
-  calls excluded. When a budget is spent the visit ends with
-  ``PhaseOutcome.exhausted`` and no trigger: the engine picks the trigger.
-  The deadline also bounds every model and tool call with a timeout.
+  ``spec.budgets`` and ``spec.deadline``. Every model call goes through the
+  core's :class:`~governor_core.decorators.BudgetBreaker` on that ledger,
+  which counts the turn, charges the response's metered cost, and (under a
+  cost limit) lets one model call run at a time, so the visit overshoots its
+  cost budget by at most one call. Tool calls are model-issued calls to the
+  gateway, job-status calls excluded. When a budget is spent the visit ends
+  with ``PhaseOutcome.exhausted`` and no trigger: the engine picks the
+  trigger. The deadline also bounds every model and tool call with a timeout.
 - **Events.** Each finished gateway call publishes a
   :class:`~governor_core.events.ToolCalled` on the bus, with the result's
   structured content and refusal code, for ``EnginePolicy.on_phase_end``.
 - **Failures.** A tool's error, a gateway denial and a session failure on
   one call all become error results the model can recover from. A model
-  call that fails raises :class:`~governor_core.ports.model.ModelError` out
-  of ``run_phase``: the visit cannot continue without its model.
+  call that fails raises out of ``run_phase``: the visit cannot continue
+  without its model. That is :class:`~governor_core.ports.model.ModelError`
+  from the adapter, or the error of a decorator the worker wraps the model
+  in (``PortTimeoutError``, ``CircuitOpenError``). The runtime adds no retry:
+  retries and failover belong to the gateway.
 """
 
 from __future__ import annotations
@@ -53,7 +59,14 @@ from datetime import datetime
 
 from pydantic import ValidationError
 
-from governor_core.budget import BudgetDimension, BudgetLedger, Spend, utc_now
+from governor_core.budget import (
+    BudgetDimension,
+    BudgetExhaustedError,
+    BudgetLedger,
+    Spend,
+    utc_now,
+)
+from governor_core.decorators import MODEL_METER, BudgetBreaker, decorate
 from governor_core.events import EventBus, Origin, ToolCalled
 from governor_core.hooks import (
     CONTINUE,
@@ -70,7 +83,7 @@ from governor_core.hooks import (
     RuntimeCapability,
 )
 from governor_core.policy.names import QualifiedTool
-from governor_core.ports.model import ModelClient, ModelRequest
+from governor_core.ports.model import MODEL_PORT, ModelClient, ModelRequest
 from governor_core.ports.runtime import PhaseOutcome, PhaseSpec, PhaseStats
 from governor_core.ports.tools import (
     ToolAuthorizationError,
@@ -127,6 +140,8 @@ class _Visit:
 
     spec: PhaseSpec
     ledger: BudgetLedger
+    model: ModelClient
+    """The runtime's model behind a budget breaker on ``ledger``."""
     tools: tuple[ToolSpec, ...]
     messages: list[Message]
     cost: Cost = Cost()
@@ -206,6 +221,12 @@ class ReferenceRuntime:
                 visit = _Visit(
                     spec=spec,
                     ledger=ledger,
+                    model=decorate(
+                        self._model,
+                        BudgetBreaker(ledger, MODEL_METER),
+                        port=MODEL_PORT.name,
+                        methods=("complete",),
+                    ),
                     tools=(*listed, spec.finish_tool),
                     messages=list(spec.messages)
                     or [_user(Section(text=KICKOFF, source=Source.INSTRUCTION, key="kickoff"))],
@@ -239,10 +260,16 @@ class ReferenceRuntime:
             tools=visit.tools,
             max_tokens=self._max_tokens,
         )
-        response = await self._bounded(visit.ledger, self._model.complete(request), visit)
+        try:
+            response = await self._bounded(visit.ledger, visit.model.complete(request), visit)
+        except BudgetExhaustedError as exc:
+            # The check above applies the same rule, but the before_model
+            # gates run in between and the clock moves, so a deadline can
+            # pass before the breaker reserves: end the visit cleanly.
+            raise _Ended(self._exhausted(visit, exc.dimension)) from None
+        # The breaker charged the turn and the cost to the ledger.
         visit.turns += 1
         visit.cost = visit.cost + response.cost
-        visit.ledger.charge(Spend(turns=1, cost_usd=response.cost.usd))
         visit.messages.append(response.message)
 
         decision, gate = _ask(
@@ -439,14 +466,13 @@ class ReferenceRuntime:
         visit.pending.clear()
 
     def _check_budget(self, visit: _Visit, *, tool_call: bool = False) -> None:
-        dimension = visit.ledger.exhausted()
-        if dimension is None:
-            return
-        if not tool_call and dimension is BudgetDimension.TOOL_CALLS:
-            # A spent tool-call budget still lets the model finish: it ends the
-            # visit only when the model next asks for a counted call.
-            return
-        raise _Ended(self._exhausted(visit, dimension))
+        # A spent tool-call budget still lets the model finish: it ends the
+        # visit only when the model next asks for a counted call. The model
+        # meter ignores the same dimension, so this check and the breaker agree.
+        ignore = () if tool_call else MODEL_METER.ignores
+        dimension = visit.ledger.exhausted(ignore=ignore)
+        if dimension is not None:
+            raise _Ended(self._exhausted(visit, dimension))
 
     def _exhausted(self, visit: _Visit, dimension: BudgetDimension) -> PhaseOutcome:
         _log.info(
@@ -465,10 +491,15 @@ class ReferenceRuntime:
         if deadline is None:
             return await work
         remaining = (deadline - self._clock()).total_seconds()
+        scope = asyncio.timeout(max(remaining, 0.0))
         try:
-            async with asyncio.timeout(max(remaining, 0.0)):
+            async with scope:
                 return await work
         except TimeoutError:
+            if not scope.expired():
+                # The call's own timeout (such as the worker's per-call
+                # ``Timeout`` decorator), not the deadline: let it fail the visit.
+                raise
             if visit is None:
                 raise _Ended(PhaseOutcome(exhausted=BudgetDimension.DEADLINE)) from None
             raise _Ended(self._exhausted(visit, BudgetDimension.DEADLINE)) from None

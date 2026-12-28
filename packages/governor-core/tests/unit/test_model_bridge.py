@@ -11,6 +11,7 @@ from governor_core.model_bridge import (
     Endpoint,
     HttpReply,
     ModelCallError,
+    ModelCallRefused,
     ToolNames,
     TransportError,
     WireFormatError,
@@ -24,7 +25,13 @@ from governor_core.model_catalog import (
     ModelKind,
     ModelPrice,
 )
-from governor_core.ports.model import ModelClient, ModelError, ModelRequest, StopReason
+from governor_core.ports.model import (
+    ModelClient,
+    ModelError,
+    ModelRequest,
+    ModelRequestRefused,
+    StopReason,
+)
 from governor_core.types.cost import Usage
 from governor_core.types.messages import Message, Role, Section, Source
 
@@ -122,7 +129,7 @@ def test_a_call_goes_to_the_protocol_path_and_is_priced_from_the_catalog() -> No
 @pytest.mark.parametrize("model", ["unknown", "d"])
 def test_an_unpriced_or_non_chat_model_is_refused_before_any_call(model: str) -> None:
     post = _Post(HttpReply(status=200))
-    with pytest.raises(ModelCallError, match="not in the model catalog") as caught:
+    with pytest.raises(ModelCallRefused, match="not in the model catalog") as caught:
         asyncio.run(_client(post).complete(REQUEST.model_copy(update={"model": model})))
     assert not post.calls
     assert caught.value.protocol == "fake-protocol" and caught.value.status is None
@@ -131,6 +138,23 @@ def test_an_unpriced_or_non_chat_model_is_refused_before_any_call(model: str) ->
 def test_no_reply_is_a_model_error() -> None:
     with pytest.raises(ModelError, match="connection refused"):
         asyncio.run(_client(_Post(None)).complete(REQUEST))
+
+
+@pytest.mark.parametrize(
+    ("status", "refused"), [(400, True), (404, True), (429, True), (408, False), (502, False)]
+)
+def test_a_4xx_but_408_is_refused_for_the_requests_own_sake(status: int, refused: bool) -> None:
+    with pytest.raises(ModelCallError) as caught:
+        asyncio.run(_client(_Post(HttpReply(status=status))).complete(REQUEST))
+    assert isinstance(caught.value, ModelRequestRefused) is refused
+    assert isinstance(caught.value, ModelCallRefused) is refused
+
+
+def test_no_reply_and_an_unreadable_reply_are_not_refusals() -> None:
+    for post in (_Post(None), _Post(HttpReply(status=200, content=b"bad"))):
+        with pytest.raises(ModelCallError) as caught:
+            asyncio.run(_client(post).complete(REQUEST))
+        assert not isinstance(caught.value, ModelRequestRefused)
 
 
 def test_a_non_2xx_reply_carries_its_status_and_the_vendor_message() -> None:

@@ -16,7 +16,13 @@ from governor_core.model_catalog import (
     ModelPrice,
     Thinking,
 )
-from governor_core.ports.model import ModelError, ModelRequest, ModelResponse, StopReason
+from governor_core.ports.model import (
+    ModelError,
+    ModelRequest,
+    ModelRequestRefused,
+    ModelResponse,
+    StopReason,
+)
 from governor_core.types.messages import (
     Message,
     Role,
@@ -338,3 +344,33 @@ def test_a_transport_failure_is_a_model_error() -> None:
     )
     with pytest.raises(ModelCallError, match="refused"):
         asyncio.run(client.complete(_request()))
+
+
+@pytest.mark.parametrize(
+    ("status", "refused"),
+    [(400, True), (401, True), (403, True), (429, True), (408, False), (500, False), (503, False)],
+)
+def test_a_4xx_reply_but_408_is_a_refused_request(status: int, refused: bool) -> None:
+    # A refused request says nothing about the listener's health, so the
+    # worker's circuit breaker does not count it (plan 3.5).
+    endpoint = _Endpoint({"error": {"message": "nope"}}, status=status)
+    with pytest.raises(ModelError) as raised:
+        _complete(endpoint, _request())
+    assert isinstance(raised.value, ModelRequestRefused) is refused
+
+
+def test_an_unpriced_model_is_a_refused_request_and_a_transport_failure_is_not() -> None:
+    with pytest.raises(ModelRequestRefused):
+        _complete(_Endpoint(_reply()), _request(model="gpt-unknown"))
+
+    def refuse(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("refused", request=request)
+
+    client = OpenAIChatClient(
+        "https://gateway.invalid",
+        httpx2.AsyncClient(transport=httpx2.MockTransport(refuse)),
+        catalog=CATALOG,
+    )
+    with pytest.raises(ModelError) as raised:
+        asyncio.run(client.complete(_request()))
+    assert not isinstance(raised.value, ModelRequestRefused)
