@@ -1,0 +1,23 @@
+# 0015: The Pydantic AI runtime adapter
+
+**Status:** Accepted · **Date:** 2026-12-28 · **Subphase:** 7.1 · **Code:** [`adapters/runtime-pydantic-ai/`](../../adapters/runtime-pydantic-ai/README.md)
+
+## Context
+
+Plan 7.1 builds `runtime-pydantic-ai` on the mapping spike S3 recorded ([0003](0003-spike-s3-pydantic-ai.md)). Architecture 7.7's table maps the MCP gateway URL and token to Pydantic AI's `MCPToolset` (with `process_tool_call` polling job handles) and the budgets to `UsageLimits`. Since S3, the reference runtime (1.5) and the worker (2.1, 2.2, 3.5) grew a `ToolSession` that renews the phase token, classifies agentgateway's denials and polls job handles, and a budget breaker that serialises model calls under a cost limit. The adapter may import only the core and the MCP kit (import-linter), so it cannot name either directly.
+
+## Decision
+
+1. **Tools come from the visit's `ToolSession`, not `MCPToolset`.** The adapter serves the session as a Pydantic AI toolset (`AbstractToolset`), injected by the composition root as the reference runtime's is. Both runtimes then share one MCP client: the same token refresh, denial classification, job polling and tool-call counting (job-status polls excluded), and the model sees a result's text, not its structured content (0003, "Structured content replaces text"). Tool names go to the model as `target__tool`, the mapping `llm-anthropic` uses.
+2. **Tool gates run in the toolset's call wrapper.** Pydantic AI skips its tool hooks when a call fails (0003 note 6). Running `before_tool` and `after_tool` in one wrapper keeps success and failure paths alike. Model gates use the capability's `before_model_request` and `after_model_request`; the finish tool's `before_tool` uses `before_output_validate`. Failed calls are `ToolFailed`, which adds no retry text and spends no retry budget.
+3. **Budgets use the core's ledger, not `UsageLimits`.** Each model request runs through `BudgetBreaker` in the capability's `wrap_model_request`, which keeps 3.5's guarantee (under a cost limit one model request at a time, so a visit overshoots by at most one call) and the reference runtime's rules (a spent tool-call budget still lets the model finish). Pydantic AI makes one model request per step, so serialising costs nothing. `UsageLimits` is passed with no request limit; the deadline is `Agent.run(timeout=...)`.
+4. **Pydantic AI's retry budgets are 100**, far above the gates' limits; if one runs out the visit ends with the turns budget exhausted (0003, "Retry budgets").
+5. **Tools run one at a time** (`sequential` on each tool), in the model's order, as in the reference runtime and GOVERNOR; ds-tools writes one ledger.
+6. **The finish rules and their words are the reference runtime's**: an undeclared trigger, unparsable arguments, or a success before a directive's required tools is rejected (`ModelRetry`) and the model asked again. `SignalTransition` moved into the core (`governor_core.types.finish`) so both runtimes parse it the same way.
+
+## Consequences
+
+- Architecture 7.7's table now names the toolset over `ToolSession` and the core's ledger.
+- Measured live (Haiku 5.5, one visit, through agentgateway v1.8.1's LLM listener): the runtime's catalog-metered cost equalled the gateway's (`agw.ai.usage.cost.total`, $0.00017 for two calls), and prompt caching worked (590 tokens written, then read).
+- Pydantic AI still writes model-facing text of its own: the re-prompt after a text-only turn and the retry wording around a rejected finish call (0003, "The harness writes text the engine cannot register"; 6.1).
+- The worker does not select this runtime yet. Wiring it (a runtime setting, the LLM listener URL, the image's `PYDANTIC_AI_NO_VERSION_CHECK=1`, and the startup check against the selected runtime's capabilities) is left to 7.2, which owns the capability check.

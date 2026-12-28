@@ -500,7 +500,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 
 **7.1 Adapter** (M)
 - A `runtime-pydantic-ai` adapter, built on the API mapping that spike S3 recorded:
-  - an MCP toolset over streamable HTTP, carrying the phase token, wrapped so that it polls job handles the way `ToolSession` does;
+  - an MCP toolset over streamable HTTP, carrying the phase token, wrapped so that it polls job handles the way `ToolSession` does (7.1 serves the visit's `ToolSession` itself as the toolset, record 0015);
   - a model provider pointed at the LLM gateway;
   - `signal_transition` as the structured output;
   - usage limits for budgets;
