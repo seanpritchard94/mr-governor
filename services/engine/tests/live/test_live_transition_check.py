@@ -62,9 +62,10 @@ from governor_engine.settings import TransitionCheckSettings
 from governor_engine.wiring import Registries, build_transition_check
 from governor_example.config import LaunchOptions
 from governor_example.pack import ExamplePack
-from governor_example.tools import TARGET, build_server
+from governor_example.tools import TARGET, build_server, listing_server
 from governor_mcp_kit.run_files import RunFiles
 from governor_runtime.runtime import ReferenceRuntime
+from governor_testkit.catalog import approve_kits
 from governor_testkit.credentials import FakeCredentialIssuer
 from governor_testkit.engine import GatewayLauncher, GatewaySessions
 from governor_testkit.gateway import FakeGateway
@@ -186,7 +187,8 @@ def test_every_phase_span_carries_a_live_transition_check(binding: str) -> None:
         pricing=stub_model_catalog({"model-a": ModelPrice(input=Decimal(1), output=Decimal(2))}),
         monitor=monitor,
         bus=EventBus(),
-        images={TARGET: IMAGE},
+        # Approved from the image's offline listing, as mrg catalog approve does.
+        catalog=approve_kits({TARGET: (listing_server(), IMAGE)}),
         default_models={"standard": "model-a"},
         transition_check=check,
     )
