@@ -11,7 +11,8 @@
 #   run's endpoint, allows each role its tools (tools/list shows only those)
 #   and applies the deny overlay and the tool-call limits.
 # - llm (4443): Anthropic's Messages API and OpenAI's Chat Completions API
-#   for the agent-worker. The gateway holds the provider keys, so the worker
+#   for the agent-worker, sent to the mock provider or, for the live smoke
+#   test, to Anthropic (models/<upstream>.yaml). The gateway holds the provider keys, so the worker
 #   holds none. The keys are in the gateway's environment (ANTHROPIC_API_KEY,
 #   OPENAI_API_KEY); this file names the variables,
 #   which the gateway expands when it loads the file, and admin API writes
@@ -95,27 +96,11 @@ llm:
     transformations:
       response:
         remove: [set-cookie]
-  models:
-    # Every catalog model the worker may ask for (llm-anthropic's catalog).
-    # The compose stack sends them to the mock provider; a live run (2.6)
-    # points baseUrl at Anthropic and gives the gateway a real key.
-    - name: "claude-*"
-      provider: anthropic
-      params:
-        baseUrl: https://mock-llm:8443/v1
-        apiKey: $ANTHROPIC_API_KEY
-      backendTLS:
-        root: /certs/ca/ca.crt
-    # OpenAI's Chat Completions protocol (plan 3.6): the mock answers it from
-    # the same script. The gateway sends this key as a bearer token, so it is
-    # a separate variable from the Anthropic key.
-    - name: "gpt-*"
-      provider: openai
-      params:
-        baseUrl: https://mock-llm:8443/v1
-        apiKey: $OPENAI_API_KEY
-      backendTLS:
-        root: /certs/ca/ca.crt
+  # The models and where they go: infra/agentgateway/models/<upstream>.yaml,
+  # inserted here by render-config.sh. The compose stack's default upstream
+  # is the mock provider (mock.yaml); the live smoke test (plan 2.6) renders
+  # live.yaml, which sends claude-* models to Anthropic.
+  # @LLM_MODELS@
 
 mcp:
   gateways: mcp

@@ -332,6 +332,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
   - a direct connection to ds-tools.
 - The testkit's fake gateway runs the cases it models (roles, `deny`, engine-only tools), which shows that it agrees with the real gateway on them. Token checks, run binding and network isolation are covered only by the policy suite and the real gateway.
 - A live smoke test (one run on a real model) runs on demand and nightly from here on.
+- Built (record 0020): token checks, the agreement and the refresh cases in the policy suite (the engine's run API in process, fed by the gateway's real access-log export); the deployed-stack cases in `apps/mrg-cli/tests/compose/test_security.py`; `make live-smoke` with `infra/compose/live.override.yaml`. Measured: agentgateway v1.8.1 takes a token for 60 s past its `exp`.
 
 **Exit:**
 - An out-of-role tool call returns 403 at the gateway, and the worker contains no authorization code.

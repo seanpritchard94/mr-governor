@@ -74,6 +74,9 @@ services:
       MRG_GATEWAY_CONTROL_IP: *gateway-control-ip
       # Picks the compiled policy the gateway enforces (plan 2.3).
       MRG_DOMAIN: ${MRG_DOMAIN:-example}
+      # Where the LLM listener sends model calls: the mock provider. The live
+      # smoke test's override (live.override.yaml) sets live (plan 2.6).
+      MRG_LLM_UPSTREAM: mock
     restart: "no"
 
   # The default model provider (plan 3.6): Anthropic's Messages API and
@@ -102,7 +105,8 @@ services:
     image: mr-governor/agentgateway:${MRG_TAG:-dev}
     environment:
       # The provider keys live here and nowhere else. Dummies for the mock;
-      # a live run (2.6) sets a real one.
+      # the live smoke test's override (live.override.yaml) sets a real
+      # Anthropic key here, and only here (plan 2.6).
       ANTHROPIC_API_KEY: ${MRG_PROVIDER_KEY:-mock-provider-key}
       OPENAI_API_KEY: ${MRG_OPENAI_PROVIDER_KEY:-mock-openai-provider-key}
       # The system CAs and the stack's CA (init.sh), for the engine's JWKS.
@@ -262,8 +266,8 @@ networks:
     ipam:
       config:
         - subnet: ${MRG_NET_PREFIX:-10.231.0}.0/24
-  # The gateway and the LLM provider. Not internal: a live run (2.6) reaches
-  # the real provider from here.
+  # The gateway and the LLM provider. Not internal: the live smoke test
+  # (plan 2.6) reaches Anthropic from here.
   provider:
   # The engine's alone, so Docker can publish its run API on the host.
   engine-edge:

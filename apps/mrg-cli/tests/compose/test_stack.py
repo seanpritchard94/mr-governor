@@ -8,12 +8,14 @@ real: the engine, its Docker launcher and run store, the tool server's own
 container (launched per run), agentgateway's MCP and LLM listeners, the
 agent-worker with the reference runtime and the ``llm-anthropic`` adapter,
 and Phoenix. What is mocked: only the model, by the mock provider on both
-wire protocols (plan 3.6). What this does not prove: a live model (2.6).
+wire protocols (plan 3.6). A live model is the live smoke test's
+(``apps/mrg-cli/tests/live``, plan 2.6).
 
 From 2.3 the gateway enforces: every run here also shows that the agent is
 offered only its phase's tools (never an engine-only one), that the
 launcher's two-token readiness probe passed, and that the gateway's access
-log reached the engine. The negative token cases are 2.6's suite.
+log reached the engine. The negative cases are in ``test_security.py`` and the
+policy suite (plan 2.6).
 
 The network tests (plan 2.5) hold a run open, by delaying the mock's first
 answer, and try every path the networks must deny from inside the

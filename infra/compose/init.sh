@@ -15,7 +15,9 @@
 #    rename, decision record 0001), with a fresh session key, so the gateway
 #    never writes a generated one into it, the address its listeners bind
 #    to (MRG_GATEWAY_CONTROL_IP, plan 2.5) and the compiled policy of the
-#    stack's domain (MRG_DOMAIN, plan 2.3; infra/agentgateway/render-config.sh).
+#    stack's domain (MRG_DOMAIN, plan 2.3; infra/agentgateway/render-config.sh),
+#    and the LLM listener's upstream (MRG_LLM_UPSTREAM: mock, the default, or
+#    live for the live smoke test of plan 2.6).
 #    Registrations of an earlier stack are dropped with it;
 # 5. prepares the admin API's socket directory: the gateway's (65532), with
 #    the engine's group (10001) inherited by the socket (setgid), and nothing
@@ -58,8 +60,14 @@ case $domain in
 esac
 mkdir -p /gateway
 # In place: truncate and rewrite the file the gateway watches.
+upstream=${MRG_LLM_UPSTREAM:-mock}
+case $upstream in
+  mock | live) ;;
+  *) echo "init: MRG_LLM_UPSTREAM must be mock or live, not $upstream" >&2; exit 1 ;;
+esac
 /seed/agentgateway/render-config.sh /seed/agentgateway/config.yaml \
-  "/seed/agentgateway/policy/$domain/mcp-policies.yaml" "$ip" "$key" >/gateway/config.yaml
+  "/seed/agentgateway/policy/$domain/mcp-policies.yaml" "$ip" "$key" \
+  "/seed/agentgateway/models/$upstream.yaml" >/gateway/config.yaml
 chown 65532:65532 /gateway /gateway/config.yaml
 chmod 600 /gateway/config.yaml
 

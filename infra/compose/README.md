@@ -69,7 +69,7 @@ flowchart LR
 |---|---|---|
 | `control` | engine, agent-worker, agentgateway | The worker's only route to the gateway and the engine. Internal, with a fixed subnet (`${MRG_NET_PREFIX}.0/24`, default `10.231.0.0/24`), so the gateway has a fixed address there (`.10`) for its listeners to bind to. |
 | `telemetry` | Phoenix, engine, agent-worker | Only the span exporters (review queue 1.6 item 6). Internal. |
-| `provider` | agentgateway, mock-llm | The gateway's route to the model provider. Not internal: a live run (2.6) reaches the real provider from here. The gateway listens on nothing here. |
+| `provider` | agentgateway, mock-llm | The gateway's route to the model provider. Not internal: the live smoke test (plan 2.6) reaches Anthropic from here. The gateway listens on nothing here. |
 | `mrg-<target>-<run_id>` | that run's tool server, agentgateway | Made by the launcher for each launch and removed with it (`launcher-docker`, option `network`). Internal. The gateway listens on nothing here, so a tool server can reach no gateway port, no other service, no other run's tool server and no internet. |
 | `engine-edge`, `phoenix-edge` | the engine; Phoenix | Their own, only so Docker can publish their ports on the host's loopback (Docker publishes no port through an internal network). |
 
@@ -89,7 +89,7 @@ Every hop between containers is HTTPS and verified against the development CA. T
 |---|---|---|
 | `MRG_DOMAIN` | `example` | The domain pack the engine and the worker serve. |
 | `MRG_MODEL` | `claude-haiku-5-5` | The model bound to the `standard` tier. It must be in the model catalog (`governor_core.model_catalog`), which prices it. |
-| `MRG_PROVIDER_KEY` | `mock-provider-key` | The provider key the gateway holds and the mock checks. A dummy: never put a real key in the stack before 2.6. |
+| `MRG_PROVIDER_KEY` | `mock-provider-key` | The provider key the gateway holds and the mock checks. A dummy: never put a real key here, since the mock gets it too. The live smoke test passes its key another way (below). |
 | `MRG_ENGINE_PORT` | `8443` | The engine's port on the host's loopback. |
 | `MRG_MOCK_LLM_CONTROL_PORT` | `18080` | The mock's control port on the host's loopback. |
 | `PHOENIX_HOST_PORT` | `6006` | Phoenix's port on the host's loopback. |
@@ -106,6 +106,18 @@ uv run mrg submit --launch '{"topic": "Tides", "facts": ["The moon pulls the sea
 uv run mrg submit --launch '{"data_path": "/datasets/sample-classification"}' --param target_col=churned --follow
 ```
 
-Datasets go in `datasets/` (only the sample is tracked); `init` copies them into the datasets volume on each `up`, and a run names them under `/datasets`. The mock answers from the script loaded last (`PUT http://127.0.0.1:18080/_mock/script`, as `apps/mrg-cli/tests/compose/scenarios/` do), one turn per model call, on either wire protocol.
+Datasets go in `datasets/` (only the sample and the Titanic data are tracked); `init` copies them into the datasets volume on each `up`, and a run names them under `/datasets`. The mock answers from the script loaded last (`PUT http://127.0.0.1:18080/_mock/script`, as `apps/mrg-cli/tests/compose/scenarios/` do), one turn per model call, on either wire protocol.
 
 Start order: `init`, then the engine (healthy), then the gateway, which needs the engine's JWKS and access-log endpoint, then the worker. `init` runs again on every `up` and rewrites the gateway's configuration, which drops any run registered on it, so do not `up` while a run is going.
+
+## Live smoke test (plan 2.6)
+
+One run per domain on a real model, through the whole stack and the real gateway: the example topic, and the Titanic data (`datasets/titanic`, target `Survived`). It runs nightly in CI (the `live` job, with the repository secret `ANTHROPIC_API_KEY`) and on demand:
+
+```sh
+ANTHROPIC_API_KEY=... make live-smoke          # both domains, then stack-down
+make live-up MRG_DOMAIN=example                # or one domain at a time
+make live-test MRG_DOMAIN=example
+```
+
+`live-up` adds `live.override.yaml`: init renders `infra/agentgateway/models/live.yaml` (claude-* models to Anthropic's API) instead of `models/mock.yaml`, and the gateway's container, and no other, gets `ANTHROPIC_API_KEY` from the environment of `make`. `live-test` removes the key from its own environment and checks that only the gateway holds it. The model is `MRG_MODEL` (`claude-haiku-5-5`); a run costs well under a cent for the example and a few cents for the Titanic data. Cost is metered from the gateway's access log (`gen_ai.usage.*`) and priced by the core's model catalog; a run is cancelled if it passes `MRG_LIVE_MAX_USD` (default `0.75`), and `MRG_LIVE_REPORT_DIR` keeps each run's report. Bring the stack back up without the override (`make stack-up`) before the mock-based tests.
