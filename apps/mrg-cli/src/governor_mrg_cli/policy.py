@@ -18,7 +18,7 @@ recompiled fails the build.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import TextIO
 
 from governor_core.engine import resolve_domain
@@ -26,6 +26,7 @@ from governor_core.ports.domain import DOMAIN_PORT, DomainPack
 from governor_core.ports.policy_compiler import CompiledPolicy, PolicyCompiler
 from governor_core.registry import Registry
 from governor_gateway_agentgateway import AgentgatewayPolicyCompiler
+from governor_mrg_cli.paths import safe_join
 
 __all__ = ["DEFAULT_OUT", "compile_domain", "compile_policies"]
 
@@ -39,13 +40,6 @@ def compile_domain(domain: DomainPack, compiler: PolicyCompiler) -> CompiledPoli
     return compiler.compile(resolved.policy, resolved.role_budgets())
 
 
-def _target(out: Path, domain: str, name: str) -> Path:
-    parts = PurePosixPath(name).parts
-    if not parts or any(part in ("", ".", "..") for part in parts) or name.startswith("/"):
-        raise ValueError(f"the compiler produced an unsafe file name {name!r}")
-    return out.joinpath(domain, *parts)
-
-
 def compile_policies(
     out: Path,
     *,
@@ -57,15 +51,22 @@ def compile_policies(
 ) -> list[Path]:
     """Compile each domain (every installed one when ``domains`` is empty) into ``out``.
 
-    Returns the files that were stale. With ``check``, nothing is written.
+    Returns the files that were stale: changed, missing, or (when every
+    domain is compiled) a compiled file under ``out/<dir>/`` that no installed
+    domain produces, such as a removed domain's. With ``check``, nothing is written or
+    removed.
     """
     registry = registry or Registry(DOMAIN_PORT)
     compiler = compiler or AgentgatewayPolicyCompiler()
     stale: list[Path] = []
+    produced: set[Path] = set()
+    names: set[Path] = set()
     for name in domains or registry.names():
         domain = registry.create(name)
         for file_name, text in sorted(compile_domain(domain, compiler).files.items()):
-            path = _target(out, domain.name, file_name)
+            path = safe_join(out / domain.name, file_name)
+            produced.add(path)
+            names.add(path.relative_to(out / domain.name))
             current = path.read_text("utf-8") if path.is_file() else None
             if current == text:
                 continue
@@ -76,4 +77,15 @@ def compile_policies(
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, "utf-8")
             print(f"wrote {path}", file=stdout)
+    if not domains and out.is_dir():
+        # Only files the compiler names, one directory down: `--out` may be any
+        # directory, and nothing else in it is ours to judge or remove.
+        candidates = {d / n for d in out.iterdir() if d.is_dir() for n in names}
+        for path in sorted(p for p in candidates if p.is_file() and p not in produced):
+            stale.append(path)
+            if check:
+                print(f"stale: {path} (no installed domain produces it)", file=stdout)
+                continue
+            path.unlink()
+            print(f"removed {path}", file=stdout)
     return stale

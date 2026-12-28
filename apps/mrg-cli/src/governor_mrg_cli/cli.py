@@ -41,7 +41,7 @@ import asyncio
 import json
 import sys
 from collections.abc import Callable, Sequence
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import TextIO
 
 from pydantic import Field, ValidationError
@@ -59,6 +59,7 @@ from governor_mrg_cli.client import (
     SubmitBody,
     Tree,
 )
+from governor_mrg_cli.paths import UnsafeNameError, safe_join
 
 __all__ = ["CliSettings", "main", "run"]
 
@@ -244,10 +245,10 @@ async def _follow(client: EngineClient, run_id: str, out: TextIO) -> int:
 
 def _safe_path(root: Path, name: str) -> Path:
     """``root/name``, refusing a name that would leave ``root``."""
-    parts = PurePosixPath(name).parts
-    if not parts or any(part in ("", ".", "..") for part in parts) or name.startswith("/"):
-        raise EngineError(f"the engine sent an unsafe entry name {name!r}")
-    return root.joinpath(*parts)
+    try:
+        return safe_join(root, name)
+    except UnsafeNameError:
+        raise EngineError(f"the engine sent an unsafe entry name {name!r}") from None
 
 
 async def _download(client: EngineClient, run_id: str, output: Path, out: TextIO) -> None:

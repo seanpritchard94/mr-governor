@@ -72,3 +72,27 @@ def test_the_compiled_rules_come_from_the_engines_resolved_roles() -> None:
     assert any(name.startswith("ds.modeling.") for name in named)
     engine = next(r for r in rules if '"ds.engine"' in r)
     assert '"ds-tools/cancel_jobs"' in engine and '"ds-tools/open_visit"' in engine
+
+
+def test_a_file_no_domain_produces_is_stale_and_removed(tmp_path: Path) -> None:
+    assert _mrg("policy", "compile", "--out", str(tmp_path))[0] == 0
+    orphan = tmp_path / "removed-domain" / POLICIES_FILE
+    orphan.parent.mkdir()
+    orphan.write_text("# a domain that is gone\n", "utf-8")
+    code, out, _ = _mrg("policy", "compile", "--out", str(tmp_path), "--check")
+    assert code == 1 and "no installed domain produces it" in out and orphan.exists()
+    # Compiling one domain leaves other files alone.
+    assert _mrg("policy", "compile", "--out", str(tmp_path), "--domain", "example")[0] == 0
+    assert orphan.exists()
+    assert _mrg("policy", "compile", "--out", str(tmp_path))[0] == 0
+    assert not orphan.exists()
+    assert _mrg("policy", "compile", "--out", str(tmp_path), "--check")[0] == 0
+
+
+def test_other_files_under_out_are_left_alone(tmp_path: Path) -> None:
+    keep = [tmp_path / "notes.txt", tmp_path / "example" / "README.md"]
+    (tmp_path / "example").mkdir()
+    for path in keep:
+        path.write_text("mine\n", "utf-8")
+    assert _mrg("policy", "compile", "--out", str(tmp_path))[0] == 0
+    assert all(path.read_text("utf-8") == "mine\n" for path in keep)
