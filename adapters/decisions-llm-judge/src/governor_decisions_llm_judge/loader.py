@@ -69,8 +69,10 @@ class LlmJudgeOptions(BaseModel):
     model_catalog: str | None = Field(default=None, min_length=1)
     """A model catalog file in place of the core's default: the one the engine reads.
 
-    Also given to the ``client`` adapter as its ``model_catalog``, unless its
-    options name one, so the judge's model is priced from the same list."""
+    Also given to the ``client`` adapter as its ``model_catalog``, so the
+    judge's model is priced from the same list. If only the client's options
+    name a catalog, the judge reads that one; two different catalogs stop
+    start-up."""
 
 
 def load(options: AdapterOptions) -> DecisionClient:
@@ -82,9 +84,22 @@ def build(
 ) -> DecisionClient:
     """:func:`load`, with the model adapters' entry points injectable for tests."""
     parsed = parse_options(LlmJudgeOptions, options)
-    catalog = (
-        default_model_catalog() if parsed.model_catalog is None else _catalog(parsed.model_catalog)
-    )
+    # The model client prices the judge's calls, so both read one catalog:
+    # the judge's, else the one the client's options name, else the default.
+    client_options = dict(parsed.client.options)
+    named = client_options.get("model_catalog")
+    if parsed.model_catalog is not None and named is not None and named != parsed.model_catalog:
+        raise ConfigurationError(
+            f"the judge's model_catalog {parsed.model_catalog!r} differs from its client's "
+            f"{named!r}; name one catalog"
+        )
+    path = parsed.model_catalog if parsed.model_catalog is not None else named
+    if path is not None and not isinstance(path, str):
+        raise ConfigurationError(f"the client's model_catalog must be a path, not {path!r}")
+    if path is not None:
+        # A model adapter that takes no catalog option stops start-up.
+        client_options["model_catalog"] = path
+    catalog = default_model_catalog() if path is None else _catalog(path)
     # Check the judge's model before building the model client, so a model the
     # catalog cannot price stops start-up without opening a connection pool.
     try:
@@ -92,11 +107,6 @@ def build(
     except UnknownModelError as exc:
         raise ConfigurationError(str(exc)) from exc
     models = Registry(MODEL_PORT, entry_points=entry_points)
-    client_options = dict(parsed.client.options)
-    if parsed.model_catalog is not None:
-        # The model client prices the judge's calls, so it must read the same
-        # catalog. A model adapter that takes no catalog option stops start-up.
-        client_options.setdefault("model_catalog", parsed.model_catalog)
     model_client: ModelClient = models.create(parsed.client.adapter, client_options)
     judge = LlmJudgeDecisionClient(
         model_client,

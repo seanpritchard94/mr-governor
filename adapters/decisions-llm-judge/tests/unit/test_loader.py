@@ -137,16 +137,24 @@ def test_the_deployment_catalog_reaches_the_model_client(tmp_path: Path) -> None
         {"client": {"adapter": "rec"}, "model": "judge-1", "model_catalog": str(path)},
         entry_points=source,
     )
-    own = str(tmp_path / "own.yaml")
+    # A catalog only the client names is the judge's too.
     build(
-        {
-            "client": {"adapter": "rec", "options": {"model_catalog": own}},
-            "model": "judge-1",
-            "model_catalog": str(path),
-        },
+        {"client": {"adapter": "rec", "options": {"model_catalog": str(path)}}, "model": "judge-1"},
         entry_points=source,
     )
-    assert [o.get("model_catalog") for o in seen] == [str(path), own]
+    assert [o.get("model_catalog") for o in seen] == [str(path), str(path)]
+    with pytest.raises(ConfigurationError, match="differs"):
+        build(
+            {
+                "client": {
+                    "adapter": "rec",
+                    "options": {"model_catalog": str(tmp_path / "other.yaml")},
+                },
+                "model": "judge-1",
+                "model_catalog": str(path),
+            },
+            entry_points=source,
+        )
     # The real anthropic adapter takes the option, and prices the judge's model from it.
     client = load({"client": GATEWAY, "model": "judge-1", "model_catalog": str(path)})
     assert client.model == "judge-1"  # type: ignore[attr-defined]  # the adapter's own property
