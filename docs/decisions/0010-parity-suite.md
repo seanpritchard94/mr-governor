@@ -1,4 +1,4 @@
-# 0009: The parity suite
+# 0010: The parity suite
 
 As of 2026-12-27. Subphase 1.8.
 
@@ -35,9 +35,11 @@ GOVERNOR's `tests/e2e` drove its engine and MCP server with the LLM swapped for 
 
 8. **Strict arguments.** Every scripted call not marked `denied` or `error` must succeed. With ds-tools refusing unknown arguments (`extra="forbid"`), the only scenario that relied on an ignored argument was `open_finding_discharge` (item 5). This settles review queue 1.2 item 3.
 
+9. **The compose layer.** `test_scenario_through_compose` runs eight scenarios through the compose stack (1.7): `mrg` submits to the engine over HTTPS, the engine launches a ds-tools container per run behind agentgateway, the agent-worker runs each visit, and the mock provider answers from the scenario's turns (`Visit.mock_turns`, the same calls the in-process script makes). It checks what the run's own records show (`summary.json` and `audit.jsonl`, through `assert_run`) and that the mock's script was used up. It runs under `make stack-test MRG_DOMAIN=data-science`, so CI's compose job runs it on merge, nightly and on pull requests labelled `compose`. The stack's init service copies the suite's `datasets/` to `/datasets/parity` in the datasets volume. The scenarios left out are those with a call the gateway must refuse (in Phase 1 the gateway lets the agent call every tool, review queue 1.7 item 8, so the call would run), an injected fault or reported capability (the tool server is a container), or two runs (the restart); the in-process layer covers them.
+
 ## Consequences
 
 - The in-process suite runs on every pull request through `make test`; it takes about four minutes, mostly in real fits.
-- The compose layer (plan 1.8's second bullet) is not here: the compose stack (1.7) had not merged. The YAML scenarios are its input when it does.
-- What the suite does not prove: containers, the real agentgateway, HTTPS and a live model.
+- The compose layer checks results and records only: the visit-by-visit checks (directives and findings each visit was sent, the gateway's refusals) need the in-process layer's script log.
+- What the suite does not prove: the gateway's enforcement (Phase 2) and a live model.
 - Testkit changes: `GatewayLauncher` accepts an async server factory and a `base_url` (so it can name an `HttpGateway`'s endpoint), and `serve_asgi` serves any ASGI app on an ephemeral port.

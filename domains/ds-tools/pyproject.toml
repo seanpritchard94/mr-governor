@@ -46,11 +46,13 @@ forecasting = [
 # result fields against what the pack reads (plan 1.2). ds-tools code never
 # imports it (import-linter). The parity suite (tests/parity, plan 1.8) runs
 # the pack's whole lifecycle against this server through the engine service,
-# the agent worker and the reference runtime, so those are here too.
+# the agent worker and the reference runtime, so those are here too, and
+# its compose layer submits through mrg-cli.
 dev = [
     "governor-agent-worker",
     "governor-data-science",
     "governor-engine",
+    "governor-mrg-cli",
     "governor-runtime",
     "governor-testkit",
     "httpx2>=2.18.2",
@@ -65,6 +67,7 @@ governor-core = { workspace = true }
 governor-data-science = { workspace = true }
 governor-engine = { workspace = true }
 governor-mcp-kit = { workspace = true }
+governor-mrg-cli = { workspace = true }
 governor-runstore-fs = { workspace = true }
 governor-runtime = { workspace = true }
 governor-testkit = { workspace = true }

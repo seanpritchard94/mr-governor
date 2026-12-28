@@ -1,0 +1,309 @@
+"""``mrg``: submit a run to the engine, follow its events and fetch its results (plan 1.7).
+
+It replaces the ``governor`` command in GOVERNOR's ``runner.py``. The run
+itself happens in the engine (``services/engine``); ``mrg`` only talks to the
+run API over HTTPS::
+
+    mrg submit --launch '{"topic": "Tides", "facts": ["..."]}' --follow
+    mrg submit --launch '{"data_path": "/datasets/sample-classification"}' \\
+        --param target_col=churned --no-resume --follow
+    mrg status RUN_ID
+    mrg events RUN_ID
+    mrg cancel RUN_ID
+    mrg results RUN_ID --output results/
+
+A submit resumes from a matching checkpoint unless ``--no-resume`` is given,
+as GOVERNOR's ``--resume`` default did; ``--restart-from PHASE`` restarts
+from that phase's boundary. ``--param`` values are parsed as JSON where they
+parse (``target_score=0.9``), and kept as text otherwise.
+
+Settings (``MRG_*`` environment variables, overridden by the options):
+``MRG_ENGINE_URL`` (default ``https://localhost:8443``, the compose stack's
+engine on the host's loopback) and ``MRG_CA_FILE`` (the CA that signed the
+engine's certificate: the compose stack's ``infra/certs/out/ca.crt``; the
+system store when unset).
+
+Exit codes: 0 when the command worked (for ``--follow``, ``status`` and
+``results``, when the run, if it has ended, ended in success), 1 when the run
+did not succeed (or, for ``results``, is still running), 2 for a usage error
+or when the engine refused or could not be reached.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import sys
+from collections.abc import Callable, Sequence
+from pathlib import Path, PurePosixPath
+from typing import TextIO
+
+from pydantic import Field, ValidationError
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from governor_core.engine import TERMINAL_SUCCESS, RunResult
+from governor_core.types.json import JsonObject, JsonValue
+from governor_mrg_cli.client import (
+    EngineClient,
+    EngineError,
+    RunStatus,
+    RunView,
+    SubmitBody,
+    Tree,
+)
+
+__all__ = ["CliSettings", "main", "run"]
+
+EXIT_OK = 0
+EXIT_RUN_FAILED = 1
+EXIT_USAGE = 2
+
+type ClientFactory = Callable[[str, str | bool], EngineClient]
+
+
+class CliSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="MRG_", extra="ignore", frozen=True)
+
+    engine_url: str = Field(default="https://localhost:8443", min_length=1)
+    ca_file: str | None = Field(default=None, min_length=1)
+
+
+class UsageError(Exception):
+    pass
+
+
+def _json_object(text: str, what: str) -> JsonObject:
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise UsageError(f"{what} is not JSON: {exc}") from exc
+    if not isinstance(value, dict):
+        raise UsageError(f"{what} must be a JSON object")
+    return value
+
+
+def _pairs(items: Sequence[str], what: str) -> list[tuple[str, str]]:
+    pairs = []
+    for item in items:
+        key, sep, value = item.partition("=")
+        if not sep or not key:
+            raise UsageError(f"{what} {item!r} is not KEY=VALUE")
+        pairs.append((key, value))
+    return pairs
+
+
+def _param_value(text: str) -> JsonValue:
+    try:
+        value: JsonValue = json.loads(text)
+    except json.JSONDecodeError:
+        return text
+    return value
+
+
+def submit_body(args: argparse.Namespace) -> SubmitBody:
+    """The run request the options describe."""
+    if args.launch is not None and args.launch_file is not None:
+        raise UsageError("give --launch or --launch-file, not both")
+    launch: JsonObject = {}
+    if args.launch is not None:
+        launch = _json_object(args.launch, "--launch")
+    elif args.launch_file is not None:
+        try:
+            text = Path(args.launch_file).read_text("utf-8")
+        except OSError as exc:
+            raise UsageError(f"cannot read --launch-file: {exc}") from exc
+        launch = _json_object(text, "--launch-file")
+    parameters = _json_object(args.params, "--params") if args.params else {}
+    for key, value in _pairs(args.param, "--param"):
+        parameters[key] = _param_value(value)
+    models = dict(_pairs(args.model, "--model"))
+    if args.no_resume and args.restart_from:
+        raise UsageError("--restart-from already starts from a named phase; drop --no-resume")
+    try:
+        return SubmitBody(
+            run_id=args.run_id,
+            launch_options=launch,
+            parameters=parameters,
+            models=models,
+            resume=not args.no_resume,
+            restart_from=args.restart_from,
+        )
+    except ValidationError as exc:
+        raise UsageError(str(exc)) from exc
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="mrg", description="Run workflows on mr-governor.")
+    parser.add_argument("--engine", help="the engine's run API (MRG_ENGINE_URL)")
+    parser.add_argument("--ca-file", help="the CA bundle for the engine (MRG_CA_FILE)")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    submit = commands.add_parser("submit", help="submit a run")
+    submit.add_argument("--run-id", help="the run's id (generated when omitted)")
+    submit.add_argument("--launch", help="launch options, a JSON object")
+    submit.add_argument("--launch-file", help="launch options from a JSON file")
+    submit.add_argument("--params", help="run parameters, a JSON object")
+    submit.add_argument(
+        "--param", action="append", default=[], metavar="KEY=VALUE", help="one run parameter"
+    )
+    submit.add_argument(
+        "--model", action="append", default=[], metavar="TIER=MODEL", help="bind a model tier"
+    )
+    submit.add_argument("--no-resume", action="store_true", help="never resume a checkpoint")
+    submit.add_argument("--restart-from", metavar="PHASE", help="restart from this phase")
+    submit.add_argument("--follow", action="store_true", help="follow events until it ends")
+
+    for name, text in (
+        ("status", "show a run's status and result"),
+        ("events", "follow a run's events from its start"),
+        ("cancel", "cancel a run"),
+    ):
+        command = commands.add_parser(name, help=text)
+        command.add_argument("run_id")
+
+    results = commands.add_parser("results", help="show a run's result and fetch its files")
+    results.add_argument("run_id")
+    results.add_argument(
+        "--output", help="download the run's records and artifacts under OUTPUT/<run_id>/"
+    )
+    return parser
+
+
+def _summary(result: RunResult) -> str:
+    lines = [
+        f"run {result.run_id}: {result.termination_reason}",
+        f"  start: {result.start.value}"
+        + (f" from {result.source_run}" if result.source_run else ""),
+    ]
+    if result.error:
+        lines.append(f"  error: {result.error}")
+    visits = sorted((*result.attempts, *result.committed), key=lambda v: v.visit)
+    for visit in visits:
+        kept = "" if visit in result.committed else " (pruned)"
+        lines.append(f"  visit {visit.visit}: {visit.phase} -> {visit.trigger}{kept}")
+    lines.append(
+        f"  backtracks: {result.backtracks}, tool calls: {result.tool_calls}, "
+        f"cost: ${result.cost.usd}"
+    )
+    if result.denials:
+        lines.append(f"  denials: {len(result.denials)}")
+    if result.domain_outcome:
+        lines.append("  outcome: " + json.dumps(result.domain_outcome, sort_keys=True))
+    return "\n".join(lines)
+
+
+def _exit_for(view: RunView) -> int:
+    if view.result is None:
+        return EXIT_OK
+    return EXIT_OK if view.result.termination_reason == TERMINAL_SUCCESS else EXIT_RUN_FAILED
+
+
+async def _follow(client: EngineClient, run_id: str, out: TextIO) -> int:
+    async for event in client.events(run_id):
+        print(f"{event.event} {event.data}", file=out, flush=True)
+    view = await client.status(run_id)
+    if view.result is not None:
+        print(_summary(view.result), file=out)
+    return _exit_for(view)
+
+
+def _safe_path(root: Path, name: str) -> Path:
+    """``root/name``, refusing a name that would leave ``root``."""
+    parts = PurePosixPath(name).parts
+    if not parts or any(part in ("", ".", "..") for part in parts) or name.startswith("/"):
+        raise EngineError(f"the engine sent an unsafe entry name {name!r}")
+    return root.joinpath(*parts)
+
+
+async def _download(client: EngineClient, run_id: str, output: Path, out: TextIO) -> None:
+    for tree in Tree:
+        listing = await client.files(run_id, tree)
+        for name in listing.names:
+            target = _safe_path(output / run_id / tree.value, name)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(await client.read_file(run_id, tree, name))
+            print(f"wrote {target}", file=out)
+
+
+async def _results(client: EngineClient, run_id: str, output: str | None, out: TextIO) -> int:
+    """The run's summary, and its files under ``output``.
+
+    The engine knows only the runs its own process ran; a run an earlier
+    engine process finished is still on the run store, so with ``output`` its
+    files are fetched without the summary.
+    """
+    try:
+        view = await client.status(run_id)
+    except EngineError as exc:
+        if exc.status != 404 or not output:
+            raise
+        print(f"run {run_id} is not in this engine's memory; fetching its files", file=out)
+        await _download(client, run_id, Path(output), out)
+        return EXIT_OK
+    if view.status is RunStatus.RUNNING or view.result is None:
+        print(f"run {view.run_id} is still running", file=out)
+        return EXIT_RUN_FAILED
+    print(_summary(view.result), file=out)
+    if output:
+        await _download(client, view.run_id, Path(output), out)
+    return _exit_for(view)
+
+
+async def _command(args: argparse.Namespace, client: EngineClient, out: TextIO) -> int:
+    async with client:
+        match args.command:
+            case "submit":
+                view = await client.submit(submit_body(args))
+                print(f"submitted {view.run_id}", file=out, flush=True)
+                if args.follow:
+                    return await _follow(client, view.run_id, out)
+                return EXIT_OK
+            case "status":
+                view = await client.status(args.run_id)
+                print(f"run {view.run_id}: {view.status.value}", file=out)
+                if view.result is not None:
+                    print(_summary(view.result), file=out)
+                return _exit_for(view)
+            case "events":
+                return await _follow(client, args.run_id, out)
+            case "cancel":
+                view = await client.cancel(args.run_id)
+                print(f"cancelling {view.run_id}", file=out)
+                return EXIT_OK
+            case "results":
+                return await _results(client, args.run_id, args.output, out)
+    raise UsageError(f"unknown command {args.command!r}")
+
+
+def _default_client(base_url: str, verify: str | bool) -> EngineClient:
+    return EngineClient(base_url, verify=verify)
+
+
+def run(
+    argv: Sequence[str],
+    *,
+    out: TextIO = sys.stdout,
+    err: TextIO = sys.stderr,
+    settings: CliSettings | None = None,
+    client_factory: ClientFactory = _default_client,
+) -> int:
+    """Run ``mrg`` with ``argv``; the exit code."""
+    args = _parser().parse_args(list(argv))
+    settings = settings or CliSettings()  # fields come from the environment
+    base_url = args.engine or settings.engine_url
+    ca_file = args.ca_file or settings.ca_file
+    try:
+        if args.command == "submit":
+            submit_body(args)  # refuse bad options before connecting
+        return asyncio.run(_command(args, client_factory(base_url, ca_file or True), out))
+    except UsageError as exc:
+        print(f"mrg: {exc}", file=err)
+        return EXIT_USAGE
+    except EngineError as exc:
+        print(f"mrg: {exc}", file=err)
+        return EXIT_USAGE
+
+
+def main() -> None:
+    raise SystemExit(run(sys.argv[1:]))

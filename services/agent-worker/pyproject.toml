@@ -7,7 +7,12 @@ requires-python = ">=3.14"
 # Workspace dependencies also need an entry under [tool.uv.sources].
 dependencies = [
     "governor-core",
+    # The in-tree domain packs (their gates) and the Phoenix monitor, found by
+    # entry point and selected by GOVERNOR_DOMAIN and GOVERNOR_MONITOR (plan 1.7).
+    "governor-data-science",
+    "governor-example",
     "governor-llm-anthropic",
+    "governor-monitor-phoenix",
     "governor-runtime",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16",
@@ -21,7 +26,10 @@ dev = ["governor-testkit"]
 
 [tool.uv.sources]
 governor-core = { workspace = true }
+governor-data-science = { workspace = true }
+governor-example = { workspace = true }
 governor-llm-anthropic = { workspace = true }
+governor-monitor-phoenix = { workspace = true }
 governor-runtime = { workspace = true }
 governor-testkit = { workspace = true }
 

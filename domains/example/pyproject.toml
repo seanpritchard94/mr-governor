@@ -9,6 +9,9 @@ requires-python = ">=3.14"
 dependencies = [
     "governor-core",
     "governor-mcp-kit",
+    # The run store the container opens on the launcher's mount, by entry point
+    # (never imported: import-linter).
+    "governor-runstore-fs",
     "pydantic>=2.14.4,<3",
     "pydantic-settings>=2.16",
 ]
@@ -24,6 +27,7 @@ dev = ["governor-runtime", "governor-testkit"]
 [tool.uv.sources]
 governor-core = { workspace = true }
 governor-mcp-kit = { workspace = true }
+governor-runstore-fs = { workspace = true }
 governor-runtime = { workspace = true }
 governor-testkit = { workspace = true }
 

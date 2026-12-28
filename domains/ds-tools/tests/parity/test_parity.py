@@ -19,9 +19,10 @@ Two transports:
   session (the worker's and the engine's) speaks MCP streamable HTTP to the
   fake gateway shaped like agentgateway (``HttpGateway``).
 
-What this does not prove: the containers, the real agentgateway, HTTPS and a
-live model. Those are the compose layer (plan 1.7, run on merge and
-nightly) and live runs (from 2.6).
+A third layer, at the end of this module, runs some scenarios through the
+compose stack (1.7) when it is up: the containers, the real agentgateway
+and HTTPS. What no layer here proves: the gateway's enforcement (Phase 2)
+and a live model (from 2.6).
 
 **Scenario files** (``scenarios/*.yaml``) are data, so the compose layer
 can load the same files. Each holds the run's dataset (under
@@ -36,7 +37,7 @@ error; every other call must succeed, which is how the suite shows that no
 scripted call relied on an argument GOVERNOR ignored (ds-tools refuses
 unknown arguments). ``repeat`` makes the call several times. Directive tool
 names are bare too. The mapping from GOVERNOR's assertions to these, and every
-change to how a scenario runs, is in decision record 0009.
+change to how a scenario runs, is in decision record 0010.
 """
 
 from __future__ import annotations
@@ -44,7 +45,11 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import importlib.util
+import io
 import json
+import os
+import time
+import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import AbstractAsyncContextManager, contextmanager
 from dataclasses import dataclass, field
@@ -97,6 +102,8 @@ from governor_engine.records import AUDIT_ENTRY, AuditRecorder
 from governor_engine.runs import RunManager, SubmitRequest
 from governor_mcp_kit.run_files import RunFiles
 from governor_mcp_kit.server import KitServer
+from governor_mrg_cli.cli import CliSettings
+from governor_mrg_cli.cli import run as mrg
 from governor_runstore_fs.store import FsRunStore
 from governor_runtime.jobs import JobPolling
 from governor_runtime.mcp_session import open_mcp_session
@@ -105,8 +112,9 @@ from governor_testkit.credentials import FakeCredentialIssuer
 from governor_testkit.engine import GatewayLauncher, GatewaySessions
 from governor_testkit.gateway import FakeGateway, JobProtocol
 from governor_testkit.gateway.http import HttpGateway, serve_asgi, serve_http_gateway
+from governor_testkit.mock_anthropic import MockCall, MockScript, MockTurn
 from governor_testkit.monitor import InMemoryMonitor
-from governor_testkit.scripted_llm import ScriptedModelClient, ScriptStep, call, finish
+from governor_testkit.scripted_llm import FINISH_TOOL, ScriptedModelClient, ScriptStep, call, finish
 from governor_testkit.scripted_runtime import ScriptedRuntime, ScriptedVisit, VisitScripts
 
 HERE = Path(__file__).parent
@@ -185,12 +193,24 @@ class Visit(_Strict):
         """The calls in order, each repeated call written out."""
         return [c for c in self.calls for _ in range(c.repeat)]
 
-    def steps(self) -> tuple[ScriptStep, ...]:
+    def finish_arguments(self) -> JsonObject:
+        """``signal_transition``'s arguments besides the trigger."""
         arguments: JsonObject = {"reasoning": f"scripted: {self.trigger}"}
         if self.directive is not None:
             arguments["directive"] = self.directive.as_arguments()
+        return arguments
+
+    def steps(self) -> tuple[ScriptStep, ...]:
         turns = [call(c.qualified, c.args) for c in self.expanded()]
-        return (*turns, finish(self.trigger, arguments=arguments))
+        return (*turns, finish(self.trigger, arguments=self.finish_arguments()))
+
+    def mock_turns(self) -> list[MockTurn]:
+        """The same turns for the compose stack's mock provider."""
+        turns = [
+            MockTurn(calls=(MockCall(name=c.qualified, arguments=c.args),)) for c in self.expanded()
+        ]
+        done = {"trigger": self.trigger, **self.finish_arguments()}
+        return [*turns, MockTurn(calls=(MockCall(name=FINISH_TOOL, arguments=done),))]
 
     @property
     def strict(self) -> bool:
@@ -294,7 +314,7 @@ class Outcome:
 
     def all_visits(self) -> list[VisitRecord]:
         """Every visit in order: a backtrack demotes the pruned ones to attempts."""
-        return sorted((*self.result.attempts, *self.result.committed), key=lambda v: v.visit)
+        return all_visits(self.result)
 
     def ledger(self, key: str) -> Any:
         # Any: ledger values are arbitrary Python objects.
@@ -302,6 +322,11 @@ class Outcome:
             return asyncio.run(self.kit.ledger.get(key))
         except KeyError:
             return None
+
+
+def all_visits(result: RunResult) -> list[VisitRecord]:
+    """A run's visits in order: a backtrack demotes the pruned ones to attempts."""
+    return sorted((*result.attempts, *result.committed), key=lambda v: v.visit)
 
 
 type Transport = Literal["in_process", "http"]
@@ -499,15 +524,51 @@ def _worker(pack: DataSciencePack, scripts: VisitScripts) -> Iterator[str]:
 
 def assert_expectations(outcome: Outcome) -> None:
     """Every set field of the scenario's expectations, plus what every run must show."""
-    scenario, result = outcome.scenario, outcome.result
+    scenario = outcome.scenario
+    where = f"[{scenario.id}]"
+    exp = scenario.expect
+    assert not outcome.scripts.remaining(), (
+        f"{where} scripted visits never ran: {outcome.scripts.remaining()}"
+    )
+    assert_run(scenario, outcome.result, outcome.records)
+    for inbound in exp.inbound_directives:
+        spec = _nth_visit(outcome, inbound.phase, inbound.nth)
+        received = (
+            sorted(str(t) for t in spec.directive.required_tools)
+            if spec.directive is not None
+            else None
+        )
+        wanted = (
+            sorted(f"{TARGET}/{t}" for t in inbound.required_tools)
+            if inbound.required_tools is not None
+            else None
+        )
+        assert received == wanted, (
+            f"{where} {inbound.phase} visit {inbound.nth} received directive {received}, "
+            f"expected {wanted}"
+        )
+    for finding in exp.open_findings:
+        spec = _nth_visit(outcome, finding.phase, finding.nth)
+        texts = [s.text for s in spec.system if s.key == "open_finding"]
+        tools = ", ".join(sorted(f"{TARGET}/{t}" for t in finding.required_tools))
+        matching = [t for t in texts if tools in t]
+        if finding.origin_phase is None:
+            assert not matching, f"{where} {finding.phase} still saw the finding: {matching}"
+        else:
+            assert any(f"Open finding from {finding.origin_phase}:" in t for t in matching), (
+                f"{where} {finding.phase} visit {finding.nth} did not see the open finding "
+                f"from {finding.origin_phase} for {tools}: {texts}"
+            )
+    assert_denied_calls(outcome)
+
+
+def assert_run(scenario: Scenario, result: RunResult, records: dict[str, bytes]) -> None:
+    """The expectations a run's result and records show, on any layer (the compose one too)."""
     where = f"[{scenario.id}]"
     exp = scenario.expect
     # No denial of an engine call, and no failure: a failed run reports why.
     assert result.error is None, f"{where} the run failed: {result.error}"
     assert result.denials == (), f"{where} engine calls were denied: {result.denials}"
-    assert not outcome.scripts.remaining(), (
-        f"{where} scripted visits never ran: {outcome.scripts.remaining()}"
-    )
     if exp.termination_reason is not None:
         assert result.termination_reason == exp.termination_reason, (
             f"{where} termination_reason: expected {exp.termination_reason!r}, "
@@ -548,9 +609,9 @@ def assert_expectations(outcome: Outcome) -> None:
     if exp.no_stale_best_model:
         stale = outcome_fields.get("best_model_stale_reason")
         assert stale is None, f"{where} best_model is stale at exit: {stale!r}"
-    missing = [name for name in exp.records if name not in outcome.records]
-    assert not missing, f"{where} run records missing: {missing} (have {sorted(outcome.records)})"
-    assert_audit_well_formed(outcome, require_events=exp.audit_events)
+    missing = [name for name in exp.records if name not in records]
+    assert not missing, f"{where} run records missing: {missing} (have {sorted(records)})"
+    assert_audit_well_formed(where, records, require_events=exp.audit_events)
     attempted = [v.phase for v in result.attempts]
     for phase in exp.attempted_phases_include:
         assert phase in attempted, f"{where} expected {phase} in the attempts, got {attempted}"
@@ -559,40 +620,12 @@ def assert_expectations(outcome: Outcome) -> None:
         assert last == exp.last_committed_phase, (
             f"{where} last committed phase: expected {exp.last_committed_phase!r}, got {last!r}"
         )
-    for inbound in exp.inbound_directives:
-        spec = _nth_visit(outcome, inbound.phase, inbound.nth)
-        received = (
-            sorted(str(t) for t in spec.directive.required_tools)
-            if spec.directive is not None
-            else None
-        )
-        wanted = (
-            sorted(f"{TARGET}/{t}" for t in inbound.required_tools)
-            if inbound.required_tools is not None
-            else None
-        )
-        assert received == wanted, (
-            f"{where} {inbound.phase} visit {inbound.nth} received directive {received}, "
-            f"expected {wanted}"
-        )
-    for finding in exp.open_findings:
-        spec = _nth_visit(outcome, finding.phase, finding.nth)
-        texts = [s.text for s in spec.system if s.key == "open_finding"]
-        tools = ", ".join(sorted(f"{TARGET}/{t}" for t in finding.required_tools))
-        matching = [t for t in texts if tools in t]
-        if finding.origin_phase is None:
-            assert not matching, f"{where} {finding.phase} still saw the finding: {matching}"
-        else:
-            assert any(f"Open finding from {finding.origin_phase}:" in t for t in matching), (
-                f"{where} {finding.phase} visit {finding.nth} did not see the open finding "
-                f"from {finding.origin_phase} for {tools}: {texts}"
-            )
+    visits = all_visits(result)
     for override in exp.overrides:
-        assert any(_matches(record, override) for record in outcome.all_visits()), (
+        assert any(_matches(record, override) for record in visits), (
             f"{where} no visit matches {override}: "
-            f"{[(v.phase, v.outcome.trigger, v.trigger, v.transition_overridden) for v in outcome.all_visits()]}"
+            f"{[(v.phase, v.outcome.trigger, v.trigger, v.transition_overridden) for v in visits]}"
         )
-    assert_denied_calls(outcome)
 
 
 def _matches(record: VisitRecord, override: Override) -> bool:
@@ -616,11 +649,12 @@ def _nth_visit(outcome: Outcome, phase: str, nth: int) -> PhaseSpec:
     return visits[nth]
 
 
-def assert_audit_well_formed(outcome: Outcome, *, require_events: bool) -> None:
+def assert_audit_well_formed(
+    where: str, records: dict[str, bytes], *, require_events: bool
+) -> None:
     """Every line of ``audit.jsonl`` is a JSON object with a ``kind``; a run that ran phases
     logged at least one tool call and one transition (GOVERNOR's ``tool_call`` and ``transition``)."""
-    where = f"[{outcome.scenario.id}]"
-    data = outcome.records.get(AUDIT_ENTRY)
+    data = records.get(AUDIT_ENTRY)
     assert data is not None, f"{where} {AUDIT_ENTRY} was not written"
     counts: dict[str, int] = {}
     for number, line in enumerate(data.decode().splitlines(), start=1):
@@ -812,7 +846,7 @@ def test_restart_from_modeling(world: World) -> None:
     assert second.scripts.phases() == ["Modeling", "Tuning", "Evaluation"]
     # GOVERNOR's engine listed the kept phases in phases_visited too; here it is
     # what this run visited (the 1.4 engine's rule), and `committed` above is the
-    # full pipeline (decision record 0009).
+    # full pipeline (decision record 0010).
     assert list(result.phases_visited) == ["Modeling", "Tuning", "Evaluation"]
     # The restore brought the first run's cleaned and encoded dataset back.
     columns = list(second.ledger("dataset").columns)
@@ -954,3 +988,91 @@ def test_scenario_over_http(name: str, world: World, monkeypatch: pytest.MonkeyP
     # Every agent call reached the gateway over HTTP with its visit's token.
     subs = {r.sub for r in outcome.gateway.call_log.all if "/phase-" in r.sub}
     assert len(subs) == len(scenario.visits), subs
+
+
+# ----- The compose layer (plan 1.8, on merge and nightly) --------------------------------------
+
+# The scenarios that can run through the compose stack as they are: no call
+# the gateway must refuse (in Phase 1 the gateway lets the agent call every
+# tool, so a refused call would run: review queue 1.7 item 8), no injected
+# fault or reported capability (the tool server is a launched container),
+# and one run each (the restart shares a store across runs).
+COMPOSE = [
+    "backtrack_fe_modeling",
+    "directive_carry",
+    "group_column",
+    "last_chance_blend",
+    "metric_unsupported",
+    "open_finding_discharge",
+    "resample_undo_before_tuning",
+    "target_metric_na_early_backtrack",
+]
+COMPOSE_DATASETS = "/datasets/parity"
+"""Where the stack's init service copies ``datasets/`` (infra/compose/init.sh)."""
+
+
+def test_compose_scenarios_are_runnable_there() -> None:
+    for name in COMPOSE:
+        scenario = load_scenario(name)
+        assert not scenario.capabilities, name
+        assert all(not c.denied for v in scenario.visits for c in v.calls), name
+
+
+@pytest.mark.compose
+@pytest.mark.skipif(
+    os.environ.get("MRG_COMPOSE") != "1" or os.environ.get("MRG_DOMAIN") != "data-science",
+    reason="needs the compose stack serving the data-science domain",
+)
+@pytest.mark.parametrize("name", COMPOSE)
+def test_scenario_through_compose(name: str, tmp_path: Path) -> None:
+    """The scenario through the real stack: ``mrg``, the engine over HTTPS, agentgateway,
+    a launched ds-tools container and the agent-worker, with the mock provider
+    answering from the scenario's turns. Checked from the run's own records."""
+    scenario = load_scenario(name)
+    script = MockScript(turns=tuple(t for v in scenario.visits for t in v.mock_turns()))
+    state = _mock("PUT", "/_mock/script", script.model_dump_json().encode())
+    assert state["calls"] == []
+    # Short: the launcher names the container's network alias after the run
+    # id, and a DNS label holds 63 characters (review queue, Phase 1.8).
+    run_id = f"parity-{COMPOSE.index(name)}-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+    launch = scenario.launch_options() | {"data_path": f"{COMPOSE_DATASETS}/{scenario.dataset}"}
+    params = scenario.parameters.model_dump(mode="json", exclude_none=True)
+    _, out = _mrg(
+        "submit",
+        "--run-id",
+        run_id,
+        "--launch",
+        json.dumps(launch),
+        "--params",
+        json.dumps(params),
+        "--no-resume",
+        "--follow",
+    )
+    assert f"run {run_id}:" in out, out
+    # mrg's exit code follows the run's termination, which assert_run checks.
+    _, out = _mrg("results", run_id, "--output", str(tmp_path))
+    folder = tmp_path / run_id / "records"
+    assert (folder / "summary.json").is_file(), out
+    records = {p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()}
+    result = RunResult.model_validate_json(records["summary.json"])
+    assert_run(scenario, result, records)
+    state = _mock("GET", "/_mock/state")
+    assert state["remaining"] == 0, f"[{name}] the mock has turns left: {state['remaining']}"
+
+
+def _mock(method: str, path: str, body: bytes | None = None) -> Any:
+    # Any: the mock's JSON state, checked field by field.
+    port = os.environ.get("MRG_MOCK_LLM_CONTROL_PORT", "18080")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=body, method=method)
+    with opener.open(request, timeout=30) as response:
+        return json.loads(response.read())
+
+
+def _mrg(*argv: str) -> tuple[int, str]:
+    root = Path(__file__).parents[4]
+    engine = f"https://localhost:{os.environ.get('MRG_ENGINE_PORT', '8443')}"
+    settings = CliSettings(engine_url=engine, ca_file=str(root / "infra/certs/out/ca.crt"))
+    out, err = io.StringIO(), io.StringIO()
+    code = mrg(argv, out=out, err=err, settings=settings)
+    return code, out.getvalue() + err.getvalue()

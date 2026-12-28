@@ -18,7 +18,8 @@ LIST_PROJECTS = projects="$(PROJECTS)"; \
 	projects=$$(printf '%s\n' "$$projects" | sed "s|^$(CURDIR)/||")
 
 .DEFAULT_GOAL := build
-.PHONY: build sync lint ruff format-check imports contracts typecheck test test-unit test-contract fmt images
+.PHONY: build sync lint ruff format-check imports contracts typecheck test test-unit test-contract fmt images \
+	stack-build stack-up stack-down stack-test
 
 build: lint typecheck test
 
@@ -45,7 +46,7 @@ contracts:
 # One mypy run per project, because test module names repeat across projects.
 # MYPYPATH makes the project's src/ and root the package bases (see [tool.mypy]).
 typecheck:
-	$(UV) run mypy scripts conftest.py
+	$(UV) run mypy scripts conftest.py infra/tests
 	@set -e; $(LIST_PROJECTS); for project in $$projects; do \
 	  echo "mypy $$project"; MYPYPATH="$$project/src:$$project" $(UV) run mypy "$$project"; \
 	done
@@ -75,3 +76,36 @@ images:
 	  tag="mr-governor/$$(basename "$$project"):dev"; echo "docker build $$project -> $$tag"; \
 	  docker build --load -f "$$project/Dockerfile" -t "$$tag" .; \
 	done; [ "$$built" = yes ] || echo "No project Dockerfiles yet."
+
+# ----- The compose stack (plan 1.7; infra/compose/README.md) -----------------
+# MRG_DOMAIN picks the domain the stack serves: example or data-science.
+COMPOSE = docker compose -f infra/compose/compose.yaml
+MRG_DOMAIN ?= example
+STACK_PYTHON = python:3.14-slim-trixie@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0
+# The group that owns the Docker socket inside containers, for the engine's
+# launcher (0 on Docker Desktop, the docker group on Linux).
+MRG_DOCKER_GID ?= $(shell docker run --rm -v /var/run/docker.sock:/s:ro --entrypoint stat \
+	$(STACK_PYTHON) -c %g /s 2>/dev/null)
+# The engine starts only the tool-server images just built, by image id.
+IMAGE_ID = $$(docker image inspect --format '{{.Id}}' $(1))
+STACK_ENV = MRG_DOMAIN=$(MRG_DOMAIN) MRG_DOCKER_GID=$(MRG_DOCKER_GID) \
+	MRG_DS_TOOLS_IMAGE=$(call IMAGE_ID,mr-governor/ds-tools:dev) \
+	MRG_NOTES_IMAGE=$(call IMAGE_ID,mr-governor/example:dev)
+# Commands that need no tool-server image ids still parse the whole file.
+NO_IMAGES = MRG_DS_TOOLS_IMAGE=unset MRG_NOTES_IMAGE=unset
+
+stack-build:
+	$(NO_IMAGES) $(COMPOSE) --profile tools build
+
+stack-up: stack-build
+	$(STACK_ENV) $(COMPOSE) up --detach --wait
+
+stack-down:
+	$(NO_IMAGES) $(COMPOSE) down
+
+# The compose-layer tests (apps/mrg-cli/tests/compose and the parity
+# suite's compose layer), against the stack
+# that stack-up brought up for MRG_DOMAIN.
+stack-test:
+	MRG_COMPOSE=1 MRG_DOMAIN=$(MRG_DOMAIN) $(UV) run pytest -m compose apps/mrg-cli/tests/compose \
+	  domains/ds-tools/tests/parity

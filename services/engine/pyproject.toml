@@ -7,8 +7,13 @@ requires-python = ">=3.14"
 # Workspace dependencies also need an entry under [tool.uv.sources].
 dependencies = [
     "governor-core",
+    # The in-tree domain packs, found by entry point and selected by
+    # GOVERNOR_DOMAIN (the compose stack, plan 1.7).
+    "governor-data-science",
+    "governor-example",
     # Adapters are found through their entry points; the settings select them.
     "governor-launcher-docker",
+    "governor-monitor-phoenix",
     "governor-runstore-fs",
     "governor-runtime",
     "httpx2>=2.18.2",
@@ -22,7 +27,10 @@ dev = ["governor-testkit"]
 
 [tool.uv.sources]
 governor-core = { workspace = true }
+governor-data-science = { workspace = true }
+governor-example = { workspace = true }
 governor-launcher-docker = { workspace = true }
+governor-monitor-phoenix = { workspace = true }
 governor-runstore-fs = { workspace = true }
 governor-runtime = { workspace = true }
 governor-testkit = { workspace = true }

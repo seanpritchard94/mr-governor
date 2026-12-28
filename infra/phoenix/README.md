@@ -10,7 +10,7 @@ Configuration:
 
 | Setting | Value | Why |
 |---|---|---|
-| `PHOENIX_TLS_ENABLED` | `true` | Every hop between containers is HTTPS. The certificate and key are `phoenix.crt` and `phoenix.key` in `PHOENIX_CERTS_DIR` (default `../certs/out/phoenix`, from infra/certs in 1.7). |
+| `PHOENIX_TLS_ENABLED` | `true` | Every hop between containers is HTTPS. The certificate and key are `phoenix.crt` and `phoenix.key` in `PHOENIX_CERTS_DIR` (default `../certs/out/phoenix`) when run on its own. In the full stack, `infra/compose/phoenix.override.yaml` mounts the `phoenix` directory of the stack's certificate volume instead (`tls.crt` and `tls.key`, from infra/certs). |
 | `PHOENIX_ENABLE_AUTH` | `false` | Phoenix requires a login and API keys for any non-loopback host. The agent worker exports spans too, and a key there would be a third-party credential in the worker. Phoenix is on its own `telemetry` network instead, which tool servers do not join. See the review queue, 1.6. |
 | `PHOENIX_WORKING_DIR` | `/data` | On the `phoenix-data` volume, so traces and evaluator results survive restarts. |
 | `PHOENIX_PROJECT_NAME` | `governor` | The default project, matching the adapter's default and the eval definitions' `project`. |

@@ -234,3 +234,10 @@ __marimo__/
 
 # CatBoost writes its training logs to the working directory (ds-tools tests).
 catboost_info/
+
+# The compose stack's development CA certificate, copied out for mrg-cli
+# (infra/compose/init.sh), and datasets added locally for compose runs.
+/infra/certs/out/
+/infra/compose/datasets/*
+!/infra/compose/datasets/README.md
+!/infra/compose/datasets/sample-classification/

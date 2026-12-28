@@ -1,0 +1,69 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+#
+# agentgateway for the compose stack, Phase 1 (plan 1.7): a pass-through
+# with no authentication or authorization yet (plan, Phase 1 refinements;
+# 2.3 adds jwtAuth and the compiled rules). Two HTTPS listeners:
+#
+# - mcp (3443): one endpoint per run, /runs/<run_id>/mcp, which the engine's
+#   launcher adds and removes through the admin API (decision record 0001).
+#   Nothing is routed until a run registers its tool server.
+# - llm (4443): Anthropic's Messages API for the agent-worker. The gateway
+#   holds the provider key, so the worker holds none. The key is in the
+#   gateway's environment (ANTHROPIC_API_KEY); this file names the variable,
+#   which the gateway expands when it loads the file, and admin API writes
+#   keep the reference, never the value.
+#
+# The init service copies this file into the gateway's config volume on
+# every `up`, in place, and adds config.session.key (a fresh random key), so
+# the gateway never writes a generated key into it (review queue, spikes S1
+# and S2, item 9). The file stays writable: every run registration is an
+# admin API write to it, and nothing replaces it by rename.
+config:
+  # The admin API has no authentication. In Phase 1 every container on the
+  # control network can reach it; 2.5 leaves only the engine able to.
+  adminAddr: 0.0.0.0:15000
+  readinessAddr: 127.0.0.1:15021
+  # Replaced by the init service with a fresh random key on every `up`.
+  session:
+    key: "@SESSION_KEY@"
+  logging:
+    format: json
+    level: info
+
+gateways:
+  mcp:
+    port: 3443
+    tls:
+      cert: /certs/self/tls.crt
+      key: /certs/self/tls.key
+  llm:
+    port: 4443
+    tls:
+      cert: /certs/self/tls.crt
+      key: /certs/self/tls.key
+
+frontendPolicies:
+  accessLog:
+    add:
+      mcp_method: mcp.methodName
+      mcp_tool: mcp.tool.target + "/" + mcp.tool.name
+
+llm:
+  gateways: llm
+  models:
+    # Every catalog model the worker may ask for (llm-anthropic's catalog).
+    # The compose stack sends them to the mock provider; a live run (2.6)
+    # points baseUrl at Anthropic and gives the gateway a real key.
+    - name: "claude-*"
+      provider: anthropic
+      params:
+        baseUrl: https://mock-llm:8443/v1
+        apiKey: $ANTHROPIC_API_KEY
+      backendTLS:
+        root: /certs/ca/ca.crt
+
+mcp:
+  gateways: mcp
+  # Tool names are <target>_<tool> even with one target, so adding a target
+  # never renames tools (decision record 0001).
+  prefixMode: always
