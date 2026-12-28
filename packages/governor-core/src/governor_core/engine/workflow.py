@@ -221,7 +221,7 @@ def shared_targets(resolved: ResolvedLifecycle, profile: EngineProfile) -> froze
 
     The deployment runs them (a third-party server, memory-service); each
     launch names them so the launcher joins only the shared targets this
-    domain uses to the run's endpoint (decision record 0025, leak 2).
+    domain uses to the run's endpoint (decision record 0026, leak 2).
     """
     named = {tool.target for role in resolved.policy.roles.values() for tool in role.tools}
     return frozenset(named - set(profile.tool_servers))

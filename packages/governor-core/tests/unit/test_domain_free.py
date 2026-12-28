@@ -13,7 +13,7 @@ read: naming ``ds-tools`` as an example in a docstring is documentation, and
 the scan would otherwise flag every "for example". A literal such as
 ``"ds-tools/fit"`` or ``"below_threshold"`` is code, and is flagged.
 
-Decision record 0025 lists the leaks the research domain found; this is the
+Decision record 0026 lists the leaks the research domain found; this is the
 test that would have caught a leak by name.
 """
 

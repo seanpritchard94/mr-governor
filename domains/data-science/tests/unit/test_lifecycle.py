@@ -160,7 +160,7 @@ def test_catalog_covers_governors_tool_table(pack: DataSciencePack) -> None:
 
 
 def test_a_data_science_run_joins_no_shared_target(pack: DataSciencePack) -> None:
-    # Leak 2 (decision record 0025): every target a data-science role names is
+    # Leak 2 (decision record 0026): every target a data-science role names is
     # ds-tools, which the engine launches, so its launches ask the launcher to
     # join no deployment-run target (the research domain's fetch among them).
     assert shared_targets(resolve_domain(pack), pack.engine_profile()) == frozenset()

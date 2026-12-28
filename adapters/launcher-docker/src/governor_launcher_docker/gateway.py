@@ -18,7 +18,7 @@ decision record 0019) join a run's endpoint in the same admin write as the
 run's launched target, so the reload that makes the endpoint routable loads
 them too, and they leave it when the run's last launched target is
 deregistered. Only those the launch request names join (the targets the
-run's domain calls, decision record 0025): a deployment configures every
+run's domain calls, decision record 0026): a deployment configures every
 shared target it runs, and each domain's runs get only their own.
 """
 

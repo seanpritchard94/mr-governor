@@ -553,7 +553,7 @@ def test_the_fetch_target_is_brokered_and_confined() -> None:
 
 @pytest.mark.skipif(DOMAIN != "data-science", reason="the stack serves another domain")
 def test_a_data_science_run_endpoint_does_not_get_fetch() -> None:
-    # Leak 2 (decision record 0025): the deployment runs fetch for the research
+    # Leak 2 (decision record 0026): the deployment runs fetch for the research
     # domain, and the launcher joins it only to runs whose domain names it.
     run_id, argv = _held_run()
     outcome: list[tuple[int, str]] = []

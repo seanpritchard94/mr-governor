@@ -12,7 +12,7 @@ deployment runs, such as a third-party server or memory-service. The engine
 names them in each request's ``shared_targets`` (every target the domain's
 roles name that its profile does not launch), so an adapter that joins such
 targets to a run's endpoint joins only the ones this domain uses (decision
-record 0025, leak 2). How a deployment configures them is the adapter's
+record 0026, leak 2). How a deployment configures them is the adapter's
 business.
 
 What "ready" means is the adapter's business. For agentgateway (decision

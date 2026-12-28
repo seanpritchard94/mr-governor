@@ -8,7 +8,7 @@ GOVERNOR's runner rejects an unpriced model, before any paid call.
 
 The engine's default binding is deployment configuration, shared by every
 domain a deployment may serve, so it may bind tiers a lifecycle does not
-declare: those are unused, not errors (decision record 0025, leak 1). A
+declare: those are unused, not errors (decision record 0026, leak 1). A
 deployment that had to bind exactly one domain's tiers would have to know
 each domain's lifecycle.
 """

@@ -398,7 +398,7 @@ def test_a_binding_for_an_undeclared_tier_is_refused(schema: LifecycleSchema) ->
 def test_the_engine_defaults_may_bind_tiers_another_domain_declares(
     schema: LifecycleSchema,
 ) -> None:
-    # Leak 1 (decision record 0025): one deployment's defaults serve every
+    # Leak 1 (decision record 0026): one deployment's defaults serve every
     # domain, so a tier only another domain declares is skipped, not refused.
     only_standard = schema.model_copy(
         update={

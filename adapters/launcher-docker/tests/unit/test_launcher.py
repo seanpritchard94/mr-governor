@@ -533,7 +533,7 @@ def test_shared_targets_join_each_runs_endpoint_with_their_own_policies(tmp_path
 
 
 def test_only_the_shared_targets_the_run_names_join_its_endpoint(tmp_path: Path) -> None:
-    # Leak 2 (decision record 0025): one deployment configures fetch for the
+    # Leak 2 (decision record 0026): one deployment configures fetch for the
     # research domain, and a run whose domain names no shared target (data
     # science) must not get it on its endpoint.
     world = shared_world(tmp_path)

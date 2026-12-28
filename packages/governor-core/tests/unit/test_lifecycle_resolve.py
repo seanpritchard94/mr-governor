@@ -291,7 +291,7 @@ phases:
     assert budgets == {"r.shared": Budgets(tool_calls=8)}, "B sets no turn limit, so none binds"
 
 
-# ----- shared targets (decision record 0025, leak 2) ---------------------------------
+# ----- shared targets (decision record 0026, leak 2) ---------------------------------
 
 
 def test_shared_targets_are_the_named_targets_no_launch_starts(

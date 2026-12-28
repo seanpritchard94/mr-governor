@@ -95,7 +95,7 @@ class SharedTarget(BaseModel):
     stack runs ``fetch`` this way, and memory-service can be another). When a
     run's launched target registers, every shared target the launch request
     names (``LaunchRequest.shared_targets``: the targets the run's domain
-    calls, decision record 0025) is registered on the same endpoint, in the
+    calls, decision record 0026) is registered on the same endpoint, in the
     same admin write, and when the run's last launched target is removed,
     they are removed too. A shared target the request does not name never
     joins, so one deployment can run shared targets for several domains and

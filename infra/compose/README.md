@@ -94,7 +94,7 @@ Every hop between containers is HTTPS and verified against the development CA. T
 | Variable | Default | What it sets |
 |---|---|---|
 | `MRG_DOMAIN` | `example` | The domain pack the engine and the worker serve. |
-| `MRG_MODEL` | `claude-haiku-5-5` | The model bound to every tier (`fast` and `standard`); each domain uses the tiers its lifecycle declares (decision record 0025). It must be in the model catalog (`governor_core.model_catalog`), which prices it. |
+| `MRG_MODEL` | `claude-haiku-5-5` | The model bound to every tier (`fast` and `standard`); each domain uses the tiers its lifecycle declares (decision record 0026). It must be in the model catalog (`governor_core.model_catalog`), which prices it. |
 | `MRG_PROVIDER_KEY` | `mock-provider-key` | The provider key the gateway holds and the mock checks. A dummy: never put a real key in the stack before 2.6. |
 | `MRG_ENGINE_PORT` | `8443` | The engine's port on the host's loopback. |
 | `MRG_MOCK_LLM_CONTROL_PORT` | `18080` | The mock's control port on the host's loopback. |

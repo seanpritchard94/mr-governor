@@ -336,7 +336,7 @@ def test_a_run_gathers_drafts_reviews_and_reaches_the_target(any_world: World) -
     assert outcome["fetched_sources"] == [BUDGET, MINUTES]
     assert outcome["answer"] == [CAUSE, PRICE]
     # The launch names fetch, the target the domain calls but does not launch,
-    # so the launcher joins it to this run's endpoint (record 0025, leak 2).
+    # so the launcher joins it to this run's endpoint (record 0026, leak 2).
     assert [r.shared_targets for r in any_world.launches] == [frozenset({"fetch"})]
     assert result.committed[2].score == 1.0
     assert result.denials == ()
