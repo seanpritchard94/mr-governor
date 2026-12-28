@@ -94,11 +94,14 @@ def wired(
     return wire(settings, Resolver(), registries)
 
 
-def listing(*tools: Json) -> pb.McpResponse:
+def listing(*tools: Json, sub: str | None = None) -> pb.McpResponse:
+    context = struct_pb2.Struct()
+    if sub is not None:
+        context.update({"sub": sub})
     return pb.McpResponse(
         service_names=["words"],
         method="tools/list",
-        metadata_context=struct_pb2.Struct(),
+        metadata_context=context,
         mcp_response=json.dumps({"tools": list(tools)}).encode(),
     )
 
@@ -182,11 +185,21 @@ def test_a_listing_that_differs_from_the_catalog_is_refused(
     catalog_file: Path, tools: list[Json], drift: str
 ) -> None:
     """The rug pull a third-party server can play on the worker alone (record 0022):
-    refused at the gateway, whichever token asked."""
+    refused at the gateway, for a phase token or none."""
     hook = wired(WordGuard(), catalog=catalog_file).hook
-    result = run(hook.check_response(listing(*tools)))
-    assert result.WhichOneof("result") == "error"
-    assert "g7" in result.error.reason and f"({drift})" in result.error.reason
+    for sub in (None, "run-1/phase-0"):
+        result = run(hook.check_response(listing(*tools, sub=sub)))
+        assert result.WhichOneof("result") == "error"
+        assert "g7" in result.error.reason and f"({drift})" in result.error.reason
+
+
+@pytest.mark.parametrize("sub", ["run-1/engine", "mrg-catalog-0a1b/catalog"])
+def test_the_engines_own_listings_are_left_to_the_engine(catalog_file: Path, sub: str) -> None:
+    """No model sees them: preflight compares them itself (plan 6.6), and ``mrg catalog
+    approve`` must list a changed target through them to pin it."""
+    hook = wired(WordGuard(), catalog=catalog_file).hook
+    changed = wire_tool(LOOKUP, description="Look a word up, faster.")
+    assert run(hook.check_response(listing(changed, sub=sub))).WhichOneof("result") == "pass"
 
 
 def test_a_re_approval_takes_effect_without_a_restart(catalog_file: Path) -> None:

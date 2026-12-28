@@ -76,6 +76,7 @@ services:
       - engine-keys:/engine-keys
       - memory:/memory
       - call-log:/call-log
+      - decision-token:/decision-token
     environment:
       MRG_GATEWAY_CONTROL_IP: *gateway-control-ip
       MRG_GATEWAY_GUARD_IP: *gateway-guard-ip
@@ -187,8 +188,8 @@ services:
   # calls for every model call and every tool call (plan 6.4, failing closed),
   # and the engine's provenance API. Only the gateway and the engine share its
   # network. The deterministic guards and Presidio (plan 6.2) make G1, G2 and
-  # G3's chains. From 6.4 (record 0025) the deterministic links of G1 and G2
-  # enforce, on the shadow evidence of record 0025; Presidio and G3 stay in
+  # G3's chains. From 6.4 (record 0028) the deterministic links of G1 and G2
+  # enforce, on the shadow evidence of record 0028; Presidio and G3 stay in
   # shadow mode. Every tools/list answer is compared with the pinned catalog
   # (G7). The classifier guard (plan 6.3) runs only in the live stack
   # (live.override.yaml), in shadow mode, since Jev has no mock route. G4 has
@@ -411,3 +412,6 @@ volumes:
   # memory-service's store (memory-fs), its alone.
   memory:
   call-log:
+  # guard-service's token for the decisions listener, which the engine writes
+  # (plan 6.4). Only live.override.yaml mounts it into them.
+  decision-token:

@@ -59,6 +59,7 @@ __all__ = [
     "TokenRefreshResponse",
     "VisitTokens",
     "catalog_sub",
+    "is_catalog_sub",
     "decision_caller_sub",
     "engine_sub",
     "engine_subject",
@@ -94,8 +95,17 @@ def catalog_sub(run_id: str) -> str:
 
 def is_engine_sub(sub: str) -> bool:
     """Whether ``sub`` is a run's engine token subject (:func:`engine_sub`)."""
+    return _tail(sub) == "engine"
+
+
+def is_catalog_sub(sub: str) -> bool:
+    """Whether ``sub`` is a catalog token's subject (:func:`catalog_sub`)."""
+    return _tail(sub) == "catalog"
+
+
+def _tail(sub: str) -> str | None:
     run_id, slash, tail = sub.rpartition("/")
-    return bool(slash and run_id) and tail == "engine"
+    return tail if slash and run_id else None
 
 
 def decision_caller_sub(caller: str) -> str:

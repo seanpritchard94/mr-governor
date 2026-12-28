@@ -391,16 +391,20 @@ class StaticPinnedCatalog:
 
 
 class FilePinnedCatalog:
-    """A ``PinnedCatalogSource`` reading one JSON file, afresh on every load.
+    """A ``PinnedCatalogSource`` reading one JSON file, afresh whenever it changes.
 
     ``mrg catalog approve`` writes the file and nothing else does. The engine
     reads it at start and at every run (plan 6.6); guard-service reads it for
     every ``tools/list`` it compares (plan 6.4), so a re-approval needs no
-    restart of either.
+    restart of either. ``load`` checks the file's identity (device, inode,
+    size and modification time, which the atomic replace of ``approve``
+    always changes) and parses it again only when it differs, so a listing
+    waits on no file read, and on no worker thread, while nothing changed.
     """
 
     def __init__(self, path: Path) -> None:
         self.path = path
+        self._cached: tuple[tuple[int, int, int, int], PinnedCatalog] | None = None
 
     def read(self) -> PinnedCatalog:
         try:
@@ -411,4 +415,16 @@ class FilePinnedCatalog:
             ) from exc
 
     async def load(self) -> PinnedCatalog:
-        return await asyncio.to_thread(self.read)
+        try:
+            info = self.path.stat()
+        except OSError as exc:
+            self._cached = None
+            raise ConfigurationError(
+                f"cannot read the pinned tool catalog {str(self.path)!r}: {exc}"
+            ) from exc
+        identity = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+        if self._cached is not None and self._cached[0] == identity:
+            return self._cached[1]
+        catalog = await asyncio.to_thread(self.read)
+        self._cached = (identity, catalog)
+        return catalog

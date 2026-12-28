@@ -75,6 +75,19 @@ def test_span_kinds_map_to_openinference(exporter: InMemorySpanExporter) -> None
     assert _attrs(spans["llm"])["openinference.span.kind"] == "LLM"
     assert _attrs(spans["tool"])["openinference.span.kind"] == "TOOL"
     assert _attrs(spans["decision"])["openinference.span.kind"] == "DECISION"
+    assert _attrs(spans["guard"])["openinference.span.kind"] == "GUARDRAIL"
+
+
+def test_span_events_carry_their_attributes(exporter: InMemorySpanExporter) -> None:
+    """guard-service's verdicts (plan 6.4): one event per verdict, None left out."""
+    mon = _monitor(exporter)
+    with mon.span("guard.webhook.request", SpanKind.GUARD) as span:
+        span.add_event(
+            "guard.verdict", {"governor.guard.verdict": "block", "reason": None, "ms": 1.5}
+        )
+    [event] = _by_name(exporter)["guard.webhook.request"].events
+    assert event.name == "guard.verdict"
+    assert dict(event.attributes or {}) == {"governor.guard.verdict": "block", "ms": 1.5}
 
 
 def test_nesting_run_phase_tool(exporter: InMemorySpanExporter) -> None:

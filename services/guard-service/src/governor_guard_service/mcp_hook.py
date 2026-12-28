@@ -55,7 +55,7 @@ from typing import Any
 import grpc
 from google.protobuf import struct_pb2
 
-from governor_core.engine.tokens import is_engine_sub
+from governor_core.engine.tokens import is_catalog_sub, is_engine_sub
 from governor_core.errors import ConfigurationError
 from governor_core.policy.pinned import PinnedCatalogSource
 from governor_core.ports.guard import GuardPoint
@@ -204,7 +204,14 @@ class McpHook:
 
     async def _response(self, request: pb.McpResponse) -> bytes | None:
         if request.method == TOOLS_LIST:
-            await self._compare_listing(_parse(request.mcp_response))
+            sub, _ = _metadata(request.metadata_context)
+            # The engine's own listings are shown to no model: its preflight
+            # compares them with the catalog itself (plan 6.6), and ``mrg
+            # catalog approve`` lists a changed target through them to pin it,
+            # which a refusal here would make impossible. Every token a worker
+            # holds is a phase token, so this never skips a listing a model sees.
+            if sub is None or not (is_engine_sub(sub) or is_catalog_sub(sub)):
+                await self._compare_listing(_parse(request.mcp_response))
             return None
         if request.method != TOOLS_CALL:
             return None

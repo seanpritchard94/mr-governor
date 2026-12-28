@@ -37,6 +37,10 @@
 #    engine's user and closed to everyone else;
 # 9. prepares memory-service's store volume (memory-fs, plan 4.1), owned by
 #    its user and closed to everyone else. Memories persist across `up`s.
+# 10. prepares the decision-token volume (plan 6.4): the engine writes
+#    guard-service's token for the gateway's decisions listener there, and
+#    guard-service (the same user) reads it; closed to everyone else. Only
+#    the live stack (live.override.yaml) mounts it into either.
 set -eu
 
 /seed/certs/generate.sh /certs /host-ca
@@ -101,6 +105,10 @@ chmod 700 /memory
 mkdir -p /call-log
 chown 10001:10001 /call-log
 chmod 700 /call-log
+# guard-service's token for the decisions listener (plan 6.4).
+mkdir -p /decision-token
+chown 10001:10001 /decision-token
+chmod 700 /decision-token
 mkdir -p /certs/gateway-trust
 cat /etc/ssl/certs/ca-certificates.crt /certs/ca/ca.crt >/certs/gateway-trust/bundle.pem
 chmod 644 /certs/gateway-trust/bundle.pem
