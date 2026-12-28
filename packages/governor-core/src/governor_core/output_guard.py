@@ -23,6 +23,11 @@ screening, and which artifacts, by name pattern. The core does the screening
   or one that is not UTF-8 text is withheld: moved to the run's records under
   :data:`WITHHELD_PREFIX`, which the run API never serves, so an operator can
   still read it on the volume and nothing is lost.
+- **Clearance.** The run's artifacts may be served only once the screen has
+  cleared every one it had to (:data:`CLEARED_ENTRY`, written last). The
+  engine deletes the marker as a run starts (:meth:`OutputScreen.reset`), and
+  a store failure, a crash or a defect before the end leaves it absent, so
+  the run API refuses the artifacts rather than serve any unscreened.
 - **What was withheld** is kept too: the outcome as it was before screening
   goes to ``withheld/domain_outcome.json`` whenever anything in it was
   withheld or redacted. The :class:`OutputGuardReport` names each redacted or
@@ -30,7 +35,8 @@ screening, and which artifacts, by name pattern. The core does the screening
 
 Artifacts are written by the tool servers during the run, so the engine
 screens them after they are written but before the run's result says it has
-finished; the run API serves no artifact of a run that is still running.
+finished; the run API serves no artifact of a run that is still running, or
+whose artifacts the screen has not cleared.
 """
 
 from __future__ import annotations
@@ -49,6 +55,7 @@ from governor_core.types.base import FrozenModel
 from governor_core.types.json import JsonObject, JsonValue
 
 __all__ = [
+    "CLEARED_ENTRY",
     "OUTCOME_ITEM",
     "WITHHELD_OUTCOME_ENTRY",
     "WITHHELD_PREFIX",
@@ -66,6 +73,9 @@ WITHHELD_PREFIX: Final = "withheld/"
 
 WITHHELD_OUTCOME_ENTRY: Final = WITHHELD_PREFIX + "domain_outcome.json"
 """The outcome as ``finalize`` returned it, kept when screening changed it."""
+
+CLEARED_ENTRY: Final = WITHHELD_PREFIX + "cleared.json"
+"""Present only when the run's last screen cleared every artifact it had to."""
 
 WITHHELD_TEXT: Final = "[withheld by the output guard]"
 """What replaces a string of the outcome that the output guard blocked."""
@@ -114,6 +124,8 @@ class OutputGuardReport(FrozenModel):
     withheld: tuple[str, ...] = ()
     failed: NonNegativeInt = 0
     """Items withheld because the guard could not give a verdict (fail closed)."""
+    artifacts_cleared: bool = True
+    """False when an artifact could be neither screened nor moved: none is served."""
 
     def merge(self, other: OutputGuardReport) -> OutputGuardReport:
         return OutputGuardReport(
@@ -121,6 +133,7 @@ class OutputGuardReport(FrozenModel):
             redacted=self.redacted + other.redacted,
             withheld=self.withheld + other.withheld,
             failed=self.failed + other.failed,
+            artifacts_cleared=self.artifacts_cleared and other.artifacts_cleared,
         )
 
 
@@ -218,23 +231,41 @@ class OutputScreen:
         assert isinstance(screened, dict)
         return screened, report
 
+    async def reset(self, run_id: str) -> None:
+        """As a run starts: its artifacts are not cleared until its screen says so."""
+        await self._store.delete(self._cleared(run_id))
+
     async def artifacts(self, run_id: str, sub: str) -> OutputGuardReport:
-        """Screen the run's artifacts that the domain names; rewrite or withhold them."""
-        if not self._spec.artifacts:
-            return OutputGuardReport()
-        try:
-            listed = await self._store.list(run_id, StoreTree.ARTIFACTS)
-        except Exception:
-            # Nothing can be screened or moved; the run API cannot list them either.
-            _log.exception("could not list run %s's artifacts", run_id)
-            return OutputGuardReport(failed=1)
-        refs = [ref for ref in listed if self._spec.screens_artifact(ref.name)]
-        gate = asyncio.Semaphore(_CONCURRENCY)
-        reports = await asyncio.gather(*(self._artifact_or_failure(gate, ref, sub) for ref in refs))
+        """Screen the run's artifacts that the domain names; rewrite or withhold them.
+
+        Marks them cleared (:data:`CLEARED_ENTRY`) only when every one was
+        screened and then kept, rewritten or moved.
+        """
         total = OutputGuardReport()
-        for report in reports:
-            total = total.merge(report)
+        if self._spec.artifacts:
+            try:
+                listed = await self._store.list(run_id, StoreTree.ARTIFACTS)
+            except Exception:
+                # Nothing can be screened or moved, so none may be served.
+                _log.exception("could not list run %s's artifacts", run_id)
+                return OutputGuardReport(failed=1, artifacts_cleared=False)
+            refs = [ref for ref in listed if self._spec.screens_artifact(ref.name)]
+            gate = asyncio.Semaphore(_CONCURRENCY)
+            for report in await asyncio.gather(
+                *(self._artifact_or_failure(gate, ref, sub) for ref in refs)
+            ):
+                total = total.merge(report)
+        if total.artifacts_cleared:
+            try:
+                await self._store.write(self._cleared(run_id), b"{}")
+            except Exception:
+                _log.exception("could not mark run %s's artifacts cleared", run_id)
+                total = total.model_copy(update={"artifacts_cleared": False})
         return total
+
+    @staticmethod
+    def _cleared(run_id: str) -> StoredRef:
+        return StoredRef(run_id=run_id, tree=StoreTree.RECORDS, name=CLEARED_ENTRY)
 
     async def _artifact_or_failure(
         self, gate: asyncio.Semaphore, ref: StoredRef, sub: str
@@ -242,9 +273,9 @@ class OutputScreen:
         try:
             return await self._artifact(gate, ref, sub)
         except Exception:
-            # The store failed: the artifact can be neither screened nor moved.
+            # The store failed: the artifact may be neither screened nor moved.
             _log.exception("could not screen artifact %s", ref)
-            return OutputGuardReport(screened=1, failed=1)
+            return OutputGuardReport(screened=1, failed=1, artifacts_cleared=False)
 
     async def _artifact(
         self, gate: asyncio.Semaphore, ref: StoredRef, sub: str

@@ -16,7 +16,7 @@ phases by sending each visit's `PhaseSpec` to the agent-worker.
 | `DELETE /runs/{run_id}` | Cancel. `202`; the run ends with `cancelled` |
 | `GET /runs/{run_id}/events` | Server-sent events, one per domain event, from the start of the run |
 | `GET /runs/{run_id}/files/{tree}` | The entry names in the run's `records` or `artifacts` tree, read from the run store (for `mrg results`) |
-| `GET /runs/{run_id}/files/{tree}/{name}` | One entry's bytes. Checkpoints and the output guard's `withheld/` records are never served, and a running run's artifacts answer `409` (they are not screened yet) |
+| `GET /runs/{run_id}/files/{tree}/{name}` | One entry's bytes. Checkpoints and the output guard's `withheld/` records are never served; a running run's artifacts, and with an output guard any it has not cleared, answer `409` |
 | `GET /.well-known/jwks.json` | The public keys the gateway verifies tokens against, with `Cache-Control: public, max-age=60` (plan 2.1) |
 | `POST /tokens/refresh` | Renew a phase token, sent as the bearer token: `200` with `{token, expires_at}`; `401` for a missing, unknown or expired token; `403` with a `reason` once the visit has ended or its budget is spent (decision record 0011) |
 
@@ -63,7 +63,10 @@ through `GOVERNOR_OUTPUT_GUARD` (guard-service's `g6` chain, through
   that is not UTF-8 moves it out of the artifacts tree.
 
 What was replaced or moved is kept under the run's `records/withheld/`,
-which the API never serves. The run's result and span carry the counts
+which the API never serves. A run's artifacts are served only once its
+screen has cleared every one it had to (`records/withheld/cleared.json`,
+removed as each run starts): a run whose screen could not read, rewrite or
+move an artifact, or that never ended, answers `409` for its artifacts. The run's result and span carry the counts
 (`outputs`). With no output guard set the engine warns at start-up and
 screens nothing.
 

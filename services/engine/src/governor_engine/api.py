@@ -14,7 +14,8 @@
   fetch a run's results (plan 1.7). ``GET /runs/{run_id}/files/{tree}/{name}``
   returns one entry's bytes. Checkpoints are never served, nor the records
   the output guard withheld (``withheld/``, plan 6.5), nor a running run's
-  artifacts (``409``: the output guard screens them as the run ends).
+  artifacts, nor, with an output guard, artifacts it has not cleared
+  (``409``: the output guard screens them as the run ends).
   ``400`` for a bad run id, tree or name; ``404`` for a missing entry.
 - ``GET /.well-known/jwks.json``: the public keys the gateway verifies
   tokens against (architecture 7.1), with a short ``max-age`` so a new key
@@ -50,6 +51,7 @@ from governor_core.ports.run_store import EntryNotFoundError, RunStoreError, Sto
 from governor_core.types.ids import RunId
 from governor_engine.runs import (
     SHARED_TREES,
+    ArtifactsNotClearedError,
     RunBusyError,
     RunManager,
     SubmitRequest,
@@ -110,7 +112,7 @@ def build_app(
             )
         try:
             view = await runs.submit(body)
-        except RunBusyError as exc:
+        except (RunBusyError, ArtifactsNotClearedError) as exc:
             return _error(409, str(exc))
         return _json(view.model_dump_json(), 201)
 
@@ -169,7 +171,7 @@ def build_app(
             return args
         try:
             names = await runs.files(*args)
-        except RunBusyError as exc:
+        except (RunBusyError, ArtifactsNotClearedError) as exc:
             return _error(409, str(exc))
         except RunStoreError as exc:
             return _error(500, f"the run store could not list the run: {exc}")
@@ -189,7 +191,7 @@ def build_app(
             return _error(400, "not an entry name")
         except EntryNotFoundError:
             return _error(404, "no such entry")
-        except RunBusyError as exc:
+        except (RunBusyError, ArtifactsNotClearedError) as exc:
             return _error(409, str(exc))
         except RunStoreError as exc:
             return _error(500, f"the run store could not read the entry: {exc}")

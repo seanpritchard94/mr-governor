@@ -60,6 +60,7 @@ from governor_core.events import EventBus, PhaseFinished, PhaseStarted, RunFinis
 from governor_core.guard_chain import GuardMode
 from governor_core.lifecycle import parse_lifecycle
 from governor_core.output_guard import (
+    CLEARED_ENTRY,
     WITHHELD_OUTCOME_ENTRY,
     WITHHELD_TEXT,
     OutputGuard,
@@ -71,7 +72,7 @@ from governor_core.ports.domain import StubDomainPack
 from governor_core.ports.guard import Allow, Block, GuardInput, GuardPoint, Redact, Verdict
 from governor_core.ports.launcher import ImageRef, LaunchRequest
 from governor_core.ports.monitor import SpanKind
-from governor_core.ports.run_store import RunStoreError, StoredRef, StoreTree
+from governor_core.ports.run_store import EntryNotFoundError, RunStoreError, StoredRef, StoreTree
 from governor_core.ports.runtime import PhaseOutcome, PhaseSpec
 from governor_core.ports.tools import ToolAuthorizationError
 from governor_core.telemetry import RUN_SPAN_NAME, OutcomeTelemetry, PhaseAttr, RunAttr
@@ -1340,6 +1341,34 @@ def test_the_output_guard_screens_artifacts_however_the_run_ends(lab: Lab) -> No
     assert names == {"notes.md", "y.csv"}
     records = {r.name for r in asyncio.run(lab.store.list("run-1", StoreTree.RECORDS))}
     assert "withheld/artifacts/report.md" in records
+    assert CLEARED_ENTRY in records and result.outputs.artifacts_cleared
+
+
+def test_a_run_retires_its_earlier_clearance_as_it_starts(lab: Lab) -> None:
+    """A resumed run's artifacts are cleared again, or not served: here its screen fails."""
+    cleared = StoredRef(run_id="run-1", tree=StoreTree.RECORDS, name=CLEARED_ENTRY)
+    asyncio.run(lab.store.write(cleared, b"{}"))  # from an earlier attempt
+
+    async def write_and_break_the_store(spec: PhaseSpec, session: Any) -> PhaseOutcome:
+        ref = StoredRef(run_id="run-1", tree=StoreTree.ARTIFACTS, name="report.md")
+        await lab.store.write(ref, b"LEAK")
+
+        async def unlistable(run_id: str, tree: StoreTree, prefix: str = "") -> Any:
+            raise RunStoreError("volume gone")
+
+        lab.store.list = unlistable  # type: ignore[method-assign]  # the store fails from here
+        return outcome("success")
+
+    result = run(
+        lab,
+        LabPolicy(),
+        sequence(write_and_break_the_store),
+        output_guard=OutputWords(),
+        outputs=OutputGuard(artifacts=("*.md",)),
+    )
+    assert result.outputs is not None and not result.outputs.artifacts_cleared
+    with pytest.raises(EntryNotFoundError):
+        asyncio.run(lab.store.read(cleared))
 
 
 def test_without_an_output_guard_nothing_is_screened(lab: Lab) -> None:

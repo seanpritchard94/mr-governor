@@ -415,6 +415,9 @@ class WorkflowEngine:
 
     async def _run(self, state: _RunState, cancel: asyncio.Event) -> None:
         request = state.request
+        if self._outputs is not None:
+            # G6: a resumed run's earlier clearance does not cover what this run writes.
+            await self._outputs.reset(request.run_id)
         models = bind_models(
             self._schema, {**self._default_models, **request.models}, self._pricing
         )
@@ -959,7 +962,9 @@ class WorkflowEngine:
             # A defect in the screen, not a guard verdict: withhold the report whole.
             _log.exception("The output guard could not screen run %s", run_id)
             state.domain_outcome = {}
-            report = OutputGuardReport(withheld=("domain_outcome",), failed=1)
+            report = OutputGuardReport(
+                withheld=("domain_outcome",), failed=1, artifacts_cleared=False
+            )
         state.outputs = report
         if report.withheld or report.redacted:
             _log.info(

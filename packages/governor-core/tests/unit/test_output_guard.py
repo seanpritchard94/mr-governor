@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from governor_core.output_guard import (
+    CLEARED_ENTRY,
     WITHHELD_OUTCOME_ENTRY,
     WITHHELD_TEXT,
     OutputGuard,
@@ -18,7 +19,13 @@ from governor_core.output_guard import (
     is_withheld_entry,
 )
 from governor_core.ports.guard import Allow, Block, GuardInput, GuardPoint, Redact, Verdict
-from governor_core.ports.run_store import InMemoryRunStore, RunStoreError, StoredRef, StoreTree
+from governor_core.ports.run_store import (
+    EntryNotFoundError,
+    InMemoryRunStore,
+    RunStoreError,
+    StoredRef,
+    StoreTree,
+)
 
 RUN = "run-1"
 SUB = "run-1/engine"
@@ -152,6 +159,8 @@ def test_artifacts_the_domain_names_are_rewritten_or_withheld(
     assert report.redacted == ("report.md",)
     assert set(report.withheld) == withheld
     assert report.failed == 1
+    # Every one was kept, rewritten or moved, so the rest may be served.
+    assert report.artifacts_cleared and run(store.read(record(CLEARED_ENTRY))) == b"{}"
     # A binary or oversized artifact is never sent to the guard.
     assert sorted(i.metadata["output"] for i in words.seen) == [
         "artifacts/broken.md",
@@ -168,9 +177,12 @@ def test_no_patterns_lists_nothing(words: Words) -> None:
         ) -> tuple[StoredRef, ...]:
             raise AssertionError("not asked")
 
-    assert run(OutputScreen(words, Unlistable(), OutputGuard()).artifacts(RUN, SUB)) == (
+    store = Unlistable()
+    assert run(OutputScreen(words, store, OutputGuard()).artifacts(RUN, SUB)) == (
         OutputGuardReport()
     )
+    # The domain screens none, so its artifacts are cleared as they are.
+    assert run(store.read(record(CLEARED_ENTRY))) == b"{}"
 
 
 def test_an_unlistable_store_is_a_failure_not_a_raise(words: Words) -> None:
@@ -181,9 +193,49 @@ def test_an_unlistable_store_is_a_failure_not_a_raise(words: Words) -> None:
             raise RunStoreError("volume gone")
 
     spec = OutputGuard(artifacts=("*",))
-    assert run(OutputScreen(words, Broken(), spec).artifacts(RUN, SUB)) == OutputGuardReport(
-        failed=1
+    store = Broken()
+    assert run(OutputScreen(words, store, spec).artifacts(RUN, SUB)) == OutputGuardReport(
+        failed=1, artifacts_cleared=False
     )
+    with pytest.raises(EntryNotFoundError):
+        run(store.read(record(CLEARED_ENTRY)))
+
+
+@pytest.mark.parametrize("fails", ["read", "delete", "mark"])
+def test_an_artifact_the_store_cannot_move_or_a_lost_mark_clears_nothing(
+    words: Words, fails: str
+) -> None:
+    class Failing(InMemoryRunStore):
+        async def read(self, ref: StoredRef) -> bytes:
+            if fails == "read" and ref.tree is StoreTree.ARTIFACTS:
+                raise RunStoreError("read failed")
+            return await super().read(ref)
+
+        async def delete(self, ref: StoredRef) -> None:
+            if fails == "delete" and ref.tree is StoreTree.ARTIFACTS:
+                raise RunStoreError("delete failed")
+            await super().delete(ref)
+
+        async def write(self, ref: StoredRef, data: bytes) -> None:
+            if fails == "mark" and ref.name == CLEARED_ENTRY:
+                raise RunStoreError("write failed")
+            await super().write(ref, data)
+
+    store = Failing()
+    run(store.write(artifact("leak.md"), b"LEAK"))
+    report = run(OutputScreen(words, store, OutputGuard(artifacts=("*.md",))).artifacts(RUN, SUB))
+    assert not report.artifacts_cleared
+    with pytest.raises(EntryNotFoundError):
+        run(store.read(record(CLEARED_ENTRY)))
+
+
+def test_reset_retires_an_earlier_clearance(words: Words, store: InMemoryRunStore) -> None:
+    screen = OutputScreen(words, store, OutputGuard())
+    run(screen.artifacts(RUN, SUB))
+    run(screen.reset(RUN))
+    with pytest.raises(EntryNotFoundError):
+        run(store.read(record(CLEARED_ENTRY)))
+    run(screen.reset(RUN))  # nothing to retire is fine
 
 
 def test_a_guard_returning_no_verdict_withholds(store: InMemoryRunStore) -> None:

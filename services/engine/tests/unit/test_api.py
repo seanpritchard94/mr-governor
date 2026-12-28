@@ -12,6 +12,7 @@ import httpx2
 from governor_core.composition import Resolver
 from governor_core.engine import CANCELLED, TERMINAL_SUCCESS, RunRequest, RunResult
 from governor_core.events import EventBus, Origin, PhaseStarted, RunFinished, ToolCalled
+from governor_core.output_guard import CLEARED_ENTRY
 from governor_core.ports.run_store import InMemoryRunStore, StoredRef, StoreTree
 from governor_engine.api import build_app
 from governor_engine.records import AUDIT_ENTRY, AuditRecorder
@@ -60,13 +61,17 @@ class FakeEngine:
         return RunResult(run_id=run_id, termination_reason=reason, started_at=NOW, finished_at=NOW)
 
 
-def _service() -> tuple[FakeEngine, InMemoryRunStore, httpx2.AsyncClient]:
+def _service(
+    *, screens_outputs: bool = False
+) -> tuple[FakeEngine, InMemoryRunStore, httpx2.AsyncClient]:
     bus = EventBus()
     store = InMemoryRunStore()
     recorder = AuditRecorder(store)
     recorder.attach(bus)
     engine = FakeEngine(bus)
-    manager = RunManager(engine, bus, recorder, store, clock=lambda: NOW)
+    manager = RunManager(
+        engine, bus, recorder, store, screens_outputs=screens_outputs, clock=lambda: NOW
+    )
     client = httpx2.AsyncClient(
         transport=httpx2.ASGITransport(app=build_app(manager)), base_url="http://engine.invalid"
     )
@@ -287,6 +292,27 @@ def test_withheld_output_and_a_running_runs_artifacts_are_not_served() -> None:
         assert not [n for n in names if n.startswith("withheld/")]
         withheld = await client.get("/runs/run-1/files/records/withheld/domain_outcome.json")
         assert withheld.status_code == 404
+
+    asyncio.run(scenario())
+
+
+def test_with_an_output_guard_only_cleared_artifacts_are_served() -> None:
+    """A run that never ended, or whose screen failed, has no clearance: nothing is served."""
+
+    async def scenario() -> None:
+        _, store, client = _service(screens_outputs=True)
+        artifact = StoredRef(run_id="old-run", tree=StoreTree.ARTIFACTS, name="report.md")
+        await store.write(artifact, b"unscreened")
+        refused = await client.get("/runs/old-run/files/artifacts/report.md")
+        assert refused.status_code == 409
+        assert "not cleared" in refused.json()["error"]
+        assert (await client.get("/runs/old-run/files/artifacts")).status_code == 409
+        cleared = StoredRef(run_id="old-run", tree=StoreTree.RECORDS, name=CLEARED_ENTRY)
+        await store.write(cleared, b"{}")
+        assert (await client.get("/runs/old-run/files/artifacts/report.md")).content == (
+            b"unscreened"
+        )
+        assert (await client.get("/runs/old-run/files/records")).json()["names"] == []
 
     asyncio.run(scenario())
 

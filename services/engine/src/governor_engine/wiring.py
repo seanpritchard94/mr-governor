@@ -195,7 +195,7 @@ def wire(
         provenance=HttpProvenanceRegistrar(guard_client) if guard_client is not None else None,
         output_guard=output_guard,
     )
-    manager = RunManager(engine, bus, recorder, run_store)
+    manager = RunManager(engine, bus, recorder, run_store, screens_outputs=output_guard is not None)
 
     async def shutdown() -> None:
         try:
