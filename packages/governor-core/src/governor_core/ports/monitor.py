@@ -11,7 +11,9 @@ Contract for implementations (unchanged from GOVERNOR):
 New here: :meth:`Monitor.inject` writes the current trace context into a
 carrier that travels inside a payload rather than a header, such as the
 phase span context in a ``PhaseSpec`` (architecture 7.4), and
-:class:`SpanKind` gains ``DECISION`` for decision-model calls (7.3).
+:class:`SpanKind` gains ``DECISION`` for decision-model calls (7.3) and
+``GUARD`` for guard-service's screening (7.6), whose verdicts are span events
+(:meth:`Span.add_event`, plan 6.4).
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ class SpanKind(StrEnum):
     LLM = "llm"
     TOOL = "tool"
     DECISION = "decision"
+    GUARD = "guard"
 
 
 @runtime_checkable
@@ -57,6 +60,10 @@ class Span(Protocol):
 
     def record_error(self, error: BaseException | str) -> None:
         """Mark the span failed without raising."""
+        ...
+
+    def add_event(self, name: str, attributes: Mapping[str, JsonValue]) -> None:
+        """Record a point-in-time event on the span, such as one guard verdict (plan 6.4)."""
         ...
 
 
@@ -97,6 +104,9 @@ class NoopSpan:
         pass
 
     def record_error(self, error: BaseException | str) -> None:
+        pass
+
+    def add_event(self, name: str, attributes: Mapping[str, JsonValue]) -> None:
         pass
 
 

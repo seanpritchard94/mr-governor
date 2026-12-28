@@ -160,3 +160,28 @@ def test_a_chain_needs_distinct_links() -> None:
             [FallbackLink("a", StubDecisionClient()), FallbackLink("a", StubDecisionClient())],
             fail_mode=FailMode.OPEN,
         )
+
+
+def test_decide_sourced_names_the_link_that_answered() -> None:
+    chain = DecisionFallback(
+        [
+            FallbackLink("decisions-api", _Raising(DecisionUnavailableError("down"))),
+            FallbackLink("llm-judge", _answering(0.4)),
+        ],
+        fail_mode=FailMode.OPEN,
+    )
+    sourced = asyncio.run(chain.decide_sourced(INPUT, (Q,)))
+    assert sourced.source == "llm-judge"
+    assert sourced.fallback_from == ("decisions-api",)
+    assert sourced.answers == (Probability(question="q", p=0.4),)
+
+
+def test_decide_sourced_names_the_fail_mode_when_nothing_answered() -> None:
+    chain = DecisionFallback(
+        [FallbackLink("decisions-api", _Raising(DecisionUnavailableError("down")))],
+        fail_mode=FailMode.OPEN,
+    )
+    sourced = asyncio.run(chain.decide_sourced(INPUT, (Q,)))
+    assert sourced.source == "fail_mode"
+    assert sourced.fallback_from == ("decisions-api",)
+    assert all(is_fail_open(a) for a in sourced.answers)

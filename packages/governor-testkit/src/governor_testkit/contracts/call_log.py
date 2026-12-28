@@ -25,7 +25,7 @@ _T0 = datetime(2026, 12, 27, 12, 0, tzinfo=UTC)
 
 
 def contract_records() -> list[CallRecord]:
-    """Records of two subjects, interleaved, covering every kind and status."""
+    """Records of two subjects, interleaved, covering every kind and status (a limit refusal too)."""
 
     def tool(sub: str, seconds: int, status: CallStatus, *, job: bool = False) -> CallRecord:
         return CallRecord(
@@ -54,6 +54,13 @@ def contract_records() -> list[CallRecord]:
         tool("run-a/phase-0", 3, CallStatus.DENIED),
         tool("run-a/phase-0", 4, CallStatus.OK, job=True),
         tool("run-a/phase-1", 5, CallStatus.ERROR),
+        CallRecord(
+            sub="run-a/phase-0",
+            jti="run-a/phase-0-jti",
+            kind=CallKind.TOOL,
+            status=CallStatus.LIMITED,
+            occurred_at=_T0 + timedelta(seconds=6),
+        ),
     ]
 
 

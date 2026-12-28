@@ -154,8 +154,9 @@ class DecisionAttr:
     The ``Monitoring`` decorator opens the span and records the questions;
     the ``DecisionClient`` adapter adds what only the reply tells it, through
     :func:`~governor_core.decorators.monitoring.annotate_call_span`, and a
-    fallback chain adds which link answered. A
-    ``DecisionPolicy`` (plan 5.4) adds the threshold and the action.
+    fallback chain adds which link answered. A use's ``DecisionPolicy``
+    (plan 5.4) opens its own policy span around those calls and records the
+    thresholds, the calibration record and the action.
     """
 
     QUESTIONS: Final = "governor.decision.questions"
@@ -178,6 +179,41 @@ class DecisionAttr:
     ``fail_mode`` when none did (plan 5.2)."""
     FALLBACK_FROM: Final = "governor.decision.fallback_from"
     """The links of a fallback chain that failed before one answered, in order."""
+
+    # On a use's policy span, ``decision.<use>`` (plan 5.4,
+    # ``governor_core.decisions``). These are what ``mrg decisions calibrate``
+    # reads back, with a label annotated on the span, to fit thresholds.
+    USE: Final = "governor.decision.use"
+    """The use the policy span belongs to (``transition-check``)."""
+    QUESTION: Final = "governor.decision.question"
+    """The one question a use asks, as ``name@v<version>`` (a scalar, so it can be filtered)."""
+    MODE: Final = "governor.decision.mode"
+    """``enforce``, ``advisory`` or ``shadow``."""
+    ADVERSE: Final = "governor.decision.adverse"
+    """How the use reads an answer as adverse (``AdverseReading.label``)."""
+    OUTCOME: Final = "governor.decision.outcome"
+    """``clear``, ``uncertain``, ``adverse``, ``refused`` or ``unavailable``."""
+    RISK: Final = "governor.decision.risk"
+    """The adverse probability read from the answer the action came from (first ask)."""
+    THRESHOLD_LOWER: Final = "governor.decision.threshold.lower"
+    THRESHOLD_UPPER: Final = "governor.decision.threshold.upper"
+    CALIBRATION: Final = "governor.decision.calibration"
+    """The calibration record applied, ``<question ref>:<model>``."""
+    CALIBRATION_STATUS: Final = "governor.decision.calibration.status"
+    """``calibrated`` or ``provisional``."""
+    ACTION: Final = "governor.decision.action"
+    """What the use does: ``proceed``, ``flag`` or ``deny``, after its mode."""
+    WOULD_ACT: Final = "governor.decision.would_act"
+    """The action before the mode softened it (a shadow use that would have denied)."""
+    ESCALATED: Final = "governor.decision.escalated"
+    ESCALATION_MODEL: Final = "governor.decision.escalation.model"
+    ESCALATION_RISK: Final = "governor.decision.escalation.risk"
+    ESCALATION_OUTCOME: Final = "governor.decision.escalation.outcome"
+    ESCALATION_CALIBRATION: Final = "governor.decision.escalation.calibration"
+    """The record the escalation's answer was read against (the judge's own)."""
+    ESCALATION_CALIBRATION_STATUS: Final = "governor.decision.escalation.calibration.status"
+    ESCALATION_THRESHOLD_LOWER: Final = "governor.decision.escalation.threshold.lower"
+    ESCALATION_THRESHOLD_UPPER: Final = "governor.decision.escalation.threshold.upper"
 
 
 class RunAttr:

@@ -13,7 +13,9 @@ dependencies = [
     "governor-example",
     # agentgateway's denial shapes, handed to the tool session (plan 2.2).
     "governor-gateway-agentgateway",
+    # The ModelClient adapters, one per wire protocol (plan 3.1), selected by GOVERNOR_MODEL.
     "governor-llm-anthropic",
+    "governor-llm-openai",
     "governor-monitor-phoenix",
     "governor-runtime",
     "pydantic>=2.14.4",
@@ -32,6 +34,7 @@ governor-core = { workspace = true }
 governor-data-science = { workspace = true }
 governor-example = { workspace = true }
 governor-llm-anthropic = { workspace = true }
+governor-llm-openai = { workspace = true }
 governor-monitor-phoenix = { workspace = true }
 governor-runtime = { workspace = true }
 governor-testkit = { workspace = true }

@@ -19,7 +19,8 @@ LIST_PROJECTS = projects="$(PROJECTS)"; \
 
 .DEFAULT_GOAL := build
 .PHONY: build sync lint ruff format-check imports contracts policy-check typecheck test test-unit \
-	test-contract fmt images policy policy-test stack-build stack-up stack-down stack-test
+	test-contract fmt images policy policy-test stack-build stack-catalog stack-up stack-down \
+	stack-test live-up live-test live-smoke
 
 build: lint typecheck test
 
@@ -104,26 +105,65 @@ STACK_PYTHON = python:3.14-slim-trixie@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8e
 # launcher (0 on Docker Desktop, the docker group on Linux).
 MRG_DOCKER_GID ?= $(shell docker run --rm -v /var/run/docker.sock:/s:ro --entrypoint stat \
 	$(STACK_PYTHON) -c %g /s 2>/dev/null)
-# The engine starts only the tool-server images just built, by image id.
-IMAGE_ID = $$(docker image inspect --format '{{.Id}}' $(1))
+MRG_STACK ?= mrg
+export MRG_STACK
+# The stack's pinned tool catalog (plan 6.6), which the engine reads from this
+# directory. stack-catalog approves the tool-server images just built, and
+# only them (an image-only approval: any live target's entry is kept).
+STACK_CATALOG = infra/compose/catalog/$(MRG_STACK)/catalog.json
+# MRG_WIRE picks the worker's wire protocol, and with it the model the
+# standard tier binds (plan 3.1): anthropic (Messages, claude-haiku-5-5) or
+# openai (Chat Completions, OpenRouter's anthropic/claude-haiku-5.5).
+MRG_WIRE ?= anthropic
+WIRE_MODEL_anthropic = claude-haiku-5-5
+WIRE_MODEL_openai = anthropic/claude-haiku-5.5
+MRG_MODEL ?= $(WIRE_MODEL_$(MRG_WIRE))
 STACK_ENV = MRG_DOMAIN=$(MRG_DOMAIN) MRG_DOCKER_GID=$(MRG_DOCKER_GID) \
-	MRG_DS_TOOLS_IMAGE=$(call IMAGE_ID,mr-governor/ds-tools:$(MRG_TAG)) \
-	MRG_NOTES_IMAGE=$(call IMAGE_ID,mr-governor/example:$(MRG_TAG))
-# Commands that need no tool-server image ids still parse the whole file.
-NO_IMAGES = MRG_DS_TOOLS_IMAGE=unset MRG_NOTES_IMAGE=unset
+	MRG_MODEL_ADAPTER=$(MRG_WIRE) MRG_MODEL=$(MRG_MODEL)
 
 stack-build:
-	$(NO_IMAGES) $(COMPOSE) --profile tools build
+	$(COMPOSE) --profile tools build
 
-stack-up: stack-build
+stack-catalog:
+	$(UV) run mrg catalog approve --catalog $(STACK_CATALOG) \
+	  --image ds-tools=mr-governor/ds-tools:$(MRG_TAG) --image notes=mr-governor/example:$(MRG_TAG)
+	$(UV) run mrg policy compile --check --domain $(MRG_DOMAIN) --catalog $(STACK_CATALOG)
+
+stack-up: stack-build stack-catalog
 	$(STACK_ENV) $(COMPOSE) up --detach --wait
 
 stack-down:
-	$(NO_IMAGES) $(COMPOSE) down
+	$(COMPOSE) down
 
 # The compose-layer tests (apps/mrg-cli/tests/compose and the parity
 # suite's compose layer), against the stack
 # that stack-up brought up for MRG_DOMAIN.
 stack-test:
-	MRG_COMPOSE=1 MRG_DOMAIN=$(MRG_DOMAIN) $(UV) run pytest -m compose apps/mrg-cli/tests/compose \
+	MRG_COMPOSE=1 MRG_DOMAIN=$(MRG_DOMAIN) MRG_WIRE=$(MRG_WIRE) $(UV) run pytest -m compose apps/mrg-cli/tests/compose \
 	  domains/ds-tools/tests/parity
+
+# ----- The live smoke test (plan 2.6; README.md, "Live smoke test") ----------
+# The stack with infra/compose/live.override.yaml: the gateway's LLM listener
+# sends claude-* models to Anthropic, with ANTHROPIC_API_KEY from this make's
+# environment in the gateway's container only. live-test runs with the key
+# removed from its own environment. live-smoke does one run per domain, on
+# claude-haiku-5-5 (a few cents in all); MRG_LIVE_REPORT_DIR keeps each run's
+# metered usage and cost.
+LIVE_COMPOSE = $(COMPOSE) -f infra/compose/live.override.yaml
+LIVE_DOMAINS ?= example data-science
+
+live-up: stack-build stack-catalog
+	@[ -n "$$ANTHROPIC_API_KEY" ] || { echo "live-up: set ANTHROPIC_API_KEY" >&2; exit 1; }
+	$(STACK_ENV) $(LIVE_COMPOSE) up --detach --wait
+
+live-test:
+	env -u ANTHROPIC_API_KEY -u OPENROUTER_API_KEY -u TYPESAFE_API_KEY MRG_LIVE=1 MRG_DOMAIN=$(MRG_DOMAIN) \
+	  $(UV) run pytest -m live -s apps/mrg-cli/tests/live
+
+# The stack always comes down (its gateway holds the key), and a failed run
+# still fails the target.
+live-smoke:
+	@status=0; for domain in $(LIVE_DOMAINS); do \
+	  $(MAKE) live-up MRG_DOMAIN=$$domain && $(MAKE) live-test MRG_DOMAIN=$$domain \
+	    || { status=1; break; }; \
+	done; $(MAKE) stack-down; exit $$status

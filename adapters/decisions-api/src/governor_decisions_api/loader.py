@@ -7,10 +7,19 @@ timeouts) but not :class:`~governor_core.ports.decisions.DecisionRequestError`
 :class:`~governor_core.decorators.CircuitOpenError`, so the use's fallback
 (plan 5.2) applies without waiting on a dead dependency. The caller adds the
 ``Monitoring`` decorator with ``SpanKind.DECISION`` if it wants spans.
+
+From plan 3.3 the LLM listener requires the caller's token on
+``/v1/decisions`` too. Options are static and a token is not, so the token
+comes from a file (``token_file``) that the caller's deployment keeps
+current; :class:`TokenFileBearer` reads it on every call. A composition root
+that holds the token itself builds :class:`DecisionsApiClient` with its own
+``auth``. Without a token the gateway refuses the call (HTTP 401), which is a
+``DecisionRequestError``: closed.
 """
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
 from pathlib import Path
 
 import httpx2
@@ -28,7 +37,7 @@ from governor_core.ports.decisions import DECISIONS_PORT, DecisionClient
 from governor_core.registry import AdapterOptions, parse_options
 from governor_decisions_api.client import GUARD_TIMEOUT_SECONDS, DecisionsApiClient
 
-__all__ = ["DecisionsApiOptions", "load"]
+__all__ = ["DecisionsApiOptions", "TokenFileBearer", "load"]
 
 
 class DecisionsApiOptions(BaseModel):
@@ -49,6 +58,30 @@ class DecisionsApiOptions(BaseModel):
     """A CA bundle path, such as the compose stack's development CA; else the system store."""
     model_catalog: str | None = Field(default=None, min_length=1)
     """A model catalog file in place of the core's default: the one the engine reads."""
+    token_file: str | None = Field(default=None, min_length=1)
+    """A file holding the caller's token for the LLM listener, read on every call (plan 3.3)."""
+
+
+class TokenFileBearer(httpx2.Auth):
+    """Sends the token in ``path`` as a bearer token, read afresh for every request.
+
+    A missing or empty file sends no ``Authorization`` header, so the gateway
+    refuses the call. The token is never logged.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    async def async_auth_flow(
+        self, request: httpx2.Request
+    ) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
+        try:
+            token = self._path.read_text("utf-8").strip()
+        except OSError:
+            token = ""
+        if token:
+            request.headers["Authorization"] = f"Bearer {token}"
+        yield request
 
 
 def load(options: AdapterOptions) -> DecisionClient:
@@ -67,6 +100,7 @@ def load(options: AdapterOptions) -> DecisionClient:
             model=parsed.model,
             timeout_seconds=parsed.timeout_seconds,
             catalog=catalog,
+            auth=None if parsed.token_file is None else TokenFileBearer(Path(parsed.token_file)),
         )
     except UnknownModelError as exc:
         raise ConfigurationError(str(exc)) from exc
