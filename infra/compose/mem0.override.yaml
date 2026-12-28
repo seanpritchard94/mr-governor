@@ -1,0 +1,15 @@
+# Merged into infra/mem0/compose.yaml by the stack (compose.yaml, include):
+# the Mem0 server's certificate comes from the stack's certs volume, made by
+# the init service. The data volume takes its owner from the image (10001).
+services:
+  mem0:
+    volumes:
+      - type: volume
+        source: certs
+        target: /certs
+        read_only: true
+        volume:
+          subpath: mem0
+    depends_on:
+      init:
+        condition: service_completed_successfully
