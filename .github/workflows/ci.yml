@@ -193,6 +193,7 @@ jobs:
         env:
           MRG_DS_TOOLS_IMAGE: unset
           MRG_NOTES_IMAGE: unset
+          MRG_MODELS: unset
       - name: Stop the stack
         if: always()
         run: make stack-down

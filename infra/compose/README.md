@@ -10,7 +10,7 @@ make stack-test MRG_DOMAIN=data-science
 make stack-down
 ```
 
-`make stack-up` builds every image (the tool servers' too), then starts the stack and waits until every health check passes. It passes the engine the ids of the tool-server images it has just built (`docker image inspect --format '{{.Id}}'`), and the launcher starts only those images (review queue, 1.9 item 5). Plain `docker compose up` works too once `MRG_DS_TOOLS_IMAGE` and `MRG_NOTES_IMAGE` hold those ids.
+`make stack-up` builds every image (the tool servers' too), then starts the stack and waits until every health check passes. It passes the engine the ids of the tool-server images it has just built (`docker image inspect --format '{{.Id}}'`), and the launcher starts only those images (review queue, 1.9 item 5). It also binds the model tiers the domain declares (`MRG_MODELS`, from `MRG_MODEL`). Plain `docker compose up` works too once `MRG_DS_TOOLS_IMAGE` and `MRG_NOTES_IMAGE` hold those ids and `MRG_MODELS` holds the tier binding (for example `{"fast": "claude-haiku-5-5", "standard": "claude-haiku-5-5"}` for the example domain).
 
 ## Services
 

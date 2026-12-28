@@ -227,7 +227,7 @@ def test_an_example_run_passes_through_compose(tmp_path: Path) -> None:
     for phase in ("Gather", "Draft", "Review"):
         assert f"{phase} -> success" in out
     assert '"reached_target": true' in out
-    # The library's score of the answer, and the sources fetch read through the gateway.
+    # The library's score of the answer, and the sources the worker reports fetching.
     assert '"score": 1.0' in out
     assert "council-minutes-2019-03.md" in out and "budget-2019.md" in out
     # The answer key went to the library's launch options, never into the outcome.

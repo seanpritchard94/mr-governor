@@ -13,7 +13,8 @@
 # Bring it up with `make stack-up` (README.md): it builds the images, then
 # passes the tool-server images' ids to the engine, which starts only those
 # images (review queue, 1.9 item 5). `docker compose up` on its own needs
-# MRG_DS_TOOLS_IMAGE and MRG_NOTES_IMAGE set to those ids.
+# MRG_DS_TOOLS_IMAGE and MRG_NOTES_IMAGE set to those ids, and MRG_MODELS set
+# to the domain's tier binding.
 #
 # The research domain's third-party target (plan 8.2, decision record 0019):
 # the MCP project's fetch server in its own container, shared by every run

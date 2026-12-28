@@ -17,8 +17,10 @@
   requiring ``write_answer`` in Draft.
 - ``finalize`` builds the ``domain_outcome`` from ``report``, the visits'
   scores and the distinct URLs the visits fetched (from their ``fetch/fetch``
-  tool-call events: the library never sees those calls). Never the key
-  points, which no tool returns.
+  tool-call events: the library never sees those calls). That list is
+  worker-reported and covers only this process's visits, so it may be
+  partial on a resumed run; it is outcome data, never the audit record (the
+  gateway's log is). Never the key points, which no tool returns.
 
 The policy keeps no state between hooks, so one instance serves any number
 of runs. That is why ``on_phase_start`` asks ``inspect`` for the question on
