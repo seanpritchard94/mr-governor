@@ -47,6 +47,7 @@ from governor_core.policy import PolicyModel, Role, RoleKind
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.credentials import TokenRequest
 from governor_core.ports.domain import StubDomainPack
+from governor_core.ports.monitor import AsgiApp
 from governor_core.ports.runtime import AgentRuntime, PhaseOutcome, PhaseSpec, StubAgentRuntime
 from governor_core.ports.tools import ToolSession
 from governor_core.types.messages import Section, Source
@@ -152,7 +153,7 @@ def _events(body: str) -> list[PhaseRunEvent]:
     ]
 
 
-async def _visits(app: Starlette, spec: PhaseSpec, count: int) -> list[list[PhaseRunEvent]]:
+async def _visits(app: AsgiApp, spec: PhaseSpec, count: int) -> list[list[PhaseRunEvent]]:
     out: list[list[PhaseRunEvent]] = []
     transport = httpx2.ASGITransport(app=app)
     async with httpx2.AsyncClient(transport=transport, base_url="http://worker") as client:
@@ -303,7 +304,9 @@ def _no_session(spec: PhaseSpec) -> AbstractAsyncContextManager[ToolSession]:
 
 
 def _declaring(capabilities: frozenset[RuntimeCapability]) -> VisitWiring:
-    def build(open_session: object, bus: EventBus, success: str, caller: object) -> AgentRuntime:
+    def build(
+        open_session: object, bus: EventBus, success: str, caller: object, spec: object
+    ) -> AgentRuntime:
         return StubAgentRuntime(PhaseOutcome(trigger=success), capabilities=capabilities)
 
     return VisitWiring(build, _domain(), open_session=_no_session)

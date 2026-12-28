@@ -15,7 +15,7 @@ def uvicorn_config(service: EngineService) -> uvicorn.Config:
     settings = service.settings
     tls = settings.tls
     return uvicorn.Config(
-        service.app,
+        service.served(),
         host=settings.host,
         port=settings.port,
         ssl_certfile=tls.certfile if tls is not None else None,

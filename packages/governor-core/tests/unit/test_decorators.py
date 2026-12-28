@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Coroutine, Iterator, Mapping, MutableMapping
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -402,6 +402,9 @@ class _RecordingMonitor:
 
     def inject(self, carrier: MutableMapping[str, str]) -> None:
         pass
+
+    def attach(self, carrier: Mapping[str, str]) -> AbstractContextManager[None]:
+        return nullcontext()
 
     def shutdown(self) -> None:
         pass
