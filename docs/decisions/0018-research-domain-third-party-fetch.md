@@ -11,7 +11,7 @@ So the third-party server must be real (not a server we wrote and labelled third
 ## Decision
 
 1. **The domain is document research**, grown from `domains/example` and keeping the domain id `example`: Gather, Draft and Review phases, a read-only reviewer role, and a deterministic fitness measure, `score = coverage × precision` over citations checked against the corpus, with an answer key the agent never sees. The spec gives the details.
-2. **The third-party target is the MCP project's reference `fetch` server** (`mcp-server-fetch`, MIT), unmodified, in its own container with `trust: third-party`, shared by all runs. It serves streamable HTTP natively, so no stdio bridge is needed. It reads documents from `corpus-web`, a static file server in the stack, under `--allowed-hosts corpus-web`, on internal networks only.
+2. **The third-party target is the MCP project's reference `fetch` server** (`mcp-server-fetch`, MIT), unmodified, in its own container with `trust: third-party`, shared by all runs. It serves streamable HTTP natively, so no stdio bridge is needed. It reads documents over HTTPS from `corpus-web`, a static file server in the stack with a development-CA certificate, under `--allowed-hosts corpus-web`, on internal networks only.
 3. **The credential is brokered by agentgateway's target-level `backendAuth`**, from the gateway's environment. The `fetch` container runs a pinned, off-the-shelf TLS-terminating proxy in front of the server, which serves HTTPS (CLAUDE.md requires it between containers) and checks the credential. No other container holds the secret.
 4. **`fetch/fetch` is marked risky** (6.7), because it is an egress tool, and its listing is re-checked every phase visit as a third-party target (6.6).
 
