@@ -1138,7 +1138,9 @@ def test_scenario_through_compose(name: str, tmp_path: Path) -> None:
     # Short: the launcher names the container's network alias after the run
     # id, and a DNS label holds 63 characters (review queue, Phase 1.8).
     run_id = f"parity-{COMPOSE.index(name)}-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
-    _through_compose(name, run_id, tmp_path)
+    result = _through_compose(name, run_id, tmp_path)
+    if RUNTIME == "pydantic-ai":
+        assert_spans_nest(run_id, result)
 
 
 def _through_compose(name: str, run_id: str, tmp_path: Path) -> RunResult:
@@ -1190,8 +1192,6 @@ def _mrg(*argv: str) -> tuple[int, str]:
 RUNTIME = os.environ.get("MRG_RUNTIME", "reference")
 """The runtime the stack's worker runs (``make stack-up MRG_RUNTIME=...``)."""
 STACK = os.environ.get("MRG_STACK", "mrg")
-NESTED = "directive_carry"
-"""The scenario whose spans the nesting test reads: a backtrack, so a phase has two visits."""
 
 
 @pytest.mark.compose
@@ -1208,28 +1208,19 @@ def test_the_worker_runs_the_selected_runtime() -> None:
     assert kind == RUNTIME, f"the worker runs {kind!r}, MRG_RUNTIME is {RUNTIME!r}"
 
 
-@pytest.mark.compose
-@pytest.mark.skipif(
-    os.environ.get("MRG_COMPOSE") != "1" or os.environ.get("MRG_DOMAIN") != "data-science",
-    reason="needs the compose stack serving the data-science domain",
-)
-@pytest.mark.skipif(
-    RUNTIME != "pydantic-ai",
-    reason="the reference runtime's tool spans start their own traces until 3.4 (PR #32)",
-)
-def test_the_runtimes_spans_nest_under_the_phase_spans(tmp_path: Path) -> None:
-    """Every tool span of the worker's visits is a child of its visit's phase span, in the
-    run's trace, as Phoenix stores them (plan 7.3).
+def assert_spans_nest(run_id: str, result: RunResult) -> None:
+    """Every tool span of the run's visits is a child of its visit's phase span, in the run's
+    trace, as Phoenix stores them (plan 7.3).
 
     The Pydantic AI runtime runs each visit under the trace context the
     engine sent in ``PhaseSpec.span_context``, so the worker's tool spans
     nest under the engine's phase span without the worker or the gateway
-    propagating anything more.
+    propagating anything more. The reference runtime's tool spans start their
+    own traces until 3.4 (PR #32), so this is checked on Pydantic AI only.
     """
-    run_id = f"parity-nest-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
-    result = _through_compose(NESTED, run_id, tmp_path)
-    visits = {(v.phase, v.visit) for v in all_visits(result)}
-    spans = _phoenix_spans(run_id, len(visits))
+    visits = all_visits(result)
+    keys = {(v.phase, v.visit) for v in visits}
+    spans = _phoenix_spans(run_id, len(keys))
     (run_span,) = [s for s in spans if s["name"] == "governor.workflow"]
     trace = run_span["context"]["trace_id"]
     phases = {
@@ -1237,7 +1228,7 @@ def test_the_runtimes_spans_nest_under_the_phase_spans(tmp_path: Path) -> None:
         for s in spans
         if s["name"].startswith("phase.")
     }
-    assert set(phases) == visits, sorted(phases)
+    assert set(phases) == keys, sorted(phases)
     for phase in phases.values():
         assert phase["context"]["trace_id"] == trace
         assert phase["parent_id"] == run_span["context"]["span_id"]
@@ -1245,7 +1236,8 @@ def test_the_runtimes_spans_nest_under_the_phase_spans(tmp_path: Path) -> None:
     agent = [
         s for s in tools if (s["attributes"][PHASE], s["attributes"][PhaseAttr.VISIT]) in phases
     ]
-    assert agent, f"no tool spans for the run's visits: {[s['name'] for s in tools]}"
+    if any(v.outcome.stats.tool_calls for v in visits):
+        assert agent, f"no tool spans for the run's visits: {[s['name'] for s in tools]}"
     for tool in agent:
         key = (tool["attributes"][PHASE], tool["attributes"][PhaseAttr.VISIT])
         where = f"{tool['name']} in {key}"
