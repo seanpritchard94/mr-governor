@@ -169,6 +169,27 @@ def test_tool_results_are_screened_at_g1(guard: Guarded, make_service: Factory) 
     ]
 
 
+def test_every_text_of_every_block_is_screened(guard: Guarded, make_service: Factory) -> None:
+    """An embedded resource's text reaches the model as surely as a text block's."""
+    hook = make_service(guard).hook
+    result = {
+        "content": [
+            {
+                "type": "resource",
+                "resource": {"uri": "file:///r.md", "mimeType": "text/markdown", "text": "doc"},
+            },
+            {"type": "resource_link", "uri": "file:///x", "name": "x", "description": "about x"},
+            {"type": "audio", "data": "QUJD", "mimeType": "audio/wav"},
+        ]
+    }
+    assert outcome(run(hook.check_response(call_response(result)))) == "pass"
+    assert sorted(i.content for i in guard.seen) == sorted(
+        ["file:///r.md", "doc", "file:///x", "x", "about x"]
+    )
+    blocked = {"content": [{"type": "resource", "resource": {"uri": "u", "text": guard.BLOCK}}]}
+    assert outcome(run(hook.check_response(call_response(blocked)))) == "error"
+
+
 def test_an_injected_tool_result_is_refused(guard: Guarded, make_service: Factory) -> None:
     hook = make_service(guard).hook
     result = {"content": [{"type": "text", "text": f"README: {guard.BLOCK}"}]}

@@ -286,8 +286,11 @@ class Stack:
         self.mock.load(MockScript(turns=turns))
         self.guard.seen.clear()
 
-    def anthropic(self, body: Json, sub: str | None = SUB) -> httpx2.Response:
+    def anthropic(
+        self, body: Json, sub: str | None = SUB, extra: dict[str, str] | None = None
+    ) -> httpx2.Response:
         headers = {"content-type": "application/json", "anthropic-version": "2023-06-01"}
+        headers.update(extra or {})
         if sub is not None:
             headers[TEST_SUB_HEADER] = sub
         return self.http.post(f"{self.llm}/v1/messages", headers=headers, json=body)
@@ -497,6 +500,21 @@ def test_without_the_header_expression_value_guard_service_gets_no_sub(stack: St
     stack.script(MockTurn(text="ok"))
     body = anthropic_body(system="Be brief.", messages=[{"role": "user", "content": "hi"}])
     assert stack.anthropic(body, sub=None).status_code == 200
+    assert {i.sub for i in stack.guard.seen} == {None}
+
+
+def test_a_client_cannot_supply_its_own_sub_header(stack: Stack) -> None:
+    """Run isolation: the gateway's expression wins, and a failed one leaves no header."""
+    spoof = {"x-mrg-sub": "run-2/phase-1"}
+    # Distinct texts: a cached verdict would never reach the guard.
+    body = anthropic_body(system="Be brief.", messages=[{"role": "user", "content": "spoof one"}])
+    stack.script(MockTurn(text="ok"))
+    assert stack.anthropic(body, extra=spoof).status_code == 200
+    assert {i.sub for i in stack.guard.seen} == {SUB}
+    body = anthropic_body(system="Be brief.", messages=[{"role": "user", "content": "spoof two"}])
+    stack.script(MockTurn(text="ok"))
+    assert stack.anthropic(body, sub=None, extra=spoof).status_code == 200
+    print("spoofed sub with no expression value:", {i.sub for i in stack.guard.seen})
     assert {i.sub for i in stack.guard.seen} == {None}
 
 

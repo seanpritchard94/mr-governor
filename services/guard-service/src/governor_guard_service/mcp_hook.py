@@ -18,8 +18,9 @@ not, so guard-service is on the path of every tool call.
   whose ``risky`` flag is missing counts as risky: the gateway drops a
   metadata key whose expression fails.
 
-``tools/call`` responses: **G1** screens every text block and every string in
-the structured content of the result. On the Anthropic wire the request
+``tools/call`` responses: **G1** screens every string of every content block
+(text, an embedded resource's text, a link's name and description; not the
+block type, MIME types or base64 bytes) and of the structured content. On the Anthropic wire the request
 webhook never sees tool results (decision record 0018), so this is where G1
 screens them for both wire protocols, once per result.
 
@@ -74,16 +75,28 @@ def _cannot_redact(text: str) -> None:
     raise _Refused("guard-service: a bare string cannot be redacted in place")
 
 
-def _string_leaves(value: Json, put: Callable[[str], None] = _cannot_redact) -> list[_Leaf]:
+_NOT_TEXT = frozenset({"type", "mimeType", "data", "blob"})
+"""Content-block keys that hold no text for the model: the block kind, a MIME
+type, and base64 image, audio or resource bytes."""
+
+
+def _string_leaves(
+    value: Json,
+    put: Callable[[str], None] = _cannot_redact,
+    *,
+    skip: frozenset[str] = frozenset(),
+) -> list[_Leaf]:
+    """Every string in ``value``, except under a dict key in ``skip``."""
     if isinstance(value, str):
         return [_Leaf(value, put)]
     leaves: list[_Leaf] = []
     if isinstance(value, dict):
         for key in list(value):
-            leaves += _string_leaves(value[key], _setter(value, key))
+            if key not in skip:
+                leaves += _string_leaves(value[key], _setter(value, key), skip=skip)
     elif isinstance(value, list):
         for index in range(len(value)):
-            leaves += _string_leaves(value[index], _setter(value, index))
+            leaves += _string_leaves(value[index], _setter(value, index), skip=skip)
     return leaves
 
 
@@ -165,13 +178,12 @@ class McpHook:
         result = _parse(request.mcp_response)
         if not isinstance(result, dict):
             raise _Refused("guard-service: tools/call result is not an object")
-        leaves: list[_Leaf] = []
-        content = result.get("content")
-        if isinstance(content, list):
-            for block in content:
-                if isinstance(block, dict) and isinstance(block.get("text"), str):
-                    leaves.append(_Leaf(block["text"], _setter(block, "text")))
-        leaves += _string_leaves(result.get("structuredContent"))
+        # Every string of every block, not only text blocks' ``text``: an
+        # embedded resource's text or a link's description reaches the model
+        # too. Only the fields that are not model-readable text are skipped.
+        leaves = _string_leaves(result.get("content"), skip=_NOT_TEXT) + _string_leaves(
+            result.get("structuredContent")
+        )
         items = [Item(GuardPoint.INBOUND_CONTEXT, leaf.text) for leaf in leaves]
         results = await self._screener.screen(items, sub=sub, deadline=self._screener.deadline())
         _refuse_blocks(results)
