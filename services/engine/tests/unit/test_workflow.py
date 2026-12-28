@@ -842,6 +842,22 @@ def test_a_failed_prune_does_not_fail_the_run(lab: Lab) -> None:
     assert_every_reference_exists(lab)
 
 
+def test_a_summary_that_cannot_be_written_is_on_the_result(lab: Lab) -> None:
+    """A lost record is reported, never only logged (record 0031)."""
+
+    class FailingSummary(FakeRunStore):
+        async def write(self, ref: StoredRef, data: bytes) -> None:
+            if ref.name == SUMMARY_ENTRY:
+                raise RunStoreError("read-only volume")
+            await super().write(ref, data)
+
+    lab.store = FailingSummary()
+    result = run(lab, LabPolicy(), sequence("success", "success", "success"))
+    assert result.termination_reason == TERMINAL_SUCCESS
+    assert result.records_error == "RunStoreError: read-only volume"
+    assert "records_error" not in result.model_dump()
+
+
 def test_a_phase_demoted_before_the_run_ends_keeps_the_older_runs_copy(lab: Lab) -> None:
     run(lab, LabPolicy(), sequence("success", "success", "success"))
     # run-2 commits Explore, then Build backtracks to Explore and the run halts:

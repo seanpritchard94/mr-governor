@@ -22,9 +22,9 @@ without being listed there is an operator route.
 | --- | --- |
 | `GET /healthz` | Liveness, for the container's health check |
 | `POST /runs` | Submit a run: `run_id`, `launch_options`, `models` (tier to model id), `resume` (default true), `restart_from`. `201`, or `409` while a run is active |
-| `GET /runs/{run_id}` | Status, and the `RunResult` once finished |
+| `GET /runs/{run_id}` | Status (`running`, `auditing`, `finished`), and the `RunResult` once finished, with `records_error` when a record could not be written |
 | `DELETE /runs/{run_id}` | Cancel. `202`; the run ends with `cancelled` |
-| `GET /runs/{run_id}/events` | Server-sent events, one per domain event, from the start of the run |
+| `GET /runs/{run_id}/events` | Server-sent events, one per domain event, from the start of the run; `run_finished` comes once the run's records are written |
 | `GET /runs/{run_id}/files/{tree}` | The entry names in the run's `records` or `artifacts` tree, read from the run store (for `mrg results`) |
 | `GET /runs/{run_id}/files/{tree}/{name}` | One entry's bytes. Checkpoints are never served |
 | `GET /.well-known/jwks.json` | The public keys the gateway verifies tokens against, with `Cache-Control: public, max-age=60` (plan 2.1) |
@@ -96,6 +96,14 @@ Worker events stay `"verified": false`, with `gateway_match` saying whether a
 gateway record backs them. Job-status polls are counted, not reconciled. The
 gateway exports in batches, so the recorder reads the call log again while a
 worker event is unbacked, for up to `GOVERNOR_AUDIT_SETTLE_SECONDS` (15).
+
+A run is `finished` only once its audit log is written ([record
+0031](../../docs/decisions/0031-audit-before-finished.md)). Between the
+engine's return and that write the run is `auditing`: its view has no result
+yet and its event stream holds back `run_finished`, so a client that fetches
+the files when it sees the result, or when the stream ends, finds
+`audit.jsonl`. A summary, denials or audit log that could not be written is
+`records_error` on the finished view, and `mrg` exits 1 for it.
 
 ## Build and check
 

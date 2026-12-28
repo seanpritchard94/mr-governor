@@ -243,22 +243,15 @@ def _check_audit(path: Path) -> Json:
     return summary
 
 
-def _fetch_records(run_id: str, out: Path, timeout: float = 90.0) -> Path:
-    """The run's records tree, once its audit log is written.
-
-    The run's result is visible before the engine has written the audit log:
-    the audit first waits for the gateway's last access-log export (up to
-    15 s, ``GOVERNOR_AUDIT_SETTLE_SECONDS``). ``mrg results`` exits non-zero
-    for a run that did not succeed, but fetches its files anyway.
+def _fetch_records(run_id: str, out: Path) -> Path:
+    """The run's records tree. The run is finished only once its audit log is
+    written (record 0031), so one ``mrg results`` finds it. ``mrg results``
+    exits non-zero for a run that did not succeed, but fetches its files anyway.
     """
     records = out / run_id / "records"
-    deadline = time.monotonic() + timeout
-    while True:
-        _, text = _mrg("results", run_id, "--output", str(out))
-        if (records / "audit.jsonl").is_file():
-            return records
-        assert time.monotonic() < deadline, f"no audit log for {run_id}: {text[-2000:]}"
-        time.sleep(3)
+    _, text = _mrg("results", run_id, "--output", str(out))
+    assert (records / "audit.jsonl").is_file(), f"no audit log for {run_id}: {text[-2000:]}"
+    return records
 
 
 def _mock_calls() -> int:

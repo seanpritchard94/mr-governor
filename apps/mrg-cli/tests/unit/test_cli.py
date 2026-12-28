@@ -47,6 +47,7 @@ class FakeEngine:
         self.store = store
         self.requests: list[RunRequest] = []
         self.reason = TERMINAL_SUCCESS
+        self.records_error: str | None = None
 
     async def run(self, request: RunRequest, cancel: asyncio.Event | None = None) -> RunResult:
         self.requests.append(request)
@@ -69,6 +70,7 @@ class FakeEngine:
             domain_outcome={"score": 1.0},
             started_at=NOW,
             finished_at=NOW,
+            records_error=self.records_error,
         )
 
 
@@ -161,6 +163,18 @@ def test_results_fetches_the_records_and_artifacts(engine: Engine, tmp_path: Pat
     run_dir = tmp_path / "run-4"
     assert (run_dir / "artifacts" / "out" / "submission.csv").read_bytes() == b"id,y\n1,0\n"
     assert (run_dir / "records" / "audit.jsonl").exists()
+
+
+def test_a_run_whose_records_were_not_written_exits_1(engine: Engine, tmp_path: Path) -> None:
+    """A lost record is visible (record 0031): ``--follow``, ``status`` and ``results`` say so."""
+    engine.workflow.records_error = "OSError: disk full"
+    code, out, _ = engine.mrg("submit", "--run-id", "run-6", "--follow")
+    assert code == 1
+    assert "run run-6: terminal_success" in out
+    assert "records not written: records: OSError: disk full" in out
+    assert engine.mrg("status", "run-6")[0] == 1
+    code, out, _ = engine.mrg("results", "run-6", "--output", str(tmp_path))
+    assert code == 1 and "records not written" in out
 
 
 def test_status_and_events_of_a_finished_run(engine: Engine) -> None:

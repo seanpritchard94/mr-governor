@@ -62,6 +62,8 @@ class SubmitBody(BaseModel):
 
 class RunStatus(StrEnum):
     RUNNING = "running"
+    AUDITING = "auditing"
+    """The engine is writing the run's audit log; the result comes when it is done."""
     FINISHED = "finished"
 
 
@@ -74,6 +76,8 @@ class RunView(BaseModel):
     status: RunStatus
     submitted_at: datetime
     result: RunResult | None = None
+    records_error: str | None = None
+    """Why a finished run's summary, denials or audit log could not be written."""
 
 
 class Tree(StrEnum):

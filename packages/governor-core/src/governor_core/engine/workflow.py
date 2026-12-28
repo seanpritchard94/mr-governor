@@ -417,9 +417,10 @@ class WorkflowEngine:
             self._record_run_end(span, result)
         try:
             await self._write_records(result)
-        except Exception:
-            # The result still reaches the caller and the bus; the records are lost.
+        except Exception as exc:
+            # The result still reaches the caller and the bus, saying the records are lost.
             _log.exception("Could not write the records of run %s", request.run_id)
+            result = result.model_copy(update={"records_error": f"{type(exc).__name__}: {exc}"})
         try:
             # Its final index is durable now, so older runs' copies of what it committed can go.
             await self._prune_checkpoints(state, across_runs=True)

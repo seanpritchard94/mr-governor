@@ -42,7 +42,8 @@ shared targets.
 
 Exit codes: 0 when the command worked (for ``--follow``, ``status`` and
 ``results``, when the run, if it has ended, ended in success), 1 when the run
-did not succeed (or, for ``results``, is still running; for ``policy compile
+did not succeed or the engine could not write one of its records (or, for
+``results``, is still running or auditing; for ``policy compile
 --check``, a compiled file is stale; for ``catalog approve --check``, the
 catalog would change), 2 for a usage error
 or when the engine refused or could not be reached.
@@ -383,17 +384,26 @@ def _summary(result: RunResult) -> str:
 
 
 def _exit_for(view: RunView) -> int:
+    if view.records_error is not None:
+        return EXIT_RUN_FAILED
     if view.result is None:
         return EXIT_OK
     return EXIT_OK if view.result.termination_reason == TERMINAL_SUCCESS else EXIT_RUN_FAILED
 
 
+def _print_result(view: RunView, out: TextIO) -> None:
+    if view.result is not None:
+        print(_summary(view.result), file=out)
+    if view.records_error is not None:
+        print(f"  records not written: {view.records_error}", file=out)
+
+
 async def _follow(client: EngineClient, run_id: str, out: TextIO) -> int:
+    # The stream ends only once the run is finished, its records written (record 0031).
     async for event in client.events(run_id):
         print(f"{event.event} {event.data}", file=out, flush=True)
     view = await client.status(run_id)
-    if view.result is not None:
-        print(_summary(view.result), file=out)
+    _print_result(view, out)
     return _exit_for(view)
 
 
@@ -430,10 +440,10 @@ async def _results(client: EngineClient, run_id: str, output: str | None, out: T
         print(f"run {run_id} is not in this engine's memory; fetching its files", file=out)
         await _download(client, run_id, Path(output), out)
         return EXIT_OK
-    if view.status is RunStatus.RUNNING or view.result is None:
-        print(f"run {view.run_id} is still running", file=out)
+    if view.status is not RunStatus.FINISHED or view.result is None:
+        print(f"run {view.run_id} is still {view.status.value}", file=out)
         return EXIT_RUN_FAILED
-    print(_summary(view.result), file=out)
+    _print_result(view, out)
     if output:
         await _download(client, view.run_id, Path(output), out)
     return _exit_for(view)
@@ -451,8 +461,7 @@ async def _command(args: argparse.Namespace, client: EngineClient, out: TextIO) 
             case "status":
                 view = await client.status(args.run_id)
                 print(f"run {view.run_id}: {view.status.value}", file=out)
-                if view.result is not None:
-                    print(_summary(view.result), file=out)
+                _print_result(view, out)
                 return _exit_for(view)
             case "events":
                 return await _follow(client, args.run_id, out)

@@ -6,6 +6,7 @@ import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import httpx2
 import pytest
@@ -71,9 +72,11 @@ class FakeEngine:
         return RunResult(run_id=run_id, termination_reason=reason, started_at=NOW, finished_at=NOW)
 
 
-def _service() -> tuple[FakeEngine, InMemoryRunStore, httpx2.AsyncClient]:
+def _service(
+    store: InMemoryRunStore | None = None,
+) -> tuple[FakeEngine, InMemoryRunStore, httpx2.AsyncClient]:
     bus = EventBus()
-    store = InMemoryRunStore()
+    store = store if store is not None else InMemoryRunStore()
     recorder = AuditRecorder(store, InMemoryCallLog(), settle=timedelta(0))
     recorder.attach(bus)
     engine = FakeEngine(bus)
@@ -195,6 +198,111 @@ def test_an_engine_that_raises_still_finishes_the_run() -> None:
             assert [
                 line async for line in response.aiter_lines() if line.startswith("event:")
             ] == []
+
+    asyncio.run(scenario())
+
+
+class GatedAuditStore(InMemoryRunStore):
+    """Holds the write of ``audit.jsonl`` until ``release`` is set (the audit's settle
+    wait, as the gateway's last export arrives), or fails it with ``error``."""
+
+    def __init__(self, error: Exception | None = None) -> None:
+        super().__init__()
+        self.release = asyncio.Event()
+        self.error = error
+
+    async def write(self, ref: StoredRef, data: bytes) -> None:
+        if ref.name == AUDIT_ENTRY:
+            await self.release.wait()
+            if self.error is not None:
+                raise self.error
+        await super().write(ref, data)
+
+
+async def _until_status(
+    client: httpx2.AsyncClient, run_id: str, status: str
+) -> dict[str, Any]:  # Any: the view's JSON, read field by field like the other tests do
+    for _ in range(200):
+        view: dict[str, Any] = (await client.get(f"/runs/{run_id}")).json()
+        if view["status"] == status:
+            return view
+        await asyncio.sleep(0)
+    raise AssertionError(f"run {run_id} never reached {status}: {view}")
+
+
+async def _kinds(client: httpx2.AsyncClient, run_id: str) -> list[str]:
+    async with client.stream("GET", f"/runs/{run_id}/events") as response:
+        return [
+            line.removeprefix("event: ").strip()
+            async for line in response.aiter_lines()
+            if line.startswith("event:")
+        ]
+
+
+def test_a_run_is_not_finished_until_its_audit_log_is_written() -> None:
+    """Review queue 2.6 item 14: the result and the end of the event stream used to
+    come before ``audit.jsonl``, so a client fetching the files then missed it."""
+
+    async def scenario() -> None:
+        store = GatedAuditStore()
+        engine, _, client = _service(store)
+        engine.hold.set()
+        await client.post("/runs", json={"run_id": "run-1"})
+        view = await _until_status(client, "run-1", "auditing")
+        assert view["result"] is None and view["records_error"] is None
+        stream = asyncio.create_task(_kinds(client, "run-1"))
+        for _ in range(50):
+            await asyncio.sleep(0)
+        # The stream holds back run_finished, and no audit log is listed yet.
+        assert not stream.done()
+        names = (await client.get("/runs/run-1/files/records")).json()["names"]
+        assert AUDIT_ENTRY not in names
+        # The slot is still the run's: auditing is part of it.
+        assert (await client.post("/runs", json={"run_id": "run-2"})).status_code == 409
+
+        store.release.set()
+        assert await stream == ["phase_started", "tool_called", "run_finished"]
+        view = (await client.get("/runs/run-1")).json()
+        assert view["status"] == "finished"
+        assert view["result"]["termination_reason"] == TERMINAL_SUCCESS
+        assert view["records_error"] is None
+        names = (await client.get("/runs/run-1/files/records")).json()["names"]
+        assert AUDIT_ENTRY in names
+
+    asyncio.run(scenario())
+
+
+def test_a_failed_audit_write_is_on_the_finished_run() -> None:
+    async def scenario() -> None:
+        store = GatedAuditStore(error=OSError("read-only volume"))
+        store.release.set()
+        engine, _, client = _service(store)
+        engine.hold.set()
+        await client.post("/runs", json={"run_id": "run-1"})
+        view = await _until_status(client, "run-1", "finished")
+        assert view["result"]["termination_reason"] == TERMINAL_SUCCESS
+        assert view["records_error"] == "audit: OSError: read-only volume"
+        assert await _kinds(client, "run-1") == ["phase_started", "tool_called", "run_finished"]
+
+    asyncio.run(scenario())
+
+
+def test_records_the_engine_could_not_write_are_on_the_finished_run() -> None:
+    async def scenario() -> None:
+        engine, _, client = _service()
+        engine.hold.set()
+        original = engine.run
+
+        async def lost(request: RunRequest, cancel: asyncio.Event | None = None) -> RunResult:
+            result = await original(request, cancel)
+            return result.model_copy(update={"records_error": "OSError: disk full"})
+
+        engine.run = lost  # type: ignore[method-assign]  # an engine whose summary write failed
+        await client.post("/runs", json={"run_id": "run-1"})
+        view = await _until_status(client, "run-1", "finished")
+        assert view["records_error"] == "records: OSError: disk full"
+        # The stored summary's field stays out of the result the API serves.
+        assert "records_error" not in view["result"]
 
     asyncio.run(scenario())
 

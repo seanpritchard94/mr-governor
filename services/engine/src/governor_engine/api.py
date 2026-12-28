@@ -13,10 +13,13 @@ the four; a route added without being listed there is an operator route.
 - ``POST /runs``: submit a run (:class:`~governor_engine.runs.SubmitRequest`).
   ``201`` with the run's view; ``409`` while another run is active;
   ``422`` for an invalid body; ``503`` when no domain is configured.
-- ``GET /runs/{run_id}``: the run's status, and its result once finished.
+- ``GET /runs/{run_id}``: the run's status (``running``, ``auditing`` while
+  its audit log is written, then ``finished``), and its result once finished,
+  with ``records_error`` when a record could not be written (record 0031).
 - ``DELETE /runs/{run_id}``: cancel; ``202`` with the run's view.
 - ``GET /runs/{run_id}/events``: server-sent events, one per domain event
-  (``event`` is its ``kind``), from the start of the run until it finished.
+  (``event`` is its ``kind``), from the start of the run until it finished:
+  ``run_finished`` comes only once the run's records are written.
 - ``GET /runs/{run_id}/files/{tree}``: the names in the run's ``records``
   (audit log, phase records, summary) or ``artifacts`` (submission files,
   out-of-fold predictions) tree, read from the run store, so ``mrg-cli`` can
