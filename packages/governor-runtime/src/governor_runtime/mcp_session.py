@@ -267,8 +267,13 @@ async def open_mcp_session(
     timeout: httpx2.Timeout = DEFAULT_TIMEOUT,
     transport: httpx2.AsyncBaseTransport | None = None,
     verify: str | bool = True,
+    auth: httpx2.Auth | None = None,
 ) -> AsyncIterator[McpToolSession]:
     """Open a session on the gateway endpoint ``url`` with the phase ``token``.
+
+    ``auth`` replaces the fixed bearer header with one that can change, such
+    as :class:`~governor_runtime.token_refresh.RefreshingBearer`, which
+    renews the token through the engine.
 
     ``verify`` is a CA bundle path (the compose stack's development CA) or
     ``True`` for the system store. ``transport`` replaces the network, for
@@ -283,7 +288,12 @@ async def open_mcp_session(
         async with AsyncExitStack() as stack:
             http = await stack.enter_async_context(
                 httpx2.AsyncClient(
-                    headers={"Authorization": f"Bearer {token.get_secret_value()}"},
+                    headers=(
+                        {"Authorization": f"Bearer {token.get_secret_value()}"}
+                        if auth is None
+                        else None
+                    ),
+                    auth=auth,
                     timeout=timeout,
                     transport=transport,
                     verify=verify,

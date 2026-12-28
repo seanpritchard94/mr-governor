@@ -2,7 +2,9 @@
 
 For each visit the worker builds a fresh gate chain, the core's generic
 gates then the domain pack's (architecture 7.7), and a reference runtime
-whose session opens on the visit's gateway URL with the visit's token. At
+whose session opens on the visit's gateway URL with the visit's token,
+renewed through the engine's refresh endpoint when the spec names one
+(:func:`phase_session`). At
 startup it refuses a runtime that cannot honour the gates
 (``check_runtime_supports``), before any paid call. Every tool call the
 visit makes runs through the ``Monitoring`` decorator, so it gets a tool span
@@ -14,6 +16,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
+import httpx2
 from starlette.applications import Starlette
 
 from governor_agent_worker.app import PhaseRunService, UnknownPhaseError, create_app
@@ -33,8 +36,9 @@ from governor_core.registry import Registry
 from governor_core.telemetry import PHASE, RUN_ID, PhaseAttr
 from governor_runtime.mcp_session import open_mcp_session
 from governor_runtime.runtime import REFERENCE_CAPABILITIES, ReferenceRuntime
+from governor_runtime.token_refresh import RefreshingBearer
 
-__all__ = ["VisitWiring", "build_app", "monitored_sessions", "wire"]
+__all__ = ["VisitWiring", "build_app", "monitored_sessions", "phase_session", "wire"]
 
 type SessionOpener = Callable[[PhaseSpec], AbstractAsyncContextManager[ToolSession]]
 
@@ -65,6 +69,33 @@ def monitored_sessions(open_session: SessionOpener, monitor: Monitor) -> Session
             )
 
     return opened
+
+
+@asynccontextmanager
+async def phase_session(
+    spec: PhaseSpec,
+    *,
+    verify: str | bool = True,
+    engine_verify: str | bool = True,
+) -> AsyncIterator[ToolSession]:
+    """The visit's gateway session. When the spec names a refresh endpoint and
+    the token's expiry, the token is renewed through the engine as it ages;
+    otherwise it is sent as it is until it expires."""
+    if spec.refresh_url is None or spec.token_expires_at is None:
+        async with open_mcp_session(str(spec.mcp_url), spec.token, verify=verify) as session:
+            yield session
+        return
+    async with httpx2.AsyncClient(verify=engine_verify) as client:
+        auth = RefreshingBearer(
+            spec.token,
+            expires_at=spec.token_expires_at,
+            refresh_url=str(spec.refresh_url),
+            client=client,
+        )
+        async with open_mcp_session(
+            str(spec.mcp_url), spec.token, verify=verify, auth=auth
+        ) as session:
+            yield session
 
 
 class VisitWiring:
@@ -150,9 +181,10 @@ def wire(
     monitor = adapters.resolve(Registry(MONITOR_PORT), settings.monitor)
     domain = adapters.resolve(Registry(DOMAIN_PORT), settings.domain) if settings.domain else None
     verify: str | bool = settings.gateway_ca_bundle or True
+    engine_verify: str | bool = settings.engine_ca_bundle or verify
 
     def open_session(spec: PhaseSpec) -> AbstractAsyncContextManager[ToolSession]:
-        return open_mcp_session(str(spec.mcp_url), spec.token, verify=verify)
+        return phase_session(spec, verify=verify, engine_verify=engine_verify)
 
     wiring = VisitWiring(
         model,

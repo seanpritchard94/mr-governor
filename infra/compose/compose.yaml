@@ -52,6 +52,7 @@ services:
       - runstore:/runstore
       - datasets:/datasets
       - gateway-config:/gateway
+      - engine-keys:/engine-keys
     restart: "no"
 
   # Anthropic's Messages API, answered from a script (governor_testkit).
@@ -101,6 +102,8 @@ services:
       GOVERNOR_TLS__CERTFILE: /certs/self/tls.crt
       GOVERNOR_TLS__KEYFILE: /certs/self/tls.key
       GOVERNOR_GATEWAY_CA_BUNDLE: /certs/ca/ca.crt
+      # The engine's token refresh endpoint (plan 2.1) is verified against the same CA.
+      GOVERNOR_ENGINE_CA_BUNDLE: /certs/ca/ca.crt
       GOVERNOR_MODEL: '{"adapter": "anthropic", "options": {"base_url": "https://agentgateway:4443", "ca_bundle": "/certs/ca/ca.crt"}}'
       GOVERNOR_DOMAIN: '{"adapter": "${MRG_DOMAIN:-example}"}'
       GOVERNOR_MONITOR: '{"adapter": "phoenix", "options": {"endpoint": "https://phoenix:6006/v1/traces", "ca_file": "/certs/ca/ca.crt"}}'
@@ -129,6 +132,13 @@ services:
       GOVERNOR_PORT: "8443"
       GOVERNOR_TLS: '{"certfile": "/certs/self/tls.crt", "keyfile": "/certs/self/tls.key", "ca_file": "/certs/ca/ca.crt"}'
       GOVERNOR_WORKER_URL: https://agent-worker:8443
+      # The engine as the worker reaches it: phase specs name its token
+      # refresh endpoint (plan 2.1).
+      GOVERNOR_PUBLIC_URL: https://engine:8443
+      # Phase tokens signed with the engine's own key (identity-local), whose
+      # JWKS the engine serves at /.well-known/jwks.json. The gateway verifies
+      # them from 2.3; the call log is the in-memory stub until 2.4.
+      GOVERNOR_CREDENTIAL_ISSUER: '{"adapter": "local", "options": {"key_dir": "/keys", "issuer": "https://engine:8443"}}'
       GOVERNOR_DOMAIN: '{"adapter": "${MRG_DOMAIN:-example}"}'
       GOVERNOR_RUN_STORE: '{"adapter": "fs", "options": {"root": "/runstore"}}'
       GOVERNOR_TOOL_SESSIONS: '{"adapter": "mcp", "options": {"ca_file": "/certs/ca/ca.crt"}}'
@@ -155,6 +165,8 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - runstore:/runstore
+      # The signing keys: the engine's alone, mounted nowhere else.
+      - engine-keys:/keys
       - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: engine}}
       - *ca-cert
     # The run API, for mrg-cli: the host's loopback only.
@@ -204,3 +216,4 @@ volumes:
   datasets:
     name: mrg-datasets
   gateway-config:
+  engine-keys:
