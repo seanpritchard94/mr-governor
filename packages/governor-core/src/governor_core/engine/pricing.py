@@ -3,34 +3,26 @@
 The model catalog (:mod:`governor_core.model_catalog`, plan 3.2) is the only
 price list. The engine rejects a run whose lifecycle names a tier with no
 bound model, binds a tier the lifecycle does not declare, or binds a model
-the catalog cannot price, as GOVERNOR's runner rejects an unpriced model,
+the catalog cannot price or that is not a chat model, as GOVERNOR's runner rejects an unpriced model,
 before any paid call.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Protocol, runtime_checkable
 
 from governor_core.lifecycle.schema import LifecycleSchema
-from governor_core.model_catalog import ModelPrice
+from governor_core.model_catalog import ModelCatalog, ModelKind, ModelPrice
 
-__all__ = ["ModelPrice", "ModelPricing", "UnpricedModelError", "bind_models"]
+__all__ = ["ModelPrice", "UnpricedModelError", "bind_models"]
 
 
 class UnpricedModelError(ValueError):
     """A tier binding is wrong, or its model has no price. The run does not start."""
 
 
-@runtime_checkable
-class ModelPricing(Protocol):
-    """What preflight needs of the catalog. :class:`~governor_core.model_catalog.ModelCatalog` is the implementation."""
-
-    def price(self, model: str) -> ModelPrice | None: ...
-
-
 def bind_models(
-    schema: LifecycleSchema, models: Mapping[str, str], pricing: ModelPricing
+    schema: LifecycleSchema, models: Mapping[str, str], catalog: ModelCatalog
 ) -> dict[str, str]:
     """Each phase's model id, after checking every tier the phases use is bound and priced.
 
@@ -53,9 +45,15 @@ def bind_models(
         if model is None:
             problems.append(f"phase {phase.id!r} uses tier {tier!r}, which binds no model")
             continue
-        if pricing.price(model) is None:
+        entry = catalog.get(model)
+        if entry is None:
             problems.append(
                 f"tier {tier!r} binds model {model!r}, which the model catalog cannot price"
+            )
+            continue
+        if entry.kind is not ModelKind.CHAT:
+            problems.append(
+                f"tier {tier!r} binds model {model!r}, a {entry.kind.value} model, not a chat model"
             )
             continue
         bound[phase.id] = model

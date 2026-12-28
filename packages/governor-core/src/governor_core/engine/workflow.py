@@ -50,7 +50,7 @@ from governor_core.engine.checkpoints import (
     plan_start,
 )
 from governor_core.engine.dispatch import PhaseDispatcher
-from governor_core.engine.pricing import ModelPricing, bind_models
+from governor_core.engine.pricing import bind_models
 from governor_core.engine.profile import (
     CANCEL_JOBS,
     LOAD_CHECKPOINT,
@@ -112,6 +112,7 @@ from governor_core.events import (
     ToolCalled,
 )
 from governor_core.lifecycle.loader import EngineGrants, ResolvedLifecycle, resolve_lifecycle
+from governor_core.model_catalog import ModelCatalog
 from governor_core.policy.model import RoleKind
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.credentials import CredentialIssuer, TokenRequest
@@ -272,7 +273,7 @@ class WorkflowEngine:
         sessions: ToolSessionFactory,
         issuer: CredentialIssuer,
         run_store: RunStore,
-        pricing: ModelPricing,
+        pricing: ModelCatalog,
         monitor: Monitor,
         bus: EventBus,
         images: Mapping[str, ImageRef],

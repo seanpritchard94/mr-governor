@@ -41,7 +41,12 @@ from collections.abc import Iterable
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
-from governor_core.model_catalog import ModelCatalog, UnknownModelError, default_model_catalog
+from governor_core.model_catalog import (
+    ModelCatalog,
+    ModelKind,
+    UnknownModelError,
+    default_model_catalog,
+)
 from governor_core.ports.model import ModelError, ModelRequest, ModelResponse, StopReason
 from governor_core.types.cost import Cost, Usage
 from governor_core.types.json import JsonObject
@@ -183,7 +188,7 @@ class AnthropicMessagesClient:
 
     async def complete(self, request: ModelRequest) -> ModelResponse:
         try:
-            entry = self._catalog.require(request.model)
+            entry = self._catalog.require(request.model, ModelKind.CHAT)
         except UnknownModelError as exc:
             raise AnthropicError(str(exc)) from None
         cache = request.prompt_cache and entry.capabilities.prompt_caching

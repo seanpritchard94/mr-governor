@@ -39,6 +39,7 @@ __all__ = [
     "ModelCapabilities",
     "ModelCatalog",
     "ModelEntry",
+    "ModelKind",
     "ModelPrice",
     "Thinking",
     "TokenRates",
@@ -59,14 +60,24 @@ type ProviderName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*
 class UnknownModelError(LookupError):
     """The catalog has no entry for this model, so no call may be made with it."""
 
-    def __init__(self, model_id: str, known: list[str]) -> None:
+    def __init__(self, model_id: str, known: list[str], kind: ModelKind | None = None) -> None:
         self.model_id = model_id
+        what = "model" if kind is None else f"{kind.value} model"
         super().__init__(
-            f"model {model_id!r} is not in the model catalog; it lists {', '.join(known)}"
+            f"{what} {model_id!r} is not in the model catalog; it lists {', '.join(known)}"
         )
 
     def __str__(self) -> str:
         return str(self.args[0])
+
+
+class ModelKind(StrEnum):
+    """What a model answers. A phase's tier may bind only a chat model."""
+
+    CHAT = "chat"
+    """Completions over the canonical message format (the ``ModelClient`` port)."""
+    DECISIONS = "decisions"
+    """Typed questions answered with probabilities (the ``DecisionClient`` port)."""
 
 
 class Thinking(StrEnum):
@@ -150,8 +161,11 @@ class ModelEntry(FrozenModel):
 
     id: str = Field(min_length=1)
     provider: ProviderName
+    kind: ModelKind = ModelKind.CHAT
     price: ModelPrice
     capabilities: ModelCapabilities = ModelCapabilities()
+    source: str | None = Field(default=None, min_length=1)
+    """Where this entry's price was read, if not the catalog's ``source``."""
 
     def cost_usd(self, usage: Usage) -> Decimal:
         """Price one call's usage."""
@@ -164,6 +178,7 @@ class ModelCatalog(FrozenModel):
     as_of: str = Field(min_length=1)
     """When the prices were read from ``source``."""
     source: str = Field(min_length=1)
+    """Where the prices were read, for entries that name no ``source`` of their own."""
     models: tuple[ModelEntry, ...] = Field(min_length=1)
 
     @model_validator(mode="after")
@@ -181,14 +196,16 @@ class ModelCatalog(FrozenModel):
         # A scan, not a cached index: ``model_copy`` would carry a stale one.
         return next((m for m in self.models if m.id == model_id), None)
 
-    def require(self, model_id: str) -> ModelEntry:
+    def require(self, model_id: str, kind: ModelKind | None = None) -> ModelEntry:
+        """The entry, failing if it is missing or, when ``kind`` is given, of another kind."""
         entry = self.get(model_id)
-        if entry is None:
-            raise UnknownModelError(model_id, self.ids())
+        if entry is None or (kind is not None and entry.kind is not kind):
+            known = self.ids() if kind is None else [m.id for m in self.models if m.kind is kind]
+            raise UnknownModelError(model_id, known, kind)
         return entry
 
     def price(self, model_id: str) -> ModelPrice | None:
-        """The model's price, or ``None`` if the catalog cannot price it (``ModelPricing``)."""
+        """The model's price, or ``None`` if the catalog cannot price it."""
         entry = self.get(model_id)
         return entry.price if entry is not None else None
 

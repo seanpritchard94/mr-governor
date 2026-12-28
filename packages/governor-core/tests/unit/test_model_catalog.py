@@ -11,9 +11,9 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from governor_core.engine import ModelPricing
 from governor_core.model_catalog import (
     ModelCatalog,
+    ModelKind,
     Thinking,
     UnknownModelError,
     default_model_catalog,
@@ -26,7 +26,8 @@ CATALOG = default_model_catalog()
 
 
 def test_the_default_catalog_lists_current_haiku_sonnet_and_opus() -> None:
-    assert CATALOG.ids() == [
+    chat = [m.id for m in CATALOG.models if m.kind is ModelKind.CHAT]
+    assert chat == [
         "claude-haiku-5-5",
         "claude-haiku-4-5",
         "claude-sonnet-5-6",
@@ -35,8 +36,19 @@ def test_the_default_catalog_lists_current_haiku_sonnet_and_opus() -> None:
         "claude-opus-5-6",
         "claude-opus-5-5",
     ]
-    assert {m.provider for m in CATALOG.models} == {"anthropic"}
-    assert isinstance(CATALOG, ModelPricing)
+    assert {m.provider for m in CATALOG.models} == {"anthropic", "typesafe"}
+
+
+def test_the_default_catalog_prices_the_jev_decision_model() -> None:
+    # Record 0004: TypeSafe's standard rate, $0.042 per million input tokens, output free.
+    jev = CATALOG.require("jev-1.16.0", ModelKind.DECISIONS)
+    assert jev.provider == "typesafe"
+    assert jev.source == "https://docs.typesafe.ai/models"
+    assert jev.cost_usd(Usage(input_tokens=2_100, output_tokens=42)) == Decimal("0.0000882")
+    assert jev.capabilities.thinking_type() is None
+    assert not jev.capabilities.prompt_caching
+    with pytest.raises(UnknownModelError, match="chat model 'jev-1.16.0'"):
+        CATALOG.require("jev-1.16.0", ModelKind.CHAT)
 
 
 def test_an_unknown_model_is_rejected_not_guessed() -> None:
@@ -104,8 +116,8 @@ def test_the_always_thinking_models_are_marked() -> None:
     assert always == ["claude-sonnet-5-6", "claude-opus-5-6", "claude-opus-5-5"]
 
 
-def test_every_default_model_takes_cache_markers() -> None:
-    assert all(m.capabilities.prompt_caching for m in CATALOG.models)
+def test_every_default_chat_model_takes_cache_markers() -> None:
+    assert all(m.capabilities.prompt_caching for m in CATALOG.models if m.kind is ModelKind.CHAT)
 
 
 _MINIMAL = """

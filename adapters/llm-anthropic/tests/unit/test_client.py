@@ -234,6 +234,8 @@ def test_a_model_without_prompt_caching_gets_no_cache_markers() -> None:
 
 def test_an_unpriced_model_is_refused_before_any_call() -> None:
     endpoint = _Endpoint(_reply())
+    with pytest.raises(ModelError, match="chat model 'jev-1.16.0' is not in the model catalog"):
+        _complete(endpoint, _request(model="jev-1.16.0"))
     with pytest.raises(ModelError, match="not in the model catalog"):
         _complete(endpoint, _request(model="gpt-unknown"))
     assert endpoint.requests == []

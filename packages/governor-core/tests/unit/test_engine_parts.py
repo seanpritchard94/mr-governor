@@ -401,6 +401,8 @@ def test_the_default_catalog_prices_preflight(schema: LifecycleSchema) -> None:
         schema, {"standard": "claude-haiku-5-5", "fast": "claude-haiku-5-5"}, catalog
     )
     assert set(bound.values()) == {"claude-haiku-5-5"}
+    with pytest.raises(UnpricedModelError, match="a decisions model, not a chat model"):
+        bind_models(schema, {"standard": "jev-1.16.0", "fast": "claude-haiku-5-5"}, catalog)
     with pytest.raises(UnpricedModelError, match="claude-imaginary"):
         bind_models(schema, {"standard": "claude-imaginary", "fast": "claude-haiku-5-5"}, catalog)
 

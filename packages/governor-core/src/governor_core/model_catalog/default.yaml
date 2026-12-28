@@ -63,3 +63,14 @@ models:
     provider: anthropic
     price: {input: "4", cache_write: "5", cache_read: "0.20", output: "20"}
     capabilities: {prompt_caching: true, thinking: always_on, parallel_tool_calls: true}
+
+  # Decision models (architecture 7.3), priced so the gateway can meter
+  # decisions calls (3.3). No phase tier may bind one. Jev 1.16.0 is the
+  # binding spike S4 chose (record 0004); its standard rate is $0.042 per
+  # million input tokens and output tokens are free. The introductory rate
+  # ($0.021 until 2026-12-31) is not used, as record 0004 advises.
+  - id: jev-1.16.0
+    provider: typesafe
+    kind: decisions
+    source: https://docs.typesafe.ai/models
+    price: {input: "0.042", output: "0"}
