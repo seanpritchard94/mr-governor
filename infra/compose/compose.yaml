@@ -147,7 +147,10 @@ services:
       GOVERNOR_GATEWAY_CA_BUNDLE: /certs/ca/ca.crt
       # The engine's token refresh endpoint (plan 2.1) is verified against the same CA.
       GOVERNOR_ENGINE_CA_BUNDLE: /certs/ca/ca.crt
-      GOVERNOR_MODEL: '{"adapter": "anthropic", "options": {"base_url": "https://agentgateway:4443", "ca_bundle": "/certs/ca/ca.crt"}}'
+      # The wire protocol is configuration alone (plan 3.1): `anthropic` speaks
+      # Anthropic Messages, `openai` OpenAI Chat Completions. MRG_MODEL must
+      # name a model the gateway routes on that wire (Makefile, MRG_WIRE).
+      GOVERNOR_MODEL: '{"adapter": "${MRG_MODEL_ADAPTER:-anthropic}", "options": {"base_url": "https://agentgateway:4443", "ca_bundle": "/certs/ca/ca.crt"}}'
       GOVERNOR_DOMAIN: '{"adapter": "${MRG_DOMAIN:-example}"}'
       GOVERNOR_MONITOR: '{"adapter": "phoenix", "options": {"endpoint": "https://phoenix:6006/v1/traces", "ca_file": "/certs/ca/ca.crt"}}'
     volumes:

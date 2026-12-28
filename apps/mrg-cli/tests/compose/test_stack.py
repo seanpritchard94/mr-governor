@@ -6,7 +6,8 @@ MRG_DOMAIN=<domain>``; skipped unless ``MRG_COMPOSE=1``. Each test drives
 with the mock provider answering from a scenario script. What runs for
 real: the engine, its Docker launcher and run store, the tool server's own
 container (launched per run), agentgateway's MCP and LLM listeners, the
-agent-worker with the reference runtime and the ``llm-anthropic`` adapter,
+agent-worker with the reference runtime and the ``llm-anthropic`` adapter
+(or ``llm-openai``, with ``MRG_WIRE=openai``),
 and Phoenix. What is mocked: only the model, by the mock provider on both
 wire protocols (plan 3.6). A live model is the live smoke test's
 (``apps/mrg-cli/tests/live``, plan 2.6).
@@ -59,6 +60,9 @@ ENGINE = f"https://localhost:{os.environ.get('MRG_ENGINE_PORT', '8443')}"
 MOCK = f"http://127.0.0.1:{os.environ.get('MRG_MOCK_LLM_CONTROL_PORT', '18080')}"
 PHOENIX = f"https://127.0.0.1:{os.environ.get('PHOENIX_HOST_PORT', '6006')}"
 STACK = os.environ.get("MRG_STACK", "mrg")
+# The worker's wire protocol (Makefile MRG_WIRE, plan 3.1) and what the mock records for it.
+WIRE = os.environ.get("MRG_WIRE", "anthropic")
+WIRE_PROTOCOL = {"anthropic": "anthropic-messages", "openai": "openai-chat"}[WIRE]
 SERVICES = ("agentgateway", "agent-worker", "engine", "mock-llm", "phoenix")
 
 # Any: JSON read back from the mock, Phoenix and docker inspect, checked field by field.
@@ -166,7 +170,7 @@ def post(path, body):
 ask = [{"role": "user", "content": "go"}]
 messages = post("/v1/messages", {"model": "claude-haiku-4-5", "max_tokens": 16, "messages": ask,
     "tools": [{"name": "notes__add_note", "input_schema": {"type": "object"}}]})
-chat = post("/v1/chat/completions", {"model": "gpt-mock", "messages": ask, "tools": [
+chat = post("/v1/chat/completions", {"model": "anthropic/claude-haiku-5.5", "messages": ask, "tools": [
     {"type": "function", "function": {"name": "notes__add_note", "parameters": {"type": "object"}}}]})
 translated = post("/v1/chat/completions", {"model": "claude-haiku-4-5", "messages": ask})
 print(json.dumps([messages, chat, translated]))
@@ -235,6 +239,8 @@ def _check_model_calls(turns: int) -> None:
     # The gateway attached the provider key to every call; the worker sent none.
     assert all(c["had_provider_key"] and not c["had_caller_token"] for c in state["calls"])
     assert all(c["status"] == 200 for c in state["calls"])
+    # Every call came over the wire the worker was configured for (MRG_WIRE).
+    assert {c["protocol"] for c in state["calls"]} == {WIRE_PROTOCOL}
 
 
 def _offered_tool_names() -> tuple[set[str], set[str]]:

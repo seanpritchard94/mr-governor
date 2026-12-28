@@ -118,12 +118,12 @@ def test_the_mock_upstream_sends_both_protocols_to_the_mock() -> None:
     llm = _doc("example", "mock")["llm"]
     assert isinstance(llm, dict)
     models = {m["name"]: m for m in llm["models"]}
-    assert set(models) == {"claude-*", "gpt-*"}
+    assert set(models) == {"claude-*", "anthropic/*"}
     for model in models.values():
         assert model["params"]["baseUrl"] == "https://mock-llm:8443/v1"
         assert model["backendTLS"] == {"root": "/certs/ca/ca.crt"}
     assert models["claude-*"]["params"]["apiKey"] == "$ANTHROPIC_API_KEY"
-    assert models["gpt-*"]["params"]["apiKey"] == "$OPENAI_API_KEY"
+    assert models["anthropic/*"]["params"]["apiKey"] == "$OPENAI_API_KEY"
 
 
 def test_the_live_upstream_sends_claude_models_to_anthropic_with_the_gateways_key() -> None:

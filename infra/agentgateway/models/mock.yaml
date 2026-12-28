@@ -11,10 +11,11 @@ models:
       apiKey: $ANTHROPIC_API_KEY
     backendTLS:
       root: /certs/ca/ca.crt
-  # OpenAI's Chat Completions protocol (plan 3.6): the mock answers it from
-  # the same script. The gateway sends this key as a bearer token, so it is
-  # a separate variable from the Anthropic key.
-  - name: "gpt-*"
+  # OpenAI's Chat Completions protocol (plans 3.1 and 3.6): OpenRouter's
+  # model ids (`anthropic/claude-haiku-5.5` in the core's catalog), which the
+  # mock answers from the same script. The gateway sends this key as a bearer
+  # token, so it is a separate variable from the Anthropic key.
+  - name: "anthropic/*"
     provider: openai
     params:
       baseUrl: https://mock-llm:8443/v1

@@ -107,7 +107,15 @@ MRG_DOCKER_GID ?= $(shell docker run --rm -v /var/run/docker.sock:/s:ro --entryp
 	$(STACK_PYTHON) -c %g /s 2>/dev/null)
 # The engine starts only the tool-server images just built, by image id.
 IMAGE_ID = $$(docker image inspect --format '{{.Id}}' $(1))
+# MRG_WIRE picks the worker's wire protocol, and with it the model the
+# standard tier binds (plan 3.1): anthropic (Messages, claude-haiku-5-5) or
+# openai (Chat Completions, OpenRouter's anthropic/claude-haiku-5.5).
+MRG_WIRE ?= anthropic
+WIRE_MODEL_anthropic = claude-haiku-5-5
+WIRE_MODEL_openai = anthropic/claude-haiku-5.5
+MRG_MODEL ?= $(WIRE_MODEL_$(MRG_WIRE))
 STACK_ENV = MRG_DOMAIN=$(MRG_DOMAIN) MRG_DOCKER_GID=$(MRG_DOCKER_GID) \
+	MRG_MODEL_ADAPTER=$(MRG_WIRE) MRG_MODEL=$(MRG_MODEL) \
 	MRG_DS_TOOLS_IMAGE=$(call IMAGE_ID,mr-governor/ds-tools:$(MRG_TAG)) \
 	MRG_NOTES_IMAGE=$(call IMAGE_ID,mr-governor/example:$(MRG_TAG))
 # Commands that need no tool-server image ids still parse the whole file.
@@ -126,7 +134,7 @@ stack-down:
 # suite's compose layer), against the stack
 # that stack-up brought up for MRG_DOMAIN.
 stack-test:
-	MRG_COMPOSE=1 MRG_DOMAIN=$(MRG_DOMAIN) $(UV) run pytest -m compose apps/mrg-cli/tests/compose \
+	MRG_COMPOSE=1 MRG_DOMAIN=$(MRG_DOMAIN) MRG_WIRE=$(MRG_WIRE) $(UV) run pytest -m compose apps/mrg-cli/tests/compose \
 	  domains/ds-tools/tests/parity
 
 # ----- The live smoke test (plan 2.6; README.md, "Live smoke test") ----------

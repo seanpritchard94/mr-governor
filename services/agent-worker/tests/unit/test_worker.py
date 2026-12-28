@@ -365,7 +365,7 @@ def test_a_down_llm_listener_opens_the_breaker_for_later_visits(
         return errors
 
     first, second, third = asyncio.run(three_visits())
-    assert first.startswith("AnthropicError") and second.startswith("AnthropicError")
+    assert first.startswith("ModelCallError") and second.startswith("ModelCallError")
     assert third.startswith("CircuitOpenError")
 
 
@@ -448,7 +448,7 @@ def test_provider_errors_open_the_breaker_on_the_real_adapter(
     )
     errors = [e.error for e in ended if isinstance(e, PhaseRunFailed)]
     assert len(errors) == 3
-    assert errors[0].startswith("AnthropicError") and errors[1].startswith("AnthropicError")
+    assert errors[0].startswith("ModelCallError") and errors[1].startswith("ModelCallError")
     assert errors[2].startswith("CircuitOpenError")
     assert len(mock.state().calls) == 2  # the open breaker made no third call
 
@@ -481,6 +481,6 @@ def test_refused_requests_do_not_open_the_breaker_for_other_visits(
     )
     first, second, third = ended
     assert isinstance(first, PhaseRunFailed) and isinstance(second, PhaseRunFailed)
-    assert first.error.startswith("AnthropicRequestRefused")
-    assert second.error.startswith("AnthropicRequestRefused")
+    assert first.error.startswith("ModelCallRefused")
+    assert second.error.startswith("ModelCallRefused")
     assert isinstance(third, PhaseRunEnded) and third.outcome.trigger == "success"

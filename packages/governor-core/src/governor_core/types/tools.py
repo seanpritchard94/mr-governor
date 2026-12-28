@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from governor_core.types.json import JsonObject
@@ -66,6 +68,13 @@ class ToolResult(BaseModel):
     text: str = ""
     structured_content: JsonObject | None = None
     is_error: bool = False
+
+    @property
+    def model_text(self) -> str:
+        """What a model is shown: the text, or the structured content as sorted JSON if there is none."""
+        if not self.text and self.structured_content is not None:
+            return json.dumps(self.structured_content, sort_keys=True)
+        return self.text
 
     @property
     def refusal_code(self) -> str | None:
