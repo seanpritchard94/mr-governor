@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterator, Mapping, MutableMapping
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field
 
 import pytest
@@ -168,6 +168,9 @@ class _Monitor:
 
     def inject(self, carrier: MutableMapping[str, str]) -> None:
         pass
+
+    def attach(self, carrier: Mapping[str, str]) -> AbstractContextManager[None]:
+        return nullcontext()
 
     def shutdown(self) -> None:
         pass
