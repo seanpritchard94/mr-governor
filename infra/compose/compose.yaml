@@ -153,10 +153,12 @@ services:
         condition: service_healthy
 
   # The guard chains (plan 6.1), outside the worker: agentgateway's guardrail
-  # webhook (8443) and MCP guardrail hook (gRPC, 9443), and the engine's
-  # provenance API. Only the gateway and the engine share its network. The
-  # deterministic guards and Presidio (plan 6.2) make G1, G2 and G3's chains,
-  # every link in shadow mode. The classifier guard (plan 6.3) is not wired
+  # webhook (8443) and MCP guardrail hook (gRPC, 9443), the engine's
+  # provenance API, and the screening API that memory-service (G5) and the
+  # engine's output guard (G6) call (plan 6.5). Only the gateway, the engine
+  # and memory-service share its network. The deterministic guards and
+  # Presidio (plan 6.2) make the chains of G1, G2, G3, G5 and G6, every link
+  # in shadow mode. The classifier guard (plan 6.3) is not wired
   # here yet: it asks the gateway's LLM listener, which binds only to the
   # control network and does not yet check a decision caller's token (3.3),
   # and this service is not on that network (record 0021). So G4 has no chain
@@ -186,6 +188,16 @@ services:
         "g3": [
           {"name": "size", "guard": {"adapter": "size-limit", "options": {"max_chars": 100000}}},
           {"name": "secrets", "guard": {"adapter": "regex", "options": {"rule_sets": ["secrets"]}}}
+        ],
+        "g5": [
+          {"name": "size", "guard": {"adapter": "size-limit", "options": {"max_chars": 16000}}},
+          {"name": "injection-markers", "guard": {"adapter": "regex", "options": {"rule_sets": ["injection-markers"]}}},
+          {"name": "secrets", "guard": {"adapter": "regex", "options": {"rule_sets": ["secrets"]}}}
+        ],
+        "g6": [
+          {"name": "size", "guard": {"adapter": "size-limit", "options": {"max_chars": 200000}}},
+          {"name": "secrets", "guard": {"adapter": "regex", "options": {"rule_sets": ["secrets"]}}},
+          {"name": "pii", "guard": {"adapter": "presidio"}, "timeout_seconds": 2.0}
         ]}
     volumes:
       - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: guard-service}}
@@ -210,6 +222,9 @@ services:
       GOVERNOR_PUBLIC_URL: https://engine:8443
       # Each visit registers its instruction sections here (plan 6.1).
       GOVERNOR_GUARD_SERVICE_URL: https://guard-service:8443
+      # G6 (plan 6.5): each run's report and the artifacts its domain names
+      # are screened by guard-service's g6 chain before they are written.
+      GOVERNOR_OUTPUT_GUARD: '{"adapter": "guard-service", "options": {"url": "https://guard-service:8443", "ca_file": "/certs/ca/ca.crt"}}'
       # Phase tokens signed with the engine's own key (identity-local), whose
       # JWKS the engine serves at /.well-known/jwks.json. The gateway verifies
       # them from 2.3; the call log is the in-memory stub until 2.4.
@@ -279,16 +294,23 @@ services:
       GOVERNOR_TLS__KEYFILE: /certs/self/tls.key
       GOVERNOR_STORE: '{"adapter": "fs", "options": {"root": "/memory"}}'
       GOVERNOR_GUARD: '{"adapter": "presidio"}'
+      # G5's classifier (plan 6.5): guard-service's g5 chain screens each
+      # redacted write before triage, failing closed.
+      GOVERNOR_CLASSIFIER: '{"adapter": "guard-service", "options": {"url": "https://guard-service:8443", "ca_file": "/certs/ca/ca.crt"}}'
       GOVERNOR_TOKENS: '{"jwks_url": "https://engine:8443/.well-known/jwks.json", "issuer": "https://engine:8443", "audience": "mcp-gateway", "ca_file": "/certs/ca/ca.crt"}'
     volumes:
       - memory:/memory
       - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: memory-service}}
       - *ca-cert
-    # Only the gateway calls it, and it calls only the engine (for the JWKS);
-    # the network is internal, so it has no route out (plan 2.5's rule for
-    # ds-tools, README.md).
-    networks: [memory]
-    depends_on: *after-init
+    # Only the gateway calls it, and it calls only the engine (for the JWKS)
+    # and guard-service (G5, on the guard network); both networks are
+    # internal, so it has no route out (plan 2.5's rule for ds-tools,
+    # README.md).
+    networks: [memory, guard]
+    depends_on:
+      <<: *after-init
+      guard-service:
+        condition: service_healthy
 
   # The tool-server images. The engine's launcher starts one container per
   # run from them; compose only builds them (`--profile tools build`).
@@ -318,9 +340,10 @@ networks:
   provider:
   # The engine's alone, so Docker can publish its run API on the host.
   engine-edge:
-  # guard-service, the gateway (its webhook and MCP hook) and the engine (its
-  # provenance registrations). Not the worker, so the worker can neither
-  # register provenance nor ask for a verdict (plan 6.1).
+  # guard-service, the gateway (its webhook and MCP hook), the engine (its
+  # provenance registrations and G6) and memory-service (G5, plan 6.5). Not
+  # the worker, so the worker can neither register provenance nor ask for a
+  # verdict (plan 6.1).
   guard:
     internal: true
   # memory-service, the gateway (its only caller) and the engine (whose JWKS

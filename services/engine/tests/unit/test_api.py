@@ -260,3 +260,38 @@ def test_a_runs_records_and_artifacts_are_served_from_the_store() -> None:
         assert old.content == b"{}"
 
     asyncio.run(scenario())
+
+
+def test_withheld_output_and_a_running_runs_artifacts_are_not_served() -> None:
+    """G6 (plan 6.5): artifacts once the output guard has screened them; never what it withheld."""
+
+    async def scenario() -> None:
+        engine, store, client = _service()
+        await client.post("/runs", json={"run_id": "run-1"})  # held until cancelled
+        artifact = StoredRef(run_id="run-1", tree=StoreTree.ARTIFACTS, name="report.md")
+        await store.write(artifact, b"draft")
+        busy = await client.get("/runs/run-1/files/artifacts")
+        assert busy.status_code == 409
+        assert (await client.get("/runs/run-1/files/artifacts/report.md")).status_code == 409
+        # The records stay readable while the run runs (the audit log, say).
+        assert (await client.get("/runs/run-1/files/records")).status_code == 200
+        await client.delete("/runs/run-1")
+        for _ in range(100):
+            if (await client.get("/runs/run-1")).json()["status"] == "finished":
+                break
+            await asyncio.sleep(0)
+        assert (await client.get("/runs/run-1/files/artifacts/report.md")).content == b"draft"
+        for name in ("withheld/domain_outcome.json", "withheld/artifacts/leak.md"):
+            await store.write(StoredRef(run_id="run-1", tree=StoreTree.RECORDS, name=name), b"x")
+        names = (await client.get("/runs/run-1/files/records")).json()["names"]
+        assert not [n for n in names if n.startswith("withheld/")]
+        withheld = await client.get("/runs/run-1/files/records/withheld/domain_outcome.json")
+        assert withheld.status_code == 404
+
+    asyncio.run(scenario())
+
+
+def test_the_engines_registries_find_the_output_guard_adapter() -> None:
+    """The stack's G6 (plan 6.5): guard-service's client, found by entry point."""
+    guard = Registries().guard.resolve("guard-service", {"url": "https://guard-service:8443"})
+    assert type(guard.instance).__name__ == "RemoteGuard" and not guard.degraded

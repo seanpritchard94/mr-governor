@@ -21,8 +21,12 @@ the header, so a worker cannot supply its own. Every other header is ignored,
 and none is logged (the gateway forwards the client's headers).
 
 ``PUT /v1/provenance`` and ``POST /v1/provenance/release`` are the engine's
-(``governor_core.engine.provenance``). Only the engine and the gateway share
-a network with this service (plan 2.5), so the worker cannot reach them.
+(``governor_core.engine.provenance``). ``POST /v1/screen`` screens content
+at G5 (memory-service) and G6 (the engine's output guard) and answers with
+the verdict each item's chain acted on, redactions included
+(``governor_core.guard_screen``, plan 6.5). Only the engine, the gateway and
+memory-service share a network with this service (plan 2.5), so the worker
+cannot reach any of them.
 
 Any failure inside a handler rejects (fail closed).
 """
@@ -40,6 +44,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
+from governor_core.guard_screen import SCREEN_PATH, ScreenRequest, ScreenResponse
 from governor_core.ports.guard import GuardPoint
 from governor_guard_service.ledger import AssistantLedger
 from governor_guard_service.provenance import ProvenanceStore, untrusted_fragments
@@ -190,6 +195,18 @@ class GuardService:
                 self._ledger.record(sub, choice.message.content)
         return answer
 
+    async def screen(self, request: ScreenRequest) -> ScreenResponse:
+        """G5 or G6: each item through its point's chain; the verdicts acted on, in order.
+
+        Unlike the webhook, this answers a redaction as one: the caller holds
+        the content and writes the redacted text itself.
+        """
+        items = [Item(request.point, content) for content in request.items]
+        results = await self._screener.screen(
+            items, sub=request.sub, deadline=self._screener.deadline()
+        )
+        return ScreenResponse(verdicts=tuple(result.verdict for result in results))
+
     def register(self, registration: ProvenanceRegistration) -> ProvenanceAck:
         ttl = (
             (registration.expires_at - self._clock()).total_seconds()
@@ -233,7 +250,7 @@ def _json(model: BaseModel, status: int = 200) -> Response:
 
 
 def build_app(service: GuardService) -> Starlette:
-    """The HTTPS app: the webhook, the provenance API and ``GET /healthz``."""
+    """The HTTPS app: the webhook, the provenance and screening APIs, and ``GET /healthz``."""
 
     def webhook[M: BaseModel](
         model: type[M], check: Callable[[M, str | None], Awaitable[WebhookAnswer]]
@@ -267,6 +284,21 @@ def build_app(service: GuardService) -> Starlette:
             return JSONResponse({"error": exc.errors(include_input=False)}, status_code=422)
         return _json(service.release(body))
 
+    async def screen(request: Request) -> Response:
+        try:
+            body = ScreenRequest.model_validate_json(await request.body())
+        except ValidationError as exc:
+            # No input (it may be the content) and no context (not JSON).
+            errors = exc.errors(include_input=False, include_context=False)
+            return JSONResponse({"error": errors}, status_code=422)
+        try:
+            answer = await service.screen(body)
+        except Exception:
+            # Fail closed: the caller gets no verdict and refuses the content.
+            _log.exception("screening failed")
+            return JSONResponse({"error": "screening failed"}, status_code=FAILURE_STATUS)
+        return _json(answer)
+
     async def healthz(request: Request) -> Response:
         return PlainTextResponse("ok\n")
 
@@ -276,6 +308,7 @@ def build_app(service: GuardService) -> Starlette:
             Route("/response", webhook(ResponseRequest, service.check_response), methods=["POST"]),
             Route("/v1/provenance", register, methods=["PUT"]),
             Route("/v1/provenance/release", release, methods=["POST"]),
+            Route(SCREEN_PATH, screen, methods=["POST"]),
             Route("/healthz", healthz, methods=["GET"]),
         ]
     )

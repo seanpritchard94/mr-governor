@@ -10,11 +10,14 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+import httpx2
 import pytest
 from mcp.server.mcpserver import MCPServer
 from pydantic import BaseModel, HttpUrl
 
 from governor_core.budget import BudgetDimension
+from governor_core.composition import Resolver
+from governor_core.config import AdapterSelection
 from governor_core.engine import (
     CANCELLED,
     CHECKPOINT_INDEX_ENTRY,
@@ -54,10 +57,18 @@ from governor_core.engine_policy import (
 )
 from governor_core.errors import ConfigurationError
 from governor_core.events import EventBus, PhaseFinished, PhaseStarted, RunFinished, ToolCalled
+from governor_core.guard_chain import GuardMode
 from governor_core.lifecycle import parse_lifecycle
+from governor_core.output_guard import (
+    WITHHELD_OUTCOME_ENTRY,
+    WITHHELD_TEXT,
+    OutputGuard,
+    OutputGuardReport,
+)
 from governor_core.policy import QualifiedTool, ToolCatalog
 from governor_core.ports.credentials import IssuedToken
 from governor_core.ports.domain import StubDomainPack
+from governor_core.ports.guard import Allow, Block, GuardInput, GuardPoint, Redact, Verdict
 from governor_core.ports.launcher import ImageRef, LaunchRequest
 from governor_core.ports.monitor import SpanKind
 from governor_core.ports.run_store import RunStoreError, StoredRef, StoreTree
@@ -67,6 +78,9 @@ from governor_core.telemetry import RUN_SPAN_NAME, OutcomeTelemetry, PhaseAttr, 
 from governor_core.types.directives import BacktrackDirective
 from governor_core.types.json import JsonObject, JsonValue
 from governor_core.types.messages import Source
+from governor_guard_remote import RemoteGuard
+from governor_guard_service.settings import GuardLinkSettings, GuardServiceSettings
+from governor_guard_service.wiring import wire as guard_service_wire
 from governor_testkit.credentials import FakeCredentialIssuer
 from governor_testkit.engine import (
     GatewayDispatcher,
@@ -229,6 +243,7 @@ def lab_domain(
     signal: ScoreSignal | None = None,
     goal_prompts: Mapping[str, Mapping[str, str]] | None = None,
     telemetry: OutcomeTelemetry | None = None,
+    outputs: OutputGuard | None = None,
 ) -> StubDomainPack:
     profile = EngineProfile(
         tool_catalog=lab_catalog(),
@@ -245,7 +260,11 @@ def lab_domain(
         progress_signal=signal,
     )
     return StubDomainPack(
-        parse_lifecycle(LIFECYCLE), policy=policy, profile=profile, telemetry=telemetry
+        parse_lifecycle(LIFECYCLE),
+        policy=policy,
+        profile=profile,
+        telemetry=telemetry,
+        output_guard=outputs,
     )
 
 
@@ -317,9 +336,16 @@ class Lab:
         sleep: Callable[[float], Awaitable[None]] | None = None,
         goal_prompts: Mapping[str, Mapping[str, str]] | None = None,
         telemetry: OutcomeTelemetry | None = None,
+        outputs: OutputGuard | None = None,
         **kwargs: Any,
     ) -> tuple[WorkflowEngine, GatewayDispatcher, GatewayLauncher]:
-        domain = lab_domain(policy, signal=signal, goal_prompts=goal_prompts, telemetry=telemetry)
+        domain = lab_domain(
+            policy,
+            signal=signal,
+            goal_prompts=goal_prompts,
+            telemetry=telemetry,
+            outputs=outputs,
+        )
         gateway = FakeGateway(resolve_domain(domain).policy, issuer=self.issuer)
         dispatcher = GatewayDispatcher(gateway, script)
         launcher = GatewayLauncher(gateway, self.server)
@@ -1213,3 +1239,141 @@ def test_a_failed_registration_does_not_fail_the_run(lab: Lab) -> None:
     result = run(lab, LabPolicy(), sequence("success", "success", "success"), provenance=provenance)
     assert result.termination_reason == TERMINAL_SUCCESS
     assert [kind for kind, _, _ in provenance.calls] == ["register", "release"] * 3
+
+
+# ----- G6, the output guard (plan 6.5) ------------------------------------------
+
+LEAKED_KEY = "sk-" + "ant-api03-" + "Q" * 40
+"""Shaped like an Anthropic key (the ``secrets`` rule set's pattern); not a real one."""
+
+
+class OutputWords:
+    """Blocks ``LEAK``, redacts an address; records what it screened."""
+
+    def __init__(self) -> None:
+        self.seen: list[GuardInput] = []
+
+    async def check(self, input: GuardInput) -> Verdict:
+        self.seen.append(input)
+        if "LEAK" in input.content:
+            return Block(reason="g6: leak")
+        if "jane@example.com" in input.content:
+            return Redact(content=input.content.replace("jane@example.com", "<EMAIL_ADDRESS>"))
+        return Allow()
+
+
+@dataclass
+class NotesPolicy(LabPolicy):
+    """Finalizes with model-written text, as the example domain's notes are."""
+
+    notes: tuple[str, ...] = ("Mail jane@example.com", "LEAK the dataset", "tides twice a day")
+
+    async def finalize(self, context: FinalizeContext) -> JsonObject:
+        await super().finalize(context)
+        return {"visits": len(context.history), "notes": list(self.notes)}
+
+
+def _summary(lab: Lab, run_id: str = "run-1") -> JsonObject:
+    data = asyncio.run(
+        lab.store.read(StoredRef(run_id=run_id, tree=StoreTree.RECORDS, name=SUMMARY_ENTRY))
+    )
+    loaded = json.loads(data)
+    assert isinstance(loaded, dict)
+    return loaded
+
+
+def test_the_output_guard_screens_the_report_before_it_is_written(lab: Lab) -> None:
+    words = OutputWords()
+    result = run(
+        lab,
+        NotesPolicy(),
+        sequence("success", "success", "success"),
+        output_guard=words,
+        telemetry=LabTelemetry(),
+    )
+    screened = {
+        "visits": 3,
+        "notes": ["Mail <EMAIL_ADDRESS>", WITHHELD_TEXT, "tides twice a day"],
+    }
+    # The result, the summary and the run span all carry the screened outcome.
+    assert result.domain_outcome == screened
+    assert _summary(lab)["domain_outcome"] == screened
+    assert result.outputs == OutputGuardReport(
+        screened=3,
+        redacted=("domain_outcome.notes[0]",),
+        withheld=("domain_outcome.notes[1]",),
+    )
+    assert RunResult.model_validate(_summary(lab)).outputs == result.outputs
+    [span] = lab.monitor.by_kind(SpanKind.RUN)
+    assert span.attributes[RunAttr.OUTPUTS_SCREENED] == 3
+    assert span.attributes[RunAttr.OUTPUTS_REDACTED] == 1
+    assert span.attributes[RunAttr.OUTPUTS_WITHHELD] == 1
+    # G6, under the run's engine subject.
+    assert {(i.point, i.sub) for i in words.seen} == {(GuardPoint.FINAL_OUTPUT, "run-1/engine")}
+    # The original is kept in the records, under withheld/.
+    kept = asyncio.run(
+        lab.store.read(
+            StoredRef(run_id="run-1", tree=StoreTree.RECORDS, name=WITHHELD_OUTCOME_ENTRY)
+        )
+    )
+    assert "LEAK the dataset" in kept.decode()
+
+
+def test_the_output_guard_screens_artifacts_however_the_run_ends(lab: Lab) -> None:
+    async def write_artifacts(spec: PhaseSpec, session: Any) -> PhaseOutcome:
+        for name, data in (("report.md", b"LEAK"), ("notes.md", b"ok"), ("y.csv", b"LEAK")):
+            ref = StoredRef(run_id="run-1", tree=StoreTree.ARTIFACTS, name=name)
+            await lab.store.write(ref, data)
+        raise RuntimeError("the visit broke")
+
+    result = run(
+        lab,
+        LabPolicy(),
+        sequence(write_artifacts),
+        output_guard=OutputWords(),
+        outputs=OutputGuard(artifacts=("*.md",)),
+    )
+    assert result.termination_reason == FAILED
+    assert result.outputs is not None
+    assert result.outputs.withheld == ("report.md",)
+    names = {r.name for r in asyncio.run(lab.store.list("run-1", StoreTree.ARTIFACTS))}
+    assert names == {"notes.md", "y.csv"}
+    records = {r.name for r in asyncio.run(lab.store.list("run-1", StoreTree.RECORDS))}
+    assert "withheld/artifacts/report.md" in records
+
+
+def test_without_an_output_guard_nothing_is_screened(lab: Lab) -> None:
+    result = run(lab, NotesPolicy(), sequence("success", "success", "success"))
+    assert result.outputs is None
+    assert result.domain_outcome["notes"] == list(NotesPolicy().notes)
+
+
+def test_g6_through_guard_service_redacts_a_leaked_key_in_the_report(lab: Lab) -> None:
+    """The real path: the engine's output guard is guard-service's G6 chain, over its API."""
+    service = guard_service_wire(
+        GuardServiceSettings(
+            chains={
+                GuardPoint.FINAL_OUTPUT: (
+                    GuardLinkSettings(
+                        name="secrets",
+                        guard=AdapterSelection(adapter="regex", options={"rule_sets": ["secrets"]}),
+                        mode=GuardMode.ENFORCE,
+                    ),
+                )
+            }
+        ),
+        Resolver(),
+    )
+    guard = RemoteGuard(
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=service.app), base_url="https://guard-service"
+        )
+    )
+    policy = NotesPolicy(notes=(f"the key is {LEAKED_KEY}", "nothing to see"))
+    result = run(lab, policy, sequence("success", "success", "success"), output_guard=guard)
+    notes = result.domain_outcome["notes"]
+    assert isinstance(notes, list)
+    assert LEAKED_KEY not in json.dumps(_summary(lab)["domain_outcome"])
+    assert notes[0] == "the key is <REDACTED:secrets.anthropic-api-key>"
+    assert notes[1] == "nothing to see"
+    assert result.outputs is not None and result.outputs.redacted == ("domain_outcome.notes[0]",)

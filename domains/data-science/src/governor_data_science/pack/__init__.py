@@ -23,6 +23,7 @@ from governor_core.engine_policy import EnginePolicy
 from governor_core.hooks import PhaseGate
 from governor_core.lifecycle import GoalToolLists, LifecycleSchema, parse_lifecycle
 from governor_core.memory import with_memory
+from governor_core.output_guard import OutputGuard
 from governor_core.questions import QuestionCatalog, parse_question_catalog
 from governor_core.registry import AdapterOptions, parse_options
 from governor_core.telemetry import OutcomeTelemetry
@@ -36,6 +37,11 @@ from governor_data_science.telemetry import DsOutcomeTelemetry
 __all__ = ["DOMAIN", "RESTORE_SKIP_KEYS", "DataSciencePack", "load"]
 
 DOMAIN = "data-science"
+
+OUTPUT_GUARD = OutputGuard(artifacts=("*.md", "*.txt", "*.json", "*.html"))
+"""G6 (plan 6.5): every string of the outcome, and text artifacts such as a written
+report. Data files (submissions, out-of-fold predictions) are not screened: they
+hold predictions and row ids, and are too large to screen per run."""
 
 RESTORE_SKIP_KEYS = frozenset(
     {
@@ -126,6 +132,10 @@ class DataSciencePack:
     def questions(self) -> QuestionCatalog:
         """GOVERNOR's ``transition-justified`` and ``directive-applied`` judges as questions."""
         return self._questions
+
+    def output_guard(self) -> OutputGuard:
+        """G6 (plan 6.5): the outcome, and every text artifact (not data files)."""
+        return OUTPUT_GUARD
 
     def prompt(self, phase: str, goal: str | None = None) -> str:
         """The phase's prompt, or the goal's override for it (GOVERNOR's ``specialist_prompts``).

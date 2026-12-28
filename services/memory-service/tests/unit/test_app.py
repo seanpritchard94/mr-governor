@@ -206,3 +206,30 @@ def test_plain_http_jwks_and_unknown_settings_are_refused(monkeypatch: pytest.Mo
     monkeypatch.setenv("GOVERNOR_STOER", "{}")
     with pytest.raises(ConfigurationError, match="GOVERNOR_STOER"):
         compose(MemoryServiceSettings, wire)
+
+
+def test_the_composition_root_wires_g5s_classifier_from_guard_service(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stack's selection (plan 6.5): the ``guard-service`` adapter, found by entry point."""
+    monkeypatch.setenv(
+        "GOVERNOR_STORE", f'{{"adapter": "fs", "options": {{"root": "{tmp_path}"}}}}'
+    )
+    monkeypatch.setenv(
+        "GOVERNOR_TOKENS",
+        '{"jwks_url": "https://engine:8443/.well-known/jwks.json", "issuer": "https://engine:8443"}',
+    )
+    monkeypatch.setenv(
+        "GOVERNOR_CLASSIFIER",
+        '{"adapter": "guard-service", "options": {"url": "https://guard-service:8443"}}',
+    )
+    _, report = compose(MemoryServiceSettings, wire)
+    guards = [r for r in report.resolutions if r.port == "guard"]
+    assert sorted(r.requested for r in guards) == ["guard-service", "presidio"]
+    assert report.degraded == ()
+    monkeypatch.setenv(
+        "GOVERNOR_CLASSIFIER",
+        '{"adapter": "guard-service", "options": {"url": "http://guard-service:8443"}}',
+    )
+    with pytest.raises(ConfigurationError):
+        compose(MemoryServiceSettings, wire)

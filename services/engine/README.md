@@ -16,7 +16,7 @@ phases by sending each visit's `PhaseSpec` to the agent-worker.
 | `DELETE /runs/{run_id}` | Cancel. `202`; the run ends with `cancelled` |
 | `GET /runs/{run_id}/events` | Server-sent events, one per domain event, from the start of the run |
 | `GET /runs/{run_id}/files/{tree}` | The entry names in the run's `records` or `artifacts` tree, read from the run store (for `mrg results`) |
-| `GET /runs/{run_id}/files/{tree}/{name}` | One entry's bytes. Checkpoints are never served |
+| `GET /runs/{run_id}/files/{tree}/{name}` | One entry's bytes. Checkpoints and the output guard's `withheld/` records are never served, and a running run's artifacts answer `409` (they are not screened yet) |
 | `GET /.well-known/jwks.json` | The public keys the gateway verifies tokens against, with `Cache-Control: public, max-age=60` (plan 2.1) |
 | `POST /tokens/refresh` | Renew a phase token, sent as the bearer token: `200` with `{token, expires_at}`; `401` for a missing, unknown or expired token; `403` with a `reason` once the visit has ended or its budget is spent (decision record 0011) |
 
@@ -29,7 +29,7 @@ callers yet: in compose it is published only on the host's loopback.
 `EngineSettings` (`GOVERNOR_*` variables) selects the adapters:
 `GOVERNOR_DOMAIN` (the domain pack; without one only `/healthz` answers),
 `GOVERNOR_RUN_STORE`, `GOVERNOR_LAUNCHER`, `GOVERNOR_CREDENTIAL_ISSUER`,
-`GOVERNOR_CALL_LOG`, `GOVERNOR_TOOL_SESSIONS` and `GOVERNOR_MONITOR`. The
+`GOVERNOR_CALL_LOG`, `GOVERNOR_TOOL_SESSIONS`, `GOVERNOR_OUTPUT_GUARD` and `GOVERNOR_MONITOR`. The
 defaults are the in-tree stand-ins: an in-memory run store, the stub
 launcher and issuer, and an empty in-memory call log (the only one until
 2.4); the compose stack (`infra/compose`) selects `fs`, `docker`, `local`
@@ -48,6 +48,24 @@ refuses a run whose tiers bind a model the catalog cannot price, leave a
 phase's tier unbound, or bind a tier the lifecycle does not declare. The
 worker's model adapter must read the same catalog (its `model_catalog`
 option).
+
+## The output guard (G6)
+
+Before a run's `summary.json` is written, the engine screens what it will
+hand back (plan 6.5, [decision record 0028](../../docs/decisions/0028-memory-and-output-guards.md)),
+through `GOVERNOR_OUTPUT_GUARD` (guard-service's `g6` chain, through
+`guard-remote`). The domain declares what is screened (`DomainPack.output_guard()`):
+
+- **The outcome.** Every string in the domain outcome. A redaction replaces
+  it; a block or a failure replaces it with `[withheld by the output guard]`.
+- **Artifacts** whose names match the domain's patterns. A redaction
+  rewrites the file; a block, a failure, a file over the size limit or one
+  that is not UTF-8 moves it out of the artifacts tree.
+
+What was replaced or moved is kept under the run's `records/withheld/`,
+which the API never serves. The run's result and span carry the counts
+(`outputs`). With no output guard set the engine warns at start-up and
+screens nothing.
 
 ## Build and check
 

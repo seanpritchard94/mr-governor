@@ -63,6 +63,11 @@ class EngineSettings(GovernorSettings):
     Unset, nothing is registered and guard-service screens every section.
     Verified against ``tls.ca_file`` like the engine's other calls.
     """
+    output_guard: AdapterSelection | None = None
+    """G6 (plan 6.5): the ``governor.guard`` adapter that screens each run's report and
+    artifacts as the domain's output guard says, in the stack guard-service's G6 chain
+    (``guard-service``, over HTTPS). Unset, the engine screens no output and says so at
+    start-up."""
     max_iterations: PositiveInt = DEFAULT_MAX_ITERATIONS
     token_ttl_seconds: PositiveInt = 300
     engine_token_ttl_seconds: PositiveInt = 12 * 3600

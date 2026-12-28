@@ -14,6 +14,7 @@ root_packages =
     governor_gateway_agentgateway
     governor_guard_presidio
     governor_guard_promptguard
+    governor_guard_remote
     governor_guard_rules
     governor_guard_service
     governor_identity_local
@@ -50,6 +51,7 @@ forbidden_modules =
     governor_gateway_agentgateway
     governor_guard_presidio
     governor_guard_promptguard
+    governor_guard_remote
     governor_guard_rules
     governor_guard_service
     governor_identity_local
@@ -82,6 +84,7 @@ source_modules =
     governor_gateway_agentgateway
     governor_guard_presidio
     governor_guard_promptguard
+    governor_guard_remote
     governor_guard_rules
     governor_identity_local
     governor_launcher_docker
@@ -101,6 +104,7 @@ forbidden_modules =
     governor_gateway_agentgateway
     governor_guard_presidio
     governor_guard_promptguard
+    governor_guard_remote
     governor_guard_rules
     governor_guard_service
     governor_identity_local

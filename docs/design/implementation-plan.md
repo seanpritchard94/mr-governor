@@ -475,6 +475,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 **6.5 Memory and output guards** (S, needs Phase 4)
 - G5's classifier runs in guard-service. memory-service calls it on every write, after its own Presidio redaction from 4.1.
 - G6 runs as each domain's output guard in the engine, before reports and artifacts are written.
+- Built (record 0028): guard-service's `POST /v1/screen` for `g5` and `g6`, the `guard-remote` adapter both callers select, `DomainPack.output_guard()` for both in-tree domains, withheld originals kept under `records/withheld/`, and the stack's G5 and G6 chains in shadow mode. The decision-model link at G5 waits for 3.3's route to the LLM listener.
 
 **6.6 Pinned tool catalog (G7)** (M, needs only Phase 2)
 - `mrg catalog approve` lists each per-run image offline, by running the image with a list-tools entrypoint that the MCP kit gains here, and records the image's digest. It asks the engine to list every other target through the gateway with the catalog token (2.1). It writes the snapshot of tool names, descriptions and schemas with hashes and digests, and it is the only writer.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import ssl
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
@@ -12,7 +13,7 @@ import httpx2
 from pydantic import BaseModel, ConfigDict, HttpUrl, SecretStr
 from starlette.applications import Starlette
 
-from governor_core.composition import Resolver, StartupReport, compose
+from governor_core.composition import Resolver, StartupReport, close_if_closable, compose
 from governor_core.engine import ToolSessionFactory, WorkflowEngine
 from governor_core.errors import ConfigurationError
 from governor_core.events import EventBus
@@ -25,6 +26,7 @@ from governor_core.ports.credentials import (
     StubCredentialIssuer,
 )
 from governor_core.ports.domain import DOMAIN_PORT, DomainPack
+from governor_core.ports.guard import GUARD_PORT, Guard
 from governor_core.ports.launcher import (
     TOOL_SERVER_LAUNCHER_PORT,
     StubToolServerLauncher,
@@ -44,6 +46,8 @@ from governor_gateway_agentgateway import AGENTGATEWAY_DENIALS
 from governor_runtime.mcp_session import open_mcp_session
 
 __all__ = ["TOOL_SESSIONS_PORT", "EngineService", "Registries", "McpSessions", "build"]
+
+_log = logging.getLogger(__name__)
 
 TOOL_SESSIONS_PORT = Port[ToolSessionFactory](name="tool_sessions", fail_mode=FailMode.CLOSED)
 """How the engine opens its tool session to the gateway. Fails closed."""
@@ -92,6 +96,7 @@ class Registries:
         default_factory=lambda: Registry(TOOL_SESSIONS_PORT)
     )
     monitor: Registry[Monitor] = field(default_factory=lambda: Registry(MONITOR_PORT))
+    guard: Registry[Guard] = field(default_factory=lambda: Registry(GUARD_PORT))
 
     def __post_init__(self) -> None:
         self.run_store.register("memory", lambda options: InMemoryRunStore())
@@ -162,6 +167,13 @@ def wire(
         if settings.guard_service_url is not None
         else None
     )
+    output_guard = (
+        adapters.resolve(registries.guard, settings.output_guard)
+        if settings.output_guard is not None
+        else None
+    )
+    if output_guard is None:
+        _log.warning("No output guard is configured: runs' reports and artifacts are not screened")
     engine = WorkflowEngine(
         domain=domain,
         dispatcher=HttpPhaseDispatcher(client),
@@ -181,6 +193,7 @@ def wire(
         token_ttl=timedelta(seconds=settings.token_ttl_seconds),
         engine_token_ttl=timedelta(seconds=settings.engine_token_ttl_seconds),
         provenance=HttpProvenanceRegistrar(guard_client) if guard_client is not None else None,
+        output_guard=output_guard,
     )
     manager = RunManager(engine, bus, recorder, run_store)
 
@@ -189,6 +202,7 @@ def wire(
             await client.aclose()
             if guard_client is not None:
                 await guard_client.aclose()
+            await close_if_closable(output_guard)
         finally:
             monitor.shutdown()
 
