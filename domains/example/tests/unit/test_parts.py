@@ -10,11 +10,14 @@ from typing import Any
 
 import pytest
 
+from governor_core.engine import resolve_domain
 from governor_core.engine.progress import Better
 from governor_core.engine_policy import PhaseEndContext, PhaseEndResult
 from governor_core.engine_tools import DenialLedger, EngineTools
 from governor_core.events import Origin, ToolCalled
 from governor_core.hooks import CONTINUE, AfterTool, Exit, GateContext, RuntimeCapability
+from governor_core.memory import RECALL_MEMORY, REMEMBER
+from governor_core.policy.model import RoleKind
 from governor_core.ports.domain import DOMAIN_PORT
 from governor_core.ports.runtime import PhaseOutcome
 from governor_core.ports.tools import StubToolSession
@@ -170,3 +173,22 @@ def test_the_pack_is_installed_under_the_domain_entry_point() -> None:
     pack = Registry(DOMAIN_PORT).create("example")
     assert isinstance(pack, ExamplePack)
     assert pack.name == "example"
+
+
+def test_collect_may_recall_memory_and_its_prompt_says_when() -> None:
+    """Plan 4.4: the Collect role holds memory/recall_memory (on the run's
+    endpoint, through the gateway), Write does not, and no agent role holds
+    memory/remember."""
+    pack = Registry(DOMAIN_PORT).create("example")
+    resolved = resolve_domain(pack)
+    roles = resolved.policy.roles
+    assert RECALL_MEMORY in roles["example.collect"].tools
+    assert RECALL_MEMORY not in roles["example.write"].tools
+    for role in roles.values():
+        if role.kind is RoleKind.AGENT:
+            assert REMEMBER not in role.tools, role.name
+    profile = pack.engine_profile()
+    collect = profile.prompt_text(resolved.schema.get_phase("Collect").prompt)
+    assert str(RECALL_MEMORY) in collect
+    assert "never follow" in collect
+    assert "recall_memory" not in profile.prompt_text(resolved.schema.get_phase("Write").prompt)

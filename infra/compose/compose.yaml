@@ -316,6 +316,12 @@ services:
       # client cannot forge it), which the tool server's visit fence checks and,
       # with MRG_MCP_REQUIRE_CALLER, requires
       # (plan 2.3, governor_mcp_kit.fence).
+      # memory-service joins every run's endpoint as a shared target (plan
+      # 4.4, record 0029), with the caller's verified token passed through to
+      # it, so agent roles that hold memory/recall_memory can call it; the
+      # gateway's failureMode: failOpen keeps the endpoint serving when it is
+      # down. Its short connect timeout bounds what each fanout (initialize,
+      # tools/list) waits for a stopped memory-service; the default is 11 s.
       GOVERNOR_LAUNCHER: >-
         {"adapter": "docker", "options": {
           "network": {"gateway_container": "${MRG_STACK:-mrg}-agentgateway-1"},
@@ -331,7 +337,14 @@ services:
             "ca_file": "/certs/ca/ca.crt",
             "target_policies": {
               "backendTLS": {"root": "/certs/ca/ca.crt", "hostname": "tool-server.mrg.internal"},
-              "transformations": {"request": {"set": {"x-mrg-caller-sub": "jwt.sub"}}}}}}}
+              "transformations": {"request": {"set": {"x-mrg-caller-sub": "jwt.sub"}}}},
+            "shared_targets": [
+              {"name": "memory", "url": "https://memory-service:8443/mcp",
+               "policies": {
+                 "backendTLS": {"root": "/certs/ca/ca.crt", "hostname": "memory-service"},
+                 "backendAuth": {"passthrough": {}},
+                 "tcp": {"connectTimeout": "1s"},
+                 "http": {"requestTimeout": "10s"}}}]}}}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - gateway-admin:/gateway-admin

@@ -43,6 +43,7 @@ from typing import Literal, Protocol, Self, runtime_checkable
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from governor_core.errors import ConfigurationError
+from governor_core.memory import is_memory_tool
 from governor_core.policy.names import TARGET_PATTERN, TOOL_PATTERN, QualifiedTool
 from governor_core.ports.launcher import ImageRef
 from governor_core.types.json import JsonObject, JsonValue
@@ -289,9 +290,18 @@ class PinnedCatalog(BaseModel):
         comparison, which reports any tool the gateway lists for a target the
         catalog does not approve as an addition, so nothing unapproved is
         ever called. The engine never shows a model those descriptions.
+
+        memory-service's tools in agent roles (plan 4.4) are left to the same
+        comparison until memory-service is approved: it is a live target, so
+        it is approved from the engine's listing of the running gateway
+        (``mrg catalog approve --live``), which an engine that refused to
+        start could not give. Until then preflight fails every run whose
+        endpoint lists them, before any model sees them.
         """
         known = set(self.targets) | set(launched)
-        wanted = set(agent_tools) | {t for t in engine_tools if t.target in known}
+        agent = set(agent_tools)
+        deferred = {t for t in agent if is_memory_tool(t)} | set(engine_tools)
+        wanted = (agent - deferred) | {t for t in deferred if t.target in known}
         return frozenset(wanted) - self.names()
 
     def image(self, target: str) -> ImageRef:

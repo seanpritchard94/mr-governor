@@ -25,6 +25,13 @@ budget_exhausted_triggers: [data_issue, below_threshold]
 
 # Every agent role holds get_job_status, so the session can poll the job
 # handles slow tools return (the testkit's job convention, until 1.1).
+#
+# The roles that choose what to change (Cleaning, FeatureEngineering,
+# Modeling, Tuning) also hold memory/recall_memory (plan 4.4, record 0029),
+# served on the run's endpoint by memory-service, so the agent can look up
+# what earlier runs on a dataset with this schema learned beyond what the
+# engine primed. EDA reads the data as it is and Evaluation reports on this
+# run, so neither holds it.
 roles:
   ds.eda:
     tools:
@@ -54,6 +61,7 @@ roles:
       - ds-tools/detect_sentinels
       - ds-tools/binarize_target
       - ds-tools/get_job_status
+      - memory/recall_memory
   ds.feature_engineering:
     tools:
       - ds-tools/one_hot_encode
@@ -84,10 +92,11 @@ roles:
       - ds-tools/build_augmented_split
       - ds-tools/re_concat
       - ds-tools/get_job_status
+      - memory/recall_memory
   ds.modeling:
-    tools: ["$goal.modeling_tools", ds-tools/get_job_status]
+    tools: ["$goal.modeling_tools", ds-tools/get_job_status, memory/recall_memory]
   ds.tuning:
-    tools: ["$goal.tuning_tools", ds-tools/get_job_status]
+    tools: ["$goal.tuning_tools", ds-tools/get_job_status, memory/recall_memory]
   ds.evaluation:
     tools: ["$goal.evaluation_tools", ds-tools/get_job_status]
   # The engine policy's own tools (inspection, seeding, ledger reads and the

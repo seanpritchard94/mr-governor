@@ -17,8 +17,10 @@ max_backtracks: 2
 budget_exhausted_triggers: [below_threshold]
 
 roles:
+  # Collect may recall what earlier runs on the topic learned (plan 4.4); the
+  # engine already primes every phase, so this is for a closer look.
   example.collect:
-    tools: [notes/list_facts, notes/add_note, notes/list_notes]
+    tools: [notes/list_facts, notes/add_note, notes/list_notes, memory/recall_memory]
   example.write:
     tools: [notes/list_notes, notes/write_draft, notes/score_draft]
   # The engine role holds the core's control-plane tools plus the tools the
@@ -26,7 +28,8 @@ roles:
   example.engine:
     kind: engine
     # memory-service (plan 4.1): recall for priming and the outbox's writes
-    # (4.3). Only an engine role holds memory/remember (architecture 7.5).
+    # (4.3). Only an engine role holds memory/remember (architecture 7.5);
+    # agent roles may hold memory/recall_memory (4.4).
     tools: [memory/recall_memory, memory/remember]
 
 phases:
