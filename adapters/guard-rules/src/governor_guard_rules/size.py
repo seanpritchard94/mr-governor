@@ -1,10 +1,15 @@
 """``SizeLimitGuard``: block content longer than a limit.
 
 The first link of a chain (architecture 7.6): it costs a length, and it
-keeps an oversized item (a huge README, a tool result that dumps a whole
-dataset) from reaching the slower links at all, which would otherwise spend
-the request's latency budget on it and block anyway. The limit counts
+keeps an oversized item (a huge README, one long string in a tool result)
+from reaching the slower links at all, which would otherwise spend the
+request's latency budget on it and block anyway. The limit counts
 characters (code points), the unit every later guard sees.
+
+It bounds one item, as the caller cuts them: guard-service screens a
+webhook fragment, or one string of a tool call's arguments or result, as an
+item. A result made of many small strings passes it string by string; the
+request's latency budget, which fails closed, is what bounds that.
 """
 
 from __future__ import annotations

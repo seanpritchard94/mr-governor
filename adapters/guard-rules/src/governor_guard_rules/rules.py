@@ -104,6 +104,12 @@ class Rule(_Model):
         return self.replacement if self.replacement is not None else f"<REDACTED:{self.name}>"
 
 
+_START = r"(?<![A-Za-z0-9])"
+"""A token starts where no letter or digit precedes it. Not ``\\b``: a token
+glued to an underscore (``MY_TOKEN_ghp_...``) must still match. The tails are
+greedy, so no end boundary is needed except on a fixed-length tail."""
+
+
 def _rules(prefix: str, action: RuleAction, patterns: Mapping[str, str]) -> tuple[Rule, ...]:
     return tuple(
         Rule(name=f"{prefix}.{name}", pattern=pattern, action=action)
@@ -119,19 +125,23 @@ RULE_SETS: Mapping[str, tuple[Rule, ...]] = {
         "secrets",
         RuleAction.REDACT,
         {
-            "anthropic-api-key": r"\bsk-ant-[A-Za-z0-9_\-]{20,}",
-            "openai-api-key": r"\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_\-]{32,}",
-            "aws-access-key-id": r"\b(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b",
-            "github-token": r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b",
-            "gitlab-token": r"\bglpat-[A-Za-z0-9_\-]{20,}",
-            "slack-token": r"\bxox[abposr]-[A-Za-z0-9\-]{10,}",
-            "google-api-key": r"\bAIza[0-9A-Za-z_\-]{35}\b",
-            "stripe-key": r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b",
+            "anthropic-api-key": _START + r"sk-ant-[A-Za-z0-9_\-]{20,}",
+            "openai-api-key": _START + r"sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_\-]{32,}",
+            "aws-access-key-id": r"(?<![A-Z0-9])(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}(?![A-Z0-9])",
+            "github-token": _START + r"(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})",
+            "gitlab-token": _START + r"glpat-[A-Za-z0-9_\-]{20,}",
+            "slack-token": _START + r"xox[abposr]-[A-Za-z0-9\-]{10,}",
+            "google-api-key": _START + r"AIza[0-9A-Za-z_\-]{35}(?![0-9A-Za-z_\-])",
+            "stripe-key": _START + r"(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}",
+            # Through the END line when there is one within a key's length;
+            # otherwise (truncated, or escaped inside JSON) the base64 body that
+            # follows the header, literal "\n" escapes included.
             "private-key": (
                 r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----"
-                r"(?:[A-Za-z0-9+/=:,\-\s]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----)?"
+                r"(?:(?:(?!-----BEGIN )[\s\S]){0,16384}?-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----"
+                r"|(?:[A-Za-z0-9+/=:,\-\s]|\\[nr])*)"
             ),
-            "jwt": r"\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}",
+            "jwt": _START + r"eyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}",
             "bearer-token": r"(?i:\bbearer)\s+[A-Za-z0-9._~+/\-]{20,}=*",
         },
     ),

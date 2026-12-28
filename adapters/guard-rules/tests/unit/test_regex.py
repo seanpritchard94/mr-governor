@@ -70,9 +70,43 @@ def test_each_secret_is_redacted_by_its_rule(secrets: RegexGuard, secret: str, r
     assert verdict == Redact(content=f"the key is <REDACTED:secrets.{rule}> ok")
 
 
-def test_a_private_key_without_its_end_line_still_loses_its_header(secrets: RegexGuard) -> None:
-    verdict = _verdict(secrets, "-----BEGIN PRIVATE KEY-----\nMIIE")
-    assert verdict == Redact(content="<REDACTED:secrets.private-key>\nMIIE")
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Truncated: no END line.
+        "-----BEGIN PRIVATE KEY-----\nMIIEpAIBAAKCAQEAu1SU1LfV" + "x" * 40 + "\n",
+        # Inside JSON in a text block: newlines are literal backslash-n escapes.
+        "-----BEGIN RSA PRIVATE KEY-----\\nMIIEpAIB"
+        + "y" * 40
+        + "\\n-----END RSA PRIVATE KEY-----",
+        "-----BEGIN EC PRIVATE KEY-----\\nMHcCAQEE" + "z" * 40,
+    ],
+)
+def test_a_private_keys_body_goes_with_its_header(secrets: RegexGuard, text: str) -> None:
+    verdict = _verdict(secrets, f'{{"pem": "{text}"}}')
+    assert verdict == Redact(content='{"pem": "<REDACTED:secrets.private-key>"}')
+
+
+@pytest.mark.parametrize(
+    ("prefix", "secret", "rule"),
+    [
+        ("MY_TOKEN_", GITHUB, "github-token"),
+        ("x_", ANTHROPIC, "anthropic-api-key"),
+        ("token_", JWT, "jwt"),
+    ],
+)
+def test_a_token_glued_to_an_underscore_still_matches(
+    secrets: RegexGuard, prefix: str, secret: str, rule: str
+) -> None:
+    verdict = _verdict(secrets, prefix + secret)
+    assert verdict == Redact(content=f"{prefix}<REDACTED:secrets.{rule}>")
+
+
+def test_a_google_key_ending_in_a_dash_still_matches(secrets: RegexGuard) -> None:
+    key = "AI" + "za" + "a" * 34 + "-"
+    assert _verdict(secrets, f"key={key} done") == Redact(
+        content="key=<REDACTED:secrets.google-api-key> done"
+    )
 
 
 @pytest.mark.parametrize(

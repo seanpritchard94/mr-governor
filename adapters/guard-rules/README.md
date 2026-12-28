@@ -4,7 +4,7 @@ Deterministic `Guard` adapters (architecture 7.6, plan 6.2): the cheap first lin
 
 ## `size-limit`
 
-Blocks content longer than `max_chars` characters (required; no default, each point sets its own). It goes first, so an oversized item never spends the request's latency budget in the slower links.
+Blocks content longer than `max_chars` characters (required; no default, each point sets its own). It goes first, so an oversized item never spends the request's latency budget in the slower links. It bounds one item as the caller cuts them (in guard-service, a webhook fragment or one string of a tool call or result), not a whole result; many small strings are bounded by the request's latency budget instead, which fails closed.
 
 ## `regex`
 
