@@ -5,10 +5,20 @@ from __future__ import annotations
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, NonNegativeFloat, PositiveInt
 
 from governor_core.config import AdapterSelection, GovernorSettings
-from governor_core.engine import DEFAULT_MAX_ITERATIONS
+from governor_core.engine import (
+    DEFAULT_MAX_ITERATIONS,
+    DIRECTIVE_QUESTION,
+    JUSTIFIED_QUESTION,
+)
 from governor_engine.decision_tokens import DecisionTokenSettings
 
-__all__ = ["EngineSettings", "TlsSettings"]
+__all__ = [
+    "DecisionSourceSettings",
+    "EngineSettings",
+    "TlsSettings",
+    "TransitionCheckSettings",
+    "TransitionQuestionSettings",
+]
 
 
 class TlsSettings(BaseModel):
@@ -19,6 +29,60 @@ class TlsSettings(BaseModel):
     certfile: str = Field(min_length=1)
     keyfile: str = Field(min_length=1)
     ca_file: str | None = None
+
+
+class DecisionSourceSettings(BaseModel):
+    """One decision source: its name in the wiring, the exact model it asks, and its adapter.
+
+    ``client`` selects a ``governor.decisions`` adapter (``decisions-api`` or
+    ``llm-judge``) with its own options, pointed at the gateway's LLM
+    listener; the engine adds ``model`` to the options, so the client asks the
+    model the calibration record names. No provider key: the gateway holds it.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str = Field(min_length=1)
+    model: str = Field(min_length=1)
+    client: AdapterSelection
+
+
+class TransitionQuestionSettings(BaseModel):
+    """The question a transition-check use asks and how its answer reads as adverse.
+
+    ``adverse`` is an ``AdverseReading`` label: ``when:false`` for the core's
+    predicates, ``options:unsupported,weak`` for a score question such as
+    ``data-science.transition-justified@v1``.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    question: str = Field(pattern=r"^[a-z][a-z0-9_.-]*@v[1-9][0-9]*$")
+    adverse: str = "when:false"
+
+
+class TransitionCheckSettings(BaseModel):
+    """The advisory transition check (plan 5.5): its sources and its two questions.
+
+    ``sources`` are asked in order (the decision model, then the LLM judge),
+    and ``escalation`` is where an uncertain or refused answer goes: a plain
+    client, never a fallback chain of its own (review queue, 5.4 item 20).
+    Every source and the escalation need a calibration record for their
+    question: the core's (``core_calibration_records()``), plus any in
+    ``calibration_dir``, a directory of records that may add to them but not
+    redefine one. ``directive`` may be ``None`` to ask only whether the
+    transition was justified.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    sources: tuple[DecisionSourceSettings, ...] = Field(min_length=1)
+    escalation: DecisionSourceSettings | None = None
+    justified: TransitionQuestionSettings = TransitionQuestionSettings(question=JUSTIFIED_QUESTION)
+    directive: TransitionQuestionSettings | None = TransitionQuestionSettings(
+        question=DIRECTIVE_QUESTION
+    )
+    calibration_dir: str | None = Field(default=None, min_length=1)
 
 
 class EngineSettings(GovernorSettings):
@@ -40,6 +104,9 @@ class EngineSettings(GovernorSettings):
     specs name its refresh endpoint, so without it phase tokens are not
     renewable. ``token_ttl_seconds`` is a phase token's lifetime, and
     ``engine_token_ttl_seconds`` the engine token's.
+
+    ``transition_check`` turns on the advisory transition check (plan 5.5);
+    without it the engine asks nothing after a visit.
     """
 
     host: str = "0.0.0.0"
@@ -114,3 +181,4 @@ class EngineSettings(GovernorSettings):
     call_log: AdapterSelection = AdapterSelection(adapter="memory")
     tool_sessions: AdapterSelection = AdapterSelection(adapter="mcp")
     monitor: AdapterSelection = AdapterSelection(adapter="none")
+    transition_check: TransitionCheckSettings | None = None

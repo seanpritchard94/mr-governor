@@ -15,6 +15,7 @@ dependencies = [
     # `mrg decisions calibrate` (plan 5.4): Phoenix's spans and datasets, and
     # the decision adapters it asks a labelled set through.
     "governor-decisions-api",
+    "governor-decisions-keys",
     "governor-decisions-llm-judge",
     "governor-monitor-phoenix",
     "httpx2>=2.18.2",
@@ -42,6 +43,7 @@ dev = [
 [tool.uv.sources]
 governor-core = { workspace = true }
 governor-decisions-api = { workspace = true }
+governor-decisions-keys = { workspace = true }
 governor-decisions-llm-judge = { workspace = true }
 governor-monitor-phoenix = { workspace = true }
 governor-data-science = { workspace = true }

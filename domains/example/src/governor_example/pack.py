@@ -11,10 +11,11 @@ from __future__ import annotations
 
 from functools import cache
 from importlib.resources import files
+from typing import Final
 
 from pydantic import BaseModel, ConfigDict
 
-from governor_core.engine.profile import EngineProfile
+from governor_core.engine.profile import EngineProfile, PhaseBrief
 from governor_core.hooks import PhaseGate
 from governor_core.lifecycle.loader import GoalToolLists, parse_lifecycle
 from governor_core.lifecycle.schema import LifecycleSchema
@@ -69,6 +70,19 @@ def tool_catalog() -> ToolCatalog:
     return with_memory(build_server(LaunchOptions(topic="catalog")).catalog(TARGET))
 
 
+PHASE_BRIEFS: Final = {
+    "Collect": PhaseBrief(
+        purpose="Read the topic's facts and note the ones the draft needs.",
+        exit_criteria="A note for every fact the draft needs, each naming and quoting its fact.",
+    ),
+    "Write": PhaseBrief(
+        purpose="Write a draft from the notes and score it.",
+        exit_criteria="A draft whose score reaches the target; below it, notes are missing facts.",
+    ),
+}
+"""What each phase is for and when it is done, for the transition check (plan 5.5)."""
+
+
 class ExamplePack:
     """The example domain. Satisfies ``DomainPack``."""
 
@@ -87,6 +101,7 @@ class ExamplePack:
             restore_skip_keys=frozenset({TARGET_SCORE_KEY}),
             prompts={name: _resource(f"prompts/{name}.txt") for name in _PROMPTS},
             progress_signal=DraftScoreSignal(),
+            phase_briefs=PHASE_BRIEFS,
         )
         # Read now, so a broken or re-edited questions file fails at load.
         self._questions = _questions()
