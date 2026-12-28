@@ -265,6 +265,11 @@ def _write(path: Path, catalog: PinnedCatalog) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
+        # mkstemp makes the file 0600. The catalog holds no secret (digests,
+        # descriptions and schema hashes), and the engine and guard-service
+        # read it through a bind mount as their own users, so it must be
+        # readable by others. Only its writer may change it.
+        os.fchmod(fd, 0o644)
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(catalog.model_dump_json(indent=2) + "\n")
         os.replace(name, path)

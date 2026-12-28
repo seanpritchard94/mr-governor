@@ -50,6 +50,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
+      # The stack's images (guard-service with Presidio's language model,
+      # memory-service, ds-tools and the rest) outgrew the runner's free disk
+      # once 6.4 merged ("No space left on device" during the first build).
+      # The toolchains removed here are ones no step uses.
+      - name: Free disk space for the stack's images
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell
+          docker image prune --all --force
+          df -h /
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
