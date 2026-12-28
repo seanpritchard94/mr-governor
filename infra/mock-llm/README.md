@@ -1,6 +1,6 @@
 # infra/mock-llm
 
-The default model provider for the compose stack and the tests (plan 3.6, first built in 1.7): Anthropic's Messages API and OpenAI's Chat Completions API, answered from one script by `governor_testkit.mock_llm` ([decision record 0012](../../docs/decisions/0012-mock-provider.md)). No token is spent; live runs set a real key on the gateway instead (2.6).
+The default model provider for the compose stack and the tests (plan 3.6, first built in 1.7): Anthropic's Messages API and OpenAI's Chat Completions API, answered from one script by `governor_testkit.mock_llm` ([decision record 0013](../../docs/decisions/0013-mock-provider.md)). No token is spent; live runs set a real key on the gateway instead (2.6).
 
 - `POST /v1/messages` and `POST /v1/chat/completions` on 8443 (HTTPS) return the script's next turn in that protocol's shape, under the wire tool names the request offered. Each answers 401 unless the gateway attached the provider key in the protocol's header (`x-api-key`, or `Authorization: Bearer`), and refuses a call that also carries a caller's token, a tool the request did not offer, or a call past the end of the script.
 - A turn is text, tool calls or both, with an optional stop reason (`end_turn`, `tool_use`, `max_tokens`, `refusal`), or a scripted provider error (`{"error": {"status": 529, "kind": "overloaded_error"}}`) for fault tests.

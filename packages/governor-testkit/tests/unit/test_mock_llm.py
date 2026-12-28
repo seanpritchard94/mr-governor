@@ -278,3 +278,26 @@ def test_serve_provider_answers_over_a_socket() -> None:
         reply = httpx2.post(url + path, json=body, headers=headers)
     assert reply.status_code == 200
     assert reply.json()["choices"][0]["message"]["content"] == "hi"
+
+
+def test_a_turn_can_hold_its_answer_back() -> None:
+    mock = _mock()
+    slept: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        slept.append(seconds)
+
+    async def go() -> list[int]:
+        mock.load(
+            MockScript.model_validate(
+                {"turns": [{"text": "wait", "delay_seconds": 2.5}, {"text": "now"}]}
+            )
+        )
+        replies = []
+        async with _client(provider_app(mock, sleep=sleep), "https://mock") as provider:
+            for path, body, headers in (_anthropic(), _openai()):
+                replies.append((await provider.post(path, json=body, headers=headers)).status_code)
+        return replies
+
+    assert asyncio.run(go()) == [200, 200]
+    assert slept == [2.5]

@@ -79,6 +79,9 @@ class MockTurn(BaseModel):
     error: MockError | None = None
     input_tokens: int = Field(default=100, ge=0)
     output_tokens: int = Field(default=20, ge=0)
+    delay_seconds: float = Field(default=0.0, ge=0.0, le=300.0)
+    """How long the mock waits before it answers with this turn (keeps a run in
+    flight while a compose test looks at it: the network checks of plan 2.5)."""
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:

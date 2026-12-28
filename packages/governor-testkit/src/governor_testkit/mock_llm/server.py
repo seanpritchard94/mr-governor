@@ -7,7 +7,7 @@ import itertools
 import json
 import logging
 import threading
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
@@ -71,6 +71,11 @@ class MockLlm:
     def state(self) -> MockState:
         with self._lock:
             return MockState(remaining=len(self.turns), calls=tuple(self.calls))
+
+    def next_delay(self) -> float:
+        """The delay of the turn the next call gets (0 when the script is exhausted)."""
+        with self._lock:
+            return self.turns[0].delay_seconds if self.turns else 0.0
 
     @property
     def remaining(self) -> int:
@@ -140,13 +145,22 @@ class MockLlm:
         return JSONResponse(wire.completion(turn, request.model, tuple(calls), self._next_id))
 
 
-def provider_app(mock: MockLlm) -> Starlette:
-    """The provider side: each wire's ``POST`` route, and ``GET /healthz``."""
+def provider_app(
+    mock: MockLlm, *, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
+) -> Starlette:
+    """The provider side: each wire's ``POST`` route, and ``GET /healthz``.
+
+    A turn's ``delay_seconds`` is waited out with ``sleep`` before it is answered.
+    """
 
     def route(wire: Wire) -> Route:
         async def endpoint(request: Request) -> Response:
             headers = {k.lower(): v for k, v in request.headers.items()}
-            return mock.answer(wire, headers, await request.body())
+            body = await request.body()
+            delay = mock.next_delay()
+            if delay:
+                await sleep(delay)
+            return mock.answer(wire, headers, body)
 
         return Route(wire.path, endpoint, methods=["POST"])
 

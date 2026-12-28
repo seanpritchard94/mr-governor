@@ -14,15 +14,22 @@
 #   which the gateway expands when it loads the file, and admin API writes
 #   keep the reference, never the value.
 #
+# Where each listens (plan 2.5): the MCP and LLM listeners bind to the
+# gateway's fixed address on the compose stack's control network, so nothing
+# on the gateway's other networks (the provider's, and each run's
+# tool-server network) finds a listener. The admin API is a Unix socket in a
+# volume that only the engine shares; metrics and readiness are on loopback.
+#
 # The init service copies this file into the gateway's config volume on
-# every `up`, in place, and adds config.session.key (a fresh random key), so
-# the gateway never writes a generated key into it (review queue, spikes S1
-# and S2, item 9). The file stays writable: every run registration is an
+# every `up`, in place, fills in that address (MRG_GATEWAY_CONTROL_IP) and
+# adds config.session.key (a fresh random key), so the gateway never writes
+# a generated key into it (review queue, spikes S1 and S2, item 9). The file stays writable: every run registration is an
 # admin API write to it, and nothing replaces it by rename.
 config:
-  # The admin API has no authentication. In Phase 1 every container on the
-  # control network can reach it; 2.5 leaves only the engine able to.
-  adminAddr: 0.0.0.0:15000
+  # The admin API has no authentication, so no network reaches it: only the
+  # engine mounts the socket's volume, and the socket is open to its group.
+  adminAddr: unix:/gateway-admin/admin.sock
+  statsAddr: 127.0.0.1:15020
   readinessAddr: 127.0.0.1:15021
   # Replaced by the init service with a fresh random key on every `up`.
   session:
@@ -34,11 +41,13 @@ config:
 gateways:
   mcp:
     port: 3443
+    bindAddress: "@CONTROL_IP@"
     tls:
       cert: /certs/self/tls.crt
       key: /certs/self/tls.key
   llm:
     port: 4443
+    bindAddress: "@CONTROL_IP@"
     tls:
       cert: /certs/self/tls.crt
       key: /certs/self/tls.key
