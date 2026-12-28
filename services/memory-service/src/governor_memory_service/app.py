@@ -11,7 +11,8 @@ the engine's catalog token can list them (architecture 7.2).
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from typing import Any
 
 import mcp_types as types
@@ -83,9 +84,14 @@ def build_app(
     mcp_path: str = "/mcp",
     version: str = "",
     background: Callable[[], Awaitable[object]] | None = None,
+    on_shutdown: Callable[[], Awaitable[None]] | None = None,
 ) -> Starlette:
     """The service's app. The MCP SDK's session manager runs in its lifespan, and
-    ``background`` (the one-time memory copy) starts once the app has started."""
+    ``background`` (the one-time memory copy) starts once the app has started.
+
+    ``on_shutdown`` runs when the lifespan ends, after the session manager
+    stops (the composition root closes its clients and flushes spans there).
+    """
 
     async def health(request: Request) -> Response:
         return JSONResponse({"status": "ok", "server": SERVER_NAME})
@@ -100,4 +106,16 @@ def build_app(
     app.add_middleware(TokenGate, verifier=verifier, path=mcp_path)
     if background is not None:
         app.add_middleware(BackgroundTask, start=background)
+    if on_shutdown is not None:
+        inner = app.router.lifespan_context
+
+        @asynccontextmanager
+        async def lifespan(started: Starlette) -> AsyncIterator[Any]:
+            try:
+                async with inner(started) as state:
+                    yield state
+            finally:
+                await on_shutdown()
+
+        app.router.lifespan_context = lifespan
     return app

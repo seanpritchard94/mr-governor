@@ -20,6 +20,7 @@ from pydantic import SecretStr
 
 from governor_core.engine import FAILED, TERMINAL_SUCCESS, RunRequest, RunResult
 from governor_core.events import EventBus, Origin, PhaseStarted, RunFinished
+from governor_core.output_guard import CLEARED_ENTRY
 from governor_core.ports.call_log import InMemoryCallLog
 from governor_core.ports.run_store import InMemoryRunStore, StoredRef, StoreTree
 from governor_engine.api import build_app
@@ -42,7 +43,8 @@ def operator_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 class FakeEngine:
-    def __init__(self, bus: EventBus, store: InMemoryRunStore) -> None:
+    def __init__(self, bus: EventBus, store: InMemoryRunStore, *, clears_artifacts: bool) -> None:
+        self.clears_artifacts = clears_artifacts
         self.bus = bus
         self.store = store
         self.requests: list[RunRequest] = []
@@ -59,6 +61,10 @@ class FakeEngine:
             StoredRef(run_id=run_id, tree=StoreTree.ARTIFACTS, name="out/submission.csv"),
             b"id,y\n1,0\n",
         )
+        if self.clears_artifacts:  # as the engine's output guard does (G6, plan 6.5)
+            await self.store.write(
+                StoredRef(run_id=run_id, tree=StoreTree.RECORDS, name=CLEARED_ENTRY), b"{}"
+            )
         self.bus.publish(
             RunFinished(
                 run_id=run_id, origin=Origin.ENGINE, occurred_at=NOW, termination_reason=self.reason
@@ -77,12 +83,12 @@ class FakeEngine:
 class Engine:
     """The engine's API over a fake workflow, and a client factory for ``mrg``."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, clears_artifacts: bool = True) -> None:
         bus = EventBus()
         self.store = InMemoryRunStore()
         recorder = AuditRecorder(self.store, InMemoryCallLog(), settle=timedelta(0))
         recorder.attach(bus)
-        self.workflow = FakeEngine(bus, self.store)
+        self.workflow = FakeEngine(bus, self.store, clears_artifacts=clears_artifacts)
         self.app = build_app(
             RunManager(self.workflow, bus, recorder, self.store, clock=lambda: NOW),
             operator_key=SecretStr(OPERATOR_KEY),
@@ -163,6 +169,19 @@ def test_results_fetches_the_records_and_artifacts(engine: Engine, tmp_path: Pat
     run_dir = tmp_path / "run-4"
     assert (run_dir / "artifacts" / "out" / "submission.csv").read_bytes() == b"id,y\n1,0\n"
     assert (run_dir / "records" / "audit.jsonl").exists()
+
+
+def test_results_fetch_the_records_when_the_output_guard_has_not_cleared_the_artifacts(
+    tmp_path: Path,
+) -> None:
+    """G6 (plan 6.5): the fake run writes no clearance, so its artifacts are refused."""
+    engine = Engine(clears_artifacts=False)
+    assert engine.mrg("submit", "--run-id", "run-6", "--follow")[0] == 0
+    code, out, _ = engine.mrg("results", "run-6", "--output", str(tmp_path))
+    assert code == 0
+    assert "artifacts not fetched" in out and "not cleared" in out
+    assert (tmp_path / "run-6" / "records" / "audit.jsonl").exists()
+    assert not (tmp_path / "run-6" / "artifacts").exists()
 
 
 def test_a_run_whose_records_were_not_written_exits_1(engine: Engine, tmp_path: Path) -> None:

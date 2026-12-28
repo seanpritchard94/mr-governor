@@ -25,8 +25,9 @@ service accepts work, so before any paid call.
 from __future__ import annotations
 
 import os
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import Protocol, runtime_checkable
 
 from pydantic import ValidationError
 from pydantic_settings import SettingsError
@@ -35,7 +36,20 @@ from governor_core.config import AdapterSelection, GovernorSettings, unknown_var
 from governor_core.errors import ConfigurationError, StartupError
 from governor_core.registry import Registry, Resolution
 
-__all__ = ["Resolver", "StartupReport", "compose"]
+__all__ = ["AsyncClosable", "Resolver", "StartupReport", "close_if_closable", "compose"]
+
+
+@runtime_checkable
+class AsyncClosable(Protocol):
+    """An adapter that holds a resource (an HTTP pool) for the service's life."""
+
+    def aclose(self) -> Awaitable[None]: ...
+
+
+async def close_if_closable(adapter: object) -> None:
+    """At shutdown: close ``adapter`` if it holds something to close. Ports need not say."""
+    if isinstance(adapter, AsyncClosable):
+        await adapter.aclose()
 
 
 @dataclass(frozen=True, slots=True)

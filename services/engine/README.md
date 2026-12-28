@@ -26,7 +26,7 @@ without being listed there is an operator route.
 | `DELETE /runs/{run_id}` | Cancel. `202`; the run ends with `cancelled` |
 | `GET /runs/{run_id}/events` | Server-sent events, one per domain event, from the start of the run; `run_finished` comes once the run's records are written |
 | `GET /runs/{run_id}/files/{tree}` | The entry names in the run's `records` or `artifacts` tree, read from the run store (for `mrg results`) |
-| `GET /runs/{run_id}/files/{tree}/{name}` | One entry's bytes. Checkpoints are never served |
+| `GET /runs/{run_id}/files/{tree}/{name}` | One entry's bytes. Checkpoints and the output guard's `withheld/` records are never served; a running run's artifacts, and any the output guard has not cleared, answer `409` |
 | `GET /.well-known/jwks.json` | The public keys the gateway verifies tokens against, with `Cache-Control: public, max-age=60` (plan 2.1) |
 | `POST /tokens/refresh` | Renew a phase token, sent as the bearer token: `200` with `{token, expires_at}`; `401` for a missing, unknown or expired token; `403` with a `reason` once the visit has ended or its budget is spent (decision record 0011) |
 
@@ -39,7 +39,7 @@ the host's loopback.
 `EngineSettings` (`GOVERNOR_*` variables) selects the adapters:
 `GOVERNOR_DOMAIN` (the domain pack; without one only `/healthz` answers),
 `GOVERNOR_RUN_STORE`, `GOVERNOR_LAUNCHER`, `GOVERNOR_CREDENTIAL_ISSUER`,
-`GOVERNOR_CALL_LOG`, `GOVERNOR_TOOL_SESSIONS` and `GOVERNOR_MONITOR`. The
+`GOVERNOR_CALL_LOG`, `GOVERNOR_TOOL_SESSIONS`, `GOVERNOR_OUTPUT_GUARD` and `GOVERNOR_MONITOR`. The
 defaults are the in-tree stand-ins: an in-memory run store, the stub
 launcher and issuer, and an in-memory call log; the compose stack
 (`infra/compose`) selects `fs`, `docker`, `local` (`identity-local`, its
@@ -104,6 +104,27 @@ Binding another decision model is configuration only: [`infra/decisions`](../../
 run in process (paid, about five calls; skipped unless
 `MRG_TRANSITION_LIVE_URL` names a loopback gateway started as in
 `packages/governor-core/calibration/README.md`).
+
+## The output guard (G6)
+
+Before a run's `summary.json` is written, the engine screens what it will
+hand back (plan 6.5, [decision record 0028](../../docs/decisions/0028-memory-and-output-guards.md)),
+through `GOVERNOR_OUTPUT_GUARD` (guard-service's `g6` chain, through
+`guard-remote`). The domain declares what is screened (`DomainPack.output_guard()`):
+
+- **The outcome.** Every string in the domain outcome. A redaction replaces
+  it; a block or a failure replaces it with `[withheld by the output guard]`.
+- **Artifacts** whose names match the domain's patterns. A redaction
+  rewrites the file; a block, a failure, a file over the size limit or one
+  that is not UTF-8 moves it out of the artifacts tree.
+
+What was replaced or moved is kept under the run's `records/withheld/`,
+which the API never serves. A run's artifacts are served only once its
+screen has cleared every one it had to (`records/withheld/cleared.json`,
+removed as each run starts): a run whose screen could not read, rewrite or
+move an artifact, or that never ended, answers `409` for its artifacts. The run's result and span carry the counts
+(`outputs`). `GOVERNOR_OUTPUT_GUARD` is required with a domain: the
+engine does not start without it, since a guard port has no off mode.
 `GOVERNOR_ACCESS_LOG_KEY_FILE` names a file holding the key the gateway sends
 with its access log. With it, the run API also serves `POST /v1/logs`
 (OTLP/HTTP, protobuf, a bearer key compared in constant time, at most 8 MiB):

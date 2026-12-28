@@ -80,6 +80,11 @@ def _service(tmp_path: Path, log: InMemoryCallLog) -> httpx2.AsyncClient:
             "call_log": {"adapter": "test"},
             "access_log_key_file": str(key_file),
             "operator_key_file": str(key_file),  # any key: these tests send none
+            # G6 (plan 6.5): a domain needs its output guard; never called here.
+            "output_guard": {
+                "adapter": "guard-service",
+                "options": {"url": "https://guard-service.invalid:8443"},
+            },
         }
     )
     service = wire(settings, Resolver(), registries)
@@ -171,6 +176,11 @@ def test_without_a_key_file_the_endpoint_is_not_served(tmp_path: Path) -> None:
             "worker_url": "https://worker.invalid",
             "tool_catalog": write_catalog(tmp_path / "catalog.json", NOTES_CATALOG),
             "operator_key_file": str(tmp_path / "operator.key"),
+            # G6 (plan 6.5): a domain needs its output guard; never called here.
+            "output_guard": {
+                "adapter": "guard-service",
+                "options": {"url": "https://guard-service.invalid:8443"},
+            },
         }
     )
     service = wire(settings, Resolver(), registries)

@@ -69,6 +69,7 @@ from governor_testkit.catalog import approve_kits
 from governor_testkit.credentials import FakeCredentialIssuer
 from governor_testkit.engine import GatewayLauncher, GatewaySessions
 from governor_testkit.gateway import FakeGateway
+from governor_testkit.guards import AllowingGuard
 from governor_testkit.models import stub_model_catalog
 from governor_testkit.monitor import InMemoryMonitor
 from governor_testkit.scripted_llm import ScriptedModelClient, call, finish
@@ -191,6 +192,8 @@ def test_every_phase_span_carries_a_live_transition_check(binding: str) -> None:
         catalog=approve_kits({TARGET: (listing_server(), IMAGE)}),
         default_models={"standard": "model-a"},
         transition_check=check,
+        # G6 (plan 6.5) is not what this test is about: it passes everything.
+        output_guard=AllowingGuard(),
     )
     result = asyncio.run(
         engine.run(RunRequest(run_id="run-live-1", launch_options=OPTIONS.model_dump(mode="json")))

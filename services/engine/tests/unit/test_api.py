@@ -18,6 +18,7 @@ from governor_core.composition import Resolver
 from governor_core.engine import CANCELLED, TERMINAL_SUCCESS, RunRequest, RunResult
 from governor_core.errors import ConfigurationError
 from governor_core.events import EventBus, Origin, PhaseStarted, RunFinished, ToolCalled
+from governor_core.output_guard import CLEARED_ENTRY
 from governor_core.ports.call_log import InMemoryCallLog
 from governor_core.ports.launcher import ImageRef
 from governor_core.ports.run_store import InMemoryRunStore, StoredRef, StoreTree
@@ -363,6 +364,10 @@ def test_a_runs_records_and_artifacts_are_served_from_the_store() -> None:
             StoredRef(run_id="run-1", tree=StoreTree.CHECKPOINTS, name="phase_0_A/visit_0.pkl"),
             b"pickle",
         )
+        # The engine's output guard cleared them as the run ended (G6, plan 6.5).
+        await store.write(
+            StoredRef(run_id="run-1", tree=StoreTree.RECORDS, name=CLEARED_ENTRY), b"{}"
+        )
         records = await client.get("/runs/run-1/files/records")
         assert records.status_code == 200
         assert AUDIT_ENTRY in records.json()["names"]
@@ -393,6 +398,37 @@ def test_a_runs_records_and_artifacts_are_served_from_the_store() -> None:
         assert old.content == b"{}"
 
     asyncio.run(scenario())
+
+
+def test_withheld_output_and_a_running_runs_artifacts_are_not_served() -> None:
+    """G6 (plan 6.5): artifacts once the output guard has screened them; never what it withheld."""
+
+    async def scenario() -> None:
+        engine, store, client = _service()
+        await client.post("/runs", json={"run_id": "run-1"})  # held until cancelled
+        artifact = StoredRef(run_id="run-1", tree=StoreTree.ARTIFACTS, name="report.md")
+        await store.write(artifact, b"draft")
+        busy = await client.get("/runs/run-1/files/artifacts")
+        assert busy.status_code == 409
+        assert (await client.get("/runs/run-1/files/artifacts/report.md")).status_code == 409
+        # The records stay readable while the run runs (the audit log, say).
+        assert (await client.get("/runs/run-1/files/records")).status_code == 200
+        await client.delete("/runs/run-1")
+        for _ in range(100):
+            if (await client.get("/runs/run-1")).json()["status"] == "finished":
+                break
+            await asyncio.sleep(0)
+        # Finished, but not cleared (this fake engine has no output guard): still refused.
+        assert (await client.get("/runs/run-1/files/artifacts/report.md")).status_code == 409
+        cleared = StoredRef(run_id="run-1", tree=StoreTree.RECORDS, name=CLEARED_ENTRY)
+        await store.write(cleared, b"{}")
+        assert (await client.get("/runs/run-1/files/artifacts/report.md")).content == b"draft"
+        for name in ("withheld/domain_outcome.json", "withheld/artifacts/leak.md"):
+            await store.write(StoredRef(run_id="run-1", tree=StoreTree.RECORDS, name=name), b"x")
+        names = (await client.get("/runs/run-1/files/records")).json()["names"]
+        assert not [n for n in names if n.startswith("withheld/")]
+        withheld = await client.get("/runs/run-1/files/records/withheld/domain_outcome.json")
+        assert withheld.status_code == 404
 
 
 def _all_routes_app(manager: RunManager | None) -> Starlette:
@@ -461,6 +497,33 @@ def test_every_operator_route_refuses_a_caller_without_the_operator_key(
     asyncio.run(scenario())
 
 
+def test_with_an_output_guard_only_cleared_artifacts_are_served() -> None:
+    """A run that never ended, or whose screen failed, has no clearance: nothing is served."""
+
+    async def scenario() -> None:
+        _, store, client = _service()
+        artifact = StoredRef(run_id="old-run", tree=StoreTree.ARTIFACTS, name="report.md")
+        await store.write(artifact, b"unscreened")
+        refused = await client.get("/runs/old-run/files/artifacts/report.md")
+        assert refused.status_code == 409
+        assert "not cleared" in refused.json()["error"]
+        assert (await client.get("/runs/old-run/files/artifacts")).status_code == 409
+        cleared = StoredRef(run_id="old-run", tree=StoreTree.RECORDS, name=CLEARED_ENTRY)
+        await store.write(cleared, b"{}")
+        assert (await client.get("/runs/old-run/files/artifacts/report.md")).content == (
+            b"unscreened"
+        )
+        assert (await client.get("/runs/old-run/files/records")).json()["names"] == []
+
+    asyncio.run(scenario())
+
+
+def test_the_engines_registries_find_the_output_guard_adapter() -> None:
+    """The stack's G6 (plan 6.5): guard-service's client, found by entry point."""
+    guard = Registries().guard.resolve("guard-service", {"url": "https://guard-service:8443"})
+    assert type(guard.instance).__name__ == "RemoteGuard" and not guard.degraded
+
+
 def _manager() -> RunManager:
     bus = EventBus()
     store = InMemoryRunStore()
@@ -512,6 +575,11 @@ def test_the_wired_engine_needs_an_operator_key(tmp_path: Path) -> None:
         "tool_catalog": write_catalog(
             tmp_path / "catalog.json", approve_kits({"notes": (listing_server(), notes)}).catalog
         ),
+        # G6 (plan 6.5): a domain needs its output guard; never called here.
+        "output_guard": {
+            "adapter": "guard-service",
+            "options": {"url": "https://guard-service.invalid:8443"},
+        },
     }
     with pytest.raises(ConfigurationError, match="GOVERNOR_OPERATOR_KEY_FILE"):
         wire(EngineSettings.model_validate(settings), Resolver(), Registries())

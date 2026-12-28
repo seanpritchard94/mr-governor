@@ -194,12 +194,15 @@ services:
   # The guard chains (plan 6.1), outside the worker: agentgateway's guardrail
   # webhook (8443) and MCP guardrail hook (gRPC, 9443), which the gateway
   # calls for every model call and every tool call (plan 6.4, failing closed),
-  # and the engine's provenance API. Only the gateway and the engine share its
-  # network. The deterministic guards and Presidio (plan 6.2) make G1, G2 and
-  # G3's chains. From 6.4 (record 0028) the deterministic links of G1 and G2
-  # enforce, on the shadow evidence of record 0028; Presidio and G3 stay in
-  # shadow mode. Every tools/list answer is compared with the pinned catalog
-  # (G7). The classifier guard (plan 6.3) runs only in the live stack
+  # the engine's provenance API, and the screening API that memory-service
+  # (G5) and the engine's output guard (G6) call (plan 6.5). Only the gateway
+  # and the engine share its guard network; memory-service reaches it on
+  # memory-guard. The deterministic guards and Presidio (plan 6.2) make the
+  # chains of G1, G2, G3, G5 and G6. From 6.4
+  # (record 0028) the deterministic links of G1 and G2 enforce, on the shadow
+  # evidence of record 0028; Presidio, G3, G5 and G6 stay in shadow mode.
+  # Every tools/list answer is compared with the pinned catalog (G7). The
+  # classifier guard (plan 6.3) runs only in the live stack
   # (live.override.yaml), in shadow mode, since Jev has no mock route. G4 has
   # no chain: no domain marks a tool risky yet (plan 6.7), so the gateway
   # sends no call to it. Verdicts go to Phoenix as span events.
@@ -227,6 +230,16 @@ services:
         "g3": [
           {"name": "size", "guard": {"adapter": "size-limit", "options": {"max_chars": 100000}}},
           {"name": "secrets", "guard": {"adapter": "regex", "options": {"rule_sets": ["secrets"]}}}
+        ],
+        "g5": [
+          {"name": "size", "guard": {"adapter": "size-limit", "options": {"max_chars": 16000}}},
+          {"name": "injection-markers", "guard": {"adapter": "regex", "options": {"rule_sets": ["injection-markers"]}}},
+          {"name": "secrets", "guard": {"adapter": "regex", "options": {"rule_sets": ["secrets"]}}}
+        ],
+        "g6": [
+          {"name": "size", "guard": {"adapter": "size-limit", "options": {"max_chars": 200000}}},
+          {"name": "secrets", "guard": {"adapter": "regex", "options": {"rule_sets": ["secrets"]}}},
+          {"name": "pii", "guard": {"adapter": "presidio"}, "timeout_seconds": 2.0}
         ]}
       # G7 at the MCP hook (plan 6.4): the catalog the engine reads.
       GOVERNOR_TOOL_CATALOG: /catalog/catalog.json
@@ -239,7 +252,7 @@ services:
       - {type: bind, source: "./catalog/${MRG_STACK:-mrg}", target: /catalog, read_only: true, bind: {create_host_path: false}}
     # guard-telemetry: Phoenix alone, so its spans reach Phoenix without
     # joining the telemetry network, which the worker is on.
-    networks: [guard, guard-telemetry]
+    networks: [guard, guard-telemetry, memory-guard]
     depends_on:
       <<: *after-init
       phoenix:
@@ -263,6 +276,9 @@ services:
       GOVERNOR_PUBLIC_URL: https://engine:8443
       # Each visit registers its instruction sections here (plan 6.1).
       GOVERNOR_GUARD_SERVICE_URL: https://guard-service:8443
+      # G6 (plan 6.5): each run's report and the artifacts its domain names
+      # are screened by guard-service's g6 chain before they are written.
+      GOVERNOR_OUTPUT_GUARD: '{"adapter": "guard-service", "options": {"url": "https://guard-service:8443", "ca_file": "/certs/ca/ca.crt"}}'
       # Phase tokens signed with the engine's own key (identity-local), whose
       # JWKS the engine serves at /.well-known/jwks.json. The gateway verifies
       # them from 2.3.
@@ -358,17 +374,24 @@ services:
       GOVERNOR_STORE: '{"adapter": "fs", "options": {"root": "/memory"}}'
       GOVERNOR_MIGRATE_TO: '{"store": {"adapter": "mem0", "options": {"base_url": "https://mem0:8443", "ca_bundle": "/certs/ca/ca.crt"}}}'
       GOVERNOR_GUARD: '{"adapter": "presidio"}'
+      # G5's classifier (plan 6.5): guard-service's g5 chain screens each
+      # redacted write before triage, failing closed.
+      GOVERNOR_CLASSIFIER: '{"adapter": "guard-service", "options": {"url": "https://guard-service:8443", "ca_file": "/certs/ca/ca.crt"}}'
       GOVERNOR_TOKENS: '{"jwks_url": "https://engine:8443/.well-known/jwks.json", "issuer": "https://engine:8443", "audience": "mcp-gateway", "ca_file": "/certs/ca/ca.crt"}'
     volumes:
       - memory:/memory
       - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: memory-service}}
       - *ca-cert
     # Only the gateway calls it, and it calls only the engine (for the JWKS)
-    # and Mem0; both networks are internal, so it has no route out (plan 2.5's
-    # rule for ds-tools, README.md). It does not wait for Mem0: memory works
-    # with Mem0 stopped (4.5).
-    networks: [memory, mem0-store]
-    depends_on: *after-init
+    # and guard-service (G5, on memory-guard, a network of their own, so it
+    # finds no gateway listener), and Mem0; all three networks are internal, so
+    # it has no route out (plan 2.5's rule for ds-tools, README.md). It does not
+    # wait for Mem0: memory works with Mem0 stopped (4.5).
+    networks: [memory, memory-guard, mem0-store]
+    depends_on:
+      <<: *after-init
+      guard-service:
+        condition: service_healthy
 
   # The tool-server images. The engine's launcher starts one container per
   # run from them; compose only builds them (`--profile tools build`).
@@ -399,8 +422,8 @@ networks:
   # The engine's alone, so Docker can publish its run API on the host.
   engine-edge:
   # guard-service, the gateway (its webhook and MCP hook) and the engine (its
-  # provenance registrations). Not the worker, so the worker can neither
-  # register provenance nor ask for a verdict (plan 6.1).
+  # provenance registrations and G6). Not the worker, so the worker can
+  # neither register provenance nor ask for a verdict (plan 6.1).
   guard:
     internal: true
     ipam:
@@ -409,6 +432,11 @@ networks:
   # memory-service, the gateway (its only caller) and the engine (whose JWKS
   # it reads). Internal: no route out.
   memory:
+    internal: true
+  # memory-service and guard-service alone, for G5 (plan 6.5): memory-service
+  # reaches guard-service's screening API without joining the guard network,
+  # where the gateway's decisions listener is.
+  memory-guard:
     internal: true
   # Each run's tool server gets a network of its own, which the launcher
   # makes and removes (mrg-<target>-<run_id>, internal): there is no shared

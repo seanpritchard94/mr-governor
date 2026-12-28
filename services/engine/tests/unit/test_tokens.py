@@ -26,6 +26,7 @@ from governor_core.engine.tokens import (
     TokenRefreshResponse,
     VisitTokens,
 )
+from governor_core.errors import ConfigurationError
 from governor_core.lifecycle.schema import Budgets
 from governor_core.policy.model import CATALOG_ROLE
 from governor_core.policy.names import QualifiedTool
@@ -330,6 +331,10 @@ def test_the_engine_finds_the_local_issuer_and_serves_its_jwks(tmp_path: Path) -
                 "adapter": "local",
                 "options": {"key_dir": str(tmp_path), "issuer": ISS},
             },
+            "output_guard": {
+                "adapter": "guard-service",
+                "options": {"url": "https://guard-service.invalid:8443"},
+            },
         }
     )
     service = wire(settings, Resolver(), registries)
@@ -366,3 +371,12 @@ def test_expired_tokens_are_forgotten_without_any_refresh() -> None:
     world.clock.now += timedelta(minutes=11)
     world.open("run-1/phase-1")
     assert len(world.tokens._minted) == 1  # the first visit's token is gone
+
+
+def test_with_a_domain_the_engine_refuses_to_start_without_an_output_guard() -> None:
+    """G6 (plan 6.5): every domain declares an output guard; a guard port has no off mode."""
+    settings = EngineSettings.model_validate(
+        {"domain": {"adapter": "example"}, "worker_url": "https://worker.invalid"}
+    )
+    with pytest.raises(ConfigurationError, match="GOVERNOR_OUTPUT_GUARD"):
+        wire(settings, Resolver(), Registries())

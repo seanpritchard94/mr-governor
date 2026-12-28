@@ -24,8 +24,11 @@ the four; a route added without being listed there is an operator route.
   (audit log, phase records, summary) or ``artifacts`` (submission files,
   out-of-fold predictions) tree, read from the run store, so ``mrg-cli`` can
   fetch a run's results (plan 1.7). ``GET /runs/{run_id}/files/{tree}/{name}``
-  returns one entry's bytes. Checkpoints are never served. ``400`` for a bad
-  run id, tree or name; ``404`` for a missing entry.
+  returns one entry's bytes. Checkpoints are never served, nor the records
+  the output guard withheld (``withheld/``, plan 6.5), nor a running run's
+  artifacts, nor artifacts the output guard has not cleared
+  (``409``: the output guard screens them as the run ends).
+  ``400`` for a bad run id, tree or name; ``404`` for a missing entry.
 - ``GET /.well-known/jwks.json``: the public keys the gateway verifies
   tokens against (architecture 7.1), with a short ``max-age`` so a new key
   reaches every gateway before it signs (``JWKS_MAX_AGE_SECONDS``).
@@ -79,6 +82,7 @@ from governor_core.types.ids import RunId
 from governor_core.types.tools import ToolSpec
 from governor_engine.runs import (
     SHARED_TREES,
+    ArtifactsNotClearedError,
     RunBusyError,
     RunManager,
     SubmitRequest,
@@ -179,7 +183,7 @@ def build_app(
             )
         try:
             view = await runs.submit(body)
-        except RunBusyError as exc:
+        except (RunBusyError, ArtifactsNotClearedError) as exc:
             return _error(409, str(exc))
         return _json(view.model_dump_json(), 201)
 
@@ -238,6 +242,8 @@ def build_app(
             return args
         try:
             names = await runs.files(*args)
+        except (RunBusyError, ArtifactsNotClearedError) as exc:
+            return _error(409, str(exc))
         except RunStoreError as exc:
             return _error(500, f"the run store could not list the run: {exc}")
         return JSONResponse({"run_id": args[0], "tree": args[1].value, "names": list(names)})
@@ -256,6 +262,8 @@ def build_app(
             return _error(400, "not an entry name")
         except EntryNotFoundError:
             return _error(404, "no such entry")
+        except (RunBusyError, ArtifactsNotClearedError) as exc:
+            return _error(409, str(exc))
         except RunStoreError as exc:
             return _error(500, f"the run store could not read the entry: {exc}")
         return Response(data, media_type="application/octet-stream")

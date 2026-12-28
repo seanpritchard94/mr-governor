@@ -45,6 +45,10 @@ def _env(monkeypatch: pytest.MonkeyPatch, root: Path, migrate_to: dict[str, Any]
     )
     monkeypatch.setenv("GOVERNOR_MIGRATE_TO", json.dumps(migrate_to))
     monkeypatch.setenv("GOVERNOR_TOKENS", TOKENS_ENV)
+    monkeypatch.setenv(
+        "GOVERNOR_CLASSIFIER",
+        '{"adapter": "guard-service", "options": {"url": "https://guard-service:8443"}}',
+    )
 
 
 def _middleware(app: Any) -> list[type]:
@@ -61,7 +65,7 @@ def test_a_migration_wires_both_stores_and_the_copy(
     )
     app, report = compose(MemoryServiceSettings, wire)
     assert report.degraded == ()
-    assert [r.port for r in report.resolutions] == ["memory", "memory", "guard"]
+    assert [r.port for r in report.resolutions] == ["memory", "memory", "guard", "guard", "monitor"]
     assert BackgroundTask in _middleware(app)
 
 
@@ -91,7 +95,10 @@ def test_with_mem0_stopped_writes_fail_for_the_outbox_and_recall_still_works(
         "https://mem0:8443", httpx2.AsyncClient(transport=httpx2.MockTransport(refused))
     )
     t = MemoryTools(
-        store=CompositeMemoryStore(fs, mem0), guard=AllowAll(), verifier=tokens.verifier()
+        store=CompositeMemoryStore(fs, mem0),
+        guard=AllowAll(),
+        classifier=AllowAll(),
+        verifier=tokens.verifier(),
     )
     args = {
         "content": "age uses '?' as a null marker",
@@ -126,7 +133,10 @@ def test_the_copy_starts_once_the_app_has_started_and_stops_with_it(tokens: Toke
 
     verifier = tokens.verifier()
     tools = MemoryTools(
-        store=FsMemoryStore(Path("/nonexistent")), guard=AllowAll(), verifier=verifier
+        store=FsMemoryStore(Path("/nonexistent")),
+        guard=AllowAll(),
+        classifier=AllowAll(),
+        verifier=verifier,
     )
     app = build_app(tools, verifier=verifier, background=copy)
 
@@ -152,7 +162,10 @@ def test_a_failed_copy_is_logged_and_the_service_keeps_serving(
 
     verifier = tokens.verifier()
     tools = MemoryTools(
-        store=FsMemoryStore(Path("/nonexistent")), guard=AllowAll(), verifier=verifier
+        store=FsMemoryStore(Path("/nonexistent")),
+        guard=AllowAll(),
+        classifier=AllowAll(),
+        verifier=verifier,
     )
     app = build_app(tools, verifier=verifier, background=copy)
     port = _free_port()
