@@ -1,6 +1,6 @@
 # infra/compose
 
-The full mr-governor stack from one `compose.yaml` (plan 1.7, networks from 2.5), as of 2026-12-27. The gateway is still a pass-through: it checks no tokens and enforces no roles yet (2.3 adds both), so the stack runs scripted scenarios against a mock model only.
+The full mr-governor stack from one `compose.yaml` (plan 1.7, networks from 2.5, the research domain's `fetch` and `corpus-web` from 8.2), as of 2026-12-28. The gateway is still a pass-through: it checks no tokens and enforces no roles yet (2.3 adds both), so the stack runs scripted scenarios against a mock model only.
 
 ```sh
 make stack-up                          # the example domain
