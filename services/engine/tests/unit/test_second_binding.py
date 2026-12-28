@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from governor_core.composition import Resolver
 from governor_core.decisions import (
@@ -36,6 +37,7 @@ from governor_testkit.monitor import InMemoryMonitor
 SECOND = Path(__file__).resolve().parents[4] / "infra" / "decisions"
 CATALOG = SECOND / "model-catalog.yaml"
 RECORDS = SECOND / "records"
+CORE_GATEWAY = SECOND.parents[1] / "packages" / "governor-core" / "calibration" / "gateway.yaml"
 QUESTIONS = (
     "transition.justified@v1",
     "transition.directive-applied@v1",
@@ -93,9 +95,23 @@ def test_the_deployment_catalog_is_the_default_plus_jev_1_14() -> None:
     # The copy has not drifted from the core's default.
     for model in default.ids():
         assert deployment.get(model) == default.get(model)
+    assert (deployment.as_of, deployment.source) == (default.as_of, default.source)
     entry = deployment.require("jev-1.14.0", ModelKind.DECISIONS)
     assert entry.provider == "typesafe"
     assert default.get("jev-1.14.0") is None  # the core is unchanged
+
+
+def test_the_calibration_gateway_is_the_cores_plus_one_route() -> None:
+    core = yaml.safe_load(CORE_GATEWAY.read_text(encoding="utf-8"))
+    second = yaml.safe_load((SECOND / "gateway.yaml").read_text(encoding="utf-8"))
+    route = {
+        "name": "jev-1.14.0",
+        "provider": "typesafe",
+        "params": {"apiKey": "$TYPESAFE_API_KEY"},
+    }
+    models = core["llm"]["models"]
+    core["llm"]["models"] = [models[0], route, *models[1:]]
+    assert second == core
 
 
 def test_the_records_fit_the_core_questions_and_add_to_the_core_records() -> None:
@@ -110,8 +126,8 @@ def test_the_records_fit_the_core_questions_and_add_to_the_core_records() -> Non
     core_calibration_records().merge(records)
 
 
-def test_the_engine_binds_jev_1_14_from_settings_with_the_real_adapters() -> None:
-    settings = EngineSettings.model_validate(
+def _engine(transition_check: dict[str, Any]) -> EngineSettings:
+    return EngineSettings.model_validate(
         {
             "domain": {"adapter": "example"},
             "worker_url": "https://worker.invalid",
@@ -119,9 +135,13 @@ def test_the_engine_binds_jev_1_14_from_settings_with_the_real_adapters() -> Non
             "images": {
                 "notes": {"repository": "mr-governor/example", "digest": "sha256:" + "0" * 64}
             },
-            "transition_check": _second_binding(),
+            "transition_check": transition_check,
         }
     )
+
+
+def test_the_engine_binds_jev_1_14_from_settings_with_the_real_adapters() -> None:
+    settings = _engine(_second_binding())
     resolver = Resolver()
     service = wire(settings, resolver, Registries())
     assert service.manager is not None
@@ -133,14 +153,14 @@ def test_without_its_records_the_second_binding_does_not_start() -> None:
     settings = _second_binding()
     del settings["calibration_dir"]
     with pytest.raises(CalibrationGateError, match="jev-1.14.0"):
-        _build(settings)
+        wire(_engine(settings), Resolver(), Registries())
 
 
 def test_without_its_catalog_the_second_binding_does_not_start() -> None:
     settings = _second_binding()
     settings["sources"][0] = _jev("jev-1.14.0")  # the core's default catalog
     with pytest.raises(ConfigurationError, match="jev-1.14.0"):
-        _build(settings)
+        wire(_engine(settings), Resolver(), Registries())
 
 
 def _visit() -> TransitionVisit:

@@ -4,9 +4,9 @@ This directory binds a second decision model, TypeSafe's `jev-1.14.0`, with conf
 
 | File | What it is |
 |------|------------|
-| `model-catalog.yaml` | A deployment model catalog: the core's default, unchanged, plus `jev-1.14.0` (priced from TypeSafe's models page). The catalog is the only price list, so every reader of a catalog names this file. `services/engine/tests/unit/test_second_binding.py` fails if the copy drifts from the default. |
+| `model-catalog.yaml` | A deployment model catalog: the core's default, unchanged, plus `jev-1.14.0` (priced from TypeSafe's models page). The catalog is the only price list, so every reader of a catalog names this file. `services/engine/tests/unit/test_second_binding.py` fails if the copy drifts from the default (its entries, `as_of` and `source`). |
 | `records/` | Calibration records for `jev-1.14.0` on the core's three questions, fitted live on 2026-12-28 from the same labelled sets as the core's records (`packages/governor-core/calibration/labelled/`). All provisional. |
-| `gateway.yaml` | The calibration gateway (`packages/governor-core/calibration/gateway.yaml`) with one more route, `jev-1.14.0` to TypeSafe. A deployment's LLM listener needs the same route. |
+| `gateway.yaml` | The calibration gateway (`packages/governor-core/calibration/gateway.yaml`) with one more route, `jev-1.14.0` to TypeSafe. A deployment's LLM listener needs the same route. The same test fails if it drifts from the core's. |
 
 ## Switching
 

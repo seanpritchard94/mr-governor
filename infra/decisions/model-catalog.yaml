@@ -5,7 +5,7 @@
 # model, jev-1.14.0. A deployment that binds jev-1.14.0 names this file
 # wherever a catalog is read (the engine's `model_catalog`, and the
 # `decisions-api` and `llm-judge` options), so the one price list covers it.
-# infra/tests/test_second_binding.py fails if the default's entries drift
+# services/engine/tests/unit/test_second_binding.py fails if the default drifts
 # from the copy below; change the default there, then copy it here.
 #
 # The core default's own notes follow.

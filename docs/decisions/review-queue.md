@@ -649,3 +649,4 @@ Made without a human in the loop:
 8. **Review queue item 2 of 5.1 (a refusal-capable second binding skipping the breaker) stays open:** `jev-1.14.0` cannot refuse either, so the 502 mapping is unchanged.
 9. **Model routing waits** (plan 5.7): the transition check has no calibration data from real runs yet.
 10. **Spend:** 84 Jev calls (64 fitting, 20 live), under $0.01, logged in the shared ledger.
+11. **Review round 1** (PR #57; the seven angles ran in one independent reviewer agent): no correctness or security finding; four docs and coverage findings, all fixed: the catalog's header named the wrong test path; the drift test now also compares the catalog's `as_of` and `source`; a new test keeps `infra/decisions/gateway.yaml` equal to the core's calibration gateway plus the one route; the start-up stops are now tested through `wire`, as record 0025 says.
