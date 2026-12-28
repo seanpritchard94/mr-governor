@@ -12,18 +12,25 @@ refinements), so the run's endpoint has no binding policy yet and the probe
 sends no token. 2.3 adds the binding rule (``jwt.run_id == "<run_id>"``,
 written before the targets) and probes with a token for the run and for
 another run, as the record describes.
+
+Shared targets (:class:`~governor_launcher_docker.options.SharedTarget`,
+decision record 0019) join a run's endpoint in the same admin write as the
+run's launched target, so the reload that makes the endpoint routable loads
+them too, and they leave it when the run's last launched target is
+deregistered.
 """
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Protocol, runtime_checkable
 from urllib.parse import quote
 
 import httpx2
 from pydantic import HttpUrl
 
-from governor_core.types.json import JsonObject
+from governor_core.types.json import JsonObject, JsonValue
+from governor_launcher_docker.options import SharedTarget
 
 __all__ = [
     "INITIALIZE",
@@ -79,6 +86,7 @@ class AgentgatewayRegistrar:
         admin_url: HttpUrl,
         mcp_url: HttpUrl,
         target_policies: JsonObject | None = None,
+        shared_targets: Sequence[SharedTarget] = (),
         ready_timeout: float = 30.0,
         poll_interval: float = 0.2,
         clock: Clock,
@@ -105,6 +113,12 @@ class AgentgatewayRegistrar:
         )
         self._mcp_url = str(mcp_url).rstrip("/")
         self._policies = dict(target_policies or {})
+        self._shared = tuple(shared_targets)
+        self._members: dict[str, set[str]] = {}
+        """Each run's launched targets on this registrar, so shared targets
+        leave the endpoint with the last of them. An engine restart forgets
+        it; :meth:`deregister` then removes them with the first target it
+        removes, which is the same thing while each run launches one."""
         self._ready_timeout = ready_timeout
         self._poll = poll_interval
         self._clock = clock
@@ -125,9 +139,16 @@ class AgentgatewayRegistrar:
         }
         if self._policies:
             value["policies"] = self._policies
+        if any(shared.name == target for shared in self._shared):
+            raise GatewayError(
+                f"{target} is both a launched target and a shared target; "
+                "a run's endpoint routes each name once"
+            )
+        resources: list[JsonValue] = [{"value": value}]
+        resources.extend({"value": self._shared_value(run_id, s)} for s in self._shared)
         try:
             response = await self._admin.put(
-                "/api/config/resources/mcp.target", json={"resources": [{"value": value}]}
+                "/api/config/resources/mcp.target", json={"resources": resources}
             )
         except httpx2.HTTPError as exc:
             raise GatewayError(f"registering {target} for run {run_id}: {exc}") from exc
@@ -136,8 +157,20 @@ class AgentgatewayRegistrar:
                 f"the gateway refused {target} for run {run_id}: "
                 f"HTTP {response.status_code} {response.text[:300]}"
             )
+        self._members.setdefault(run_id, set()).add(target)
         await self._wait_until_routable(run_id)
         return self.endpoint(run_id)
+
+    @staticmethod
+    def _shared_value(run_id: str, shared: SharedTarget) -> JsonObject:
+        value: JsonObject = {
+            "name": shared.name,
+            "mcp": {"host": str(shared.url)},
+            "endpoint": run_endpoint_path(run_id),
+        }
+        if shared.policies:
+            value["policies"] = dict(shared.policies)
+        return value
 
     async def _wait_until_routable(self, run_id: str) -> None:
         deadline = self._clock() + self._ready_timeout
@@ -173,6 +206,16 @@ class AgentgatewayRegistrar:
         return response.status_code
 
     async def deregister(self, run_id: str, target: str) -> None:
+        await self._delete(run_id, target)
+        members = self._members.get(run_id, set())
+        members.discard(target)
+        if members:
+            return
+        self._members.pop(run_id, None)
+        for shared in self._shared:
+            await self._delete(run_id, shared.name)
+
+    async def _delete(self, run_id: str, target: str) -> None:
         resource = quote(f"{run_endpoint_path(run_id)}:{target}", safe="")
         try:
             response = await self._admin.delete(f"/api/config/resources/mcp.target/{resource}")

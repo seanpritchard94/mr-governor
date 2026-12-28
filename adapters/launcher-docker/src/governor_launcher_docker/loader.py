@@ -27,6 +27,7 @@ def load(options: AdapterOptions) -> ToolServerLauncher:
             admin_socket=gateway.admin_socket,
             mcp_url=gateway.mcp_url,
             target_policies=gateway.target_policies,
+            shared_targets=gateway.shared_targets,
             ready_timeout=gateway.ready_timeout_seconds,
             verify=gateway.ca_file if gateway.ca_file is not None else True,
             clock=time.monotonic,

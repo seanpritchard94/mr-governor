@@ -21,7 +21,12 @@
 #    for anyone else;
 # 6. prepares the engine's signing-key volume (identity-local, plan 2.1),
 #    owned by the engine's user and closed to everyone else. Keys persist
-#    across `up`s, so tokens and the JWKS survive an engine restart.
+#    across `up`s, so tokens and the JWKS survive an engine restart;
+# 7. makes the fetch target's brokered key (plan 8.2, decision record 0019)
+#    in its own volume, once (it persists, as the fetch container's proxy
+#    reads it only when it starts): readable by the fetch container's
+#    proxy (10001) and the gateway's group (65532), which sends it as the
+#    target's backendAuth, and by nothing else. No other service mounts it.
 set -eu
 
 /seed/certs/generate.sh /certs /host-ca
@@ -56,4 +61,12 @@ chmod 2770 /gateway-admin
 mkdir -p /engine-keys
 chown 10001:10001 /engine-keys
 chmod 700 /engine-keys
+
+mkdir -p /fetch-key
+if [ ! -s /fetch-key/key ]; then
+  (umask 077 && openssl rand -hex 32 >/fetch-key/key)
+fi
+chown 10001:65532 /fetch-key /fetch-key/key
+chmod 750 /fetch-key
+chmod 440 /fetch-key/key
 echo "init: ready"

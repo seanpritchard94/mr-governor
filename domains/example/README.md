@@ -25,4 +25,18 @@ flowchart LR
 
 Launch options (`RunRequest.launch_options`): `{"topic": "...", "facts": ["...", ...]}`.
 
+### The research domain's server, `library` (plan 8.2)
+
+Phase 8 grows this pack into the document-research domain ([spec](../../docs/design/research-domain.md), [decision record 0019](../../docs/decisions/0019-research-tool-servers.md)). 8.2 adds its server; 8.3 switches the lifecycle, profile, gates and policy to it and retires `notes`. The same image serves either, chosen by `MRG_TARGET`.
+
+| Part | Where | What it does |
+|------|-------|--------------|
+| Corpus and fitness | `corpus.py` | Pure functions: the corpus and its `manifest.json`, read once at start; `normalize`; a small BM25 search; `score_answer`, the fitness measure (`score = coverage x precision`, no model call). |
+| MCP server `library` | `library.py` | Agent tools: `search_corpus`, `list_documents`, `list_evidence`, `read_answer`, `check_answer` (read-only); `save_evidence` (a verbatim quote checked against the library's own copy, refusing with `quote_not_found`, `unknown_source` or `quote_length`); `write_answer` (refusing with `no_evidence` or `unknown_evidence`). Engine-only: `inspect` (the run and corpus fingerprints, the document count, the question), `seed`, `report`. No tool returns the key points. |
+| Container | `server.py` | `MRG_TARGET=library`, `MRG_LAUNCH_OPTIONS` as `ResearchOptions` (`corpus`, `question`, `key_points`), and `MRG_CORPUS_ROOT` (default `/datasets/research`) and `MRG_CORPUS_BASE_URL` (default `https://corpus-web:8443`), which make each document's URL. |
+
+The third-party target, `fetch`, and `corpus-web` are in `infra/mcp-fetch`, `infra/corpus-web` and the compose stack.
+
+Research launch options: `{"corpus": "harbour-town", "question": "...", "key_points": [{"id": "kp1", "phrasings": ["nitrate"], "sources": ["council-minutes-2019-03"]}]}`.
+
 Tests: `tests/contract/` runs the `DomainPackContract` and the `OutcomeTelemetryContract`; `tests/unit/test_run.py` runs whole runs in process (the workflow engine, the reference runtime with a scripted model and the pack's gate, and the real `notes` server behind the testkit's fake gateway). The compose run (plan 1.7) is still to come.

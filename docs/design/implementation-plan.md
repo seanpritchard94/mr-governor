@@ -531,6 +531,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 **8.2 Tool servers** (M)
 - Grow the `example` MCP server into the domain's own server.
 - Add one third-party MCP server behind the gateway. The gateway brokers its credentials, and its tools join the pinned catalog.
+- Built as the `library` server in the example image, the MCP `fetch` server behind a Caddy proxy that checks the key the gateway's `backendAuth` sends, `corpus-web`, and shared targets in the Docker launcher (decision record 0019).
 
 **8.3 Domain pack** (M)
 - Lifecycle, roles, prompts, gates, engine policy, progress signal, memory policy, output guard and Phoenix evals.

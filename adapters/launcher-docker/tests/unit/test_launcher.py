@@ -486,3 +486,103 @@ def test_another_runs_network_by_that_name_is_never_reclaimed(tmp_path: Path) ->
     with pytest.raises(LaunchError, match="already exists"):
         world.launch()
     assert world.docker.networks["mrg-ds-tools-run-1"].labels[LABEL_LAUNCH] == "x"
+
+
+# ----- shared targets (plan 8.2, decision record 0019) ------------------------------
+
+FETCH_POLICIES: JsonObject = {
+    "backendTLS": {"root": "/certs/ca/ca.crt", "hostname": "fetch"},
+    "backendAuth": {"key": {"value": {"file": "/secrets/fetch/key"}}},
+}
+
+
+def shared_world(tmp_path: Path, **gateway: Any) -> World:
+    return World(
+        tmp_path,
+        gateway={
+            "admin_url": "http://agentgateway:15000",
+            "mcp_url": "https://agentgateway:8443",
+            "target_policies": {"backendTLS": {"root": "/certs/ca/ca.crt"}},
+            "shared_targets": [
+                {"name": "fetch", "url": "https://fetch:8443/mcp", "policies": FETCH_POLICIES},
+                {"name": "memory", "url": "https://memory-service:8443/mcp"},
+            ],
+            **gateway,
+        },
+    )
+
+
+def test_shared_targets_join_each_runs_endpoint_with_their_own_policies(tmp_path: Path) -> None:
+    world = shared_world(tmp_path)
+    world.launch(request("run-a"))
+    world.launch(request("run-b"))
+    for run_id in ("run-a", "run-b"):
+        fetch = world.gateway.targets[f"/runs/{run_id}/mcp:fetch"]
+        assert fetch["mcp"] == {"host": "https://fetch:8443/mcp"}
+        # Its own policies (the brokered key), not the launched servers' target_policies.
+        assert fetch["policies"] == FETCH_POLICIES
+        memory = world.gateway.targets[f"/runs/{run_id}/mcp:memory"]
+        assert "policies" not in memory
+        launched = world.gateway.targets[f"/runs/{run_id}/mcp:ds-tools"]
+        assert launched["policies"] == {"backendTLS": {"root": "/certs/ca/ca.crt"}}
+
+
+def test_shared_targets_are_registered_in_the_same_admin_write(tmp_path: Path) -> None:
+    world = shared_world(tmp_path)
+    world.gateway.refuse_puts = True
+    with pytest.raises(LaunchError):
+        world.launch()
+    # One refused write registered nothing: never a shared target without its run's server.
+    assert world.gateway.targets == {}
+
+
+def test_shared_targets_leave_with_the_runs_last_launched_target(tmp_path: Path) -> None:
+    world = shared_world(tmp_path)
+    a = world.launch(request("run-a"))
+    world.launch(request("run-b"))
+    asyncio.run(world.launcher.remove(a))
+    assert sorted(world.gateway.targets) == [
+        "/runs/run-b/mcp:ds-tools",
+        "/runs/run-b/mcp:fetch",
+        "/runs/run-b/mcp:memory",
+    ]
+    assert world.gateway.deleted == [
+        "/runs/run-a/mcp:ds-tools",
+        "/runs/run-a/mcp:fetch",
+        "/runs/run-a/mcp:memory",
+    ]
+    # Removing again is not an error (the gateway answers 404).
+    asyncio.run(world.launcher.remove(a))
+
+
+def test_a_launched_target_may_not_take_a_shared_targets_name(tmp_path: Path) -> None:
+    world = World(
+        tmp_path,
+        gateway={
+            "admin_url": "http://agentgateway:15000",
+            "mcp_url": "https://agentgateway:8443",
+            "shared_targets": [{"name": "ds-tools", "url": "https://other:8443/mcp"}],
+        },
+    )
+    with pytest.raises(LaunchError, match="shared target"):
+        world.launch()
+    assert world.gateway.targets == {}
+    assert world.docker.by_name("mrg-ds-tools-run-1") is None
+
+
+def test_shared_target_names_must_be_unique(tmp_path: Path) -> None:
+    with pytest.raises(AdapterOptionsError, match="repeat"):
+        load(
+            {
+                "network": {"gateway_container": "gw"},
+                "run_store": {"volume": "v", "local_root": str(tmp_path)},
+                "gateway": {
+                    "admin_url": "http://a:1",
+                    "mcp_url": "https://a:2",
+                    "shared_targets": [
+                        {"name": "fetch", "url": "https://fetch:8443/mcp"},
+                        {"name": "fetch", "url": "https://fetch2:8443/mcp"},
+                    ],
+                },
+            }
+        )

@@ -5,6 +5,9 @@
 - :class:`LaunchOptions` are the run's launch options, which the engine
   passes to the ``notes`` server as it starts (``RunRequest.launch_options``,
   as ds-tools gets its dataset location).
+- :class:`ResearchOptions` are the launch options of the ``library`` server
+  (plan 8.2, research-domain spec section 3): the corpus, the question and
+  the answer key, which no tool returns.
 """
 
 from __future__ import annotations
@@ -13,7 +16,9 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-__all__ = ["ExampleConfig", "Fact", "LaunchOptions"]
+from governor_example.corpus import CORPUS_PATTERN, KeyPoint
+
+__all__ = ["ExampleConfig", "Fact", "LaunchOptions", "ResearchOptions"]
 
 type Fact = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 
@@ -36,3 +41,19 @@ class LaunchOptions(BaseModel):
 
     topic: str = Field(min_length=1, max_length=200)
     facts: tuple[Fact, ...] = Field(default=(), max_length=100)
+
+
+class ResearchOptions(BaseModel):
+    """One research run: a corpus, a question, and the key points a complete answer makes.
+
+    ``key_points`` is the answer key: the server scores against it and never
+    returns it. An empty question is allowed here so that the engine policy,
+    not the server's start-up, refuses it (``preflight`` halts with
+    ``no_question``, plan 8.3).
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    corpus: str = Field(pattern=CORPUS_PATTERN)
+    question: str = Field(default="", max_length=1000)
+    key_points: tuple[KeyPoint, ...] = Field(default=(), max_length=50)

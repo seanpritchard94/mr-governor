@@ -24,6 +24,8 @@ flowchart LR
   worker -->|"HTTPS LLM :4443"| gw
   gw -->|"HTTPS, per run"| tools["ds-tools or notes<br/>(one container per run)"]
   gw -->|"HTTPS + provider key<br/>(Messages or Chat Completions)"| mock["mock-llm"]
+  gw -->|"HTTPS + brokered key<br/>(shared, every run's endpoint)"| fetch["fetch"]
+  fetch -->|"HTTPS"| web["corpus-web"]
   engine -->|"OTLP over HTTPS"| phoenix
   worker -->|"OTLP over HTTPS"| phoenix
 ```
@@ -36,6 +38,8 @@ flowchart LR
 | `agentgateway` | MCP on 3443 (one endpoint per run, `/runs/<run_id>/mcp`) and the LLM listener on 4443 (Anthropic's Messages API and OpenAI's Chat Completions API), with the provider keys (`infra/agentgateway`). Both listen only on its fixed `control` address; the admin API is a Unix socket. | `control`, `provider`, and each run's own network |
 | `mock-llm` | The default model provider: Anthropic's Messages API and OpenAI's Chat Completions API, answered from one script (`infra/mock-llm`, plan 3.6). The gateway sends it `claude-*` and `gpt-*` models. Its control API is for the tests. | `provider`; control on `127.0.0.1:18080` |
 | `phoenix` | Traces and evaluations (`infra/phoenix`). | `telemetry`; UI on `https://localhost:6006` |
+| `fetch` | The research domain's third-party target (plan 8.2, [record 0019](../../docs/decisions/0019-research-tool-servers.md)): the MCP project's `fetch` server, unmodified, behind a Caddy proxy that serves TLS and refuses any request without the key the gateway's `backendAuth` sends (`infra/mcp-fetch`). Shared: the launcher joins it to every run's endpoint (`shared_targets`). It may fetch only from `corpus-web` (`--allowed-hosts`). | `fetch`, from the gateway only |
+| `corpus-web` | The corpora under `datasets/research/` over HTTPS, read-only (stock Caddy, `infra/corpus-web`): the research domain's "outside world". | `sources`, from `fetch` only |
 | tool servers | One container per run, `mrg-<target>-<run_id>`, started and removed by the engine's launcher from `mr-governor/ds-tools:dev` or `mr-governor/example:dev`. | the gateway only, on a network of their own |
 
 ## Networks (plan 2.5)
@@ -71,13 +75,15 @@ flowchart LR
 | `telemetry` | Phoenix, engine, agent-worker | Only the span exporters (review queue 1.6 item 6). Internal. |
 | `provider` | agentgateway, mock-llm | The gateway's route to the model provider. Not internal: a live run (2.6) reaches the real provider from here. The gateway listens on nothing here. |
 | `mrg-<target>-<run_id>` | that run's tool server, agentgateway | Made by the launcher for each launch and removed with it (`launcher-docker`, option `network`). Internal. The gateway listens on nothing here, so a tool server can reach no gateway port, no other service, no other run's tool server and no internet. |
+| `fetch` | agentgateway, fetch | The gateway's route to the shared `fetch` target. Internal; the gateway listens on nothing here. |
+| `sources` | fetch, corpus-web | `fetch`'s only route out, to the one host it may fetch from. Internal. |
 | `engine-edge`, `phoenix-edge` | the engine; Phoenix | Their own, only so Docker can publish their ports on the host's loopback (Docker publishes no port through an internal network). |
 
 The gateway's admin API has no authentication, so no network reaches it: it is a Unix socket in the `gateway-admin` volume, which only the gateway and the engine mount. The socket's directory belongs to the engine's group (10001, setgid) and the gateway makes the socket with umask 007, so the socket is open to the engine and closed to everyone else. The gateway's metrics and readiness ports listen on its loopback only.
 
 What the networks do not separate: the worker reaches all of Phoenix's port 6006 (UI and REST API as well as OTLP), because Phoenix serves them on one port, and the engine as a whole, not only the routes the worker needs.
 
-Volumes: `mrg-certs` (the CA and one directory per service; each service mounts only its own and `ca/`), `mrg-runstore` (`runstore-fs`'s three trees, owned by uid 10001), `mrg-datasets` (a copy of `datasets/`, mounted read-only at `/datasets` in each ds-tools container), the gateway's writable configuration, the gateway's admin socket, the engine's signing keys (`engine-keys`, mounted only by the engine, for `identity-local`, plan 2.1), and Phoenix's data. The launcher mounts the first three into launched containers by name, so they are named after the stack (`MRG_STACK`, default `mrg`): two stacks can share a Docker host when each has its own `MRG_STACK`, `MRG_TAG`, `MRG_NET_PREFIX` and host ports.
+Volumes: `mrg-certs` (the CA and one directory per service; each service mounts only its own and `ca/`), `mrg-runstore` (`runstore-fs`'s three trees, owned by uid 10001), `mrg-datasets` (a copy of `datasets/`, mounted read-only at `/datasets` in each ds-tools container), the gateway's writable configuration, the gateway's admin socket, the engine's signing keys (`engine-keys`, mounted only by the engine, for `identity-local`, plan 2.1), the `fetch` target's brokered key (`fetch-key`, made once by `init`, mounted only by the gateway and `fetch`), and Phoenix's data. The launcher mounts the first three into launched containers by name, so they are named after the stack (`MRG_STACK`, default `mrg`): two stacks can share a Docker host when each has its own `MRG_STACK`, `MRG_TAG`, `MRG_NET_PREFIX` and host ports.
 
 ## TLS
 

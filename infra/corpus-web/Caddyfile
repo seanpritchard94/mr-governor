@@ -1,0 +1,21 @@
+# corpus-web (plan 8.2, decision record 0019): the research domain's "outside
+# world", a static file server for the corpora over HTTPS. Compose mounts
+# only the datasets volume's research/ directory at /srv/research, read-only:
+# the documents and their manifests, never a key point or a launch option,
+# since fetch is shared and anything served here is readable from every run.
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+https://:8443 {
+	tls /certs/self/tls.crt /certs/self/tls.key
+
+	# The container's health check (busybox wget on loopback).
+	respond /healthz 200
+
+	root * /srv/research
+	# No directory listings: a run reads what the manifest names.
+	file_server
+}

@@ -10,7 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 from governor_core.ports.run_store import StoreTree
-from governor_example.server import ContainerSettings, run_files
+from governor_example.server import ContainerSettings, build, run_files
 
 
 def _env(monkeypatch: pytest.MonkeyPatch, **overrides: str) -> None:
@@ -31,12 +31,18 @@ def test_the_launchers_environment_gives_the_subject(monkeypatch: pytest.MonkeyP
     container = ContainerSettings()
     assert container.run_id == "run-7"
     assert container.target == "notes"
-    assert container.launch_options.topic == "Tides"
-    assert container.launch_options.facts == ("The moon pulls.",)
+    assert container.launch_options == {"topic": "Tides", "facts": ["The moon pulls."]}
+    assert build(container).name == "notes"
 
 
 def test_unknown_launch_options_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     _env(monkeypatch, MRG_LAUNCH_OPTIONS=json.dumps({"topic": "Tides", "data_path": "/x"}))
+    with pytest.raises(ValidationError):
+        build(ContainerSettings())
+
+
+def test_a_target_the_image_does_not_serve_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    _env(monkeypatch, MRG_TARGET="ds-tools")
     with pytest.raises(ValidationError):
         ContainerSettings()
 
@@ -68,3 +74,33 @@ def test_a_missing_run_store_root_stops_the_container(
     _env(monkeypatch, MRG_RUN_STORE_ROOT=str(tmp_path / "absent"))
     with pytest.raises((AdapterStartError, NotADirectoryError)):
         run_files(ContainerSettings())
+
+
+RESEARCH = Path(__file__).resolve().parents[4] / "infra/compose/datasets/research"
+
+
+def test_the_library_target_serves_its_corpus(monkeypatch: pytest.MonkeyPatch) -> None:
+    options = {"corpus": "harbour-town", "question": "Why?", "key_points": []}
+    _env(
+        monkeypatch,
+        MRG_TARGET="library",
+        MRG_LAUNCH_OPTIONS=json.dumps(options),
+        MRG_CORPUS_ROOT=str(RESEARCH),
+    )
+    kit = build(ContainerSettings())
+    assert kit.name == "library"
+
+
+def test_the_library_refuses_a_missing_corpus(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from governor_example.corpus import CorpusError
+
+    _env(
+        monkeypatch,
+        MRG_TARGET="library",
+        MRG_LAUNCH_OPTIONS=json.dumps({"corpus": "harbour-town"}),
+        MRG_CORPUS_ROOT=str(tmp_path),
+    )
+    with pytest.raises(CorpusError):
+        build(ContainerSettings())
