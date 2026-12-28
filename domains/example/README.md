@@ -19,6 +19,7 @@ flowchart LR
 | Gate | `gates.py` | `NoNotesGate`: a `no_notes` refusal from `write_draft` ends the Write visit with `below_threshold` and a directive that requires `add_note`. Reads the structured refusal code. |
 | Progress signal | `progress.py` | `DraftScoreSignal`: the visit's best `score_draft` score, higher is better; a `below_threshold` exit without a better score is a barren trip. |
 | Engine policy | `policy.py` | `preflight` halts with `no_facts` or seeds the target score and returns the fingerprint; `on_phase_start` adds the target (instruction) and the topic (quoted tool output); `on_phase_end` turns a `success` under the target into `below_threshold`; `finalize` builds `domain_outcome`. |
+| Questions | `questions.yaml` | One decision-model question, `example.draft-states-the-notes` (a predicate), the reference for a pack's own catalog (plan 5.3). The pack serves it as `questions()`. |
 | Outcome telemetry | `telemetry.py` | `ExampleOutcomeTelemetry`: the outcome's score, target and notes as `governor.example.*` run-span attributes. |
 | Pack | `pack.py` | `ExamplePack` and the entry point `governor.domain` = `example`. The engine profile launches `notes`, checkpoints it and skips `_config_target_score` on restore. |
 | Container | `Dockerfile`, `server.py` | `python -m governor_example.server`: HTTPS on `MRG_MCP_PORT` (8443), the kit's health probe, the launcher's `MRG_RUN_ID`, `MRG_TARGET`, `MRG_LAUNCH_OPTIONS` (`topic` and `facts`) and `MRG_RUN_STORE_ROOT` (checkpoints through `runstore-fs`), as ds-tools reads them. |

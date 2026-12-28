@@ -1,0 +1,29 @@
+[project]
+name = "governor-decisions-llm-judge"
+version = "0.1.0"
+description = "mr-governor DecisionClient adapter that emulates a decision with any chat model."
+readme = "README.md"
+requires-python = ">=3.14"
+# Workspace dependencies also need an entry under [tool.uv.sources].
+dependencies = [
+    "governor-core",
+    "pydantic>=2.14.4",
+]
+
+[project.entry-points."governor.decisions"]
+llm-judge = "governor_decisions_llm_judge.loader:load"
+
+[dependency-groups]
+# The loader's tests build the real anthropic model adapter by name, and the
+# fallback chain's tests put the real decisions-api adapter in front of the judge.
+dev = ["governor-decisions-api", "governor-llm-anthropic", "governor-testkit"]
+
+[tool.uv.sources]
+governor-core = { workspace = true }
+governor-decisions-api = { workspace = true }
+governor-llm-anthropic = { workspace = true }
+governor-testkit = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
