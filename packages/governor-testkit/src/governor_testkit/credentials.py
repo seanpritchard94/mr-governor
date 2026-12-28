@@ -36,6 +36,7 @@ class TokenClaims(BaseModel):
     deny: frozenset[QualifiedTool] = frozenset()
     mem_scope: str | None = None
     audience: tuple[str, ...] = ()
+    models: frozenset[str] = frozenset()
     expires_at: AwareDatetime
 
     @classmethod
@@ -48,6 +49,7 @@ class TokenClaims(BaseModel):
             deny=request.deny,
             mem_scope=request.mem_scope,
             audience=request.audience,
+            models=request.models,
             expires_at=expires_at,
         )
 

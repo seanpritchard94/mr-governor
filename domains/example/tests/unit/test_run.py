@@ -51,15 +51,24 @@ from governor_core.types.json import JsonObject
 from governor_example.config import LaunchOptions
 from governor_example.memory import memory_scope
 from governor_example.pack import ExamplePack
-from governor_example.tools import ADD_NOTE, TARGET, TARGET_SCORE_KEY, build_server, fingerprint
+from governor_example.tools import (
+    ADD_NOTE,
+    TARGET,
+    TARGET_SCORE_KEY,
+    build_server,
+    fingerprint,
+    listing_server,
+)
 from governor_llm_anthropic.client import AnthropicMessagesClient
 from governor_mcp_kit.run_files import RunFiles
 from governor_mcp_kit.server import KitServer
 from governor_runtime.runtime import ReferenceRuntime
+from governor_testkit.catalog import approve_kits
 from governor_testkit.credentials import FakeCredentialIssuer
 from governor_testkit.engine import GatewayLauncher, GatewaySessions
 from governor_testkit.events import EventSink
 from governor_testkit.gateway import FakeGateway
+from governor_testkit.guards import AllowingGuard
 from governor_testkit.mock_llm import MockLlm, MockScript, mock_turns, serve_provider
 from governor_testkit.models import stub_model_catalog
 from governor_testkit.monitor import InMemoryMonitor
@@ -187,8 +196,10 @@ class World:
             pricing=stub_model_catalog({model_id: ModelPrice(input=Decimal(1), output=Decimal(2))}),
             monitor=InMemoryMonitor(),
             bus=self.bus,
-            images={TARGET: IMAGE},
+            # Approved from the image's offline listing, as mrg catalog approve does.
+            catalog=approve_kits({TARGET: (listing_server(), IMAGE)}),
             default_models={"standard": model_id},
+            output_guard=AllowingGuard(),  # these tests are not about G6
         )
         return await engine.run(
             RunRequest(run_id=run_id, launch_options=options.model_dump(mode="json"), **request)

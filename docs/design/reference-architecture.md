@@ -346,12 +346,12 @@ Every guard point is enforced outside the agent worker:
 
 | Point | Threat | Enforced at |
 |-------|--------|-------------|
-| G1 Inbound context (README, tool results, recalled memory) | Indirect prompt injection | LLM-gateway request guard (all of it reaches the model inside the next request), which screens each item once, using cached verdicts |
-| G2 LLM request | Secrets and PII leaving the system | LLM-gateway request guard |
+| G1 Inbound context (README, tool results, recalled memory) | Indirect prompt injection | LLM-gateway request guard (all of it reaches the model inside the next request), which screens each item once, using cached verdicts; tool results (and memory recalls) at the MCP guardrail hook, because the request webhook does not see tool results on every wire ([decision 0018](../decisions/0018-guard-service.md)) |
+| G2 LLM request | Secrets and PII leaving the system | LLM-gateway request guard; tool-call arguments at the MCP guardrail hook, which alone sees them ([decision 0002](../decisions/0002-spike-s2-agentgateway-llm.md)), and tool results there too, after G1 ([decision 0020](../decisions/0020-deterministic-guards.md)) |
 | G3 LLM response | Unsafe content, out-of-policy tool arguments | LLM-gateway response guard, then the role policy, then Pydantic schemas in the tool server |
 | G4 Tool authorization | Calling tools outside the role | MCP gateway role policy (section 7.1); risky calls also get a decision-model check through the MCP guardrail hook |
 | G5 Memory write | Memory poisoning, personal data kept across runs | memory-service: redaction, then screening (section 7.5) |
-| G6 Final outputs | Data leaking into reports or artifacts | Engine (domain output guard) |
+| G6 Final outputs | Data leaking into reports or artifacts | Engine (domain output guard): the domain outcome and the artifacts the domain names, screened through guard-service before `summary.json` is written; what is blocked is withheld to the run's records, which are never served ([decision 0028](../decisions/0028-memory-and-output-guards.md)) |
 | G7 Tool supply chain | Tool poisoning, changed third-party tool definitions | Pinned tool catalog, checked at engine preflight and, for third-party targets, at the start of every phase visit (section 7.2) |
 
 **Port and chain.** `Guard.check(GuardInput) -> Verdict` (`allow`, `redact(content)` or `block(reason)`). A `GuardChain` (Chain of Responsibility) orders guards from cheap to expensive: deterministic rules (regex, allowlists, size limits), then classifiers (a decision model through the gateway, or a local model such as Prompt Guard 2), then an LLM judge for the uncertain band. The first `block` short-circuits.
@@ -362,7 +362,7 @@ Every guard point is enforced outside the agent worker:
 - **Provenance.** For each visit, the engine registers with the guard service, under the visit's `sub`, the text of each instruction section that it writes from trusted inputs: the domain's prompts, goal and metric lines, data-size guidance, and the fixed frame of a backtrack directive (its trigger and its required and forbidden tools, checked against the lifecycle). The guard service removes registered sections from the system text wherever they appear, so a harness that joins sections still matches. It screens everything else as untrusted, in system and user turns alike: README text, primed memory, tool results, anything a model or tool wrote (a directive's hypothesis and rationale, attempt history, open findings), and gate messages. The verdict cache makes repeated text cheap. Assistant turns are left to G3, which screened them when they were generated. Labels that the worker's prompt assembly adds are only hints.
 - **Presentation.** Prompt assembly in the core still presents README text, tool results and recalled memory as data, so the model can tell them apart from instructions.
 
-**guard-service** is its own container. It hosts the chain and implements agentgateway's guardrail webhook, which the gateway calls before a prompt goes to the model and before a response comes back. It also serves agentgateway's MCP guardrail hook, which sends it the tool name and arguments of calls to tools marked risky. The memory service and the engine call the same service for G5 and G6. Gateway-native integrations (regex guards, Bedrock Guardrails) can be configured as further links. The worker may run the chain too, for faster feedback, but no control depends on it.
+**guard-service** is its own container. It hosts the chain and implements agentgateway's guardrail webhook, which the gateway calls before a prompt goes to the model and before a response comes back. It also serves agentgateway's MCP guardrail hook, which sends it the tool name and arguments of calls to tools marked risky. The memory service and the engine call the same service for G5 and G6, through its screening API (`POST /v1/screen`, decision 0028). Gateway-native integrations (regex guards, Bedrock Guardrails) can be configured as further links. The worker may run the chain too, for faster feedback, but no control depends on it.
 
 **Third-party options.** Suitable services exist. None of them covers every guard point, which is why a chain makes sense:
 
@@ -493,6 +493,7 @@ mr-governor/
   adapters/
     monitor-phoenix/  llm-anthropic/  llm-openai/  runtime-pydantic-ai/
     memory-mem0/  memory-zep/  guard-presidio/  guard-promptguard/  guard-bedrock/
+    guard-rules/  guard-remote/  # deterministic guards; the client of guard-service's screening API (G5, G6)
     decisions-api/  decisions-llm-judge/
     gateway-agentgateway/   # PolicyCompiler (lifecycle roles to agentgateway CEL) and CallLog
     identity-local/         # engine-local signing key and JWKS

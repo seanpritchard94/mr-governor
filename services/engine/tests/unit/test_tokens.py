@@ -32,16 +32,23 @@ from governor_core.policy.model import CATALOG_ROLE
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.call_log import CallKind, CallRecord, CallStatus
 from governor_core.ports.credentials import JWKS_MAX_AGE_SECONDS
+from governor_core.ports.launcher import ImageRef
 from governor_engine.api import build_app
 from governor_engine.settings import EngineSettings
 from governor_engine.wiring import Registries, wire
+from governor_example.tools import listing_server
 from governor_identity_local import LocalCredentialIssuer, RotationPolicy
+from governor_testkit.catalog import approve_kits, write_catalog
 from governor_testkit.credentials import FakeCredentialIssuer
 from governor_testkit.stores import FakeCallLog
 
 T0 = datetime(2026, 12, 27, 12, tzinfo=UTC)
 SUB = "run-1/phase-3"
 RESAMPLE = QualifiedTool.parse("ds-tools/resample")
+
+NOTES = ImageRef(repository="mr-governor/example", digest="sha256:" + "0" * 64)
+NOTES_CATALOG = approve_kits({"notes": (listing_server(), NOTES)}).catalog
+"""The example domain's catalog, approved from its server's offline listing."""
 
 
 class Clock:
@@ -310,17 +317,23 @@ def test_the_engine_finds_the_local_issuer_and_serves_its_jwks(tmp_path: Path) -
     assert type(issuer.instance).__name__ == "LocalCredentialIssuer" and not issuer.degraded
     assert type(call_log.instance).__name__ == "InMemoryCallLog"
 
+    operator_key = tmp_path / "operator" / "operator.key"
+    operator_key.parent.mkdir()
+    operator_key.write_text("operator-test-key\n")
     settings = EngineSettings.model_validate(
         {
             "domain": {"adapter": "example"},
             "worker_url": "https://worker.invalid",
             "public_url": "https://engine.invalid:8443/",
-            "images": {
-                "notes": {"repository": "mr-governor/example", "digest": "sha256:" + "0" * 64}
-            },
+            "tool_catalog": write_catalog(tmp_path / "catalog" / "catalog.json", NOTES_CATALOG),
+            "operator_key_file": str(operator_key),
             "credential_issuer": {
                 "adapter": "local",
                 "options": {"key_dir": str(tmp_path), "issuer": ISS},
+            },
+            "output_guard": {
+                "adapter": "guard-service",
+                "options": {"url": "https://guard-service.invalid:8443"},
             },
         }
     )
@@ -361,12 +374,17 @@ def test_expired_tokens_are_forgotten_without_any_refresh() -> None:
 
 
 def _example_settings(tmp_path: Path, **extra: object) -> EngineSettings:
+    (tmp_path / "operator.key").write_text("operator-test-key\n")
     return EngineSettings.model_validate(
         {
             "domain": {"adapter": "example"},
             "worker_url": "https://worker.invalid",
-            "images": {
-                "notes": {"repository": "mr-governor/example", "digest": "sha256:" + "0" * 64}
+            "tool_catalog": write_catalog(tmp_path / "catalog.json", NOTES_CATALOG),
+            "operator_key_file": str(tmp_path / "operator.key"),
+            # G6 (plan 6.5): a domain needs its output guard; never called here.
+            "output_guard": {
+                "adapter": "guard-service",
+                "options": {"url": "https://guard-service.invalid:8443"},
             },
             **extra,
         }
@@ -404,4 +422,13 @@ def test_an_outbox_that_cannot_be_opened_is_a_configuration_error(tmp_path: Path
         gateway_mcp_url="https://gateway.invalid:3443/mcp",
     )
     with pytest.raises(ConfigurationError, match="memory outbox"):
+        wire(settings, Resolver(), Registries())
+
+
+def test_with_a_domain_the_engine_refuses_to_start_without_an_output_guard() -> None:
+    """G6 (plan 6.5): every domain declares an output guard; a guard port has no off mode."""
+    settings = EngineSettings.model_validate(
+        {"domain": {"adapter": "example"}, "worker_url": "https://worker.invalid"}
+    )
+    with pytest.raises(ConfigurationError, match="GOVERNOR_OUTPUT_GUARD"):
         wire(settings, Resolver(), Registries())

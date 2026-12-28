@@ -1,0 +1,36 @@
+[project]
+name = "governor-guard-promptguard"
+version = "0.1.0"
+description = "mr-governor DecisionClient adapter on a local prompt-injection classifier (Meta Prompt Guard 2): the fully local alternative to the decision model at G1 (plan 6.3)."
+readme = "README.md"
+requires-python = ">=3.14"
+# Workspace dependencies also need an entry under [tool.uv.sources].
+dependencies = [
+    "governor-core",
+    "pydantic>=2.14.4",
+    # The classifier runs in this process, from a model directory on local
+    # disk (never downloaded at start-up). torch is capped as ds-tools caps it.
+    "torch>=2.14,<2.15",
+    "transformers>=4.57",
+]
+
+[project.entry-points."governor.decisions"]
+promptguard = "governor_guard_promptguard.loader:load"
+
+[dependency-groups]
+dev = ["governor-testkit"]
+
+[tool.uv.sources]
+governor-core = { workspace = true }
+governor-testkit = { workspace = true }
+# CPU-only torch wheels on Linux, as ds-tools takes them.
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"

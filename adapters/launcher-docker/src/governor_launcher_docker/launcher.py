@@ -22,10 +22,10 @@
 5. ``remove`` deregisters the target, stops and removes the container, then
    detaches the gateway and removes the network.
 
-Until the pinned tool catalog (6.6), the image digest is the one the
-engine's ``images`` setting names, which the compose stack sets to the image
-it has just built (review queue, open finding 1): only that image's digest
-is approved that way, and nothing else is.
+The image digest is the one the pinned tool catalog approved (plan 6.6),
+which the engine reads at the run's start and puts in the request; the
+compose stack approves the image it has just built (``mrg catalog approve
+--image``), and nothing else.
 """
 
 from __future__ import annotations

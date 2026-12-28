@@ -20,6 +20,7 @@ from governor_core.hooks import PhaseGate
 from governor_core.lifecycle.loader import GoalToolLists, parse_lifecycle
 from governor_core.lifecycle.schema import LifecycleSchema
 from governor_core.memory import with_memory
+from governor_core.output_guard import OutputGuard
 from governor_core.policy.catalog import ToolCatalog
 from governor_core.questions import QuestionCatalog, parse_question_catalog
 from governor_core.registry import AdapterOptions, parse_options
@@ -35,6 +36,14 @@ __all__ = ["DOMAIN", "ExamplePack", "load", "tool_catalog"]
 
 DOMAIN = "example"
 _PROMPTS = ("collect", "write")
+
+OUTPUT_GUARD = OutputGuard()
+"""G6 (plan 6.5): every string of the outcome, no artifacts.
+
+The outcome holds counts, scores and flags today (the draft stays in the
+notes server), so nothing in it is screened yet; the guard is declared so
+that a string added to it later is screened without a change here.
+"""
 
 
 def _resource(name: str) -> str:
@@ -117,6 +126,10 @@ class ExamplePack:
 
     def questions(self) -> QuestionCatalog:
         return self._questions
+
+    def output_guard(self) -> OutputGuard:
+        """G6 (plan 6.5): every string of the outcome; the domain writes no artifacts."""
+        return OUTPUT_GUARD
 
 
 class _NoOptions(BaseModel):

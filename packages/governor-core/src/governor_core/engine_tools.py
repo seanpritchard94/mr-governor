@@ -33,13 +33,14 @@ from governor_core.budget import utc_now
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.tools import ToolAuthorizationError, ToolSession, qualified_name
 from governor_core.types.json import JsonObject
-from governor_core.types.tools import ToolCall, ToolResult
+from governor_core.types.tools import ToolCall, ToolResult, ToolSpec
 
 __all__ = [
     "Denial",
     "DenialLedger",
     "EngineTools",
     "MissingGrantError",
+    "check_declared_tools",
     "ensure_no_denials",
     "run_policy_hook",
     "verify_declared_tools",
@@ -191,9 +192,21 @@ async def verify_declared_tools(
     4.4), which the gateway leaves out of a session while it is down. The
     ones not listed are returned, so the caller can log them.
     """
-    listed: set[QualifiedTool] = set()
-    for spec in await session.list_tools():
-        listed.add(qualified_name(spec.name))
+    return check_declared_tools(
+        await session.list_tools(), declared, after=after, optional=optional
+    )
+
+
+def check_declared_tools(
+    listing: Iterable[ToolSpec],
+    declared: Iterable[QualifiedTool],
+    *,
+    after: str,
+    optional: Iterable[QualifiedTool] = (),
+) -> frozenset[QualifiedTool]:
+    """Raise :class:`MissingGrantError` unless ``listing`` holds every declared tool;
+    the ``optional`` tools it does not hold (see :func:`verify_declared_tools`)."""
+    listed = {qualified_name(spec.name) for spec in listing}
     missing = frozenset(declared) - listed
     if missing:
         raise MissingGrantError(after=after, missing=missing)

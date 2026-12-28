@@ -306,10 +306,29 @@ def test_a_limit_refusal_names_no_tool_and_spends_nothing() -> None:
     tool = QualifiedTool.parse("t/a")
     with pytest.raises(ValidationError):
         CallRecord(kind=CallKind.TOOL, status=CallStatus.LIMITED, tool=tool, **common)
-    with pytest.raises(ValidationError):
-        CallRecord(kind=CallKind.MODEL, status=CallStatus.LIMITED, **common)
+    # A model call over the limit (plan 3.3) names no model either.
+    model_limited = CallRecord(kind=CallKind.MODEL, status=CallStatus.LIMITED, **common)
+    assert spend_of([model_limited]).turns == 0
     with pytest.raises(ValidationError):
         CallRecord(kind=CallKind.TOOL, status=CallStatus.OK, **common)
+
+
+def test_a_model_record_names_its_model_when_it_succeeded() -> None:
+    common: dict[str, Any] = {"sub": "run-1/phase-0", "jti": "j1", "occurred_at": NOW}
+    with pytest.raises(ValidationError):
+        CallRecord(kind=CallKind.MODEL, status=CallStatus.OK, **common)
+    with pytest.raises(ValidationError):
+        CallRecord(kind=CallKind.MODEL, status=CallStatus.UNROUTED, **common)
+    with pytest.raises(ValidationError):
+        CallRecord(
+            kind=CallKind.MODEL,
+            status=CallStatus.OK,
+            model="m",
+            tool=QualifiedTool.parse("t/a"),
+            **common,
+        )
+    denied = CallRecord(kind=CallKind.MODEL, status=CallStatus.DENIED, role="r", **common)
+    assert spend_of([denied]).turns == 1, "the gateway took the attempt"
 
 
 def test_an_unrouted_call_names_no_tool_and_counts_against_the_budget() -> None:

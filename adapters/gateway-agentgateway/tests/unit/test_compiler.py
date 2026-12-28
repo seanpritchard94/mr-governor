@@ -12,12 +12,18 @@ from governor_core.policy.names import QualifiedTool
 from governor_core.ports.policy_compiler import POLICY_COMPILER_PORT
 from governor_core.registry import Registry
 from governor_gateway_agentgateway import (
+    LLM_POLICIES_FILE,
     POLICIES_FILE,
     AgentgatewayPolicyCompiler,
     PolicyCompileError,
 )
 from governor_gateway_agentgateway.cel import list_of, string
-from governor_gateway_agentgateway.compiler import MAX_BUDGET_ENTRIES, run_binding
+from governor_gateway_agentgateway.compiler import (
+    MAX_BUDGET_ENTRIES,
+    MODELS_CLAIM_RULE,
+    PHASE_VISIT_KEY,
+    run_binding,
+)
 
 
 def _role(name: str, *tools: str, kind: RoleKind = RoleKind.AGENT) -> Role:
@@ -37,7 +43,7 @@ POLICY = PolicyModel(
 
 def _compiled(budgets: dict[str, Budgets] | None = None) -> dict[str, Any]:
     compiled = AgentgatewayPolicyCompiler().compile(POLICY, budgets or {})
-    assert set(compiled.files) == {POLICIES_FILE}
+    assert set(compiled.files) == {POLICIES_FILE, LLM_POLICIES_FILE}
     text = compiled.files[POLICIES_FILE]
     assert text.startswith("# yaml-language-server"), "the header says it is generated"
     data: dict[str, Any] = yaml.safe_load(text)
@@ -128,3 +134,50 @@ def test_cel_lists_are_sorted_and_distinct() -> None:
 def test_the_registry_finds_the_adapter() -> None:
     compiler = Registry(POLICY_COMPILER_PORT).create("agentgateway")
     assert isinstance(compiler, AgentgatewayPolicyCompiler)
+
+
+def _llm(budgets: dict[str, Budgets] | None = None, policy: PolicyModel = POLICY) -> dict[str, Any]:
+    text = AgentgatewayPolicyCompiler().compile(policy, budgets or {}).files[LLM_POLICIES_FILE]
+    assert text.startswith("# yaml-language-server"), "the header says it is generated"
+    data: dict[str, Any] = yaml.safe_load(text)
+    return data
+
+
+def test_a_model_call_needs_a_token_naming_its_model() -> None:
+    """Plan 3.3: the engine names the run's bound model in the token's models claim."""
+    assert _llm()["authorization"] == {"rules": [{"require": MODELS_CLAIM_RULE}]}
+    assert MODELS_CLAIM_RULE == "has(jwt.models) && llm.requestModel in jwt.models"
+
+
+def test_turn_budgets_become_one_per_visit_model_call_limit_at_the_loosest() -> None:
+    policy = PolicyModel(
+        roles={
+            "x.read": _role("x.read", "notes/read"),
+            "x.write": _role("x.write", "notes/seed"),
+        },
+        catalog=frozenset(QualifiedTool.parse(t) for t in ("notes/read", "notes/seed")),
+    )
+    limits = _llm({"x.read": Budgets(turns=10), "x.write": Budgets(turns=30)}, policy)
+    assert limits["localRateLimit"] == [
+        {
+            "type": "requests",
+            "maxTokens": 30,
+            "tokensPerFill": 30,
+            "fillInterval": "8760h",
+            "key": PHASE_VISIT_KEY,
+        }
+    ]
+
+
+def test_a_role_with_no_turn_budget_leaves_model_calls_unlimited_at_the_gateway() -> None:
+    policy = PolicyModel(
+        roles={
+            "x.read": _role("x.read", "notes/read"),
+            "x.write": _role("x.write", "notes/seed"),
+        },
+        catalog=frozenset(QualifiedTool.parse(t) for t in ("notes/read", "notes/seed")),
+    )
+    assert "localRateLimit" not in _llm({"x.read": Budgets(turns=10)}, policy)
+    assert "localRateLimit" not in _llm(
+        {"x.read": Budgets(turns=10), "x.write": Budgets(tool_calls=5)}, policy
+    )

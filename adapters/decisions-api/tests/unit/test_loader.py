@@ -78,3 +78,38 @@ def test_the_breaker_opens_after_consecutive_failures() -> None:
         DecisionUnavailableError,
         CircuitOpenError,
     ]
+
+
+def _sent_authorization(auth: object) -> str | None:
+    import httpx2
+
+    from governor_decisions_api.loader import TokenFileBearer
+
+    assert isinstance(auth, TokenFileBearer)
+    flow = auth.async_auth_flow(httpx2.Request("POST", "https://gateway.invalid/v1/decisions"))
+    request = asyncio.run(flow.__anext__())
+    return request.headers.get("authorization")
+
+
+def test_the_token_file_is_read_on_every_call_and_a_missing_one_sends_no_token(
+    tmp_path: Path,
+) -> None:
+    """Plan 3.3: the LLM listener checks the decision caller's token; options are
+    static, so the loader reads it from a file the deployment keeps current."""
+    from governor_decisions_api.loader import TokenFileBearer
+
+    path = tmp_path / "token"
+    bearer = TokenFileBearer(path)
+    assert _sent_authorization(bearer) is None
+    path.write_text("first\n")
+    assert _sent_authorization(bearer) == "Bearer first"
+    path.write_text("second")
+    assert _sent_authorization(bearer) == "Bearer second"
+    path.write_text("  \n")
+    assert _sent_authorization(bearer) is None
+
+
+def test_the_loader_gives_the_client_the_token_file(tmp_path: Path) -> None:
+    client = load({"base_url": DEAD, "token_file": str(tmp_path / "token")})
+    # The breaker forwards attribute reads to the client it wraps.
+    assert _sent_authorization(client._auth) is None  # type: ignore[attr-defined]

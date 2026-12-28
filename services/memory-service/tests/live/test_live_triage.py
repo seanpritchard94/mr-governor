@@ -50,6 +50,7 @@ from governor_memory_service.triage import (
     build_triage,
     triage_policy,
 )
+from governor_testkit.guards import AllowingGuard
 from governor_testkit.memory import InMemoryMemoryStore
 from governor_testkit.monitor import InMemoryMonitor
 
@@ -147,7 +148,12 @@ def test_advisory_triage_asks_a_live_model_for_every_write(
     use = build_triage(settings, Resolver(), Registry(DECISIONS_PORT), monitor)
     store = InMemoryMemoryStore()
     tools = MemoryTools(
-        store=store, guard=guard, verifier=tokens.verifier(), triage=use, monitor=monitor
+        store=store,
+        guard=guard,
+        classifier=AllowingGuard(),
+        verifier=tokens.verifier(),
+        triage=use,
+        monitor=monitor,
     )
     token = tokens.mint()
     rows = remember_all(tools, token)
@@ -193,7 +199,12 @@ def test_enforcing_triage_drops_transient_items_live(tokens: Tokens, guard: Pres
     )
     store = InMemoryMemoryStore()
     tools = MemoryTools(
-        store=store, guard=guard, verifier=tokens.verifier(), triage=use, monitor=monitor
+        store=store,
+        guard=guard,
+        classifier=AllowingGuard(),
+        verifier=tokens.verifier(),
+        triage=use,
+        monitor=monitor,
     )
     token = tokens.mint()
     rows = remember_all(tools, token)
@@ -214,7 +225,12 @@ def test_the_judge_triages_live_when_the_decision_model_is_unreachable(
     use = build_triage(settings, Resolver(), Registry(DECISIONS_PORT), monitor)
     store = InMemoryMemoryStore()
     tools = MemoryTools(
-        store=store, guard=guard, verifier=tokens.verifier(), triage=use, monitor=monitor
+        store=store,
+        guard=guard,
+        classifier=AllowingGuard(),
+        verifier=tokens.verifier(),
+        triage=use,
+        monitor=monitor,
     )
     rows = remember_all(tools, tokens.mint())
     _report("advisory, decision model unreachable (the judge answers)", rows)

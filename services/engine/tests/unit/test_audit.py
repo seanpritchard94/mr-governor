@@ -291,3 +291,47 @@ def test_a_call_log_that_cannot_be_read_does_not_cost_the_events() -> None:
     summary = entries[-1]
     assert summary["settled"] is False
     assert "the call log's disk is gone" in str(summary["call_log_error"])
+
+
+def _model(
+    sub: str, seconds: int, usd: str, *, role: str = "r1", status: CallStatus = CallStatus.OK
+) -> CallRecord:
+    from decimal import Decimal
+
+    from governor_core.types.cost import Cost
+
+    return CallRecord(
+        sub=sub,
+        jti=f"{sub}-jti",
+        kind=CallKind.MODEL,
+        status=status,
+        occurred_at=T0 + timedelta(seconds=seconds),
+        model="claude-haiku-5-5" if status is CallStatus.OK else None,
+        role=role,
+        cost=Cost(usd=Decimal(usd)),
+    )
+
+
+def test_model_calls_are_counted_and_priced_by_role_and_not_matched_to_tool_reports() -> None:
+    """Plan 3.3: the LLM listener's records are the run's cost of record."""
+    from decimal import Decimal
+
+    events: list[DomainEvent] = [_started(0), _called(0, "t/a", "c1"), _started(1)]
+    records = {
+        P0: (
+            _model(P0, 1, "0.002"),
+            _record(P0, "t/a", 2),
+            _model(P0, 3, "0.001"),
+            _model(P0, 4, "0", status=CallStatus.DENIED),
+        ),
+        P1: (_model(P1, 5, "0.004", role="r2"),),
+    }
+    result = reconcile(RUN, events, records)
+    assert not result.omitted and not result.invented
+    assert (result.gateway_calls, result.worker_calls) == (1, 1)
+    assert result.model_calls == 4
+    assert result.model_cost_usd == Decimal("0.007")
+    assert result.model_cost_by_role == {"r1": Decimal("0.003"), "r2": Decimal("0.004")}
+    summary = result.summary(RUN, settled=True)
+    assert summary["model_cost_usd"] == "0.007"
+    assert summary["model_cost_by_role"] == {"r1": "0.003", "r2": "0.004"}
