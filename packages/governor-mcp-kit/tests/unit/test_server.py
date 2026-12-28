@@ -55,11 +55,13 @@ class WaitParams(ToolParams):
     seconds: float = 0.0
 
 
-def build(**kwargs: Any) -> KitServer:
+def build(
+    jobs: type[JobManager] = JobManager, release: asyncio.Event | None = None, **kwargs: Any
+) -> KitServer:
     ids = itertools.count(1)
     kit = KitServer(
         TARGET,
-        jobs=JobManager(rss=None, new_id=lambda: f"job-{next(ids)}"),
+        jobs=jobs(rss=None, new_id=lambda: f"job-{next(ids)}"),
         **kwargs,
     )
 
@@ -80,6 +82,13 @@ def build(**kwargs: Any) -> KitServer:
         await asyncio.sleep(params.seconds)
         await ctx.ledger.put("waited", True)
         return ToolOutput(message="waited")
+
+    @kit.tool(params=StackParams, description="Wait for the test's release, then write 'released'.")
+    async def gated(ctx: ToolContext, params: StackParams) -> ToolOutput:
+        assert release is not None
+        await release.wait()
+        await ctx.ledger.put("released", True)
+        return ToolOutput(message="released")
 
     @kit.job_tool(params=StackParams, description="Refuse, as stack_models does after a resample.")
     async def stack_models(ctx: ToolContext, params: StackParams) -> ToolOutput:
@@ -113,6 +122,7 @@ AGENT_TOOLS = (
     "write",
     "inspect",
     "wait",
+    "gated",
     "stack_models",
     "resample",
     "fit_slow",
@@ -373,7 +383,7 @@ def test_cancel_jobs_cancels_jobs_drains_inline_calls_and_then_returns() -> None
             inline = asyncio.create_task(call(agent, "wait", seconds=0.3))
             job = kit.jobs.get("job-1")
             assert job is not None
-            while job.pid is None:
+            while job.pid is None or kit.fence.in_flight == 0:
                 await asyncio.sleep(0.02)
             closed = await call(engine, "cancel_jobs", visit=0)
             # It returned only after the inline call finished and the child was killed.
@@ -388,6 +398,41 @@ def test_cancel_jobs_cancels_jobs_drains_inline_calls_and_then_returns() -> None
     assert closed.structured_content["abandoned_calls"] == 0
     assert not inline.is_error
     assert keys == ["waited"]
+
+
+def test_a_call_that_finishes_while_jobs_are_cancelled_is_counted_as_drained() -> None:
+    # Cancelling jobs (killing and reaping a child) runs between closing the
+    # fence and draining. A call in flight at the close that finishes in that
+    # window was drained, and the report must say so. This used to report
+    # drained_calls == 0 whenever the child took longer to stop than the call.
+    release = asyncio.Event()
+    kit: KitServer | None = None
+
+    class SlowCancel(JobManager):
+        async def cancel_all(self, reason: str = "the phase visit ended") -> list[str]:
+            assert kit is not None
+            release.set()
+            while kit.fence.in_flight:  # the inline call finishes before any job stops
+                await asyncio.sleep(0)
+            return await super().cancel_all(reason)
+
+    kit = build(jobs=SlowCancel, release=release, drain_timeout=5.0)
+
+    async def body() -> tuple[ToolResult, ToolResult, list[str]]:
+        async with sessions(kit) as (agent, engine):
+            await open_visit(engine)
+            inline = asyncio.create_task(call(agent, "gated"))
+            while kit.fence.in_flight == 0:
+                await asyncio.sleep(0)
+            closed = await call(engine, "cancel_jobs", visit=0)
+            return closed, await inline, await kit.ledger.list_keys()
+
+    closed, inline, keys = run(body())
+    assert closed.structured_content is not None
+    assert closed.structured_content["drained_calls"] == 1
+    assert closed.structured_content["abandoned_calls"] == 0
+    assert not inline.is_error
+    assert keys == ["released"]
 
 
 def test_a_call_still_running_at_the_drain_timeout_has_its_writes_dropped() -> None:
