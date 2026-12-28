@@ -596,7 +596,7 @@ def _worker(pack: DataSciencePack, scripts: VisitScripts, kind: RuntimeKind) -> 
             str(spec.mcp_url), spec.token, denials=AGENTGATEWAY_DENIALS, jobs=HTTP_JOBS
         )
 
-    def runtime(bus: EventBus) -> AgentRuntime:
+    def runtime(bus: EventBus, spec: PhaseSpec) -> AgentRuntime:
         return ScriptedRuntime(scripts, RUNTIME_BUILDERS[kind](open_session, bus))
 
     app = create_app(PhaseRunService(runtime, wiring.hooks))

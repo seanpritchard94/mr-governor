@@ -63,7 +63,14 @@ from governor_core.ports.launcher import (
     StubToolServerLauncher,
     ToolServerLauncher,
 )
-from governor_core.ports.monitor import MONITOR_PORT, Monitor, SpanKind
+from governor_core.ports.monitor import (
+    MONITOR_PORT,
+    AsgiApp,
+    Monitor,
+    NoopMonitor,
+    SpanKind,
+    traced_asgi,
+)
 from governor_core.ports.run_store import RUN_STORE_PORT, InMemoryRunStore, RunStore
 from governor_core.ports.tools import ToolSession
 from governor_core.questions import QuestionCatalog, core_question_catalog
@@ -171,6 +178,11 @@ class EngineService:
     app: Starlette
     manager: RunManager | None
     report: StartupReport | None = None
+    monitor: Monitor = field(default_factory=NoopMonitor)
+
+    def served(self) -> AsgiApp:
+        """The app as the entrypoint serves it: with server tracing when the monitor has it."""
+        return traced_asgi(self.monitor, self.app)
 
 
 def _ssl_context(settings: EngineSettings) -> ssl.SSLContext | bool:
@@ -361,7 +373,7 @@ def wire(
     registries = registries or Registries()
     monitor = adapters.resolve(registries.monitor, settings.monitor)
     if settings.domain is None:
-        return EngineService(settings, build_app(None), None)
+        return EngineService(settings, build_app(None), None, monitor=monitor)
     if settings.worker_url is None:
         raise ConfigurationError("GOVERNOR_WORKER_URL is required when a domain is configured")
     domain = adapters.resolve(registries.domain, settings.domain)
@@ -487,7 +499,7 @@ def wire(
         shared_tools=engine.list_shared_tools,
         operator_key=operator_key,
     )
-    return EngineService(settings, app, manager)
+    return EngineService(settings, app, manager, monitor=monitor)
 
 
 def build() -> EngineService:

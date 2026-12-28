@@ -151,10 +151,12 @@ services:
       # in the target's policies, so the engine never holds the value).
       - {type: volume, source: fetch-key, target: /secrets/fetch, read_only: true}
     # The launcher also attaches it to each run's tool-server network.
+    # telemetry: the gateway exports its spans to Phoenix (plan 3.4).
     networks:
       control:
         ipv4_address: *gateway-control-ip
       provider: {}
+      telemetry: {}
       # guard-service's webhook and MCP hook (plan 6.4), and the decisions
       # listener guard-service's classifier calls.
       guard:
@@ -174,6 +176,8 @@ services:
         condition: service_healthy
       # Its hooks fail closed: no tool call or model call passes without it.
       guard-service:
+        condition: service_healthy
+      phoenix:
         condition: service_healthy
 
   agent-worker:
