@@ -1,4 +1,4 @@
-# 0015: Trace propagation
+# 0016: Trace propagation
 
 As of 2026-12-27. Subphase 3.4.
 

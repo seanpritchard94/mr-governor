@@ -4,6 +4,20 @@ A decision never grants anything (principle 3). Turning a probability into
 an action is a ``DecisionPolicy``'s job (Phase 5), not the client's and not
 the caller's inline code. Questions are data: named, versioned and reviewed
 like prompts.
+
+Failures are typed, so a fallback chain (plan 5.2) and a circuit breaker can
+match on them without knowing the vendor (decision record 0004):
+
+- :class:`DecisionRequestError`: the request itself is wrong (a caller or
+  configuration bug, such as an unknown model or a malformed question). It
+  says nothing about the dependency's health, so it does not trip a breaker.
+- :class:`DecisionUnavailableError`: the dependency could not answer (a
+  timeout, an unreachable gateway, a rate limit, an overloaded provider, an
+  answer the gateway could not translate). It trips the breaker and takes the
+  use's fallback.
+
+A refusal is neither: it is an answer, :class:`Refused`, inside a successful
+reply.
 """
 
 from __future__ import annotations
@@ -23,7 +37,10 @@ __all__ = [
     "DECISIONS_PORT",
     "Answer",
     "DecisionClient",
+    "DecisionError",
     "DecisionInput",
+    "DecisionRequestError",
+    "DecisionUnavailableError",
     "Distribution",
     "Probability",
     "Question",
@@ -87,7 +104,13 @@ class Distribution(FrozenModel):
 
 
 class Refused(FrozenModel):
-    """The model declined, or the gateway could not translate the request (a 502)."""
+    """The model declined to answer this question, inside a successful reply.
+
+    Only a decision API that can refuse returns one (OpenAI's, per question).
+    A gateway that cannot translate an upstream answer (agentgateway's
+    ``text/plain`` 502) is a :class:`DecisionUnavailableError`, not a refusal
+    (decision record 0004).
+    """
 
     kind: Literal["refused"] = "refused"
     question: str
@@ -97,12 +120,40 @@ class Refused(FrozenModel):
 type Answer = Annotated[Probability | Distribution | Refused, Field(discriminator="kind")]
 
 
+class DecisionError(Exception):
+    """A decision call failed: no answers came back.
+
+    ``status`` is the HTTP status, if a reply came. ``request_id`` is the
+    provider's request id, if the reply carried one, so the call can be
+    traced to the provider's own record.
+    """
+
+    def __init__(
+        self, message: str, *, status: int | None = None, request_id: str | None = None
+    ) -> None:
+        self.status = status
+        self.request_id = request_id
+        super().__init__(message)
+
+
+class DecisionRequestError(DecisionError):
+    """The request is wrong (a caller or configuration bug). Does not trip a breaker."""
+
+
+class DecisionUnavailableError(DecisionError):
+    """The dependency could not answer. Trips the breaker; take the use's fallback."""
+
+
 @runtime_checkable
 class DecisionClient(Protocol):
     async def decide(
         self, input: DecisionInput, questions: tuple[Question, ...]
     ) -> tuple[Answer, ...]:
-        """One answer per question, in the same order."""
+        """One answer per question, in the same order.
+
+        Raises :class:`DecisionRequestError` or
+        :class:`DecisionUnavailableError` when no answers came back.
+        """
         ...
 
 
