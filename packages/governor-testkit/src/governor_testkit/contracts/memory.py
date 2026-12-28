@@ -3,7 +3,9 @@
 A store that stores runs :class:`MemoryStoreContract`: it must honour
 idempotency keys, scopes, kinds and ``k``. The null store, which recalls
 nothing and refuses every write with ``MemoryUnavailableError`` (so the
-engine's outbox keeps the item), runs :class:`RefusingMemoryStoreContract`.
+engine's outbox keeps the item), runs :class:`RefusingMemoryStoreContract`. A store that can hand over
+everything it holds, the source of a migration (plan 4.5), also runs
+:class:`MemoryExportContract`.
 """
 
 from __future__ import annotations
@@ -11,15 +13,22 @@ from __future__ import annotations
 import pytest
 
 from governor_core.ports.memory import (
+    MemoryExport,
     MemoryHit,
     MemoryItem,
     MemoryQuery,
     MemoryStore,
     MemoryUnavailableError,
+    item_id,
 )
 from governor_testkit.contracts._support import run
 
-__all__ = ["MemoryStoreContract", "RefusingMemoryStoreContract", "memory_item"]
+__all__ = [
+    "MemoryExportContract",
+    "MemoryStoreContract",
+    "RefusingMemoryStoreContract",
+    "memory_item",
+]
 
 
 def memory_item(
@@ -57,9 +66,11 @@ class MemoryStoreContract(_Common):
                 MemoryQuery(scope="contract:a", text="leakage")
             )
 
-        item_id, hits = run(go())
-        assert item_id
-        assert [h.id for h in hits] == [item_id]
+        stored, hits = run(go())
+        # Every store derives the id from the idempotency key, so one item
+        # has one id whichever store holds it.
+        assert stored == item_id("run-1/Cleaning/1")
+        assert [h.id for h in hits] == [stored]
         assert hits[0].item == item
 
     def test_the_same_idempotency_key_returns_the_first_id(self, memory_store: MemoryStore) -> None:
@@ -96,3 +107,28 @@ class MemoryStoreContract(_Common):
             return len(hits)
 
         assert run(go()) == 2
+
+
+class MemoryExportContract:
+    """For a store that is also a :class:`~governor_core.ports.memory.MemoryExport`.
+    Mix it in beside :class:`MemoryStoreContract`, which provides the fixture."""
+
+    def test_export_hands_over_every_item_oldest_first(self, memory_store: MemoryStore) -> None:
+        assert isinstance(memory_store, MemoryExport)
+        exporter: MemoryExport = memory_store
+        items = [
+            memory_item("first", key="k1"),
+            memory_item("second", key="k2", scope="contract:b"),
+            memory_item("third", key="k3", kind="warning"),
+        ]
+
+        async def go() -> tuple[tuple[MemoryItem, ...], tuple[MemoryItem, ...]]:
+            empty = await exporter.export()
+            for item in items:
+                await memory_store.add(item)
+            await memory_store.add(memory_item("first again", key="k1"))
+            return empty, await exporter.export()
+
+        empty, exported = run(go())
+        assert empty == ()
+        assert list(exported) == items

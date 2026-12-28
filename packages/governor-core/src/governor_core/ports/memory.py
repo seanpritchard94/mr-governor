@@ -9,10 +9,16 @@ but it *refuses* writes with :class:`MemoryUnavailableError` rather than
 pretending to store them. The service then returns an error, and the
 engine's outbox keeps the item and retries later, so a misconfigured store
 loses no memory (architecture 7.5, "Write path").
+
+Item ids are derived from idempotency keys (:func:`item_id`), the same in
+every store, so one item has one id whichever backend holds it, and a
+``CompositeMemoryStore`` (``governor_core.memory_migration``) can write
+to two stores and get one answer.
 """
 
 from __future__ import annotations
 
+import hashlib
 from typing import Protocol, runtime_checkable
 
 from pydantic import Field, PositiveInt
@@ -24,13 +30,21 @@ from governor_core.types.json import JsonObject
 
 __all__ = [
     "MEMORY_PORT",
+    "MemoryExport",
     "MemoryHit",
     "MemoryItem",
     "MemoryQuery",
     "MemoryStore",
     "MemoryUnavailableError",
     "NullMemoryStore",
+    "item_id",
 ]
+
+
+def item_id(idempotency_key: str) -> str:
+    """The id of the item written with ``idempotency_key``: the same key, the same id,
+    in every store."""
+    return "mem-" + hashlib.sha256(idempotency_key.encode()).hexdigest()[:24]
 
 
 class MemoryItem(FrozenModel):
@@ -72,6 +86,17 @@ class MemoryStore(Protocol):
         ...
 
     async def search(self, query: MemoryQuery) -> tuple[MemoryHit, ...]: ...
+
+
+@runtime_checkable
+class MemoryExport(Protocol):
+    """A store that can hand over everything it holds, for a one-time copy into
+    another store during a migration (plan 4.5). Kept apart from
+    :class:`MemoryStore`, which callers use, because only a migration needs it."""
+
+    async def export(self) -> tuple[MemoryItem, ...]:
+        """Every stored item, oldest first."""
+        ...
 
 
 class NullMemoryStore:

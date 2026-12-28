@@ -71,6 +71,8 @@ def certs(tmp_path_factory: pytest.TempPathFactory) -> Path:
         ("agentgateway", "agentgateway"),
         ("phoenix", "phoenix"),
         ("mock-llm", "mock-llm"),
+        ("memory-service", "memory-service"),
+        ("mem0", "mem0"),
         # Launched tool servers are verified against one fixed name, whatever the run.
         ("tool-server", "tool-server.mrg.internal"),
     ],

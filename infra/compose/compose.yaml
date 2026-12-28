@@ -29,6 +29,11 @@ include:
   - path:
       - ../phoenix/compose.yaml
       - phoenix.override.yaml
+  # The Mem0 server memory-service migrates to (4.5), as infra/mem0 defines it,
+  # with its certificate from the stack's certs volume.
+  - path:
+      - ../mem0/compose.yaml
+      - mem0.override.yaml
 
 x-certs: &ca-cert
   type: volume
@@ -220,7 +225,9 @@ services:
   # Learned memory (plan 4.1): recall_memory and remember over MCP, behind the
   # gateway. It verifies each forwarded token against the engine's JWKS, takes
   # the scope from its mem_scope claim and redacts every write with Presidio
-  # before the filesystem store keeps it.
+  # before the filesystem store keeps it. During the migration to Mem0 (4.5)
+  # it writes every item to Mem0 as well, recalls from the filesystem store
+  # (Mem0 while that is down), and copies the existing items to Mem0 once.
   memory-service:
     build:
       context: ../..
@@ -231,16 +238,18 @@ services:
       GOVERNOR_TLS__CERTFILE: /certs/self/tls.crt
       GOVERNOR_TLS__KEYFILE: /certs/self/tls.key
       GOVERNOR_STORE: '{"adapter": "fs", "options": {"root": "/memory"}}'
+      GOVERNOR_MIGRATE_TO: '{"store": {"adapter": "mem0", "options": {"base_url": "https://mem0:8443", "ca_bundle": "/certs/ca/ca.crt"}}}'
       GOVERNOR_GUARD: '{"adapter": "presidio"}'
       GOVERNOR_TOKENS: '{"jwks_url": "https://engine:8443/.well-known/jwks.json", "issuer": "https://engine:8443", "audience": "mcp-gateway", "ca_file": "/certs/ca/ca.crt"}'
     volumes:
       - memory:/memory
       - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: memory-service}}
       - *ca-cert
-    # Only the gateway calls it, and it calls only the engine (for the JWKS);
-    # the network is internal, so it has no route out (plan 2.5's rule for
-    # ds-tools, README.md).
-    networks: [memory]
+    # Only the gateway calls it, and it calls only the engine (for the JWKS)
+    # and Mem0; both networks are internal, so it has no route out (plan 2.5's
+    # rule for ds-tools, README.md). It does not wait for Mem0: memory works
+    # with Mem0 stopped (4.5).
+    networks: [memory, mem0-store]
     depends_on: *after-init
 
   # The tool-server images. The engine's launcher starts one container per

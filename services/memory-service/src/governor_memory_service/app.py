@@ -11,6 +11,7 @@ the engine's catalog token can list them (architecture 7.2).
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import mcp_types as types
@@ -23,6 +24,7 @@ from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from governor_memory_service.auth import TokenError, TokenVerifier, bearer_token
+from governor_memory_service.background import BackgroundTask
 from governor_memory_service.tools import MemoryTools
 
 __all__ = ["HEALTH_PATH", "SERVER_NAME", "TokenGate", "build_app", "build_server"]
@@ -75,9 +77,15 @@ class TokenGate:
 
 
 def build_app(
-    tools: MemoryTools, *, verifier: TokenVerifier, mcp_path: str = "/mcp", version: str = ""
+    tools: MemoryTools,
+    *,
+    verifier: TokenVerifier,
+    mcp_path: str = "/mcp",
+    version: str = "",
+    background: Callable[[], Awaitable[object]] | None = None,
 ) -> Starlette:
-    """The service's app. The MCP SDK's session manager runs in its lifespan."""
+    """The service's app. The MCP SDK's session manager runs in its lifespan, and
+    ``background`` (the one-time memory copy) starts once the app has started."""
 
     async def health(request: Request) -> Response:
         return JSONResponse({"status": "ok", "server": SERVER_NAME})
@@ -90,4 +98,6 @@ def build_app(
         custom_starlette_routes=[Route(HEALTH_PATH, health, methods=["GET"])],
     )
     app.add_middleware(TokenGate, verifier=verifier, path=mcp_path)
+    if background is not None:
+        app.add_middleware(BackgroundTask, start=background)
     return app

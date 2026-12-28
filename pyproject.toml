@@ -90,12 +90,12 @@ explicit_package_bases = true
 exclude = ["^spikes/", "^templates/", "^domains/[^/]+/evals/phoenix/code/"]
 
 # ds-tools' ML stack ships without type information (GOVERNOR's list), and so
-# does Presidio (guard-presidio).
+# do Presidio (guard-presidio) and Mem0 (memory-mem0's server).
 # xgboost is typed but does not re-export its estimators, so its imports are
 # checked as attr-defined there instead.
 [[tool.mypy.overrides]]
 module = [
-    "catboost.*", "imblearn.*", "lightgbm.*", "optuna.*", "pmdarima.*", "prophet.*",
+    "catboost.*", "imblearn.*", "lightgbm.*", "mem0.*", "optuna.*", "pmdarima.*", "prophet.*",
     "presidio_analyzer.*", "pytabkit.*", "scipy.*", "sklearn.*", "statsmodels.*",
 ]
 ignore_missing_imports = true

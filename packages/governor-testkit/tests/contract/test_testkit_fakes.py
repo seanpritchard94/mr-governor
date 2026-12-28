@@ -19,7 +19,7 @@ from governor_core.ports.tools import ToolSession
 from governor_testkit.contracts.call_log import CallLogContract, MakeCallLog
 from governor_testkit.contracts.credentials import CredentialIssuerContract
 from governor_testkit.contracts.decisions import CONTRACT_QUESTIONS, DecisionClientContract
-from governor_testkit.contracts.memory import MemoryStoreContract
+from governor_testkit.contracts.memory import MemoryExportContract, MemoryStoreContract
 from governor_testkit.contracts.model import CONTRACT_TOOL, ModelClientContract
 from governor_testkit.contracts.monitor import MonitorContract
 from governor_testkit.contracts.run_store import RunStoreContract
@@ -123,7 +123,7 @@ class TestScriptedDecisionClient(DecisionClientContract):
         )
 
 
-class TestInMemoryMemoryStore(MemoryStoreContract):
+class TestInMemoryMemoryStore(MemoryStoreContract, MemoryExportContract):
     @pytest.fixture
     def memory_store(self) -> MemoryStore:
         return InMemoryMemoryStore()

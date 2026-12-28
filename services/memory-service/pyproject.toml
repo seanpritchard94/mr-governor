@@ -12,6 +12,7 @@ dependencies = [
     # composition root resolves them; nothing imports them).
     "governor-guard-presidio",
     "governor-memory-fs",
+    "governor-memory-mem0",
     "httpx2>=2.18.2",
     "mcp>=2.4.1,<3",
     "pydantic>=2.14.4,<3",
@@ -30,6 +31,7 @@ governor-guard-presidio = { workspace = true }
 governor-identity-local = { workspace = true }
 governor-mcp-kit = { workspace = true }
 governor-memory-fs = { workspace = true }
+governor-memory-mem0 = { workspace = true }
 governor-testkit = { workspace = true }
 
 [build-system]

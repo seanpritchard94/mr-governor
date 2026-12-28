@@ -18,6 +18,7 @@ root_packages =
     governor_llm_anthropic
     governor_mcp_kit
     governor_memory_fs
+    governor_memory_mem0
     governor_memory_service
     governor_monitor_phoenix
     governor_mrg_cli
@@ -50,6 +51,7 @@ forbidden_modules =
     governor_launcher_docker
     governor_llm_anthropic
     governor_memory_fs
+    governor_memory_mem0
     governor_memory_service
     governor_monitor_phoenix
     governor_mrg_cli
@@ -79,6 +81,7 @@ source_modules =
     governor_launcher_docker
     governor_llm_anthropic
     governor_memory_fs
+    governor_memory_mem0
     governor_monitor_phoenix
     governor_runstore_fs
     governor_runtime_pydantic_ai
@@ -96,6 +99,7 @@ forbidden_modules =
     governor_launcher_docker
     governor_llm_anthropic
     governor_memory_fs
+    governor_memory_mem0
     governor_memory_service
     governor_monitor_phoenix
     governor_mrg_cli
