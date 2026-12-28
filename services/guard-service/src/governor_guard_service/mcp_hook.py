@@ -18,11 +18,13 @@ not, so guard-service is on the path of every tool call.
   whose ``risky`` flag is missing counts as risky: the gateway drops a
   metadata key whose expression fails.
 
-``tools/call`` responses: **G1** screens every string of every content block
-(text, an embedded resource's text, a link's name and description; not the
-block type, MIME types or base64 bytes) and of the structured content. On the Anthropic wire the request
-webhook never sees tool results (decision record 0018), so this is where G1
-screens them for both wire protocols, once per result.
+``tools/call`` responses: **G1**, then **G2**, screen every string of every
+content block (text, an embedded resource's text, a link's name and
+description; not the block type, MIME types or base64 bytes) and of the
+structured content. On the Anthropic wire the request webhook never sees
+tool results (decision record 0018), so this is where G1 screens them for
+both wire protocols, once per result, and where G2 (secrets and personal
+data on their way to the model's provider, plan 6.2) does.
 
 Other methods pass; ``tools/list`` (G7) is plan 6.6's. Any failure refuses
 (fail closed); the gateway also fails closed when the hook is unreachable
@@ -184,10 +186,19 @@ class McpHook:
         leaves = _string_leaves(result.get("content"), skip=_NOT_TEXT) + _string_leaves(
             result.get("structuredContent")
         )
-        items = [Item(GuardPoint.INBOUND_CONTEXT, leaf.text) for leaf in leaves]
-        results = await self._screener.screen(items, sub=sub, deadline=self._screener.deadline())
-        _refuse_blocks(results)
-        return json.dumps(result).encode() if _apply(leaves, results) else None
+        # G1, then G2 on what G1 left: a result reaches the model inside the
+        # next request, whose webhook does not see it on the Anthropic wire
+        # (decision record 0018), so this is G2's only look at it too. In
+        # turn, not together, so G2 screens G1's redaction and the two never
+        # rewrite one string in different ways. One budget covers both.
+        deadline = self._screener.deadline()
+        changed = False
+        for point in (GuardPoint.INBOUND_CONTEXT, GuardPoint.LLM_REQUEST):
+            items = [Item(point, leaf.text) for leaf in leaves]
+            results = await self._screener.screen(items, sub=sub, deadline=deadline)
+            _refuse_blocks(results)
+            changed = _apply(leaves, results) or changed
+        return json.dumps(result).encode() if changed else None
 
 
 def _parse(raw: bytes) -> Json:
@@ -205,10 +216,12 @@ def _refuse_blocks(results: list[ItemResult]) -> None:
 
 
 def _apply(leaves: list[_Leaf], results: list[ItemResult]) -> bool:
+    """Put each redaction back in place (and in the leaf, for a later point)."""
     changed = False
     for leaf, result in zip(leaves, results, strict=True):
         if result.redacted is not None:
             leaf.put(result.redacted)
+            leaf.text = result.redacted
             changed = True
     return changed
 

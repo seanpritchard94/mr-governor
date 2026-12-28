@@ -12,8 +12,9 @@ root_packages =
     governor_engine
     governor_example
     governor_gateway_agentgateway
-    governor_guard_service
     governor_guard_presidio
+    governor_guard_rules
+    governor_guard_service
     governor_identity_local
     governor_launcher_docker
     governor_llm_anthropic
@@ -46,8 +47,9 @@ forbidden_modules =
     governor_engine
     governor_example
     governor_gateway_agentgateway
-    governor_guard_service
     governor_guard_presidio
+    governor_guard_rules
+    governor_guard_service
     governor_identity_local
     governor_launcher_docker
     governor_llm_anthropic
@@ -77,6 +79,7 @@ source_modules =
     governor_example
     governor_gateway_agentgateway
     governor_guard_presidio
+    governor_guard_rules
     governor_identity_local
     governor_launcher_docker
     governor_llm_anthropic
@@ -93,8 +96,9 @@ forbidden_modules =
     governor_engine
     governor_example
     governor_gateway_agentgateway
-    governor_guard_service
     governor_guard_presidio
+    governor_guard_rules
+    governor_guard_service
     governor_identity_local
     governor_launcher_docker
     governor_llm_anthropic

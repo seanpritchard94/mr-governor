@@ -71,8 +71,9 @@ class GuardContext:
 def register_in_tree_guards(registry: Registry[Guard], context: GuardContext) -> None:
     """Register the guards that guard-service builds itself, with what they need.
 
-    None yet: 6.2's deterministic guards and Presidio arrive as
-    ``governor.guard`` adapters, and 6.3 registers its decision-model and judge
+    None yet. The deterministic guards (``regex``, ``size-limit``) and
+    Presidio (``presidio``) are ``governor.guard`` adapters that need nothing
+    from the root (plan 6.2); 6.3 registers its decision-model and judge
     guards here, with ``context.require_decisions(name)`` as their client.
     """
 

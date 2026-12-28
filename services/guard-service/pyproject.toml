@@ -12,6 +12,10 @@ dependencies = [
     # chat model goes through llm-anthropic to the gateway's LLM listener.
     "governor-decisions-api",
     "governor-decisions-llm-judge",
+    # The deterministic guards and Presidio (plan 6.2), found by entry point
+    # and selected by GOVERNOR_CHAINS.
+    "governor-guard-presidio",
+    "governor-guard-rules",
     "governor-llm-anthropic",
     "governor-monitor-phoenix",
     # agentgateway's MCP guardrail hook is gRPC (ExtMcp, decision record 0002).
@@ -38,6 +42,8 @@ dev = [
 governor-core = { workspace = true }
 governor-decisions-api = { workspace = true }
 governor-decisions-llm-judge = { workspace = true }
+governor-guard-presidio = { workspace = true }
+governor-guard-rules = { workspace = true }
 governor-llm-anthropic = { workspace = true }
 governor-monitor-phoenix = { workspace = true }
 governor-testkit = { workspace = true }

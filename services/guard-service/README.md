@@ -8,7 +8,7 @@ The guard chains, outside the worker (architecture 7.6, plan 6.1; [decision reco
 |----------|--------|------|
 | HTTPS `POST /request` | agentgateway's LLM listener, before the model | G1 (inbound context) and G2 (LLM request) on every untrusted fragment of every turn |
 | HTTPS `POST /response` | agentgateway's LLM listener, after the model | G3 (LLM response) on every choice |
-| gRPC `agentgateway.dev.ext_mcp.ExtMcp` (`GOVERNOR_GRPC_PORT`, 9443) | agentgateway's MCP listener (`mcpGuardrails`, `kind: remote`) | `tools/call` requests: G2 on every string argument, G4 on risky calls. `tools/call` results: G1 on every text block and structured string |
+| gRPC `agentgateway.dev.ext_mcp.ExtMcp` (`GOVERNOR_GRPC_PORT`, 9443) | agentgateway's MCP listener (`mcpGuardrails`, `kind: remote`) | `tools/call` requests: G2 on every string argument, G4 on risky calls. `tools/call` results: G1, then G2 on what G1 left, on every text block and structured string (on the Anthropic wire the request webhook never sees tool results, so this is G2's only look at them) |
 | HTTPS `PUT /v1/provenance`, `POST /v1/provenance/release` | the engine | each visit's trusted instruction sections, by `sub` |
 | HTTPS `GET /healthz` | the container's health probe | |
 
@@ -37,7 +37,20 @@ GOVERNOR_CHAINS='{"g1": [{"name": "rules", "guard": {"adapter": "<a governor.gua
 GOVERNOR_DECISIONS='{"primary": {"adapter": "decisions-api", "options": {...}}, "judge": {"adapter": "llm-judge", "options": {...}}}'
 ```
 
-`GOVERNOR_DECISIONS` builds the decision fallback chain (plan 5.2), each link under its own `Monitoring` decorator (`GOVERNOR_MONITOR`), failing closed. `wiring.register_in_tree_guards` is where 6.3 registers its classifier and judge guards with that client. No guard adapter ships yet: 6.2 adds the deterministic guards and Presidio, so the compose stack configures no chain and the gateway does not call the service until 6.4.
+`GOVERNOR_DECISIONS` builds the decision fallback chain (plan 5.2), each link under its own `Monitoring` decorator (`GOVERNOR_MONITOR`), failing closed. `wiring.register_in_tree_guards` is where 6.3 registers its classifier and judge guards with that client.
+
+## The reference chains
+
+The guard adapters installed in the image: `size-limit` and `regex` ([`guard-rules`](../../adapters/guard-rules/README.md)) and `presidio` ([`guard-presidio`](../../adapters/guard-presidio/README.md)). The compose stack's `GOVERNOR_CHAINS` (plan 6.2, [decision record 0020](../../docs/decisions/0020-deterministic-guards.md)), cheap to expensive, every link in shadow mode:
+
+| Point | Links | What an enforced link would do |
+|-------|-------|--------------------------------|
+| G1 | `size` (200,000 characters), `injection-markers` (regex) | block an oversized item, chat template tokens, `[INST]` and "ignore previous instructions" |
+| G2 | `size` (200,000), `secrets` (regex), `pii` (Presidio, 2 s timeout) | redact keys and personal data: in place in tool arguments and results (MCP hook), as a 403 on a model request (the webhook never masks) |
+| G3 | `size` (100,000), `secrets` (regex) | reject a model answer that holds a key (403) |
+| G4 | none until 6.3 | a risky call is refused |
+
+G6 (final outputs) takes the same `secrets` and `pii` links; 6.5 gives it a caller. `tests/unit/test_reference_chains.py` wires the stack's own setting with the real adapters and shows what each point catches once its links enforce (6.4 promotes them).
 
 ## The ExtMcp messages
 
@@ -54,5 +67,5 @@ tmp=$(mktemp -d) && mkdir -p "$tmp/governor_guard_service/_proto" \
 
 ## Tests
 
-- `tests/unit/`: the webhook and provenance API through the app, the MCP hook (and its gRPC server over TLS), provenance, and the composition root, including the decision seam 6.3 plugs into.
+- `tests/unit/`: the webhook and provenance API through the app, the MCP hook (and its gRPC server over TLS), provenance, the composition root, including the decision seam 6.3 plugs into, and the stack's reference chains with the real adapters.
 - `tests/gateway/`: guard-service in this process over TLS, behind the pinned agentgateway in Docker, on both wire protocols and the MCP listener. Run with `MRG_GUARD_GATEWAY=1 uv run pytest services/guard-service/tests/gateway` (needs Docker and openssl).

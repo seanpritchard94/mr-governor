@@ -347,7 +347,7 @@ Every guard point is enforced outside the agent worker:
 | Point | Threat | Enforced at |
 |-------|--------|-------------|
 | G1 Inbound context (README, tool results, recalled memory) | Indirect prompt injection | LLM-gateway request guard (all of it reaches the model inside the next request), which screens each item once, using cached verdicts; tool results (and memory recalls) at the MCP guardrail hook, because the request webhook does not see tool results on every wire ([decision 0018](../decisions/0018-guard-service.md)) |
-| G2 LLM request | Secrets and PII leaving the system | LLM-gateway request guard; tool-call arguments at the MCP guardrail hook, which alone sees them ([decision 0002](../decisions/0002-spike-s2-agentgateway-llm.md)) |
+| G2 LLM request | Secrets and PII leaving the system | LLM-gateway request guard; tool-call arguments at the MCP guardrail hook, which alone sees them ([decision 0002](../decisions/0002-spike-s2-agentgateway-llm.md)), and tool results there too, after G1 ([decision 0020](../decisions/0020-deterministic-guards.md)) |
 | G3 LLM response | Unsafe content, out-of-policy tool arguments | LLM-gateway response guard, then the role policy, then Pydantic schemas in the tool server |
 | G4 Tool authorization | Calling tools outside the role | MCP gateway role policy (section 7.1); risky calls also get a decision-model check through the MCP guardrail hook |
 | G5 Memory write | Memory poisoning, personal data kept across runs | memory-service: redaction, then screening (section 7.5) |

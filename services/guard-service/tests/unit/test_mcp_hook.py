@@ -1,4 +1,4 @@
-"""The MCP guardrail hook: G2 on arguments, G4 on risky calls, G1 on results; and its gRPC server."""
+"""The MCP guardrail hook: G2 on arguments, G4 on risky calls, G1 then G2 on results; and its gRPC server."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import grpc
 import pytest
 from google.protobuf import struct_pb2
 
-from governor_core.ports.guard import GuardInput, GuardPoint
+from governor_core.ports.guard import Allow, GuardInput, GuardPoint, Redact, Verdict
 from governor_guard_service._proto import ext_mcp_pb2 as pb
 from governor_guard_service.mcp_hook import EXT_MCP_SERVICE
 from governor_guard_service.server import grpc_server
@@ -155,7 +155,7 @@ def test_unparseable_params_are_refused(guard: Guarded, make_service: Factory) -
     assert outcome(run(hook.check_request(request))) == "error"
 
 
-def test_tool_results_are_screened_at_g1(guard: Guarded, make_service: Factory) -> None:
+def test_tool_results_are_screened_at_g1_then_g2(guard: Guarded, make_service: Factory) -> None:
     hook = make_service(guard).hook
     result = {
         "content": [{"type": "text", "text": "rows: 3"}, {"type": "image", "data": "..."}],
@@ -163,10 +163,48 @@ def test_tool_results_are_screened_at_g1(guard: Guarded, make_service: Factory) 
         "isError": False,
     }
     assert outcome(run(hook.check_response(call_response(result)))) == "pass"
-    assert sorted((i.point, i.content) for i in guard.seen) == [
-        (GuardPoint.INBOUND_CONTEXT, "fine"),
+    assert [(i.point, i.content) for i in guard.seen] == [
         (GuardPoint.INBOUND_CONTEXT, "rows: 3"),
+        (GuardPoint.INBOUND_CONTEXT, "fine"),
+        (GuardPoint.LLM_REQUEST, "rows: 3"),
+        (GuardPoint.LLM_REQUEST, "fine"),
     ]
+
+
+def test_g2_screens_a_result_after_g1s_redaction(make_service: Factory) -> None:
+    """G1 redacts one word and G2 another: both land, and G2 saw G1's text."""
+
+    class ByPoint:
+        def __init__(self) -> None:
+            self.seen: list[GuardInput] = []
+
+        async def check(self, input: GuardInput) -> Verdict:
+            self.seen.append(input)
+            word = "alpha" if input.point is GuardPoint.INBOUND_CONTEXT else "beta"
+            if word in input.content:
+                return Redact(content=input.content.replace(word, "[x]"))
+            return Allow()
+
+        BLOCK = SECRET = MASK = "unused"
+
+    guard = ByPoint()
+    hook = make_service(guard).hook
+    result = {"content": [{"type": "text", "text": "alpha beta"}]}
+    response = run(hook.check_response(call_response(result)))
+    assert outcome(response) == "mutated"
+    assert json.loads(response.mutated) == {"content": [{"type": "text", "text": "[x] [x]"}]}
+    assert [(i.point, i.content) for i in guard.seen] == [
+        (GuardPoint.INBOUND_CONTEXT, "alpha beta"),
+        (GuardPoint.LLM_REQUEST, "[x] beta"),
+    ]
+
+
+def test_a_tool_result_with_no_g2_chain_is_refused(guard: Guarded, make_service: Factory) -> None:
+    hook = make_service(guard, points=(GuardPoint.INBOUND_CONTEXT,)).hook
+    result = {"content": [{"type": "text", "text": "rows: 3"}]}
+    response = run(hook.check_response(call_response(result)))
+    assert outcome(response) == "error"
+    assert "g2" in response.error.reason
 
 
 def test_every_text_of_every_block_is_screened(guard: Guarded, make_service: Factory) -> None:
@@ -183,7 +221,7 @@ def test_every_text_of_every_block_is_screened(guard: Guarded, make_service: Fac
         ]
     }
     assert outcome(run(hook.check_response(call_response(result)))) == "pass"
-    assert sorted(i.content for i in guard.seen) == sorted(
+    assert sorted(i.content for i in guard.seen if i.point is GuardPoint.INBOUND_CONTEXT) == sorted(
         ["file:///r.md", "doc", "file:///x", "x", "about x"]
     )
     blocked = {"content": [{"type": "resource", "resource": {"uri": "u", "text": guard.BLOCK}}]}

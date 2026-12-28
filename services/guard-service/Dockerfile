@@ -5,6 +5,9 @@
 #
 #   make images PROJECTS=services/guard-service
 #
+# Presidio's spaCy model is part of the environment, and tldextract uses the
+# public suffix list it ships, so no guard reaches the network.
+#
 # The final image holds only the service's virtual environment, runs as a
 # non-root user, and reports healthy while GET /healthz on $PORT answers 2xx.
 # The probe ignores any HTTP(S)_PROXY settings, which would send it to the
@@ -39,10 +42,13 @@ ENV PATH="/app/.venv/bin:${PATH}" \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PORT=8080 \
-    GOVERNOR_PORT=8080
+    GOVERNOR_PORT=8080 \
+    TLDEXTRACT_PUBLIC_SUFFIX_LIST_URLS="" \
+    TLDEXTRACT_CACHE=/tmp/tldextract
 WORKDIR /app
 USER 10001:10001
 EXPOSE 8080 9443
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --start-interval=1s --retries=3 \
+# A chain with Presidio loads its spaCy model at start, which takes seconds.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --start-interval=1s --retries=3 \
     CMD ["python", "-m", "governor_guard_service.healthcheck"]
 CMD ["python", "-m", "governor_guard_service"]

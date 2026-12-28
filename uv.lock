@@ -22,6 +22,7 @@ members = [
     "governor-example",
     "governor-gateway-agentgateway",
     "governor-guard-presidio",
+    "governor-guard-rules",
     "governor-guard-service",
     "governor-identity-local",
     "governor-launcher-docker",
@@ -1380,6 +1381,35 @@ requires-dist = [
 dev = [{ name = "governor-testkit", editable = "packages/governor-testkit" }]
 
 [[package]]
+name = "governor-guard-rules"
+version = "0.1.0"
+source = { editable = "adapters/guard-rules" }
+dependencies = [
+    { name = "governor-core" },
+    { name = "pydantic" },
+    { name = "regex" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "governor-testkit" },
+    { name = "types-regex" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "governor-core", editable = "packages/governor-core" },
+    { name = "pydantic", specifier = ">=2.14.4,<3" },
+    { name = "regex", specifier = ">=2024.11.6" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "governor-testkit", editable = "packages/governor-testkit" },
+    { name = "types-regex", specifier = ">=2024.11.6" },
+]
+
+[[package]]
 name = "governor-guard-service"
 version = "0.1.0"
 source = { editable = "services/guard-service" }
@@ -1387,6 +1417,8 @@ dependencies = [
     { name = "governor-core" },
     { name = "governor-decisions-api" },
     { name = "governor-decisions-llm-judge" },
+    { name = "governor-guard-presidio" },
+    { name = "governor-guard-rules" },
     { name = "governor-llm-anthropic" },
     { name = "governor-monitor-phoenix" },
     { name = "grpcio" },
@@ -1411,6 +1443,8 @@ requires-dist = [
     { name = "governor-core", editable = "packages/governor-core" },
     { name = "governor-decisions-api", editable = "adapters/decisions-api" },
     { name = "governor-decisions-llm-judge", editable = "adapters/decisions-llm-judge" },
+    { name = "governor-guard-presidio", editable = "adapters/guard-presidio" },
+    { name = "governor-guard-rules", editable = "adapters/guard-rules" },
     { name = "governor-llm-anthropic", editable = "adapters/llm-anthropic" },
     { name = "governor-monitor-phoenix", editable = "adapters/monitor-phoenix" },
     { name = "grpcio", specifier = ">=1.76" },
@@ -4582,6 +4616,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/ce/c7/6e1cda39a53d77b01199ff9d452847e16fe97783fa7ed6ab123803e482ff/types_pyyaml-6.0.12.20261226.tar.gz", hash = "sha256:bc72ae110960900c6538e9c1e734d8a79f322479984ed85a1dbd4e0198da20b1", size = 19596, upload-time = "2026-12-26T07:55:49.888Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e2/8c/26e67abaa05f50c0c69504cbc78450a9d0ac9421959c62bd2c2fcf206f5f/types_pyyaml-6.0.12.20261226-py3-none-any.whl", hash = "sha256:2d7464f60c2ebd63502e8498f3d5dd04c5eb36b22bf2610855ca9a73ed5809c3", size = 21583, upload-time = "2026-12-26T07:55:49.089Z" },
+]
+
+[[package]]
+name = "types-regex"
+version = "2026.12.28.20261227"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/80/1c/68352f6c9d52a239964bf1a683e0c3da4e7b9a6b0d16165f503e6f6835a7/types_regex-2026.12.28.20261227.tar.gz", hash = "sha256:3262bfc25470c0a33247b3a27b7f42605e6fd0a4181bcceaf174034a66becf45", size = 15228, upload-time = "2026-12-27T07:55:49.41Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/af/21/c92601fa107194f0bb5c8b1a728f066ea878388e38b8e90161bf381e4054/types_regex-2026.12.28.20261227-py3-none-any.whl", hash = "sha256:dccafadac9448796f5685b07fc277468728fb5359b5c6447789c263e8992cead", size = 11268, upload-time = "2026-12-27T07:55:48.619Z" },
 ]
 
 [[package]]
