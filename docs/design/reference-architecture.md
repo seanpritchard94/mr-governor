@@ -292,7 +292,7 @@ Jev and decision models from several other vendors serve this API. agentgateway 
 **Caveats**
 
 - Decision models give no explanation. Where a rationale is needed, such as the audit record of a blocked transition, escalate to the LLM judge.
-- The Decisions API can return a refusal. Jev's native format cannot, and agentgateway reports a refused translation as a 502. Both count as `Refused`.
+- The Decisions API can return a refusal. Jev's native format cannot. When agentgateway cannot translate an upstream answer it returns a 502, which counts as a failure, not as `Refused`, because on the wire it cannot be told apart from any other unparseable answer ([decision 0004](../decisions/0004-spike-s4-decision-model.md)).
 - Through agentgateway's translation, Jev does not accept image input, and long inputs run in a slower, less accurate mode. Guards should send the relevant excerpt rather than a whole transcript.
 - As of agentgateway's October 2026 announcement, Decisions support was on `main` and in nightly builds. Pin a release that includes it.
 

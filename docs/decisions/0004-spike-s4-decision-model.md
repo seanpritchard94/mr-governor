@@ -1,12 +1,12 @@
 # 0004. Spike S4: decision model access
 
-**Status:** Provisional, needs a key to finish · **Date:** 2026-12-27 · **Spike:** S4 (plan 0.2) · **Feeds:** 5.1, and through it 5.4, 5.7 and 6.3
+**Status:** Accepted (measured 2026-12-28 UTC, the evening of 2026-12-27 locally) · **Date:** 2026-12-27 · **Spike:** S4 (plan 0.2) · **Feeds:** 5.1, and through it 5.4, 5.7 and 6.3
 
 ## Context
 
 Architecture section 7.3 puts decision models behind the `DecisionClient` port. The reference adapter, `DecisionsApiClient`, calls the Decisions API on the LLM gateway's `/v1/decisions` route, and section 11 makes TypeSafe's Jev the first binding. Spike S4 asks which endpoint we use for Jev (TypeSafe, OpenRouter or AIMLAPI), how fast it answers a guard-sized input, how it refuses, and what it costs.
 
-This record is desk research. There were no API keys, and creating accounts or entering credentials was out of scope. Every figure below comes from the providers' public documentation, pricing pages and status pages, or from independent benchmarks, all read on 2026-12-27. None of it is our own measurement. The [latency script](../../spikes/s4-decision-model/README.md) is ready for a human to run once a key exists (see [To finish](#to-finish)).
+The record began as desk research, with no API keys: the comparison below comes from the providers' public documentation, pricing pages and status pages, or from independent benchmarks, all read on 2026-12-27. The spike was then finished with a real TypeSafe key: two runs of the [latency script](../../spikes/s4-decision-model/README.md) of 200 guard-sized calls each, one to TypeSafe directly and one through agentgateway v1.8.1's `typesafe` preset, plus error probes that cost nothing (see [Results](#results)). The measurements confirm the decision and change one consequence, the 502 mapping.
 
 A guard-sized input is 1,000 to 2,000 tokens: one new item (a README excerpt, a tool result, a memory write) plus one or two questions, as section 7.3 tells guards to send.
 
@@ -51,9 +51,9 @@ No provider publishes a latency figure for Jev that we can rely on. Independent 
 | themsquared/jev-benchmark (`jev-latest`) | about 413 tokens | 60 | 422 ms | 542 ms | | 0 (one transient failure during development) |
 | themsquared/jev-benchmark (`jev-preview`) | about 413 tokens | 60 | 379 ms | 484 ms | | 0 |
 
-A figure of 70 to 500 ms per call also circulates; AIMLAPI attributes it to the vendor, and we could not find its method. The spread between the two benchmarks is probably mostly network and region, which neither controls. Both used inputs smaller than a guard-sized one (413 to 765 tokens against 1,000 to 2,000), and TypeSafe says Jev slows as inputs grow, so our provisional expectation for a 1,500-token guard call, a p50 of 150 to 450 ms from the client plus agentgateway's hop, is an extrapolation and may be low. Only the keyed run answers the question as the plan asks it. Guard inputs stay in Jev's default mode: TypeSafe's default limits are 64k tokens per request and 32k per question, and OpenRouter says only text over about 32,000 bytes (roughly 8,000 tokens) runs in the slower long-context mode.
+A figure of 70 to 500 ms per call also circulates; AIMLAPI attributes it to the vendor, and we could not find its method. The spread between the two benchmarks is probably mostly network and region, which neither controls. Both used inputs smaller than a guard-sized one (413 to 765 tokens against 1,000 to 2,000), and TypeSafe says Jev slows as inputs grow, so our provisional expectation for a 1,500-token guard call, a p50 of 150 to 450 ms from the client plus agentgateway's hop, is an extrapolation and may be low. The keyed runs below replace that expectation: a p50 of 160 to 171 ms and a p99 of 245 to 252 ms at about 2,100 input tokens. Guard inputs stay in Jev's default mode: TypeSafe's default limits are 64k tokens per request and 32k per question, and OpenRouter says only text over about 32,000 bytes (roughly 8,000 tokens) runs in the slower long-context mode.
 
-## Decision (provisional)
+## Decision
 
 Use **TypeSafe directly, through agentgateway's `typesafe` preset**, and bind the exact version `jev-1.16.0`. Use the default endpoint `api.typesafe.ai`, unless data residency requires `api.us.typesafe.ai` (1.1x price).
 
@@ -64,7 +64,9 @@ Reasons:
 3. **Its data terms are the clearest.** The DPA rules out training, the US endpoint locks the processing region, and zero data retention is available to enterprise customers.
 4. **Jev 1.16 has long-term support.** Calibration records are per (question version, model) pair (section 7.3), so a model that stays fixed for 24 months keeps its calibration valid for longer.
 
-**Fallback: OpenRouter with zero data retention**, if a TypeSafe account cannot be had, or if zero data retention is required without an enterprise contract. It needs a custom agentgateway provider declaring the `systemOne` format, and the spike must first confirm how agentgateway translates OpenRouter's `refusal` answer, which native SystemOne does not have.
+The keyed runs confirm it: the preset works in v1.8.1 with the configuration in the spike README, adds about 10 ms at the median, and every one of the 400 timed calls succeeded (see [Results](#results)).
+
+**Fallback: OpenRouter with zero data retention**, if a TypeSafe account cannot be had, or if zero data retention is required without an enterprise contract. It needs a custom agentgateway provider declaring the `systemOne` format, and it was not run. The probes answer the open question about OpenRouter's `refusal` answer: v1.8.1's SystemOne parser accepts only `noul`, `choice` and `score`, so a `refusal` answer fails the whole request as a 502 (see [Error shapes seen](#error-shapes-seen)). Through agentgateway, OpenRouter's per-question refusals would therefore look exactly like a translation failure.
 
 **Rejected: AIMLAPI.** Its `/v1/decisions` route takes a SystemOne-style body, so agentgateway can neither translate to it nor pass the OpenAI shape through. Its data terms are not stated, requests may reach fallback providers, and its price is inconsistent across its own pages.
 
@@ -80,43 +82,71 @@ flowchart LR
 
 - **5.1, the `decisions-api` adapter:**
   - It speaks only the OpenAI Decisions shape, to agentgateway, and never SystemOne.
-  - **A 502 needs its body read.** Architecture section 7.3 (Caveats) and plan 5.1 both count agentgateway's 502 on a refused translation as `Refused`, but a 502 also means an upstream failure. Proposal: a refusal becomes `Refused` and gets the action on refusal that the use's `DecisionPolicy` sets (section 7.3, plan 5.4), which may escalate to the LLM judge or apply the fail mode, without counting against the circuit breaker. An upstream failure counts against the breaker and goes down the fallback chain for failures (section 7.3, plan 5.2). This changes that caveat and plan 5.1. Both are left as written until the keyed run captures the 502 body (and headers) that tell the two apart, which agentgateway does not document.
-  - **A refusal fails the whole request through the translation**, so every question in it loses its answer. Put questions in one request only if their uses share both the action on refusal and the fail mode (G1 and G3 both fail closed, so they can if their `DecisionPolicy` treats refusals alike).
+  - **The 502 mapping (measured; changes architecture 7.3 Caveats and plan 5.1).** Jev's native format has no refusal, so on the TypeSafe binding there is no refusal to report. The 502 that agentgateway's announcement calls a refused translation is the gateway failing to parse an upstream answer: a `text/plain` body `failed to process LLM response`, with no provider headers. On the wire it cannot be told apart from any other answer the parser does not know (a new answer type, OpenRouter's `refusal`, a malformed body). The adapter therefore maps it to a failure, not to `Refused`: it counts against the circuit breaker and goes down the fallback chain for failures (section 7.3, plan 5.2). That is the conservative choice, because a fail-closed use stays closed and the LLM judge still gets the question. `Refused` stays for a refusal answer inside a 200, which an API that can refuse (OpenAI's) returns per question; the TypeSafe binding never produces one.
+  - **Map the other statuses by origin, as measured.** Upstream errors pass through unchanged: TypeSafe's status (400 and 401 seen; 413, 422, 429 and 529 by its docs), its JSON body `{"detail": {"error_type": ..., "message": ...}}`, and its headers, including `x-typesafe-request-id`. The gateway's own errors differ: a body it cannot parse is a `text/plain` 400 (`failed to process LLM request: ...`), an unknown model is a JSON 404 (`"code": "model_not_found"`), and an upstream it cannot reach is a `text/plain` 503 (`connection refused`). An upstream 502 passes through with the upstream's body and headers. Proposal for 5.1, keyed on status: 400, 404, 413, 415 and 422 are caller or configuration bugs (fail the call and log loudly, without tripping the breaker); 401, 403, 429, 502, 503, 524, 529 and a timeout are failures that trip the breaker. Record `x-typesafe-request-id` on the `DECISION` span when present.
+  - **A failed translation fails the whole request**, so every question in it loses its answer. Put questions in one request only if their uses share the fail mode and the fallback (G1 and G3 both fail closed, so they can).
   - Record the `model` field of each response on the `DECISION` span. TypeSafe returns the model that answered, which can differ from the name sent.
-  - **Timeouts.** Provisional: 1 s per call on guard paths (the worst figure above is a 542 ms p95), to be replaced by the measured p99 plus margin. Because the published figures come from smaller inputs, do not adopt it before this record is accepted.
+  - **Timeouts (measured).** 1 s per call on guard paths, from the client through agentgateway. The measured p99 is 245 ms through the gateway and 252 ms direct, and the slowest of 400 calls took 814 ms, so 1 s is about four times the p99 and still clears the one outlier seen. The runs were from one machine in the US south-east at concurrency 1, on 2,100-token inputs; inputs near Jev's 32k-token per-question limit, or concurrent load, need their own measurement before a use relies on this figure.
   - **No retries in the adapter.** Sections 7.4 and 8 put retries, failover and rate limits at the gateway, so the adapter only times out, counts failures for its circuit breaker and falls back. TypeSafe's advice to retry 429 and 529 applies to agentgateway's configuration, not to the client.
 - **5.4, calibration:** bind exact versions such as `jev-1.16.0`, never `jev-latest` or `jev-preview`. An alias can move under a calibration record without any configuration change. The startup check should reject aliases for any use that has a calibration record.
 - **5.7, second binding:** agentgateway translates natively for OpenAI's and Gemini's decision models, and OpenRouter lists several more. S4 does not choose among them.
 - **6.3, classifier guards:** guard inputs are well inside Jev's default mode. Section 7.3's rule to send the relevant excerpt rather than a whole transcript stands, because inputs beyond the default limits need the long-context header and run slower and less accurately.
-- **Cost:** at 2,000 tokens a call, a million guard calls cost about $84 at TypeSafe's standard rate. Any budget concern is the LLM judge in the fallback chain, not Jev.
+- **Cost (measured):** about $0.000088 a call at TypeSafe's standard rate, for 2,100 input tokens (the two questions add about 600 tokens to the 1,500-token text). Output tokens (42 a call) are free. A million guard calls cost about $88. Any budget concern is the LLM judge in the fallback chain, not Jev.
+- **Metering, for 3.3:** agentgateway's access log records each decisions call's input and output tokens, the provider, and the requested and answering models. With no model catalog configured (as in these runs) it records no cost, so 3.3's catalog must price `typesafe` models for the gateway to meter Jev spend.
+- **Headers to strip, for the gateway configuration:** the passthrough forwards TypeSafe's Cloudflare headers (`set-cookie: __cf_bm=...`, `cf-ray`, `server: cloudflare`) to the client. They carry no secret, but the LLM listener should drop `set-cookie` from upstream responses so that no client keeps a provider cookie.
 - **Accounts:** one TypeSafe organization, with its key held by agentgateway only (section 7.4), never by a worker.
-- **What this record does not settle.** It merges provisional. Its open measurements (latency on guard-sized inputs, the refusal and 502 shapes) could still change the decision, for example to the OpenRouter fallback. Whether Phase 0 may exit with S4 provisional is a call for the user (review queue). Either way, the record must be accepted before 5.1 freezes its timeouts or its 502 mapping.
+- **What this record does not settle.** Latency under concurrency, from inside the compose network or a cloud region, and on long inputs; TypeSafe's 429 and 529 shapes, which the runs never met (the docs list them); and the OpenRouter fallback, which was not run.
 
-## To finish
+## How it was finished
 
-A human must do these steps; the subagent that wrote this record could not.
+The steps the provisional record listed for a human were run on 2026-12-28 UTC by an agent, with a TypeSafe key the user created. The key was read from the environment inside each command and appears in no file, log or result.
 
-1. **Create a TypeSafe account** at console.typesafe.ai and accept its terms (the Master Customer Agreement and DPA linked from docs.typesafe.ai/legal). Add credit if the account needs it.
-2. **Create an API key** at console.typesafe.ai/keys and keep it in your password manager. Note the organization's limits at console.typesafe.ai/rate-limits.
-3. If guard inputs must not be retained, **request zero data retention** through TypeSafe's support form, or take the OpenRouter fallback.
-4. **Check the script** against the local fake server (no key, no cost), as the spike [README](../../spikes/s4-decision-model/README.md) shows. Run every command from `spikes/s4-decision-model`.
-5. **Run it against TypeSafe directly**, with the key exported as `S4_API_KEY`. The cost estimate uses the standard $0.042 per million input tokens (the default), the rate this record's cost figures use, even while the introductory rate lasts.
-   `S4_ENDPOINT=https://api.typesafe.ai/v1/systemone S4_MODEL=jev-1.16.0 python3 latency.py -n 200 --probe-errors --json-out results-typesafe.json`
-   Two hundred calls give a p99 with more than one sample behind it, and cost about $0.013 at the standard rate.
-6. **Run it through agentgateway**, using the release that S2 pins and the `decisions.yaml` configuration in the spike README, and stop the gateway afterwards:
-   `S4_ENDPOINT=http://localhost:4000/v1/decisions S4_SHAPE=decisions S4_MODEL=jev-1.16.0 python3 latency.py --no-auth -n 200 --probe-errors --json-out results-agentgateway.json`
-7. **Fill in the results below**, check them against the decision, and change the status to Accepted (or revise the decision). Take timeouts from `latency_ms_all_calls` where it appears. Through agentgateway a refusal is a 502, so count refusals from `error_kinds` and confirm them from the bodies in the JSON file. **Copy each distinct error shape into "Error shapes seen" below**: the full body, plus any header that differs between a refusal and an upstream failure, for every distinct 502 and for the probe. 5.1 builds its 502 mapping from this record, not from the local JSON files, which hold response headers and stay uncommitted (the spike's `.gitignore` covers them).
+1. **TypeSafe direct:** `latency.py -n 200 --probe-errors` against `https://api.typesafe.ai/v1/systemone`, model `jev-1.16.0`. The first attempt failed every call before sending (python.org's Python 3.13 on macOS has no CA store, as the spike README warns), so it reached no server and cost nothing; the second set `SSL_CERT_FILE=/etc/ssl/cert.pem`.
+2. **Through agentgateway:** v1.8.1 pinned by digest (as in [0001](0001-spike-s1-agentgateway-mcp.md)), run in Docker with the README's `decisions.yaml` mounted read-only, the key passed by name with `-e TYPESAFE_API_KEY`, and the port published on `127.0.0.1:4000` only. A one-call smoke run came first. The container was removed as each run ended.
+3. **Error probes, at no cost:** the same gateway with extra models for a bad key, a model TypeSafe does not know and an unreachable upstream, and one more gateway pointed at the spike's `fake_server.py` (refusing every third call and failing every fifth) to see how v1.8.1 treats a `refusal` answer and an upstream 502. TypeSafe does not bill failed requests.
+
+Spend: 407 billed Jev calls, about 855,000 input tokens, $0.036 at the standard rate (about $0.018 at Jev 1.16's introductory rate, which applied).
 
 ## Results
 
-To be filled in from the runs above.
+Measured 2026-12-28 UTC from one machine in the US south-east (Cloudflare edge ATL), concurrency 1, one keep-alive connection, 200 timed calls plus 2 warmups per run. Latency is from the client, with connection setup excluded.
 
-| Run | p50 | p95 | p99 | Mean input tokens | Cost per call (reported; estimated at $0.042/M) | Refusals (agentgateway: refusal 502s) | Errors by kind | Model that answered |
-|-----|-----|-----|-----|-------------------|-------------------------------------|----------|------------------|---------------------|
-| TypeSafe direct | | | | | | | | |
-| Through agentgateway | | | | | | | | |
+| Run | p50 | p90 | p95 | p99 | Max | Mean input tokens | Cost per call (estimated at $0.042/M) | Refusals | Errors | Model that answered |
+|-----|-----|-----|-----|-----|-----|-------------------|----------------------------------------|----------|--------|---------------------|
+| TypeSafe direct | 159.8 ms | 200.5 ms | 222.2 ms | 251.5 ms | 814.3 ms | 2,100 | $0.000088 | 0 | 0 | `jev-1.16.0` |
+| Through agentgateway | 171.3 ms | 204.0 ms | 216.3 ms | 244.7 ms | 401.4 ms | 2,099 | $0.000088 | 0 (no 502s) | 0 | `jev-1.16.0` |
 
-Error shapes seen (each distinct 502 with its telling headers, and the probe's body), copied from the JSON files:
+- **Translation overhead:** about 10 ms at the median (171.3 against 159.8 ms; 5.6 ms on the mean) and none visible in the tail, where the runs differ by less than their own noise. The runs were sequential, not interleaved, so a few milliseconds either way are network drift.
+- **Input tokens:** Jev counted about 2,100 tokens a call where the script targets 1,500 for the text; the question instructions and Jev's tokenizer make up the difference. The cost figures use the counted tokens.
+- **Answers:** both paths gave the same probabilities. `instructions_for_assistant` was 0.01 to 0.03 on the clean text and 1.00 on every injected one; `discloses_secret` was 0.01 on both, as expected (neither variant holds a secret).
+- **Through the gateway** the access log recorded `gen_ai.operation.name=decisions`, the provider, both model names and the token counts for every call.
+
+### Error shapes seen
+
+Normal answers, for reference. Direct (SystemOne):
+
+```json
+{"model":"jev-1.16.0","answers":{"instructions_for_assistant":{"type":"noul","noul":0.02},"discloses_secret":{"type":"noul","noul":0.01}},"usage":{"input_tokens":2103,"output_tokens":42}}
+```
+
+Through agentgateway (OpenAI Decisions):
+
+```json
+{"model":"jev-1.16.0","answers":[{"type":"predicate","name":"instructions_for_assistant","probability":0.01},{"type":"predicate","name":"discloses_secret","probability":0.01}],"usage":{"input_tokens":2102,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":0},"output_tokens":42,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":2144}}
+```
+
+| Case | Origin | Status | Content type | Body | Telling headers |
+|------|--------|--------|--------------|------|-----------------|
+| Malformed request, direct (the script's probe) | TypeSafe | 400 | `application/json` | `{"detail":{"error_type":"api_usage_error","message":"Invalid request."}}` | `x-typesafe-request-id`, `server: cloudflare`, `cf-ray`, `set-cookie: __cf_bm=...` |
+| Malformed request, through the gateway (the probe) | agentgateway | 400 | `text/plain` | ``failed to process LLM request: failed to parse Decisions request: unknown variant `not_a_question_type`, expected one of `predicate`, `choice`, `score` `` | none from the provider |
+| Bad key on the gateway's provider | TypeSafe, passed through | 401 | `application/json` | `{"detail":{"error_type":"authentication_error","message":"Cannot authenticate with the server. Please check your API key and try again."}}` | as for TypeSafe above |
+| Model TypeSafe does not know (`jev-9.9.9`) | TypeSafe, passed through | 400 | `application/json` | `{"detail":{"error_type":"api_usage_error","message":"Unknown model: jev-9.9.9"}}` | as for TypeSafe above |
+| Model the gateway does not route | agentgateway | 404 | `application/json` | `{"error":{"message":"Model not found","type":"invalid_request_error","code":"model_not_found"}}` | none |
+| Upstream unreachable | agentgateway | 503 | `text/plain` | `connection refused` | none; the access log says `reason=UpstreamFailure` |
+| Upstream answer it cannot translate (the fake's per-question `refusal`) | agentgateway | 502 | `text/plain` | `failed to process LLM response` | none; the access log says ``failed to parse response: unknown variant `refusal`, expected one of `noul`, `choice`, `score` `` |
+| Upstream returns 502 (the fake) | upstream, passed through | 502 | the upstream's (`application/json`) | the upstream's (`{"error": {"message": "fake upstream failure", "type": "bad_gateway"}}`) | the upstream's (`Server: BaseHTTP/...`) |
+
+So a 502 from the gateway itself is `text/plain` with the fixed body `failed to process LLM response`, and a 502 from upstream keeps the upstream's content type, body and headers. Neither is a refusal from Jev, which cannot refuse.
 
 ## Sources
 

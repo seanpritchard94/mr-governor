@@ -1,6 +1,6 @@
 # Spike S4: decision model access
 
-This directory holds the latency script for spike S4 (plan 0.2). The findings and the provisional decision are in [decision 0004](../../docs/decisions/0004-spike-s4-decision-model.md).
+This directory holds the latency script for spike S4 (plan 0.2). The findings, the measurements and the decision are in [decision 0004](../../docs/decisions/0004-spike-s4-decision-model.md).
 
 It is a standalone project, not a member of the uv workspace. Both scripts use only the standard library of Python 3.12 or later, so there is nothing to install. Run them from this directory:
 
@@ -81,7 +81,7 @@ The `sleep` gives the fake time to start listening. The run exits 1, because of 
 
 ## Finishing the spike
 
-Decision 0004 lists the steps (create a TypeSafe account and key, run the script directly and through agentgateway, fill in the results). The cost estimate uses TypeSafe's standard rate, $0.042 per million input tokens (the default), which is the rate the record's cost figures use, even for a run made while Jev 1.16's introductory $0.021 lasts (until 2026-12-31).
+Decision 0004 records how the spike was finished on 2026-12-28 and the results. The steps below repeat the runs, for example after an agentgateway upgrade. The cost estimate uses TypeSafe's standard rate, $0.042 per million input tokens (the default), which is the rate the record's cost figures use, even for a run made while Jev 1.16's introductory $0.021 lasts (until 2026-12-31).
 
 Export the key from your password manager (never commit it or paste it into chat), then run:
 
