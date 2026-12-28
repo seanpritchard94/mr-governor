@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+#
+# The on-demand calibration gateway for the second binding (plan 5.7,
+# ./README.md): packages/governor-core/calibration/gateway.yaml with one more
+# route, jev-1.14.0 to TypeSafe. Adding a decision model to a gateway is a
+# route like this one: the `typesafe` preset translates /v1/decisions for any
+# Jev version. The gateway holds the provider keys, named here by variable
+# and expanded when it loads the file; `mrg` holds none.
+config:
+  adminAddr: 127.0.0.1:15000
+  readinessAddr: 0.0.0.0:15021
+  logging:
+    format: json
+    level: info
+
+gateways:
+  llm:
+    port: 4000
+
+llm:
+  gateways: llm
+  models:
+    - name: jev-1.16.0
+      provider: typesafe
+      params:
+        apiKey: $TYPESAFE_API_KEY
+    - name: jev-1.14.0
+      provider: typesafe
+      params:
+        apiKey: $TYPESAFE_API_KEY
+    - name: "claude-*"
+      provider: anthropic
+      params:
+        apiKey: $ANTHROPIC_API_KEY

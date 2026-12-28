@@ -64,6 +64,8 @@ question instead (for example `data-science.transition-justified@v1` with
 the core's; every source needs a record for its question, or start-up stops.
 The input text and its layout are in `governor_core.engine.transition_check`.
 
+Binding another decision model is configuration only: [`infra/decisions`](../../infra/decisions/README.md) binds `jev-1.14.0` with a deployment catalog (`GOVERNOR_MODEL_CATALOG`, and each client's `model_catalog`) and its own records (`calibration_dir`), as plan 5.7 asks (decision record 0025).
+
 ```json
 {"sources": [
    {"name": "decisions-api", "model": "jev-1.16.0",

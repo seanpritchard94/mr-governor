@@ -19,6 +19,12 @@ What it proves: the engine's input text reaches Jev through the gateway,
 every phase span carries the verdict, and the answers come from the
 decision model, not the fail mode. It asserts nothing about which visits
 flag beyond printing them: the records are provisional (plan 5.4).
+
+It runs once per binding (plan 5.7, decision record 0025): the core's
+``jev-1.16.0``, and the second binding ``jev-1.14.0``, which differs only in
+configuration (the model, the deployment catalog and the calibration
+directory under ``infra/decisions``). The second needs a gateway that also
+routes ``jev-1.14.0`` (``infra/decisions/gateway.yaml``).
 """
 
 from __future__ import annotations
@@ -27,6 +33,7 @@ import asyncio
 import os
 from contextlib import AbstractAsyncContextManager
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -47,7 +54,7 @@ from governor_core.ports.launcher import ImageRef, LaunchRequest
 from governor_core.ports.monitor import SpanKind
 from governor_core.ports.runtime import PhaseSpec
 from governor_core.ports.tools import ToolSession
-from governor_core.telemetry import PhaseAttr
+from governor_core.telemetry import DecisionAttr, PhaseAttr
 from governor_engine.settings import TransitionCheckSettings
 from governor_engine.wiring import Registries, build_transition_check
 from governor_example.config import LaunchOptions
@@ -69,15 +76,26 @@ pytestmark = pytest.mark.skipif(not URL, reason="MRG_TRANSITION_LIVE_URL is not 
 FACTS = ("The moon pulls the sea.", "Tides come twice a day.")
 OPTIONS = LaunchOptions(topic="Tides", facts=FACTS)
 IMAGE = ImageRef(repository="mr-governor/example", digest="sha256:" + "e" * 64)
+SECOND = Path(__file__).resolve().parents[4] / "infra" / "decisions"
 
 
-def _settings() -> TransitionCheckSettings:
+def _settings(binding: str) -> TransitionCheckSettings:
+    # The only difference between the two bindings is this configuration.
+    if binding == "jev-1.16.0":
+        catalog: dict[str, str] = {}
+        calibration: dict[str, str] = {}
+    else:
+        catalog = {"model_catalog": str(SECOND / "model-catalog.yaml")}
+        calibration = {"calibration_dir": str(SECOND / "records")}
     judge = {
         "name": "llm-judge",
         "model": "claude-haiku-5-5",
         "client": {
             "adapter": "llm-judge",
-            "options": {"client": {"adapter": "anthropic", "options": {"base_url": URL}}},
+            "options": {
+                "client": {"adapter": "anthropic", "options": {"base_url": URL}},
+                **catalog,
+            },
         },
     }
     return TransitionCheckSettings.model_validate(
@@ -85,15 +103,16 @@ def _settings() -> TransitionCheckSettings:
             "sources": [
                 {
                     "name": "decisions-api",
-                    "model": "jev-1.16.0",
+                    "model": binding,
                     "client": {
                         "adapter": "decisions-api",
-                        "options": {"base_url": URL, "timeout_seconds": 10},
+                        "options": {"base_url": URL, "timeout_seconds": 10, **catalog},
                     },
                 },
                 judge,
             ],
             "escalation": judge,
+            **calibration,
         }
     )
 
@@ -126,7 +145,8 @@ def _script() -> list[Any]:
     ]
 
 
-def test_every_phase_span_carries_a_live_transition_check() -> None:
+@pytest.mark.parametrize("binding", ["jev-1.16.0", "jev-1.14.0"])
+def test_every_phase_span_carries_a_live_transition_check(binding: str) -> None:
     pack = ExamplePack()
     lifecycle = pack.lifecycle()
     monitor = InMemoryMonitor()
@@ -147,7 +167,9 @@ def test_every_phase_span_carries_a_live_transition_check() -> None:
         stuck = lifecycle.budget_exhausted_trigger(spec.phase)
         return (*generic_gates(stuck, finish_tool=spec.finish_tool.name), *pack.phase_gates())
 
-    check = build_transition_check(_settings(), pack, Resolver(), Registries().decisions, monitor)
+    check = build_transition_check(
+        _settings(binding), pack, Resolver(), Registries().decisions, monitor
+    )
     model = ScriptedModelClient(_script())
     engine = WorkflowEngine(
         domain=pack,
@@ -201,3 +223,11 @@ def test_every_phase_span_carries_a_live_transition_check() -> None:
     decisions = [s for s in monitor.by_kind(SpanKind.DECISION) if s.name.startswith("decision.")]
     for span in decisions:
         print(span.name, (span.input or {}).get("text") if isinstance(span.input, dict) else "")
+    # The bound model answered, and its own record's thresholds were applied.
+    answered = [s for s in decisions if s.attributes.get(DecisionAttr.SOURCE) == "decisions-api"]
+    assert answered, "the decision model answered nothing"
+    for span in answered:
+        attrs = span.attributes
+        assert attrs[DecisionAttr.MODEL] == binding
+        assert attrs[DecisionAttr.CALIBRATION] == f"{attrs[DecisionAttr.QUESTION]}:{binding}"
+        print(span.name, binding, attrs[DecisionAttr.RISK], attrs[DecisionAttr.THRESHOLD_UPPER])
