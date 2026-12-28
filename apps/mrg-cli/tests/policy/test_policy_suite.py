@@ -124,7 +124,8 @@ class Signer:
     plan 2.1), plus hand-made tokens for the claim shapes it refuses to mint
     (no ``run_id``), signed with a second key the JWKS also publishes."""
 
-    def __init__(self, key_dir: Path) -> None:
+    def __init__(self, key_dir: Path, engine_roles: frozenset[str]) -> None:
+        self.engine_roles = engine_roles
         self.issuer = LocalCredentialIssuer(
             key_dir,
             issuer=ISSUER,
@@ -157,7 +158,7 @@ class Signer:
             return self._raw(role)
         if sub is None:
             kind = {CATALOG_ROLE: "catalog"}.get(role)
-            if kind is None and role.endswith(".engine"):
+            if kind is None and role in self.engine_roles:
                 kind = "engine"
             sub = f"{run_id}/{kind or f'phase-{next(self._visits)}'}"
         request = TokenRequest(
@@ -405,7 +406,10 @@ def gw(
     targets = sorted({tool.target for tool in resolved.policy.catalog})
 
     work = tmp_path_factory.mktemp(f"policy-{domain.name}")
-    signer = Signer(tmp_path_factory.mktemp(f"keys-{domain.name}"))
+    engine_roles = frozenset(
+        name for name, role in resolved.policy.roles.items() if role.kind is RoleKind.ENGINE
+    )
+    signer = Signer(tmp_path_factory.mktemp(f"keys-{domain.name}"), engine_roles)
     with ExitStack() as stack:
         endpoints: dict[str, dict[str, str]] = {}
         for run in RUNS:

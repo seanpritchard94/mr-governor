@@ -115,7 +115,7 @@ jobs:
   # pull requests that change a policy input: a lifecycle or domain pack, the
   # compiled policy, the policy compiler, the core's policy model and
   # lifecycle loader, the job-status tool's name, the launcher's endpoint
-  # path, the pinned gateway, the lock file, or the suite itself.
+  # path, the token issuer and audiences, the pinned gateway, the lock file, or the suite itself.
   policy:
     name: Policy suite
     runs-on: ubuntu-24.04
@@ -139,7 +139,7 @@ jobs:
             fi
             exit 0
           fi
-          inputs='^(domains/[^/]+/src/|domains/[^/]+/pyproject.toml|infra/agentgateway/|adapters/gateway-agentgateway/|packages/governor-core/src/governor_core/(policy|lifecycle)/|packages/governor-core/src/governor_core/engine/(workflow|profile)\.py|packages/governor-mcp-kit/src/governor_mcp_kit/protocol\.py|adapters/launcher-docker/src/governor_launcher_docker/gateway\.py|apps/mrg-cli/src/governor_mrg_cli/policy\.py|apps/mrg-cli/tests/policy/|uv\.lock$)'
+          inputs='^(domains/[^/]+/src/|domains/[^/]+/pyproject.toml|infra/agentgateway/|adapters/gateway-agentgateway/|packages/governor-core/src/governor_core/(policy|lifecycle)/|packages/governor-core/src/governor_core/engine/(workflow|profile)\.py|packages/governor-core/src/governor_core/engine/tokens\.py|packages/governor-core/src/governor_core/ports/policy_compiler\.py|adapters/identity-local/src/|packages/governor-mcp-kit/src/governor_mcp_kit/protocol\.py|adapters/launcher-docker/src/governor_launcher_docker/gateway\.py|apps/mrg-cli/src/governor_mrg_cli/policy\.py|apps/mrg-cli/tests/policy/|uv\.lock$)'
           if git diff --name-only "$BASE...HEAD" | grep -Eq "$inputs"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
