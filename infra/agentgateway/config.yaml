@@ -136,6 +136,12 @@ mcp:
         hostname: memory-service
       backendAuth:
         passthrough: {}
+      # As on run endpoints (compose.yaml): a stopped memory-service fails a
+      # priming recall or a delivery within a second, not agentgateway's
+      # default 11 s connect timeout (plan 4.4, record 0027). No request
+      # timeout here: a write (redaction, then triage) may take longer.
+      tcp:
+        connectTimeout: 1s
   policies:
     # Every request needs a token the engine signed. The engine serves its
     # JWKS with a short max-age, and publishes a new key before it signs with
