@@ -1035,3 +1035,12 @@ Context: the repository is private, so Actions minutes are billed. About two day
 7. **Not verified on GitHub.** Actions is blocked, so these workflows have only been parsed locally. Check the first runs after billing is fixed: a pull request with no image or policy input should start only `CI` (and `Compose` if labelled).
 8. **The compose job frees disk before it builds** (2026-12-28, after #68 merged): main's first Compose run with 6.4's images failed with "No space left on device" in the example run's build. `compose.yml` and `live.yml` now remove preinstalled toolchains no step uses (.NET, Android, GHC, CodeQL, Swift, PowerShell) and prune the runner's preloaded images. Decided by the merge steward without a person; the alternative, a larger runner, is billed at a higher rate.
 9. **`mrg catalog approve` writes the catalog 0644** (2026-12-28): with disk freed, the same run then stopped at guard-service's start, `Permission denied: '/catalog/catalog.json'`. `mkstemp` makes the file 0600 for the runner's user, and guard-service reads the bind mount as uid 10001; Docker Desktop's bind mounts hide that, so it never showed locally. The catalog holds no secret (digests, descriptions, schema hashes).
+
+## Merge steward: 4.3 and 4.4 on the pinned catalog (2026-12-28)
+
+Decided by the merge steward while landing #55 and #60 on main after 6.6 (the pinned catalog) and 6.5, without a person.
+
+1. **4.3: memory-service on `/mcp` only, in the fake gateway too.** The 6.6 preflight compares every listed target with the catalog, and the fake gateway routed shared targets to run endpoints, so memory-service showed up as an unapproved addition on every lab run. `FakeGateway.mount` gains `on_runs=False`, which the 4.3 lab uses, matching the stack. 4.4 mounts it on runs again.
+2. **4.3: the stack sets the shared endpoint**, so 6.6's compose test that `--live` answers 503 without one no longer holds; it now checks live approval through the engine.
+5. **Proof is CI's Compose run on main after each merge**: the local Docker daemon's disk filled during the merges (its filesystem went read-only), so neither branch's compose suite ran locally after resolution.
+
