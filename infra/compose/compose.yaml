@@ -218,7 +218,8 @@ services:
       # 4.4, record 0027), with the caller's verified token passed through to
       # it, so agent roles that hold memory/recall_memory can call it; the
       # gateway's failureMode: failOpen keeps the endpoint serving when it is
-      # down.
+      # down. Its short connect timeout bounds what each fanout (initialize,
+      # tools/list) waits for a stopped memory-service; the default is 11 s.
       GOVERNOR_LAUNCHER: >-
         {"adapter": "docker", "options": {
           "network": {"gateway_container": "${MRG_STACK:-mrg}-agentgateway-1"},
@@ -239,7 +240,9 @@ services:
               {"name": "memory", "url": "https://memory-service:8443/mcp",
                "policies": {
                  "backendTLS": {"root": "/certs/ca/ca.crt", "hostname": "memory-service"},
-                 "backendAuth": {"passthrough": {}}}}]}}}
+                 "backendAuth": {"passthrough": {}},
+                 "tcp": {"connectTimeout": "1s"},
+                 "http": {"requestTimeout": "10s"}}}]}}}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - gateway-admin:/gateway-admin
