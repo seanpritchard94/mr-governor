@@ -388,13 +388,37 @@ def test_a_down_judge_is_unresolved_and_a_request_error_propagates() -> None:
 
 
 def test_the_answering_link_picks_the_record() -> None:
-    # Jev is down; the chain's judge answers with p 0.3 (risk 0.7). Under the
-    # judge's own band that is uncertain, so it escalates (to the judge again).
+    # Jev is down; the chain's judge answers p 0.2 (risk 0.8): adverse under the
+    # judge's band (0.4, 0.8), though Jev's band would say the same for less.
     result = _decide(
-        _use(_Failing(DecisionUnavailableError("down")), judge=_p(0.1), fallback_judge=_p(0.3))
+        _use(_Failing(DecisionUnavailableError("down")), judge=_p(0.9), fallback_judge=_p(0.2))
     )
+    assert result.source == "llm-judge"
+    assert result.outcome is Outcome.ADVERSE
+    assert result.calibration == "transition.justified@v1:claude-haiku-5-5"
+
+
+def test_a_judge_that_answered_by_fallback_is_not_asked_again() -> None:
+    # The judge answers p 0.3 (risk 0.7), uncertain under its own band: that
+    # answer is already the escalation's, so it settles as unresolved.
+    escalation = _Failing(AssertionError("asked twice"))
+    result = _decide(
+        _use(
+            _Failing(DecisionUnavailableError("down")),
+            judge=escalation,
+            fallback_judge=_p(0.3),
+        )
+    )
+    assert escalation.calls == 0
     assert result.escalated
-    assert result.outcome is Outcome.ADVERSE  # judge risk 0.9
+    assert result.outcome is Outcome.UNCERTAIN
+    assert result.action is Action.FLAG
+
+
+def test_a_fail_closed_use_raises_when_its_escalation_is_down() -> None:
+    down = _Failing(DecisionUnavailableError("down"))
+    with pytest.raises(DecisionFallbackExhaustedError):
+        _decide(_use(_p(0.5), judge=down, fail_mode=FailMode.CLOSED))
 
 
 def test_refusal_and_fail_open_take_their_own_actions() -> None:
@@ -446,6 +470,10 @@ def test_the_policy_span_records_what_calibration_reads_back() -> None:
     assert a[DecisionAttr.ESCALATION_MODEL] == "claude-haiku-5-5"
     assert a[DecisionAttr.ESCALATION_RISK] == pytest.approx(0.7)
     assert a[DecisionAttr.ESCALATION_OUTCOME] == "uncertain"
+    assert a[DecisionAttr.ESCALATION_CALIBRATION] == "transition.justified@v1:claude-haiku-5-5"
+    assert a[DecisionAttr.ESCALATION_CALIBRATION_STATUS] == "provisional"
+    assert a[DecisionAttr.ESCALATION_THRESHOLD_LOWER] == 0.4
+    assert a[DecisionAttr.ESCALATION_THRESHOLD_UPPER] == 0.8
     assert a[DecisionAttr.ACTION] == "flag"
     assert a[DecisionAttr.WOULD_ACT] == "flag"
     assert isinstance(span.output, dict) and span.output["action"] == "flag"

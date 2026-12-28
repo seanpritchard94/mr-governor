@@ -209,6 +209,11 @@ class DecisionAttr:
     ESCALATION_MODEL: Final = "governor.decision.escalation.model"
     ESCALATION_RISK: Final = "governor.decision.escalation.risk"
     ESCALATION_OUTCOME: Final = "governor.decision.escalation.outcome"
+    ESCALATION_CALIBRATION: Final = "governor.decision.escalation.calibration"
+    """The record the escalation's answer was read against (the judge's own)."""
+    ESCALATION_CALIBRATION_STATUS: Final = "governor.decision.escalation.calibration.status"
+    ESCALATION_THRESHOLD_LOWER: Final = "governor.decision.escalation.threshold.lower"
+    ESCALATION_THRESHOLD_UPPER: Final = "governor.decision.escalation.threshold.upper"
 
 
 class RunAttr:

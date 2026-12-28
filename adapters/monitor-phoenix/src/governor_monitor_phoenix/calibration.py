@@ -18,7 +18,8 @@ Each span yields up to two samples: the first ask's risk under
 ``governor.decision.model``, and, when it escalated, the escalation
 source's risk under ``governor.decision.escalation.model``. Only the
 queried model's are kept, so the judge and the decision model are
-calibrated apart.
+calibrated apart, and at most one per span (the first ask's, if both name
+the model), so one label never counts twice.
 
 A label is the annotation's ``label`` (``true``, ``adverse`` or ``yes`` for
 adverse; ``false``, ``clear`` or ``no`` for clear), or failing that its
@@ -322,3 +323,4 @@ def _samples(span: _Span, query: CalibrationQuery) -> Iterator[LabelledDecision]
         risk = _float(attributes.get(risk_key))
         if _str(attributes.get(model_key)) == query.model and risk is not None:
             yield LabelledDecision.model_validate({**base, "risk": risk, "escalation": escalation})
+            return  # one sample per span: its one label must not count twice

@@ -270,9 +270,16 @@ def _below(candidates: Sequence[float], index: int) -> float:
     leaves a margin on both sides rather than sitting on an observed risk.
     """
     low = candidates[index - 1] if index > 0 else 0.0
-    # Rounded for a readable record; 1e-6 is far inside any gap a model's
-    # two-place probabilities leave.
-    return round((low + candidates[index]) / 2, 6)
+    high = candidates[index]
+    if low == high:  # the lowest candidate is 0: nothing lies below it
+        return high
+    mid = (low + high) / 2
+    if not low < mid:  # adjacent floats: no value lies strictly between
+        return high
+    # Rounded for a readable record, unless rounding would leave the gap
+    # (two candidates closer than 1e-6) and classify the data differently.
+    rounded = round(mid, 6)
+    return rounded if low < rounded <= high else mid
 
 
 def fit_thresholds(
@@ -311,6 +318,10 @@ def fit_thresholds(
     lowers = [i for i, t in enumerate(candidates) if miss(t) <= targets.max_miss_rate]
     lower = min(_below(candidates, lowers[-1]), upper)
     thresholds = Thresholds(lower=lower, upper=upper)
+    if fpr(upper) > targets.max_false_positive_rate or miss(lower) > targets.max_miss_rate:
+        raise CalibrationFitError(  # a guard: the midpoints keep both rates as chosen
+            f"thresholds {thresholds} do not meet the targets on the data they were fitted on"
+        )
     in_band = sum(lower <= s.risk < upper for s in samples)
     metrics = CalibrationMetrics(
         examples=len(samples),

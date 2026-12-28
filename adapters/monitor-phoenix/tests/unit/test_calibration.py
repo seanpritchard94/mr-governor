@@ -242,3 +242,26 @@ def test_phoenix_errors_are_typed() -> None:
 )
 def test_parse_label(label: str | None, score: float | None, expected: bool | None) -> None:
     assert parse_label(label, score) is expected
+
+
+def test_one_span_gives_one_sample_even_when_both_answers_are_the_model_s() -> None:
+    fake = FakePhoenix(
+        pages=[
+            [
+                _span(
+                    "c1",
+                    **{
+                        DecisionAttr.MODEL: "claude-haiku-5-5",
+                        DecisionAttr.RISK: 0.4,
+                        DecisionAttr.ESCALATION_MODEL: "claude-haiku-5-5",
+                        DecisionAttr.ESCALATION_RISK: 0.42,
+                    },
+                )
+            ]
+        ],
+        annotations=[_annotation("c1", "true")],
+    )
+    query = QUERY.model_copy(update={"model": "claude-haiku-5-5"})
+    [sample] = run(fake.store().labelled_decisions(query)).samples
+    assert sample.risk == 0.4
+    assert not sample.escalation

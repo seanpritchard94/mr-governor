@@ -17,8 +17,12 @@ so a use with a missing or unfitting record stops the service at startup.
 4. applies the mode, and returns a :class:`DecisionResult`.
 
 A fail-closed chain that no source could answer raises
-``DecisionFallbackExhaustedError``, as in 5.2, and a ``DecisionRequestError``
-propagates: both are the caller's to handle, and a guard blocks on either.
+``DecisionFallbackExhaustedError``, as in 5.2, and so does a fail-closed use
+whose escalation source is down (a fail-open use takes
+``escalation.unresolved``). A ``DecisionRequestError`` propagates. All are the
+caller's to handle, and a guard blocks on either. When the chain fell back to
+the escalation source itself, its answer counts as the escalation's: it is
+not asked twice.
 
 Each call opens a ``decision.<use>`` span of kind ``DECISION`` around the
 sources' own spans, with the input text as its input and the
@@ -47,6 +51,7 @@ from governor_core.decisions.policy import (
 from governor_core.decorators.fallback import (
     FAIL_MODE_SOURCE,
     DecisionFallback,
+    DecisionFallbackExhaustedError,
     FallbackLink,
     falls_back,
 )
@@ -135,6 +140,7 @@ class DecisionUse:
         )
         self._models = {s.name: s.model for s in sources}
         self._escalation = escalation
+        self._fail_mode = fail_mode
         self._monitor = monitor or NoopMonitor()
 
     @property
@@ -193,6 +199,12 @@ class DecisionUse:
         escalation = self._escalation
         if escalation is None:  # bind_policy refuses this wiring; never reached
             raise RuntimeError(f"{policy.use} escalates with no escalation source")
+        if sourced.source == escalation.name:
+            # The chain fell back to the escalation source itself (same name,
+            # same model, checked by bind_policy): its answer is already the
+            # escalation's, and asking again would only repeat it.
+            action = policy.action_for(first.outcome, escalated=True)
+            return self._result(action, first, sourced.source, record, escalated=True)
         reading, escalation_record = await self._escalate(input, escalation)
         span.set_attributes(
             {
@@ -201,6 +213,7 @@ class DecisionUse:
                 **(
                     {DecisionAttr.ESCALATION_RISK: reading.risk} if reading.risk is not None else {}
                 ),
+                **self._escalation_record_attributes(escalation_record),
             }
         )
         action = policy.action_for(reading.outcome, escalated=True)
@@ -215,12 +228,27 @@ class DecisionUse:
         except Exception as exc:
             if not falls_back(exc):
                 raise  # a request error, or a bug: not the escalation being down
+            if self._fail_mode is FailMode.CLOSED:
+                # A fail-closed use blocks when nothing can settle it, as the
+                # chain does when nothing answers at all.
+                raise DecisionFallbackExhaustedError([(escalation.name, exc)]) from exc
             return Reading(outcome=Outcome.UNAVAILABLE), record
         return self._read(answer, record), record
 
     def _read(self, answer: Answer, record: CalibrationRecord | None) -> Reading:
         thresholds = record.thresholds if record is not None else None
         return read_answer(answer, self._bound.policy.adverse, thresholds)
+
+    @staticmethod
+    def _escalation_record_attributes(record: CalibrationRecord | None) -> dict[str, JsonValue]:
+        if record is None:
+            return {}
+        return {
+            DecisionAttr.ESCALATION_CALIBRATION: record.id,
+            DecisionAttr.ESCALATION_CALIBRATION_STATUS: record.status.value,
+            DecisionAttr.ESCALATION_THRESHOLD_LOWER: record.thresholds.lower,
+            DecisionAttr.ESCALATION_THRESHOLD_UPPER: record.thresholds.upper,
+        }
 
     def _record_attributes(
         self, source: str, record: CalibrationRecord | None, reading: Reading

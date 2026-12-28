@@ -236,3 +236,11 @@ def test_score_labelled_reads_each_answer_and_skips_refusals() -> None:
         asyncio.run(
             score_labelled(StubDecisionClient(), QUESTION, AdverseReading(options=("a",)), [])
         )
+
+
+def test_candidates_closer_than_the_rounding_keep_the_targets() -> None:
+    near = 0.1 + 0.2  # 0.30000000000000004, next to a plain 0.3
+    samples = _samples([near] * 10, [0.3] * 10 + [0.1] * 10)
+    thresholds, metrics = fit_thresholds(samples, FitTargets(max_false_positive_rate=0.0))
+    assert 0.3 < thresholds.upper <= near
+    assert metrics.false_positive_rate == 0.0
