@@ -734,6 +734,7 @@ G5's classifier in memory-service and G6's output guard in the engine, both thro
     - Data science: 16 passed, 1 skipped.
     - These include the new G5 and G6 probe from memory-service and the engine (shadow verdicts in guard-service's log) and the isolation test with memory-service on the `guard` network.
     - Found and fixed: the example domain's outcome holds no text, so G6 screens nothing in it today. The pack's docstring said otherwise and now says this.
-15. **Not merged: CI is blocked** (GitHub Actions billing; runs fail in 3 s). PR #62 is open with the `ci-blocked` label.
+15. **Review round 3** (PR #62, inline, [review](https://github.com/seanpritchard94/mr-governor/pull/62#pullrequestreview-6528417339)) covered the no-off-mode change (item 7) and found one bug, now fixed: the run-start reset always deleted the clearance marker, so a store whose deletes fail failed every run. It now deletes only an existing marker, and a failed delete still fails the run (fail closed). After the change, `make build` passed (2274 passed and 62 skipped; 325 contract tests passed) and the compose stack passed again (example 8 passed, data science 16 passed). Nothing touched the security boundary, run isolation or the audit record.
+16. **Not merged: CI is blocked** (GitHub Actions billing; runs fail in 3 s). PR #62 is open with the `ci-blocked` label.
     - It is stacked on #34, #45, #50, #39, #44, #54 and #52.
     - **For the person:** merge the stack, then merge origin/main here (check the record number 0028 against what merged), rerun CI, and merge once green.
