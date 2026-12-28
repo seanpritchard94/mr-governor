@@ -50,6 +50,7 @@ from governor_core.ports.runtime import PhaseSpec
 from governor_core.ports.tools import StubToolSession, ToolSession
 from governor_core.types.cost import Usage
 from governor_core.types.directives import BacktrackDirective
+from governor_core.types.json import JsonObject
 from governor_core.types.messages import Section, Source
 from governor_core.types.tools import ToolResult, ToolSpec
 from governor_runtime_pydantic_ai import (
@@ -593,3 +594,20 @@ def test_loading_the_adapter_turns_off_pydantic_ais_version_check() -> None:
     assert os.environ["PYDANTIC_AI_NO_VERSION_CHECK"] == "1"
     assert not _version_check.version_check_enabled()
     assert pydantic_ai.BANNER_ENABLED is False
+
+
+def test_the_spec_and_session_schemas_are_left_as_they_were() -> None:
+    finish_schema = spec().finish_tool.input_schema
+    nested: JsonObject = {
+        "type": "object",
+        "properties": {"opts": {"type": "object", "properties": {"k": {"type": "integer"}}}},
+    }
+    listed = ToolSpec(name=ECHO, input_schema=nested)
+    s = spec()
+    before = (s.finish_tool.model_dump_json(), listed.model_dump_json())
+    h = Harness(
+        [tool(ECHO_WIRE, {"opts": {"k": 1}}), finish()], StubToolSession(results(), specs=[listed])
+    )
+    run(h.runtime().run_phase(s, PhaseHooks()))
+    assert (s.finish_tool.model_dump_json(), listed.model_dump_json()) == before
+    assert finish_schema == spec().finish_tool.input_schema

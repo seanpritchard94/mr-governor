@@ -55,6 +55,7 @@ One visit is one ``Agent.run``. The pieces:
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
@@ -234,6 +235,18 @@ class _Visit:
     outcome: PhaseOutcome | None = None
     """Set when a gate exits, a budget is spent or the finish call is accepted."""
 
+    breaker: BudgetBreaker = field(init=False)
+    """The budget breaker every model request of the visit runs through."""
+
+    def __post_init__(self) -> None:
+        meter = Meter(
+            reserve=MODEL_METER.reserve,
+            charge=lambda call, result: _model_spend(self),
+            ignores=MODEL_METER.ignores,
+            cost_known_up_front=False,
+        )
+        self.breaker = BudgetBreaker(self.ledger, meter)
+
     def context(self) -> GateContext:
         spec = self.spec
         return GateContext(
@@ -341,15 +354,8 @@ class _GateCapability(AbstractCapability[_Visit]):
             ctx.cancel()
             await anyio.sleep(0)  # let the cancellation land
             return _empty_response(visit)
-        meter = Meter(
-            reserve=MODEL_METER.reserve,
-            charge=lambda call, result: _model_spend(visit),
-            ignores=MODEL_METER.ignores,
-            cost_known_up_front=False,
-        )
-        breaker = BudgetBreaker(visit.ledger, meter)
         try:
-            response = await breaker(
+            response = await visit.breaker(
                 PortCall(port=MODEL_PORT.name, method="complete"),
                 lambda: handler(request_context),
             )
@@ -514,7 +520,7 @@ class _GatewayToolset(AbstractToolset[_Visit]):
                 tool_def=ToolDefinition(
                     name=wire,
                     description=spec.description,
-                    parameters_json_schema=dict(spec.input_schema),
+                    parameters_json_schema=copy.deepcopy(spec.input_schema),
                     sequential=True,
                 ),
                 max_retries=RETRY_HEADROOM,
@@ -744,7 +750,8 @@ class PydanticAIRuntime:
             deps_type=_Visit,
             output_type=ToolOutput(
                 StructuredDict(
-                    dict(finish.input_schema),
+                    # Deep copies: Pydantic AI may edit a schema in place.
+                    copy.deepcopy(finish.input_schema),
                     name=finish.name,
                     description=finish.description or None,
                 ),
