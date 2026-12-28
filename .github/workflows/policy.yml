@@ -1,0 +1,81 @@
+name: Policy
+
+# The policy suite (plan 2.2, section 6): the compiled gateway policy in one
+# real agentgateway container, checked against every role's allow and deny
+# matrix and the run binding. It runs on every push to main, nightly when main
+# has moved, and on pull requests that change a policy input: a lifecycle or
+# domain pack, the compiled policy, the policy compiler, the core's policy
+# model and lifecycle loader, the job-status tool's name, the launcher's
+# endpoint path, the token issuer and audiences, the engine's API and wiring,
+# the testkit's fake gateway, the pinned gateway, the lock file, or the suite
+# itself. The filter is on the trigger, so a pull request
+# that changes none of them starts no runner.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "domains/*/src/**"
+      - "domains/*/pyproject.toml"
+      - "infra/agentgateway/**"
+      - "adapters/gateway-agentgateway/**"
+      - "packages/governor-core/src/governor_core/policy/**"
+      - "packages/governor-core/src/governor_core/lifecycle/**"
+      - "packages/governor-core/src/governor_core/engine/workflow.py"
+      - "packages/governor-core/src/governor_core/engine/profile.py"
+      - "packages/governor-core/src/governor_core/engine/tokens.py"
+      - "packages/governor-core/src/governor_core/ports/policy_compiler.py"
+      - "adapters/identity-local/src/**"
+      - "packages/governor-mcp-kit/src/governor_mcp_kit/protocol.py"
+      - "adapters/launcher-docker/src/governor_launcher_docker/gateway.py"
+      - "apps/mrg-cli/src/governor_mrg_cli/policy.py"
+      - "apps/mrg-cli/tests/policy/**"
+      - "services/engine/src/governor_engine/api.py"
+      - "services/engine/src/governor_engine/wiring.py"
+      - "packages/governor-testkit/src/governor_testkit/gateway/**"
+      - "uv.lock"
+      - ".github/workflows/policy.yml"
+      - ".github/workflows/nightly-gate.yml"
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * *"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: policy-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Keep in step with [tool.uv] required-version and the Dockerfile template.
+  UV_VERSION: "0.11.21"
+  # Fail instead of rewriting uv.lock when it is out of date.
+  UV_LOCKED: "1"
+
+jobs:
+  # Nightly runs skip when main has not moved since the last good one.
+  gate:
+    if: github.event_name == 'schedule'
+    uses: ./.github/workflows/nightly-gate.yml
+
+  policy:
+    name: Policy suite
+    needs: gate
+    # A skipped gate (every event but the nightly one) lets the job run.
+    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || needs.gate.outputs.run == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: Install the workspace
+        run: uv sync --all-packages
+      - name: make policy-test
+        run: make policy-test

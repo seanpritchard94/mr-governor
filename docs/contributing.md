@@ -30,10 +30,16 @@ The workspace root is not a package, and `uv sync --all-packages` installs every
 
 mypy runs once per project because test module names repeat across projects (every project can have `tests/unit/test_version.py`), and mypy needs module names to be unique within a run. Within a project, `explicit_package_bases` names test modules from the project root (`tests.unit.test_x`, `tests.contract.test_x`), so test directories need no `__init__.py` and suites may reuse file names. pytest uses `--import-mode=importlib` for the same reasons.
 
-CI (`.github/workflows/ci.yml`) runs on every push and every pull request, in two parallel jobs:
+CI is four workflows under `.github/workflows/`. Each runs on pull requests and on every push to `main`. Pushes to other branches run nothing, because the branch's pull request runs the same checks. Each also runs nightly, but only when `main` has moved since that workflow's last successful nightly run: `nightly-gate.yml` decides, so a quiet night costs one short job per workflow.
 
-- **Lint, types and tests:** `make build`.
-- **Templates and container images:** creates an adapter and a service from the templates in its throwaway checkout and checks them (lint, types, tests, import contracts), builds every project's Dockerfile, checks the template service's image with `scripts/check-image.sh`, and finally checks that each import contract breaks when its rule is broken.
+| Workflow | What it runs | On a pull request |
+|---|---|---|
+| `ci.yml` | **Lint, types and tests:** `make build` | always |
+| `images.yml` | **Templates and container images:** creates an adapter and a service from the templates in its throwaway checkout and checks them (lint, types, tests, import contracts), builds every project's Dockerfile, checks the template service's image with `scripts/check-image.sh` and the ds-tools image, and finally checks that each import contract breaks when its rule is broken | only when it changes a Dockerfile, the templates, `scripts/`, the Makefile, a `pyproject.toml`, `uv.lock`, `.importlinter`, ds-tools or the workflow |
+| `policy.yml` | **Policy suite:** `make policy-test` | only when it changes a policy input (the list is in the workflow) |
+| `compose.yml` | **Compose stack:** an example run and a data-science run through the full stack | only while it carries the `compose` label: when the label is added, and on each later push. Adding any other label runs nothing |
+
+The pull-request filters sit on the workflow triggers, so a skipped workflow starts no runner and costs nothing. A break the images filter misses (a code change that stops an image building) shows on the push to `main`.
 
 `make ruff` and `make format-check` lint `templates/` with everything else, but the templates are not workspace members, so only that CI job type-checks and tests them. To try a template change locally, create a project from it as below and run `make build`. Then delete the project and restore the files that creating it changed: `git checkout -- uv.lock .importlinter`.
 
@@ -94,6 +100,6 @@ The contracts cover the packages under each project's `src/`, not its tests, so 
 ## Upgrading tools
 
 - **Developer tools** are pinned exactly in the root `pyproject.toml` (`[dependency-groups] dev`). Change the pin, run `uv lock`, and fix whatever the new version reports.
-- **uv** is pinned in three places that move together: `UV_VERSION` in `.github/workflows/ci.yml`, `UV_IMAGE` in `templates/service/Dockerfile` (and each service's copy), and the `required-version` floor in the root `pyproject.toml`.
+- **uv** is pinned in places that move together: `UV_VERSION` in each of `.github/workflows/ci.yml`, `images.yml`, `policy.yml` and `compose.yml`, `UV_IMAGE` in `templates/service/Dockerfile` (and each service's copy), and the `required-version` floor in the root `pyproject.toml`.
 - **GitHub Actions** are pinned by commit SHA, with the release tag in a comment.
 - **pre-commit hooks** from other repositories are pinned by SHA; ruff, mypy and import-linter run from the workspace environment, so `uv.lock` pins them.
