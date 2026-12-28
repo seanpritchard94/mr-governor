@@ -106,9 +106,8 @@ class Registries:
         self.run_store.register("memory", lambda options: InMemoryRunStore())
         self.launcher.register("stub", lambda options: StubToolServerLauncher())
         self.credential_issuer.register("stub", lambda options: StubCredentialIssuer())
-        # Fed by the gateway's streamed access log when the engine has its key
-        # (plan 2.3); empty otherwise, and refresh is then bounded by the
-        # visit's deadline only (review queue, Phase 2.1).
+        # For a bare engine and tests. The compose stack selects agentgateway's
+        # (plan 2.4), found by its entry point: deduplicated and kept in a file.
         self.call_log.register("memory", lambda options: InMemoryCallLog())
         self.tool_sessions.register("mcp", _mcp_sessions)
 
@@ -145,7 +144,7 @@ def access_log_receiver(key_file: str, call_log: CallLog) -> AccessLogReceiver:
     if not isinstance(call_log, CallLogWriter):
         raise ConfigurationError(
             "the gateway's access log needs a call log that accepts appends; "
-            "select the memory call log or unset GOVERNOR_ACCESS_LOG_KEY_FILE"
+            "select the agentgateway call log or unset GOVERNOR_ACCESS_LOG_KEY_FILE"
         )
     try:
         key = Path(key_file).read_text("utf-8").strip()
@@ -181,10 +180,12 @@ def wire(
     domain = adapters.resolve(registries.domain, settings.domain)
     run_store = adapters.resolve(registries.run_store, settings.run_store)
     bus = EventBus()
-    recorder = AuditRecorder(run_store)
+    call_log = adapters.resolve(registries.call_log, settings.call_log)
+    recorder = AuditRecorder(
+        run_store, call_log, settle=timedelta(seconds=settings.audit_settle_seconds)
+    )
     recorder.attach(bus)
     issuer = adapters.resolve(registries.credential_issuer, settings.credential_issuer)
-    call_log = adapters.resolve(registries.call_log, settings.call_log)
     access_log = (
         access_log_receiver(settings.access_log_key_file, call_log)
         if settings.access_log_key_file is not None

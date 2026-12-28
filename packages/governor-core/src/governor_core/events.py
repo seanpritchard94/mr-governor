@@ -102,6 +102,12 @@ class ToolCalled(_VisitEvent):
     is_error: bool = False
     structured_content: JsonObject | None = None
     refusal_code: str | None = None
+    reached_gateway: bool = True
+    """False when the runtime refused the call itself (an unparseable name, a
+    tool the directive forbids), so the gateway never saw it. The audit
+    reconciles only calls that reached the gateway (plan 2.4); a worker that
+    hides a real call this way leaves the gateway's record unmatched, which
+    the audit flags."""
     arguments_preview: str = ""
     """The call's arguments as JSON, clipped to :data:`PREVIEW_CHARS` (model-written)."""
     result_preview: str = ""

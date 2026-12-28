@@ -27,7 +27,10 @@
 #    across `up`s, so tokens and the JWKS survive an engine restart;
 # 7. writes the gateway's trust bundle (the system CAs and the stack's CA),
 #    which it uses for the engine's JWKS (SSL_CERT_FILE, plan 2.3), so a
-#    live provider's public certificate still verifies.
+#    live provider's public certificate still verifies;
+# 8. prepares the engine's call-log volume (plan 2.4): the gateway's record
+#    of every tool call, which the engine keeps across restarts, owned by the
+#    engine's user and closed to everyone else.
 set -eu
 
 /seed/certs/generate.sh /certs /host-ca
@@ -73,6 +76,12 @@ chmod 440 /gateway-admin/access-log.key
 mkdir -p /engine-keys
 chown 10001:10001 /engine-keys
 chmod 700 /engine-keys
+
+# The engine's call log (plan 2.4): the gateway's record of every tool call,
+# the engine's alone.
+mkdir -p /call-log
+chown 10001:10001 /call-log
+chmod 700 /call-log
 mkdir -p /certs/gateway-trust
 cat /etc/ssl/certs/ca-certificates.crt /certs/ca/ca.crt >/certs/gateway-trust/bundle.pem
 chmod 644 /certs/gateway-trust/bundle.pem

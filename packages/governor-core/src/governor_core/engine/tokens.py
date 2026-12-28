@@ -57,6 +57,9 @@ __all__ = [
     "TokenRefreshError",
     "TokenRefreshResponse",
     "VisitTokens",
+    "catalog_sub",
+    "engine_sub",
+    "phase_sub",
 ]
 
 PHASE_AUDIENCE = ("mcp-gateway", "llm-gateway")
@@ -66,6 +69,21 @@ ENGINE_AUDIENCE = ("mcp-gateway",)
 CATALOG_TOKEN_TTL = timedelta(seconds=30)
 PROBE_TOKEN_TTL = timedelta(minutes=10)
 """Long enough for a launch's health wait and readiness probe (minutes, not seconds)."""
+
+
+def phase_sub(run_id: str, visit: int) -> str:
+    """The token subject of run ``run_id``'s phase visit ``visit``."""
+    return f"{run_id}/phase-{visit}"
+
+
+def engine_sub(run_id: str) -> str:
+    """The token subject of run ``run_id``'s engine token."""
+    return f"{run_id}/engine"
+
+
+def catalog_sub(run_id: str) -> str:
+    """The token subject of run ``run_id``'s catalog tokens."""
+    return f"{run_id}/catalog"
 
 
 class RefreshRefusal(StrEnum):
@@ -241,7 +259,7 @@ class VisitTokens:
         return await self.issuer.mint(
             TokenRequest(
                 run_id=run_id,
-                sub=f"{run_id}/engine",
+                sub=engine_sub(run_id),
                 role=role,
                 mem_scope=mem_scope,
                 audience=ENGINE_AUDIENCE,
@@ -257,7 +275,7 @@ class VisitTokens:
         return await self.issuer.mint(
             TokenRequest(
                 run_id=run_id,
-                sub=f"{run_id}/catalog",
+                sub=catalog_sub(run_id),
                 role=CATALOG_ROLE,
                 audience=ENGINE_AUDIENCE,
                 ttl=CATALOG_TOKEN_TTL,
@@ -276,7 +294,7 @@ class VisitTokens:
         foreign = await self.issuer.mint(
             TokenRequest(
                 run_id=nobody,
-                sub=f"{nobody}/catalog",
+                sub=catalog_sub(nobody),
                 role=CATALOG_ROLE,
                 audience=ENGINE_AUDIENCE,
                 ttl=PROBE_TOKEN_TTL,

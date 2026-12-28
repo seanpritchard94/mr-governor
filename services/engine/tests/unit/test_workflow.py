@@ -281,6 +281,8 @@ class Lab:
     bus: EventBus = field(default_factory=EventBus)
     fingerprint: str = "fp-1"
     states: dict[str, ServerState] = field(default_factory=dict)
+    serves_score: bool = True
+    """Whether the lab server offers ``lab/score``, a tool only agent roles name."""
 
     def __post_init__(self) -> None:
         self.issuer = FakeCredentialIssuer(clock=self.clock)
@@ -302,9 +304,11 @@ class Lab:
             state.ledger["_config_goal"] = goal
             return Seeded(goal=goal)
 
-        @server.tool()
-        def score(value: float) -> Scored:
-            return Scored(score=value)
+        if self.serves_score:
+
+            @server.tool()
+            def score(value: float) -> Scored:
+                return Scored(score=value)
 
         return server
 
@@ -883,6 +887,19 @@ def test_a_denied_engine_call_fails_the_run_even_when_caught(lab: Lab) -> None:
         lab.store.read(StoredRef(run_id="run-1", tree=StoreTree.RECORDS, name="denials.json"))
     )
     assert "lab/score" in denials.decode()
+
+
+def test_preflight_fails_the_run_when_a_role_tool_is_not_served(lab: Lab) -> None:
+    """The catalog token lists every tool (plan 2.4): a tool an agent role names but
+    no server offers stops the run before any visit. The engine token alone cannot
+    see it, because no engine tool is missing."""
+    lab.serves_score = False
+    engine, dispatcher, _ = lab.engine(LabPolicy(), sequence("success", "success", "success"))
+    result = asyncio.run(engine.run(RunRequest(run_id="run-1")))
+    assert result.termination_reason == FAILED
+    assert result.error is not None
+    assert "preflight catalog listing" in result.error and "lab/score" in result.error
+    assert dispatcher.specs == []
 
 
 def test_a_preflight_halt_runs_no_visit(lab: Lab) -> None:

@@ -53,6 +53,7 @@ import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import AbstractAsyncContextManager, contextmanager
 from dataclasses import dataclass, field
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
@@ -459,7 +460,9 @@ class World:
     ) -> RunResult:
         # As the engine service wires it (governor_engine.wiring), less HTTP.
         bus = EventBus()
-        recorder = AuditRecorder(self.store)
+        # The gateway's own call log is the audit's record (plan 2.4): the fake
+        # gateway's records every call in process, so nothing is left to settle.
+        recorder = AuditRecorder(self.store, call_log, settle=timedelta(0))
         recorder.attach(bus)
         engine = WorkflowEngine(
             domain=pack,
@@ -678,6 +681,8 @@ def assert_audit_well_formed(
     data = records.get(AUDIT_ENTRY)
     assert data is not None, f"{where} {AUDIT_ENTRY} was not written"
     counts: dict[str, int] = {}
+    summaries: list[dict[str, object]] = []
+    mismatches: list[dict[str, object]] = []
     for number, line in enumerate(data.decode().splitlines(), start=1):
         if not line.strip():
             continue
@@ -686,9 +691,20 @@ def assert_audit_well_formed(
         kind = entry.get("kind")
         assert isinstance(kind, str), f"{where} {AUDIT_ENTRY} line {number} has no kind"
         counts[kind] = counts.get(kind, 0) + 1
+        if kind == "audit_reconciliation":
+            summaries.append(entry)
+        elif kind == "audit_mismatch":
+            mismatches.append(entry)
     assert counts.get("run_finished") == 1, f"{where} audit log: {counts}"
+    # The gateway's record of tool calls (plan 2.4): one reconciliation, and
+    # every worker event matches it.
+    assert len(summaries) == 1, f"{where} audit reconciliations: {summaries}"
+    assert not mismatches, f"{where} worker events and the gateway's record differ: {mismatches}"
     if require_events:
         assert counts.get("tool_called", 0) > 0, f"{where} no tool calls in the audit log: {counts}"
+        assert counts.get("gateway_call", 0) > 0, (
+            f"{where} no gateway call records in the audit log: {counts}"
+        )
         assert counts.get("phase_finished", 0) > 0, (
             f"{where} no transitions in the audit log: {counts}"
         )

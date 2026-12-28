@@ -274,6 +274,23 @@ def _check_access_log_reached_the_engine(timeout: float = 30.0) -> None:
     raise AssertionError("the engine recorded no tool call from the gateway's access log")
 
 
+def _check_audit(path: Path) -> None:
+    """The audit log's tool calls come from the gateway (plan 2.4), and the worker's
+    events match them: nothing omitted, nothing invented."""
+    entries = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    gateway = [e for e in entries if e["kind"] == "gateway_call"]
+    assert gateway, "the audit log holds no gateway call record"
+    assert all(e["source"] == "gateway" and e["verified"] is True for e in gateway)
+    assert any(e["sub"].endswith("/engine") for e in gateway), "no engine call recorded"
+    assert any("/phase-" in e["sub"] for e in gateway), "no phase visit's call recorded"
+    worker = [e for e in entries if e["kind"] == "tool_called"]
+    assert worker and all(e["verified"] is False for e in worker)
+    assert all(e.get("gateway_match") is True for e in worker if e["reached_gateway"])
+    (summary,) = [e for e in entries if e["kind"] == "audit_reconciliation"]
+    assert (summary["omitted"], summary["invented"], summary["settled"]) == (0, 0, True), summary
+    assert summary["gateway_calls"] >= summary["worker_calls"] > 0
+
+
 def _check_cleaned_up(run_id: str) -> None:
     left = _docker("ps", "-a", "--filter", f"label=dev.mr-governor.run-id={run_id}", "-q")
     assert left.strip() == ""
@@ -299,7 +316,7 @@ def test_an_example_run_passes_through_compose(tmp_path: Path) -> None:
     assert code == 0, out
     summary = json.loads((tmp_path / run_id / "records" / "summary.json").read_text())
     assert summary["termination_reason"] == "terminal_success"
-    assert (tmp_path / run_id / "records" / "audit.jsonl").exists()
+    _check_audit(tmp_path / run_id / "records" / "audit.jsonl")
 
     spans = _spans(run_id, {"governor.workflow", "phase.Collect", "phase.Write", "add_note"})
     names = {s["name"] for s in spans}
@@ -335,6 +352,7 @@ def test_a_data_science_run_passes_through_compose(tmp_path: Path) -> None:
     assert code == 0, out
     summary = json.loads((tmp_path / run_id / "records" / "summary.json").read_text())
     assert summary["termination_reason"] == "terminal_success"
+    _check_audit(tmp_path / run_id / "records" / "audit.jsonl")
 
     spans = _spans(run_id, {"governor.workflow", "grid_search", "phase.Evaluation"})
     by_name = {s["name"]: s for s in spans}

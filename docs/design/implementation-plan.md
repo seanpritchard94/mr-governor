@@ -308,10 +308,11 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 - Built (record 0018): routing is one endpoint per run (record 0001), bound by the compiled static rule and proven by the launcher's two-token probe; the stream is OTLP/HTTP into the engine's `POST /v1/logs`, which already feeds the in-memory call log, so 2.4's `CallLog` adapter builds on that receiver.
 
 **2.4 Worker and engine changes** (S)
-- The worker sends the phase token as a bearer token and turns a 403 into an error tool result.
+- The worker sends the phase token as a bearer token and turns a gateway denial into an error tool result.
 - The engine's control-plane calls go through the gateway with the engine token. At preflight the engine lists its tools with that token and fails the run if a declared tool is missing.
 - A `CallLog` adapter in `gateway-agentgateway` reads the streamed access log and keeps a running tally per `sub` for the refresh check (2.1).
 - The audit subscriber records the access log as the system of record for tool calls. It counts job-status calls without reconciling them, and flags any other call the worker's events omit or invent. Model calls join once 3.3 makes the LLM listener verify the token.
+- Built (record 0019): a denial is a JSON-RPC `unknown resource`, a 403 or the gateway's over-limit result (HTTP 200, `x-ratelimit-remaining: 0`), all raised as `ToolAuthorizationError`; preflight lists with the engine token and with a catalog token; `AccessLogCallLog` deduplicates retried exports and keeps its records in a file on the engine's volume; the audit log carries the gateway's records and a reconciliation, which the parity suite and the compose tests check is clean.
 
 **2.5 Network isolation** (S)
 - Set up the compose networks:

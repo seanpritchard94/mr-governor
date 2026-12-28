@@ -1,4 +1,4 @@
-"""mr-governor's agentgateway adapter: the policy compiler and the gateway's wire knowledge (plans 2.2 and 2.3)."""
+"""mr-governor's agentgateway adapter: the policy compiler, the gateway's wire knowledge and its access log as the call log (plans 2.2 to 2.4)."""
 
 from importlib.metadata import version
 
@@ -9,6 +9,7 @@ from governor_gateway_agentgateway.access_log import (
     call_record,
     decode_export,
 )
+from governor_gateway_agentgateway.call_log import AccessLogCallLog, CallLogFileError
 from governor_gateway_agentgateway.compiler import (
     POLICIES_FILE,
     AgentgatewayPolicyCompiler,
@@ -22,9 +23,11 @@ __all__ = [
     "ACCESS_LOG_FIELDS",
     "AGENTGATEWAY_DENIALS",
     "POLICIES_FILE",
+    "AccessLogCallLog",
     "AccessLogDecodeError",
     "AccessLogEntry",
     "AgentgatewayPolicyCompiler",
+    "CallLogFileError",
     "PolicyCompileError",
     "__version__",
     "call_record",

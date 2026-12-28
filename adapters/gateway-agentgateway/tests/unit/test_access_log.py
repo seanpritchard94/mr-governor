@@ -141,10 +141,34 @@ def test_a_failed_call_is_an_error() -> None:
     assert record is not None and record.status is CallStatus.ERROR
 
 
+def test_a_tool_call_limit_refusal_is_limited_and_names_no_tool() -> None:
+    (entry,) = decode_export(_export(_record(0, RATE_LIMITED)))
+    record = call_record(entry)
+    assert record is not None
+    assert (record.status, record.tool, record.sub) == (CallStatus.LIMITED, None, "run-a/phase-1")
+    assert not record.job_status
+
+
 @pytest.mark.parametrize(
     "attrs",
-    [RATE_LIMITED, FOREIGN, BAD_TOKEN, INITIALIZE, MODEL, {**ALLOWED, "mcp_tool": "no-slash"}],
-    ids=["rate-limited", "foreign-run", "bad-token", "initialize", "model", "unqualified"],
+    [
+        FOREIGN,
+        BAD_TOKEN,
+        INITIALIZE,
+        MODEL,
+        {**ALLOWED, "mcp_tool": "no-slash"},
+        {**RATE_LIMITED, "listener": "llm"},
+        {key: value for key, value in RATE_LIMITED.items() if key != "jwt_sub"},
+    ],
+    ids=[
+        "foreign-run",
+        "bad-token",
+        "initialize",
+        "model",
+        "unqualified",
+        "llm-rate-limited",
+        "rate-limited-without-sub",
+    ],
 )
 def test_other_requests_are_not_calls(attrs: Mapping[str, str | int]) -> None:
     (entry,) = decode_export(_export(_record(0, attrs)))

@@ -174,11 +174,20 @@ async def run_policy_hook[R](
     return result
 
 
-async def verify_declared_tools(session: ToolSession, declared: Iterable[QualifiedTool]) -> None:
-    """Fail the run if the gateway does not list every declared tool to the engine token."""
+async def verify_declared_tools(
+    session: ToolSession,
+    declared: Iterable[QualifiedTool],
+    *,
+    after: str = "preflight tool listing",
+) -> None:
+    """Fail the run if the gateway does not list every declared tool to the session's token.
+
+    The engine checks its own tools with the engine token, and every role's
+    tools with a catalog token (plan 2.4). ``after`` names the check in the error.
+    """
     listed: set[QualifiedTool] = set()
     for spec in await session.list_tools():
         listed.add(qualified_name(spec.name))
     missing = frozenset(declared) - listed
     if missing:
-        raise MissingGrantError(after="preflight tool listing", missing=missing)
+        raise MissingGrantError(after=after, missing=missing)

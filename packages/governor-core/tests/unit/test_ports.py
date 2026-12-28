@@ -299,6 +299,19 @@ def test_call_log_spend_excludes_job_status_polls() -> None:
         CallRecord(kind=CallKind.MODEL, status=CallStatus.OK, tool=tool, **common)
 
 
+def test_a_limit_refusal_names_no_tool_and_spends_nothing() -> None:
+    common: dict[str, Any] = {"sub": "run-1/phase-0", "jti": "j1", "occurred_at": NOW}
+    limited = CallRecord(kind=CallKind.TOOL, status=CallStatus.LIMITED, **common)
+    assert spend_of([limited]).tool_calls == 0
+    tool = QualifiedTool.parse("t/a")
+    with pytest.raises(ValidationError):
+        CallRecord(kind=CallKind.TOOL, status=CallStatus.LIMITED, tool=tool, **common)
+    with pytest.raises(ValidationError):
+        CallRecord(kind=CallKind.MODEL, status=CallStatus.LIMITED, **common)
+    with pytest.raises(ValidationError):
+        CallRecord(kind=CallKind.TOOL, status=CallStatus.OK, **common)
+
+
 def test_stub_decision_client_refuses_unscripted_questions() -> None:
     predicate = Question(name="injection", version=1, kind=QuestionKind.PREDICATE, instructions="?")
     choice = Question(

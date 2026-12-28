@@ -16,12 +16,13 @@ This module turns one OTLP export into typed values and nothing else:
   ``tools/call`` with a token's ``sub`` and ``jti`` and a qualified tool is a
   call. A policy denial (``reason: Authorization``) is ``denied``, any other
   status outside 2xx, or a tool error the gateway marks ``error``, is
-  ``error``.
+  ``error``. A tool-call limit refusal on the MCP listener is ``limited``.
 
 Measured on v1.8.1 (record 0018): a call refused by a tool-call limit is
 logged with ``reason: RateLimit`` but without the MCP fields (no method, no
-tool), so it is an entry and not a call record. It never reached a tool, and
-the visit's budget was spent already.
+tool). It never reached a tool, and the visit's budget was spent already, so
+it is a ``limited`` record that names no tool (from plan 2.4): budgets skip
+it, and the audit uses it to explain a worker's report of a refused call.
 
 No vendor type leaves this module: the protobuf classes stay inside.
 """
@@ -67,6 +68,8 @@ record, so each is optional here.
 
 _TOOLS_CALL = "tools/call"
 _DENIED_REASONS = frozenset({"Authorization"})
+_LIMITED_REASON = "RateLimit"
+_MCP_LISTENER = "mcp"
 
 
 class AccessLogDecodeError(ValueError):
@@ -135,10 +138,26 @@ def call_record(entry: AccessLogEntry) -> CallRecord | None:
 
     Not a call: any method but ``tools/call`` (``initialize``, ``tools/list``),
     a request without a token's ``sub`` and ``jti`` (refused before
-    authentication), and one the gateway logged without a tool (a tool-call
-    limit refusal, see the module notes).
+    authentication), and one the gateway logged without a tool, except a
+    tool-call limit refusal on the MCP listener, which is a ``limited`` record
+    (see the module notes).
     """
-    if entry.method != _TOOLS_CALL or not entry.sub or not entry.jti or not entry.tool:
+    if not entry.sub or not entry.jti:
+        return None
+    if (
+        entry.reason == _LIMITED_REASON
+        and entry.listener == _MCP_LISTENER
+        and entry.method is None
+        and entry.tool is None
+    ):
+        return CallRecord(
+            sub=entry.sub,
+            jti=entry.jti,
+            kind=CallKind.TOOL,
+            status=CallStatus.LIMITED,
+            occurred_at=entry.occurred_at,
+        )
+    if entry.method != _TOOLS_CALL or not entry.tool:
         return None
     try:
         tool = QualifiedTool.parse(entry.tool)

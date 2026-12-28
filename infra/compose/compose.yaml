@@ -69,6 +69,7 @@ services:
       - gateway-config:/gateway
       - gateway-admin:/gateway-admin
       - engine-keys:/engine-keys
+      - call-log:/call-log
     environment:
       MRG_GATEWAY_CONTROL_IP: *gateway-control-ip
       # Picks the compiled policy the gateway enforces (plan 2.3).
@@ -182,6 +183,10 @@ services:
       # The gateway's access log arrives at POST /v1/logs with this key (plan
       # 2.3); its tool calls feed the call log that token refresh reads.
       GOVERNOR_ACCESS_LOG_KEY_FILE: /gateway-admin/access-log.key
+      # Those calls are kept by agentgateway's CallLog adapter (plan 2.4):
+      # deduplicated, in a file on the engine's own volume, read back at start.
+      # The audit log takes its tool calls from it.
+      GOVERNOR_CALL_LOG: '{"adapter": "agentgateway", "options": {"path": "/call-log/calls.jsonl"}}'
       GOVERNOR_RUN_STORE: '{"adapter": "fs", "options": {"root": "/runstore"}}'
       GOVERNOR_TOOL_SESSIONS: '{"adapter": "mcp", "options": {"ca_file": "/certs/ca/ca.crt"}}'
       GOVERNOR_MONITOR: '{"adapter": "phoenix", "options": {"endpoint": "https://phoenix:6006/v1/traces", "ca_file": "/certs/ca/ca.crt"}}'
@@ -218,6 +223,8 @@ services:
       - runstore:/runstore
       # The signing keys: the engine's alone, mounted nowhere else.
       - engine-keys:/keys
+      # The gateway's call records (the CallLog): the engine's alone too.
+      - call-log:/call-log
       - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: engine}}
       - *ca-cert
     # The run API, for mrg-cli: the host's loopback only. Docker publishes a
@@ -276,3 +283,4 @@ volumes:
   # The admin API's Unix socket (gateway and engine only).
   gateway-admin:
   engine-keys:
+  call-log:

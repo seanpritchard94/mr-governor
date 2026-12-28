@@ -41,6 +41,14 @@ class CallStatus(StrEnum):
     DENIED = "denied"
     """Refused by policy (agentgateway logs ``reason: Authorization``)."""
     ERROR = "error"
+    LIMITED = "limited"
+    """Refused by a tool-call limit before any tool was chosen.
+
+    agentgateway logs such a refusal with ``reason: RateLimit`` and no MCP
+    method or tool, so the record names no tool. Budgets do not count it
+    (the limit was spent already); the audit uses it to explain a worker's
+    report of an over-budget call.
+    """
 
 
 class CallRecord(BaseModel):
@@ -62,6 +70,10 @@ class CallRecord(BaseModel):
 
     @model_validator(mode="after")
     def _subject_fits_kind(self) -> Self:
+        if self.status is CallStatus.LIMITED:
+            if self.kind is not CallKind.TOOL or self.tool is not None or self.job_status:
+                raise ValueError("a limit refusal is a tool call record that names no tool")
+            return self
         if self.kind is CallKind.TOOL and (self.tool is None or self.model is not None):
             raise ValueError("a tool call record names a tool and no model")
         if self.kind is CallKind.MODEL and (self.model is None or self.tool is not None):
@@ -93,10 +105,13 @@ def spend_of(records: Iterable[CallRecord]) -> Spend:
     """What ``records`` count against a budget.
 
     Model calls are turns and carry the cost. Tool calls count, denied ones
-    included (the gateway counted the attempt), except job-status polls.
+    included (the gateway counted the attempt), except job-status polls and
+    limit refusals (the limit was already spent).
     """
     total = Spend()
     for record in records:
+        if record.status is CallStatus.LIMITED:
+            continue
         if record.kind is CallKind.MODEL:
             total = total + Spend(turns=1, cost_usd=record.cost.usd)
         elif not record.job_status:
