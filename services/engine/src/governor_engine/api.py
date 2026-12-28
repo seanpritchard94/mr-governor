@@ -21,7 +21,8 @@
   stored); ``409`` while a run is active; ``422`` for an invalid body or a
   request the domain cannot import; ``503`` when the engine cannot import
   (no domain, no memory outbox, or a domain whose memory policy reads no
-  history).
+  history); ``413`` for a body over ``MAX_IMPORT_BYTES``; ``502`` when the
+  inspection or the outbox failed, with the reason.
 - ``GET /.well-known/jwks.json``: the public keys the gateway verifies
   tokens against (architecture 7.1), with a short ``max-age`` so a new key
   reaches every gateway before it signs (``JWKS_MAX_AGE_SECONDS``).
@@ -61,7 +62,7 @@ from governor_core.engine.tokens import (
     TokenRefreshResponse,
     VisitTokens,
 )
-from governor_core.memory_import import ImportRequest
+from governor_core.memory_import import MAX_IMPORT_BYTES, ImportRequest
 from governor_core.ports.credentials import JWKS_MAX_AGE_SECONDS, CredentialIssuer
 from governor_core.ports.run_store import EntryNotFoundError, RunStoreError, StoreTree
 from governor_core.types.ids import RunId
@@ -162,7 +163,11 @@ def build_app(
         except _Unavailable:
             return _error(503, unavailable or "the engine has no domain configured")
         try:
-            body = ImportRequest.model_validate_json(await request.body() or b"{}")
+            raw = await _capped_body(request, MAX_IMPORT_BYTES)
+        except _TooLarge:
+            return _error(413, f"an import request may hold at most {MAX_IMPORT_BYTES} bytes")
+        try:
+            body = ImportRequest.model_validate_json(raw or b"{}")
         except ValidationError as exc:
             return JSONResponse(
                 {
@@ -179,6 +184,12 @@ def build_app(
             return _error(409, str(exc))
         except ImportRefusedError as exc:
             return _error(422, str(exc))
+        except Exception as exc:
+            # The inspection could not start or finish (a launch failed, a tool was
+            # denied, the gateway was unreachable), or the outbox failed. Whatever was
+            # already in the outbox stays there; an import repeated stores it once.
+            _log.exception("A memory import failed")
+            return _error(502, f"the import failed: {type(exc).__name__}: {exc}"[:1000])
         return _json(report.model_dump_json())
 
     async def status(request: Request) -> Response:
@@ -303,18 +314,13 @@ def build_app(
         if media != _PROTOBUF:
             _log.warning("Refused an access-log export: content type %r", media)
             return _error(415, f"an OTLP export must be {_PROTOBUF}")
-        declared = request.headers.get("content-length")
-        if declared is not None and declared.isdigit() and int(declared) > MAX_EXPORT_BYTES:
-            _log.warning("Refused an access-log export of %s bytes", declared)
-            return _error(413, "the export is too large")
-        body = bytearray()
-        async for chunk in request.stream():
-            body.extend(chunk)
-            if len(body) > MAX_EXPORT_BYTES:
-                _log.warning("Refused an access-log export over %d bytes", MAX_EXPORT_BYTES)
-                return _error(413, "the export is too large")
         try:
-            access_log.ingest(bytes(body))
+            body = await _capped_body(request, MAX_EXPORT_BYTES)
+        except _TooLarge:
+            _log.warning("Refused an access-log export over %d bytes", MAX_EXPORT_BYTES)
+            return _error(413, "the export is too large")
+        try:
+            access_log.ingest(body)
         except ValueError as exc:
             _log.warning("Refused an access-log export that does not decode: %s", exc)
             return _error(400, str(exc))
@@ -355,3 +361,20 @@ def _unauthenticated(message: str) -> JSONResponse:
 
 class _Unavailable(Exception):
     pass
+
+
+class _TooLarge(Exception):
+    pass
+
+
+async def _capped_body(request: Request, limit: int) -> bytes:
+    """The request's body, refusing (``_TooLarge``) one declared or read beyond ``limit`` bytes."""
+    declared = request.headers.get("content-length")
+    if declared is not None and declared.isdigit() and int(declared) > limit:
+        raise _TooLarge
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > limit:
+            raise _TooLarge
+    return bytes(body)

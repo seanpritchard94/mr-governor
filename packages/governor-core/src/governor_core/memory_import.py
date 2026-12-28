@@ -41,6 +41,7 @@ from governor_core.types.json import JsonObject
 __all__ = [
     "IMPORT_LABEL",
     "MAX_HISTORY_FILE",
+    "MAX_IMPORT_BYTES",
     "MAX_IMPORTED_FACTS",
     "MAX_SOURCES",
     "SOURCE_NAME_PATTERN",
@@ -62,6 +63,9 @@ SOURCE_NAME_PATTERN: Final = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"
 
 MAX_HISTORY_FILE: Final = 4 * 1024 * 1024
 """The most characters one source file may hold."""
+
+MAX_IMPORT_BYTES: Final = 32 * 1024 * 1024
+"""The largest import request the engine reads, as JSON; ``mrg`` splits its requests to fit."""
 
 MAX_SOURCES: Final = 20
 """The most source runs one import request may carry."""

@@ -164,3 +164,20 @@ def test_bad_directories_and_options_are_usage_errors(
     assert code == 2, err
     assert err.startswith("mrg: ")
     assert engine.importer.requests == []
+
+
+def test_requests_are_split_to_fit_the_engines_size_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from governor_core.memory_import import HistorySource
+    from governor_mrg_cli import memory
+
+    sources = [HistorySource(name=f"r{n}", files={"s.json": "x" * 400}) for n in range(5)]
+    monkeypatch.setattr(memory, "MAX_IMPORT_BYTES", 1000)
+    requests = memory.batches(sources, launch_options={"p": 1}, parameters={})
+    assert [len(r.sources) for r in requests] == [2, 2, 1]
+    assert all(len(r.model_dump_json().encode()) <= 1000 for r in requests)
+    assert [s.name for r in requests for s in r.sources] == [s.name for s in sources]
+    big = [HistorySource(name="big", files={"s.json": "x" * 2000})]
+    with pytest.raises(memory.SourceError, match="larger than 1000 bytes"):
+        memory.batches(big, launch_options={}, parameters={})

@@ -146,10 +146,18 @@ class EngineClient:
         await self._http.aclose()
 
     async def _send(
-        self, method: str, path: str, *, json: JsonObject | None = None
+        self,
+        method: str,
+        path: str,
+        *,
+        json: JsonObject | None = None,
+        content: bytes | None = None,
     ) -> httpx2.Response:
+        headers = {"content-type": "application/json"} if content is not None else None
         try:
-            response = await self._http.request(method, path, json=json)
+            response = await self._http.request(
+                method, path, json=json, content=content, headers=headers
+            )
         except httpx2.HTTPError as exc:
             raise EngineError(f"could not reach the engine: {exc}") from exc
         if response.status_code // 100 != 2:
@@ -222,7 +230,10 @@ class EngineClient:
 
     async def import_history(self, request: ImportRequest) -> ImportReport:
         """``POST /memory/imports``: one import, which waits while the engine inspects the data."""
-        response = await self._send("POST", "/memory/imports", json=request.model_dump(mode="json"))
+        # Sent as pydantic serializes it, so its size is the one ``mrg`` measured.
+        response = await self._send(
+            "POST", "/memory/imports", content=request.model_dump_json().encode()
+        )
         try:
             return ImportReport.model_validate_json(response.content)
         except ValidationError as exc:

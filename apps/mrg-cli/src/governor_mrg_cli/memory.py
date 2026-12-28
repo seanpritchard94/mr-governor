@@ -10,7 +10,8 @@ through the engine's outbox, so memory-service redacts and triages each.
 ``mrg`` only reads the directories: it never writes to them.
 
 All directories of one command must be runs on the same data, since one
-launch inspects it. More than :data:`~governor_core.memory_import.MAX_SOURCES`
+launch inspects it. More than :data:`~governor_core.memory_import.MAX_SOURCES`,
+or more than :data:`~governor_core.memory_import.MAX_IMPORT_BYTES` of them,
 are sent in several requests.
 """
 
@@ -24,6 +25,7 @@ from typing import Final, TextIO
 
 from governor_core.memory_import import (
     MAX_HISTORY_FILE,
+    MAX_IMPORT_BYTES,
     MAX_SOURCES,
     SOURCE_NAME_PATTERN,
     HistorySource,
@@ -33,7 +35,7 @@ from governor_core.memory_import import (
 from governor_core.types.json import JsonObject
 from governor_mrg_cli.client import EngineClient
 
-__all__ = ["SUFFIXES", "SourceError", "import_history", "read_source"]
+__all__ = ["SUFFIXES", "SourceError", "batches", "import_history", "read_source"]
 
 SUFFIXES: Final = frozenset({".json", ".jsonl"})
 """The files of a results directory that are sent."""
@@ -74,6 +76,39 @@ def read_source(directory: Path) -> ReadSource:
     return ReadSource(HistorySource(name=name, files=files), tuple(skipped))
 
 
+def batches(
+    sources: Sequence[HistorySource], *, launch_options: JsonObject, parameters: JsonObject
+) -> list[ImportRequest]:
+    """``sources`` in requests of at most ``MAX_SOURCES`` and ``MAX_IMPORT_BYTES`` each, in order.
+
+    Raises :class:`SourceError` for one source too large to send on its own.
+    """
+
+    def request(group: Sequence[HistorySource]) -> ImportRequest:
+        return ImportRequest(
+            sources=tuple(group), launch_options=launch_options, parameters=parameters
+        )
+
+    requests: list[ImportRequest] = []
+    group: list[HistorySource] = []
+    used = 0
+    for source in sources:
+        own = len(source.model_dump_json().encode())
+        # The request around one source: the envelope, the launch options, the parameters.
+        envelope = len(request([source]).model_dump_json().encode()) - own
+        if envelope + own > MAX_IMPORT_BYTES:
+            raise SourceError(f"{source.name} is larger than {MAX_IMPORT_BYTES} bytes to send")
+        # Each further source adds its own JSON and a comma.
+        if group and (len(group) == MAX_SOURCES or used + 1 + own > MAX_IMPORT_BYTES):
+            requests.append(request(group))
+            group = []
+        used = (used + 1 + own) if group else envelope + own
+        group.append(source)
+    if group:
+        requests.append(request(group))
+    return requests
+
+
 def _print_report(report: ImportReport, out: TextIO) -> None:
     if report.halted is not None:
         print(
@@ -106,14 +141,7 @@ async def import_history(
         for note in read.skipped:
             print(f"{directory}: skipped {note}", file=out)
         sources.append(read.source)
-    requests = [
-        ImportRequest(
-            sources=tuple(sources[start : start + MAX_SOURCES]),
-            launch_options=launch_options,
-            parameters=parameters,
-        )
-        for start in range(0, len(sources), MAX_SOURCES)
-    ]
+    requests = batches(sources, launch_options=launch_options, parameters=parameters)
     stored = True
     for request in requests:
         report = await client.import_history(request)

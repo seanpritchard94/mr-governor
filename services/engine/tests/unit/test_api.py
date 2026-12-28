@@ -13,8 +13,14 @@ from governor_core.composition import Resolver
 from governor_core.engine import CANCELLED, TERMINAL_SUCCESS, RunRequest, RunResult
 from governor_core.engine.backfill import ImportRefusedError
 from governor_core.events import EventBus, Origin, PhaseStarted, RunFinished, ToolCalled
-from governor_core.memory_import import ImportedSource, ImportReport, ImportRequest
+from governor_core.memory_import import (
+    MAX_IMPORT_BYTES,
+    ImportedSource,
+    ImportReport,
+    ImportRequest,
+)
 from governor_core.ports.call_log import InMemoryCallLog
+from governor_core.ports.launcher import LaunchError
 from governor_core.ports.run_store import InMemoryRunStore, StoredRef, StoreTree
 from governor_engine.api import build_app
 from governor_engine.records import AUDIT_ENTRY, AuditRecorder
@@ -292,6 +298,8 @@ class FakeImporter:
             await self.hold.wait()
         if request.sources[0].name == "refused":
             raise ImportRefusedError("refused: not a run")
+        if request.sources[0].name == "boom":
+            raise LaunchError("ds-tools did not become ready")
         return ImportReport(
             inspection_run_id=run_id or "x",
             mem_scope="lab:key.1",
@@ -366,6 +374,16 @@ def test_import_refusals() -> None:
             "/memory/imports", json={"sources": [{"name": "../x", "files": {}}]}
         )
         assert bad_name.status_code == 422
+        failed = await client.post(
+            "/memory/imports", json={"sources": [{"name": "boom", "files": {}}]}
+        )
+        assert failed.status_code == 502
+        assert (
+            failed.json()["error"]
+            == "the import failed: LaunchError: ds-tools did not become ready"
+        )
+        huge = {"sources": [{"name": "a", "files": {"a.json": "x" * MAX_IMPORT_BYTES}}]}
+        assert (await client.post("/memory/imports", json=huge)).status_code == 413
         _, unable = _import_service(None)
         assert (await unable.post("/memory/imports", json=IMPORT)).status_code == 503
 

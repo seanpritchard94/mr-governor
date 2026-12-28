@@ -222,11 +222,6 @@ class EngineMemory:
     def domain(self) -> str:
         return self._domain
 
-    @property
-    def writes(self) -> bool:
-        """Whether facts can be stored: the engine has an outbox."""
-        return self._outbox is not None
-
     async def enqueue(
         self,
         run_id: str,
