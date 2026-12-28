@@ -458,7 +458,7 @@ def wire(
     # Read and checked once now, so a bad catalog, or one for another
     # domain, stops the engine at start rather than failing every run.
     engine.check_catalog(catalog.read())
-    manager = RunManager(engine, bus, recorder, run_store)
+    manager = RunManager(engine, bus, recorder, run_store, importer=engine.history_importer)
     publisher = engine.memory_publisher
     background: list[asyncio.Task[None]] = []
     writer = (

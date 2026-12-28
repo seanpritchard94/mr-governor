@@ -57,6 +57,7 @@ from governor_core.engine import (
     advisory_policy,
     resolve_domain,
 )
+from governor_core.engine.backfill import ImportRefusedError
 from governor_core.engine.outbox import (
     Delivery,
     InMemoryOutbox,
@@ -84,6 +85,14 @@ from governor_core.fail_mode import FailMode
 from governor_core.guard_chain import GuardMode
 from governor_core.lifecycle import parse_lifecycle
 from governor_core.memory import MEMORY_TARGET, MemoryScope, with_memory
+from governor_core.memory_import import (
+    HistoryFormatError,
+    HistorySource,
+    ImportedRun,
+    ImportReport,
+    ImportRequest,
+    history_run_id,
+)
 from governor_core.memory_policy import (
     MemoryFact,
     MemoryPolicy,
@@ -1809,6 +1818,178 @@ def test_an_agent_role_may_not_use_the_shared_endpoint(lab: Lab) -> None:
 
     memory_run(lab, sequence(explore, "success", "success"))
     assert refused == ["ToolAuthorizationError"]
+
+
+# ----- backfill: an import of another system's runs (plan 4.6) -------------------------
+
+
+@dataclass
+class LabHistory(LabMemory):
+    """A memory policy that also reads history: one fact per file of each source."""
+
+    def read_history(self, source: HistorySource) -> ImportedRun:
+        if "broken" in source.files:
+            raise HistoryFormatError("a broken source")
+        return ImportedRun(
+            run_id=history_run_id("old", source.name),
+            dataset=source.files.get("dataset"),
+            parameters={"from": source.name},
+            facts=tuple(
+                MemoryFact(kind="lab.fact", content=f"{source.name} learned {name}: {text}")
+                for name, text in sorted(source.files.items())
+                if name != "dataset"
+            ),
+        )
+
+
+@dataclass
+class ParameterPolicy(LabPolicy):
+    """Records the parameters preflight saw, and halts when asked to."""
+
+    parameters: list[JsonObject] = field(default_factory=list)
+
+    async def preflight(self, context: PreflightContext) -> PreflightResult:
+        self.parameters.append(dict(context.parameters))
+        if context.parameters.get("halt"):
+            return Halt(reason="lab_refused", detail={"why": "asked"})
+        return await super().preflight(context)
+
+
+def history_engine(
+    lab: Lab, policy: LabPolicy | None = None, **kwargs: Any
+) -> tuple[WorkflowEngine, GatewayLauncher, InMemoryOutbox]:
+    outbox = InMemoryOutbox()
+    engine, _, launcher = lab.engine(
+        policy or LabPolicy(),
+        sequence("success", "success", "success"),
+        memory=LabHistory(),
+        outbox=outbox,
+        gateway_mcp_url=SHARED_MCP,
+        **kwargs,
+    )
+    return engine, launcher, outbox
+
+
+def import_request(*names: str, **kwargs: Any) -> ImportRequest:
+    return ImportRequest(
+        sources=tuple(
+            HistorySource(name=name, files={"notes.json": f"notes of {name}"}) for name in names
+        ),
+        **kwargs,
+    )
+
+
+def run_import(engine: WorkflowEngine, request: ImportRequest) -> ImportReport:
+    importer = engine.history_importer
+    assert importer is not None
+    return asyncio.run(importer.run(request))
+
+
+def test_an_import_files_each_sources_facts_under_the_inspected_scope(lab: Lab) -> None:
+    """Plan 4.6: the domain's preflight on a launched instance gives the scope; the facts
+    go through the outbox and reach memory-service under each source's own engine sub."""
+    engine, launcher, outbox = history_engine(lab)
+    report = run_import(engine, import_request("a", "b", launch_options={"data": "/x"}))
+
+    assert report.halted is None
+    assert (report.mem_scope, report.source_hash) == ("lab:key.fp-1", "fp-1")
+    assert [(s.source, s.run_id, s.keys) for s in report.imported] == [
+        ("a", "old-a", ("old-a/import/0",)),
+        ("b", "old-b", ("old-b/import/0",)),
+    ]
+    # One instance, launched with the request's options and removed again.
+    (launch,) = launcher.launched
+    assert launch.run_id == report.inspection_run_id
+    assert launch.options == {"data": "/x"}
+    assert launcher.running == {}
+    assert not engine.tokens.is_open(f"{report.inspection_run_id}/engine")
+
+    assert deliver(engine) == {Delivery.DELIVERED: 2, Delivery.RETRY: 0, Delivery.REJECTED: 0}
+    write = lab.memory_service.stored["old-a/import/0"].arguments
+    assert write["content"] == "a learned notes.json: notes of a"
+    assert write["source_hash"] == "fp-1"
+    writes = memory_calls(lab, "memory/remember")
+    assert {r.sub for r in writes} == {"old-a/engine", "old-b/engine"}
+    by_jti = {c.jti: c for c in lab.issuer.issued}
+    assert {by_jti[r.jti].mem_scope for r in writes} == {"lab:key.fp-1"}
+    entry = asyncio.run(outbox.entry("old-b/import/0"))
+    assert entry is not None and entry.state is OutboxState.DELIVERED
+
+
+def test_an_imported_fact_primes_a_later_run_on_the_same_data(lab: Lab) -> None:
+    engine, _, _ = history_engine(lab)
+    run_import(engine, import_request("a"))
+    deliver(engine)
+    _, dispatcher, _ = memory_run(lab, sequence("success", "success", "success"), run_id="run-9")
+    memory_sections = [s.text for s in dispatcher.specs[0].system if s.source is Source.MEMORY]
+    assert "a learned notes.json: notes of a" in memory_sections
+
+
+def test_importing_the_same_source_again_stores_nothing_new(lab: Lab) -> None:
+    engine, _, _ = history_engine(lab)
+    run_import(engine, import_request("a"))
+    deliver(engine)
+    lab.clock.now += timedelta(seconds=5)
+    report = run_import(engine, import_request("a"))
+    assert report.imported[0].keys == ("old-a/import/0",)
+    assert deliver(engine) == {Delivery.DELIVERED: 0, Delivery.RETRY: 0, Delivery.REJECTED: 0}
+    assert list(lab.memory_service.stored) == ["old-a/import/0"]
+
+
+def test_the_requests_parameters_override_the_readers(lab: Lab) -> None:
+    policy = ParameterPolicy()
+    engine, _, _ = history_engine(lab, policy)
+    run_import(engine, import_request("a", "b", parameters={"extra": 1}))
+    assert policy.parameters == [{"from": "a", "extra": 1}]
+
+
+def test_a_halted_inspection_or_no_scope_stores_nothing(lab: Lab) -> None:
+    engine, launcher, outbox = history_engine(lab, ParameterPolicy())
+    report = run_import(engine, import_request("a", parameters={"halt": True}))
+    assert (report.halted, report.detail, report.imported) == ("lab_refused", {"why": "asked"}, ())
+    assert launcher.running == {}
+    assert asyncio.run(outbox.next_due()) is None
+
+    engine, _, outbox = history_engine(lab, LabPolicy(memory=False))
+    report = run_import(engine, import_request("a"))
+    assert (report.halted, report.mem_scope, report.imported) == (None, None, ())
+    assert asyncio.run(outbox.next_due()) is None
+
+
+def test_an_unreadable_source_or_mixed_inputs_refuse_the_request_before_launching(
+    lab: Lab,
+) -> None:
+    engine, launcher, _ = history_engine(lab)
+    broken = ImportRequest(
+        sources=(
+            HistorySource(name="a", files={"notes.json": "x"}),
+            HistorySource(name="b", files={"broken": "x"}),
+        )
+    )
+    with pytest.raises(ImportRefusedError, match="b: a broken source"):
+        run_import(engine, broken)
+    mixed = ImportRequest(
+        sources=(
+            HistorySource(name="a", files={"dataset": "one"}),
+            HistorySource(name="b", files={"dataset": "two"}),
+        )
+    )
+    with pytest.raises(ImportRefusedError, match="different inputs"):
+        run_import(engine, mixed)
+    assert launcher.launched == []
+
+
+def test_an_engine_without_an_outbox_or_a_history_reader_imports_nothing(lab: Lab) -> None:
+    no_outbox, _, _ = lab.engine(LabPolicy(), sequence("success"), memory=LabHistory())
+    assert no_outbox.history_importer is None
+    no_reader, _, _ = lab.engine(
+        LabPolicy(),
+        sequence("success"),
+        memory=LabMemory(),
+        outbox=InMemoryOutbox(),
+        gateway_mcp_url=SHARED_MCP,
+    )
+    assert no_reader.history_importer is None
 
 
 # ----- agent recall (plan 4.4) -----------------------------------------------------------

@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 from pydantic import HttpUrl, SecretStr, ValidationError
 
 from governor_core.budget import BudgetDimension, utc_now
+from governor_core.engine.backfill import HistoryImporter
 from governor_core.engine.backtrack import BacktrackCap, BacktrackLimitError
 from governor_core.engine.checkpoints import (
     CHECKPOINT_INDEX_ENTRY,
@@ -107,6 +108,7 @@ from governor_core.engine_policy import (
     PhaseEndResult,
     PhaseStartContext,
     PreflightContext,
+    PreflightResult,
     VisitRecord,
     resolve_phase_end,
 )
@@ -129,6 +131,7 @@ from governor_core.events import (
 )
 from governor_core.lifecycle.loader import EngineGrants, ResolvedLifecycle, resolve_lifecycle
 from governor_core.memory import MEMORY_TARGET, MemoryScope, check_scope_domain, is_memory_tool
+from governor_core.memory_import import HistoryReader
 from governor_core.memory_policy import PhaseMemoryContext, RunMemoryContext
 from governor_core.model_catalog import ModelCatalog
 from governor_core.output_guard import OutputGuardReport, OutputScreen
@@ -141,7 +144,7 @@ from governor_core.policy.pinned import (
     TargetSource,
 )
 from governor_core.ports.call_log import CallLog
-from governor_core.ports.credentials import CredentialIssuer
+from governor_core.ports.credentials import CredentialIssuer, IssuedToken
 from governor_core.ports.guard import Guard
 from governor_core.ports.launcher import LaunchedTarget, LaunchRequest, ToolServerLauncher
 from governor_core.ports.monitor import Monitor, Span, SpanKind
@@ -191,6 +194,8 @@ _log = logging.getLogger(__name__)
 DEFAULT_MAX_ITERATIONS = 50
 """GOVERNOR's ``MAX_ITERATIONS``: phase visits per run."""
 
+INSPECTION_TOKEN_TTL = timedelta(minutes=15)
+"""The engine token of an import's inspection instance (plan 4.6): its launches and preflight."""
 SUMMARY_ENTRY = "summary.json"
 DENIALS_ENTRY = "denials.json"
 
@@ -437,6 +442,12 @@ class WorkflowEngine:
             publisher=self._publisher,
             clock=clock,
         )
+        reader = domain.memory_policy()
+        self._importer: HistoryImporter | None = (
+            HistoryImporter(reader=reader, inspect=self.inspect, memory=self._memory, clock=clock)
+            if outbox is not None and isinstance(reader, HistoryReader)
+            else None
+        )
 
     @property
     def lifecycle(self) -> ResolvedLifecycle:
@@ -541,21 +552,9 @@ class WorkflowEngine:
             ttl=self._engine_token_ttl,
         )
         catalog = state.catalog = await self._pinned_catalog()
-        for target in self._profile.tool_servers:
-            self._check_cancel(cancel)
-            state.launched.append(
-                await self._launcher.launch(
-                    LaunchRequest(
-                        run_id=request.run_id,
-                        target=target,
-                        image=catalog.image(target),
-                        options=request.launch_options,
-                        probe=await self._tokens.probe(token),
-                    )
-                )
-            )
-        endpoint = state.launched[0].endpoint if state.launched else self._gateway_mcp_url
-        assert endpoint is not None  # checked in __init__
+        endpoint = await self._launch(
+            request.run_id, request.launch_options, token, catalog, state.launched, cancel
+        )
         async with AsyncExitStack() as stack:
             session = await stack.enter_async_context(self._sessions.open(endpoint, token.token))
             tools = EngineTools(session, state.ledger, clock=self._clock)
@@ -696,6 +695,81 @@ class WorkflowEngine:
         drift = pinned.drift(listing, targets=pinned.third_party())
         if drift:
             raise CatalogDriftError(drift, after=f"the start of visit {visit}")
+
+    async def _launch(
+        self,
+        run_id: str,
+        options: JsonObject,
+        token: IssuedToken,
+        catalog: PinnedCatalog,
+        launched: list[LaunchedTarget],
+        cancel: asyncio.Event,
+    ) -> HttpUrl:
+        """Launch the domain's tool servers for ``run_id`` into ``launched``, each from
+        the image ``catalog`` approves (plan 6.6); the endpoint to call.
+
+        Each target joins ``launched`` as soon as it is up, so the caller
+        removes every one that started, whatever fails after.
+        """
+        for target in self._profile.tool_servers:
+            self._check_cancel(cancel)
+            launched.append(
+                await self._launcher.launch(
+                    LaunchRequest(
+                        run_id=run_id,
+                        target=target,
+                        image=catalog.image(target),
+                        options=options,
+                        probe=await self._tokens.probe(token),
+                    )
+                )
+            )
+        endpoint = launched[0].endpoint if launched else self._gateway_mcp_url
+        assert endpoint is not None  # checked in __init__
+        return endpoint
+
+    # ----- backfill (plan 4.6) -------------------------------------------------------
+
+    @property
+    def history_importer(self) -> HistoryImporter | None:
+        """Imports of another system's runs; ``None`` without an outbox or a history reader."""
+        return self._importer
+
+    async def inspect(
+        self, run_id: str, launch_options: JsonObject, parameters: JsonObject
+    ) -> PreflightResult:
+        """The domain's preflight on a fresh instance of its tool servers, which is then removed.
+
+        It starts as a run does (an engine token, the launches from the
+        pinned catalog's images with their readiness probe, the engine's tool
+        listing and its comparison with the catalog) and stops after
+        preflight: no phase runs and no record is written. A denial or drift
+        during preflight raises, as in a run.
+        """
+        token = await self._tokens.engine_token(
+            run_id=run_id, role=self._engine_role, mem_scope=None, ttl=INSPECTION_TOKEN_TTL
+        )
+        launched: list[LaunchedTarget] = []
+        ledger = DenialLedger()
+        try:
+            catalog = await self._pinned_catalog()
+            endpoint = await self._launch(
+                run_id, launch_options, token, catalog, launched, asyncio.Event()
+            )
+            async with self._sessions.open(endpoint, token.token) as session:
+                await verify_declared_tools(
+                    session, self._policy.declared_tools | self._control_plane
+                )
+                await self._verify_catalog(run_id, endpoint, catalog)
+                tools = EngineTools(session, ledger, clock=self._clock)
+                return await run_policy_hook(
+                    ledger,
+                    "preflight",
+                    lambda: self._policy.preflight(PreflightContext(run_id, tools, parameters)),
+                )
+        finally:
+            self._tokens.close_run(run_id)
+            await self._remove(launched)
 
     def _check_cancel(self, cancel: asyncio.Event) -> None:
         if cancel.is_set():
@@ -1458,7 +1532,10 @@ class WorkflowEngine:
                 _log.warning("Could not delete checkpoint %s/%s", owner, name, exc_info=True)
 
     async def _remove_targets(self, state: _RunState) -> None:
-        for target in reversed(state.launched):
+        await self._remove(state.launched)
+
+    async def _remove(self, launched: list[LaunchedTarget]) -> None:
+        for target in reversed(launched):
             try:
                 await self._launcher.remove(target)
             except Exception:

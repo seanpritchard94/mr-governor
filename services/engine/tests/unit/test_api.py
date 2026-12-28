@@ -16,11 +16,18 @@ from starlette.routing import Route
 
 from governor_core.composition import Resolver
 from governor_core.engine import CANCELLED, TERMINAL_SUCCESS, RunRequest, RunResult
+from governor_core.engine.backfill import ImportRefusedError
 from governor_core.errors import ConfigurationError
 from governor_core.events import EventBus, Origin, PhaseStarted, RunFinished, ToolCalled
+from governor_core.memory_import import (
+    MAX_IMPORT_BYTES,
+    ImportedSource,
+    ImportReport,
+    ImportRequest,
+)
 from governor_core.output_guard import CLEARED_ENTRY
 from governor_core.ports.call_log import InMemoryCallLog
-from governor_core.ports.launcher import ImageRef
+from governor_core.ports.launcher import ImageRef, LaunchError
 from governor_core.ports.run_store import InMemoryRunStore, StoredRef, StoreTree
 from governor_engine.api import PUBLIC_ROUTES, AccessLogReceiver, build_app
 from governor_engine.records import AUDIT_ENTRY, AuditRecorder
@@ -400,6 +407,72 @@ def test_a_runs_records_and_artifacts_are_served_from_the_store() -> None:
     asyncio.run(scenario())
 
 
+# ----- memory imports (plan 4.6) -------------------------------------------------------
+
+
+class FakeImporter:
+    """Answers each import with a report, refuses on request, or waits on ``hold``."""
+
+    def __init__(self) -> None:
+        self.requests: list[tuple[ImportRequest, str | None]] = []
+        self.hold: asyncio.Event | None = None
+        self.started = asyncio.Event()
+
+    async def run(self, request: ImportRequest, *, run_id: str | None = None) -> ImportReport:
+        self.requests.append((request, run_id))
+        self.started.set()
+        if self.hold is not None:
+            await self.hold.wait()
+        if request.sources[0].name == "refused":
+            raise ImportRefusedError("refused: not a run")
+        if request.sources[0].name == "boom":
+            raise LaunchError("ds-tools did not become ready")
+        return ImportReport(
+            inspection_run_id=run_id or "x",
+            mem_scope="lab:key.1",
+            imported=(
+                ImportedSource(source="a", run_id="old-a", facts=1, keys=("old-a/import/0",)),
+            ),
+        )
+
+
+def _import_service(
+    importer: FakeImporter | None,
+) -> tuple[FakeEngine, httpx2.AsyncClient]:
+    bus = EventBus()
+    store = InMemoryRunStore()
+    recorder = AuditRecorder(store, InMemoryCallLog(), settle=timedelta(0))
+    engine = FakeEngine(bus)
+    manager = RunManager(engine, bus, recorder, store, importer=importer, clock=lambda: NOW)
+    client = httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(
+            app=build_app(manager, operator_key=SecretStr(OPERATOR_KEY))
+        ),
+        base_url="http://engine.invalid",
+        headers=OPERATOR,
+    )
+    return engine, client
+
+
+IMPORT = {"sources": [{"name": "a", "files": {"summary.json": "{}"}}], "launch_options": {"p": 1}}
+
+
+def test_an_import_is_run_and_its_report_returned() -> None:
+    async def scenario() -> None:
+        importer = FakeImporter()
+        _, client = _import_service(importer)
+        answer = await client.post("/memory/imports", json=IMPORT)
+        assert answer.status_code == 200, answer.text
+        report = ImportReport.model_validate_json(answer.content)
+        assert report.mem_scope == "lab:key.1"
+        [(request, run_id)] = importer.requests
+        assert request.launch_options == {"p": 1}
+        assert run_id is not None and run_id.startswith("import-20261227-")
+        assert report.inspection_run_id == run_id
+
+    asyncio.run(scenario())
+
+
 def test_withheld_output_and_a_running_runs_artifacts_are_not_served() -> None:
     """G6 (plan 6.5): artifacts once the output guard has screened them; never what it withheld."""
 
@@ -549,6 +622,25 @@ def test_without_an_operator_key_every_operator_route_refuses_everyone() -> None
     asyncio.run(scenario())
 
 
+def test_an_import_waits_its_turn_like_a_run() -> None:
+    async def scenario() -> None:
+        importer = FakeImporter()
+        importer.hold = asyncio.Event()
+        engine, client = _import_service(importer)
+        pending = asyncio.ensure_future(client.post("/memory/imports", json=IMPORT))
+        await importer.started.wait()
+        busy = await client.post("/runs", json={"run_id": "run-1"})
+        assert busy.status_code == 409 and "import-" in busy.text
+        importer.hold.set()
+        assert (await pending).status_code == 200
+        assert (await client.post("/runs", json={"run_id": "run-1"})).status_code == 201
+        busy = await client.post("/memory/imports", json=IMPORT)
+        assert busy.status_code == 409
+        await client.delete("/runs/run-1")
+
+    asyncio.run(scenario())
+
+
 def test_the_public_routes_need_no_operator_key() -> None:
     async def scenario() -> None:
         async with httpx2.AsyncClient(
@@ -563,6 +655,35 @@ def test_the_public_routes_need_no_operator_key() -> None:
             assert (await client.post("/v1/logs")).status_code == 401  # the log key's own check
             refused = await client.post("/v1/logs", headers={"authorization": "Bearer log-key"})
             assert refused.status_code == 415
+
+    asyncio.run(scenario())
+
+
+def test_import_refusals() -> None:
+    async def scenario() -> None:
+        _, client = _import_service(FakeImporter())
+        refused = await client.post(
+            "/memory/imports", json={"sources": [{"name": "refused", "files": {}}]}
+        )
+        assert refused.status_code == 422 and "not a run" in refused.text
+        invalid = await client.post("/memory/imports", json={"sources": []})
+        assert invalid.status_code == 422
+        bad_name = await client.post(
+            "/memory/imports", json={"sources": [{"name": "../x", "files": {}}]}
+        )
+        assert bad_name.status_code == 422
+        failed = await client.post(
+            "/memory/imports", json={"sources": [{"name": "boom", "files": {}}]}
+        )
+        assert failed.status_code == 502
+        assert (
+            failed.json()["error"]
+            == "the import failed: LaunchError: ds-tools did not become ready"
+        )
+        huge = {"sources": [{"name": "a", "files": {"a.json": "x" * MAX_IMPORT_BYTES}}]}
+        assert (await client.post("/memory/imports", json=huge)).status_code == 413
+        _, unable = _import_service(None)
+        assert (await unable.post("/memory/imports", json=IMPORT)).status_code == 503
 
     asyncio.run(scenario())
 

@@ -1555,3 +1555,76 @@ def test_the_worker_is_refused_every_operator_route(mint: Mint) -> None:
     assert outcome and f"run {run_id}: cancelled" in outcome[0][1], outcome
     code, results = _mrg("results", run_id)
     assert code == 1 and "cancelled" in results, results
+
+
+# ----- backfill (plan 4.6) -------------------------------------------------------------
+
+GOVERNOR_RESULTS = ROOT / "domains" / "data-science" / "tests" / "fixtures" / "governor-results"
+TITANIC_RUN = "2026-04-19-13-07-46-Titanic-Dataset"
+HEART_RUN = "2026-04-20-14-28-02-heart-disease-all"
+
+
+def _all_stored(prefix: str, count: int, timeout: float = 120.0) -> list[Json]:
+    """memory-service's items under ``prefix``, once there are ``count`` of them."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            mine = _stored_memories(prefix, timeout=0)
+        except subprocess.CalledProcessError:
+            mine = []  # memory-service has stored nothing yet: its file does not exist
+        if len(mine) >= count or time.monotonic() > deadline:
+            return mine
+        time.sleep(2.0)
+
+
+@pytest.mark.skipif(DOMAIN != "data-science", reason="the stack serves another domain")
+def test_imported_governor_runs_prime_a_new_run_on_the_same_data(tmp_path: Path) -> None:
+    """Plan 4.6: ``mrg memory import`` sends a GOVERNOR run; the engine inspects its data
+    with a launched ds-tools for the scope, and its facts reach memory-service through
+    the outbox and the gateway (redacted and triaged there). A new run on that data is
+    primed with them. A run on other data halts the inspection and stores nothing."""
+    launch = json.dumps({"data_path": "/datasets/titanic"})
+    code, out = _mrg("memory", "import", str(GOVERNOR_RESULTS / TITANIC_RUN), "--launch", launch)
+    assert code == 0, out
+    assert "scope data-science:schema." in out, out
+    assert f"{TITANIC_RUN}: 7 facts as governor-{TITANIC_RUN}" in out, out
+    scope = out.split("scope ", 1)[1].split(" ", 1)[0]
+    stored = _all_stored(f"governor-{TITANIC_RUN}/import/", 7)
+    assert len(stored) == 7, stored
+    assert {s["item"]["scope"] for s in stored} == {scope}
+    assert {s["item"]["kind"] for s in stored} == {"ds.run_outcome", "ds.phase_note"}
+    # The inspection's ds-tools instance is gone.
+    _check_cleaned_up(out.split("(inspection ", 1)[1].split(")", 1)[0])
+
+    # Importing it again stores nothing new.
+    code, out = _mrg("memory", "import", str(GOVERNOR_RESULTS / TITANIC_RUN), "--launch", launch)
+    assert code == 0, out
+    time.sleep(5)
+    assert len(_stored_memories(f"governor-{TITANIC_RUN}/import/", timeout=0)) == 7
+
+    # A run whose data is not the launch options' halts, and nothing is stored for it.
+    code, out = _mrg("memory", "import", str(GOVERNOR_RESULTS / HEART_RUN), "--launch", launch)
+    assert code == 1, out
+    assert "halted: target_not_found" in out, out
+    assert _stored_memories(f"governor-{HEART_RUN}/", timeout=0) == []
+
+    # A new run on the Titanic data: EDA is primed with the imported facts. The
+    # script ends after EDA, so the run stops at Cleaning; priming is what is shown.
+    _load_script("data-science-eda.json")
+    run_id = _run_id("ds-primed")
+    code, out = _mrg(
+        "submit",
+        "--run-id",
+        run_id,
+        "--launch",
+        launch,
+        "--param",
+        "target_col=Survived",
+        "--no-resume",
+        "--follow",
+    )
+    assert "EDA -> success" in out, out
+    spans = _spans(run_id, {"phase.EDA"})
+    [eda] = [s for s in spans if s["name"] == "phase.EDA"]
+    assert eda["attributes"]["governor.phase.recalled_memories"] >= 7
+    assert f"GOVERNOR run {TITANIC_RUN}" in str(eda["attributes"].get("input.value", ""))

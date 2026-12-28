@@ -26,4 +26,15 @@ Settings: `MRG_ENGINE_URL` (default `https://localhost:8443`) and `MRG_CA_FILE`,
 
 Results come from the engine's `GET /runs/{run_id}/files/{records|artifacts}`, read from the run store, so `mrg results RUN_ID --output DIR` still fetches a run an earlier engine process finished (without its summary, which only the process that ran it holds). Checkpoints are never served.
 
+## Importing GOVERNOR's runs
+
+`mrg memory import` (plan 4.6, decision record 0029) gives mr-governor GOVERNOR's history. Each argument is one finished run's `results/<run>/` directory, all on the same data; `--launch` names that data in the stack's datasets volume:
+
+```sh
+uv run mrg memory import ~/git/GOVERNOR/results/2026-04-19-13-07-46-Titanic-Dataset \
+    --launch '{"data_path": "/datasets/titanic"}'
+```
+
+`mrg` sends each directory's `.json` and `.jsonl` files (it only reads them) to the engine's `POST /memory/imports`. The engine launches ds-tools on the data for the run's memory scope, and the domain's memory policy turns the files into facts, which go through the engine's outbox to memory-service (redacted and triaged there) under `governor-<run>`. Importing a run again stores nothing new. `--param KEY=VALUE` overrides the inspection's parameters, such as `dataset_id`. Exit code 1 when the inspection halted (for example `target_not_found`: the launch options name other data) or found no scope.
+
 Tests: `tests/unit/` drives `mrg` against the engine's real run API in process; `tests/compose/` (marked `compose`, run by `make stack-test`) drives it against the compose stack.

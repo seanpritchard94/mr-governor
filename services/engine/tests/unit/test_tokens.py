@@ -26,14 +26,20 @@ from governor_core.engine.tokens import (
     TokenRefreshResponse,
     VisitTokens,
 )
+from governor_core.engine.workflow import resolve_domain
 from governor_core.errors import ConfigurationError
 from governor_core.lifecycle.schema import Budgets
 from governor_core.policy.model import CATALOG_ROLE
 from governor_core.policy.names import QualifiedTool
+from governor_core.policy.pinned import PinnedCatalog, PinnedTarget, TargetSource, Trust
 from governor_core.ports.call_log import CallKind, CallRecord, CallStatus
 from governor_core.ports.credentials import JWKS_MAX_AGE_SECONDS
+from governor_core.ports.domain import DOMAIN_PORT
 from governor_core.ports.launcher import ImageRef
+from governor_core.registry import Registry
+from governor_core.types.tools import ToolSpec
 from governor_engine.api import build_app
+from governor_engine.runs import RunManager
 from governor_engine.settings import EngineSettings
 from governor_engine.wiring import Registries, wire
 from governor_example.tools import listing_server
@@ -423,6 +429,55 @@ def test_an_outbox_that_cannot_be_opened_is_a_configuration_error(tmp_path: Path
     )
     with pytest.raises(ConfigurationError, match="memory outbox"):
         wire(settings, Resolver(), Registries())
+
+
+def _names_only(domain: str) -> PinnedCatalog:
+    """A catalog approving, by name only, every tool ``domain``'s roles name on its tool
+    servers, and an image for each: enough for the engine to start, not to run."""
+    pack = Registry(DOMAIN_PORT).create(domain)
+    roles = resolve_domain(pack).policy.roles.values()
+    launched = set(pack.engine_profile().tool_servers)
+    by_target: dict[str, dict[str, ToolSpec]] = {target: {} for target in launched}
+    for tool in {t for r in roles for t in r.tools if t.target in launched}:
+        by_target[tool.target][tool.tool] = ToolSpec(name=tool.tool)
+    image = ImageRef(repository=f"mr-governor/{domain}", digest="sha256:" + "0" * 64)
+    return PinnedCatalog(
+        targets={
+            target: PinnedTarget.pin(
+                tools,
+                source=TargetSource.IMAGE,
+                trust=Trust.FIRST_PARTY,
+                approved_at=datetime(2026, 12, 28, tzinfo=UTC),
+                image=image,
+            )
+            for target, tools in by_target.items()
+        }
+    )
+
+
+def test_the_engine_imports_history_only_with_an_outbox_and_a_domain_that_reads_it(
+    tmp_path: Path,
+) -> None:
+    """Plan 4.6, on the real wiring: the data-science pack reads GOVERNOR's runs; the
+    example pack reads none; without an outbox nothing could be stored."""
+    shared = {"gateway_mcp_url": "https://gateway.invalid:3443/mcp"}
+
+    def manager(**extra: object) -> RunManager:
+        service = wire(EngineSettings.model_validate(extra), Resolver(), Registries())
+        assert service.manager is not None
+        return service.manager
+
+    base = _example_settings(tmp_path).model_dump(mode="json", exclude_unset=True)
+    data_science = {
+        **base,
+        "domain": {"adapter": "data-science"},
+        "tool_catalog": write_catalog(tmp_path / "ds.json", _names_only("data-science")),
+    }
+    assert manager(**data_science, outbox_path=str(tmp_path / "a.sqlite3"), **shared).imports
+    assert not manager(**data_science).imports
+    example = _example_settings(tmp_path, outbox_path=str(tmp_path / "b.sqlite3"), **shared)
+    service = wire(example, Resolver(), Registries())
+    assert service.manager is not None and not service.manager.imports
 
 
 def test_with_a_domain_the_engine_refuses_to_start_without_an_output_guard() -> None:

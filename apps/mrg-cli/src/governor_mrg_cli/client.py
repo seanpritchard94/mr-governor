@@ -23,6 +23,7 @@ import httpx2
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 
 from governor_core.engine import RunResult
+from governor_core.memory_import import ImportReport, ImportRequest
 from governor_core.policy.pinned import ToolListing
 from governor_core.types.json import JsonObject
 from governor_core.types.tools import ToolSpec
@@ -168,9 +169,13 @@ class EngineClient:
         path: str,
         *,
         json: JsonObject | None = None,
+        content: bytes | None = None,
     ) -> httpx2.Response:
+        headers = {"content-type": "application/json"} if content is not None else None
         try:
-            response = await self._http.request(method, path, json=json)
+            response = await self._http.request(
+                method, path, json=json, content=content, headers=headers
+            )
         except httpx2.HTTPError as exc:
             raise EngineError(f"could not reach the engine: {exc}") from exc
         if response.status_code // 100 != 2:
@@ -240,6 +245,17 @@ class EngineClient:
     async def read_file(self, run_id: str, tree: Tree, name: str) -> bytes:
         path = f"/runs/{quote(run_id, safe='')}/files/{tree.value}/{quote(name, safe='/')}"
         return (await self._send("GET", path)).content
+
+    async def import_history(self, request: ImportRequest) -> ImportReport:
+        """``POST /memory/imports``: one import, which waits while the engine inspects the data."""
+        # Sent as pydantic serializes it, so its size is the one ``mrg`` measured.
+        response = await self._send(
+            "POST", "/memory/imports", content=request.model_dump_json().encode()
+        )
+        try:
+            return ImportReport.model_validate_json(response.content)
+        except ValidationError as exc:
+            raise EngineError(f"unreadable import report: {exc}") from exc
 
     async def shared_tools(self) -> tuple[ToolSpec, ...]:
         """Every tool the gateway's shared endpoint lists, for catalog approval (plan 6.6)."""

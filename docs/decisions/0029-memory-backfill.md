@@ -1,0 +1,26 @@
+# 0029: memory backfill from GOVERNOR's results
+
+As of 2026-12-28. Subphase 4.6. Stacked on 4.3 (record 0024, PR #55, which contains 4.1, 4.2, Phase 2 and 5.6), none merged while CI is blocked.
+
+## Context
+
+Plan 4.6 asks for an `mrg memory import` command, run by the engine, so mr-governor starts with history: it reads GOVERNOR `results/` directories, gets each dataset's scope from the data-science memory policy (4.2) with ds-tools' inspection tools on a launched instance, and sends the distilled facts through the engine's outbox under an engine token for that scope, so each item passes redaction and triage like any other write. Record 0019 put the scope on preflight's `Proceed.memory_scope`, not on a `MemoryPolicy` method; record 0024 gave the outbox and its publisher, and memory-service accepts a write only from `<run_id>/engine` with a key under `<run_id>/`.
+
+## Decision
+
+1. **The command reads, the engine imports.** `mrg memory import DIR... --launch JSON [--param K=V]` reads each directory's top-level `.json` and `.jsonl` files (at most 4 MiB each; out-of-fold arrays, prompts and logs are never sent; the directories are only read) and posts them to the engine's new `POST /memory/imports` (`governor_core.memory_import.ImportRequest`: up to 20 sources, the launch options, parameter overrides). The engine answers an `ImportReport`. An import holds the run manager's active slot, as a run does, since it launches a tool server.
+
+2. **The domain reads the files.** A memory policy may also be a `HistoryReader` (`read_history(HistorySource) -> ImportedRun`, a runtime-checkable protocol in the core), an optional interface rather than a new `DomainPack` method, so no other pack has to change. `DsMemoryPolicy` reads GOVERNOR's `summary.json` (every field optional, unknown fields ignored, since its shape changed over GOVERNOR's life) and the `transition` events of `audit.jsonl`. It builds facts in the kinds and words a run of this pack leaves (`ds.run_outcome`, `ds.best_recipe`, `ds.backtrack`, sharing the text builders), plus **one new kind, `ds.phase_note`**: a forward transition's closing notes (what EDA found, what Cleaning did), which GOVERNOR kept and which hold its most useful lessons (sentinels, columns to drop). The DS priming queries now include it for EDA, Cleaning, FeatureEngineering and Modeling. Every fact names `GOVERNOR run <name>` and carries `source: governor` and `source_run` in its evidence.
+
+3. **The scope comes from preflight on a launched instance.** `WorkflowEngine.inspect` starts the domain's tool servers as a run does (an engine token for a fresh `import-<time>-<hex>` run id, the launch with its readiness probe, the engine's tool listing), runs the domain's own preflight with the reader's parameters (for DS, the source's target column; the request's `--param` values override, so `dataset_id` works), and removes the instance. So imported facts land in exactly the scope a new run on that data gets. A halt (for instance `target_not_found` when the launch options name other data) or no scope stores nothing and is reported. The goal is left at `auto`: the scope ignores the goal, and a forecasting source would otherwise halt on a missing capability.
+
+4. **Keys are stable, so an import repeats safely.** Each source's facts are filed under `governor-<directory name>` (`history_run_id`), with keys `<run_id>/import/<n>`. The outbox ignores a key it holds, and memory-service stores a key once, so importing a directory again stores nothing new. The publisher mints the delivery's memory token for that run id, so memory-service's write rule (sub `<run_id>/engine`, key under `<run_id>/`) holds with no change to it.
+
+5. **One input per request.** The reader returns each source's own input label (`summary.json`'s `dataset`); sources that name different inputs are refused before anything is launched, since one launch inspects one dataset. An unreadable source refuses the whole request (422), also before launching.
+
+## Consequences
+
+- No change to memory-service, the gateway policy or the outbox: imported items are ordinary engine writes for a run id that never ran, delivered on `/mcp` under the engine role (record 0024), redacted and triaged on write, and recorded in the gateway's access log under `governor-<name>/engine`.
+- The import's launch writes no run records, but the launcher creates the inspection run id's empty `results/` and `checkpoints/` directories on the run store, as for any launch.
+- Proven on compose (data-science stack, mock model): the Titanic GOVERNOR run is imported (7 facts, scope `data-science:schema.<hash>` from ds-tools on `/datasets/titanic`), a second import stores nothing new, a heart-disease run against the Titanic data halts with `target_not_found` and stores nothing, and a new run on the Titanic data has its EDA phase primed with the imported facts. Not proven: a live model reading them (Phase 6.4), and GOVERNOR's other datasets, whose data is not in the stack's datasets volume.
+- **Follow-up:** native runs do not distill `ds.phase_note` yet (`PhaseOutcome.summary` holds the same text); 6.4 should measure whether the notes recall usefully before a run's own visits write them too.

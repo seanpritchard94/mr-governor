@@ -46,6 +46,7 @@ from pydantic import ValidationError
 
 from governor_core.engine_policy import VisitRecord
 from governor_core.memory import MemoryScope
+from governor_core.memory_import import HistorySource, ImportedRun
 from governor_core.memory_policy import (
     MemoryFact,
     PhaseMemoryContext,
@@ -70,6 +71,7 @@ __all__ = [
     "DATA_CHANGE",
     "KINDS",
     "MODEL_RESULT",
+    "PHASE_NOTE",
     "PITFALL",
     "RUN_OUTCOME",
     "DsMemoryPolicy",
@@ -82,7 +84,11 @@ PITFALL: Final = "ds.pitfall"
 BACKTRACK: Final = "ds.backtrack"
 RUN_OUTCOME: Final = "ds.run_outcome"
 BEST_RECIPE: Final = "ds.best_recipe"
-KINDS: Final = frozenset({DATA_CHANGE, MODEL_RESULT, PITFALL, BACKTRACK, RUN_OUTCOME, BEST_RECIPE})
+PHASE_NOTE: Final = "ds.phase_note"
+"""A phase's closing notes from an imported GOVERNOR run (plan 4.6, ``pack.backfill``)."""
+KINDS: Final = frozenset(
+    {DATA_CHANGE, MODEL_RESULT, PITFALL, BACKTRACK, RUN_OUTCOME, BEST_RECIPE, PHASE_NOTE}
+)
 
 _DATA_PHASES: Final = frozenset({"Cleaning", "FeatureEngineering"})
 _MAX_CHANGES: Final = 12
@@ -101,19 +107,19 @@ _ALL: Final = frozenset[str]()
 _PRIMING: Final[Mapping[str, tuple[str, frozenset[str]]]] = {
     "EDA": (
         "data quality issues, null markers, sentinels and how the dataset was cleaned",
-        frozenset({DATA_CHANGE, PITFALL, RUN_OUTCOME}),
+        frozenset({DATA_CHANGE, PHASE_NOTE, PITFALL, RUN_OUTCOME}),
     ),
     "Cleaning": (
         "data cleaning steps, null markers, sentinels and columns dropped",
-        frozenset({DATA_CHANGE, PITFALL, BACKTRACK}),
+        frozenset({DATA_CHANGE, PHASE_NOTE, PITFALL, BACKTRACK}),
     ),
     "FeatureEngineering": (
         "engineered features that helped or hurt, and feature changes",
-        frozenset({DATA_CHANGE, MODEL_RESULT, BACKTRACK, PITFALL}),
+        frozenset({DATA_CHANGE, PHASE_NOTE, MODEL_RESULT, BACKTRACK, PITFALL}),
     ),
     "Modeling": (
         "model families and their scores, the best configuration, and failed fits",
-        frozenset({MODEL_RESULT, BEST_RECIPE, PITFALL, BACKTRACK, RUN_OUTCOME}),
+        frozenset({MODEL_RESULT, BEST_RECIPE, PHASE_NOTE, PITFALL, BACKTRACK, RUN_OUTCOME}),
     ),
     "Tuning": (
         "tuned and ensembled models and their scores, and the best configuration",
@@ -175,6 +181,80 @@ def _shape(change: ShapeChange) -> str:
 
 def _one_line(text: str) -> str:
     return " ".join(text.split())
+
+
+def backtrack_text(
+    phase: str, where: str, trigger: str, reason: str, exhausted: str | None = None
+) -> str:
+    """A ``ds.backtrack`` fact's text: ``phase`` (``where``, naming the run) did not go forward."""
+    content = f"{phase} ({where}) did not go forward: it ended with {trigger}."
+    if reason.strip():
+        content += f" The stated reason: {clip(_one_line(reason), _HYPOTHESIS)}"
+    if exhausted is not None:
+        content += f" The visit ran out of its {exhausted} budget."
+    return content
+
+
+def run_outcome_fact(
+    subject: str,
+    *,
+    goal: str | None,
+    termination_reason: str,
+    visits: int,
+    outcome: DsOutcome | None,
+    evidence: JsonObject,
+) -> MemoryFact:
+    """A ``ds.run_outcome`` fact: how the run ``subject`` names ended and its best scores."""
+    goal = (outcome.goal if outcome else None) or goal or "data-science"
+    parts = [
+        f"{subject} ({goal}"
+        + (f", target column {outcome.target_col}" if outcome and outcome.target_col else "")
+        + f") ended with {termination_reason} after {visits} visits."
+    ]
+    extra: JsonObject = {}
+    if outcome is not None:
+        metric = outcome.configured_target_metric
+        score = outcome.metrics.get(metric) if metric else None
+        if metric and score is not None:
+            line = f"Its best {metric} was {score:.4f}"
+            if outcome.target_score is not None:
+                reached = not better(outcome.target_score, score, metric)
+                line += (
+                    f" against a target of {outcome.target_score:.4f}"
+                    f" ({'reached' if reached else 'not reached'})"
+                )
+                extra["reached_target"] = reached
+            parts.append(line + ".")
+            extra.update(metric=metric, score=score)
+        elif metric:
+            parts.append(f"Its target metric {metric} was never computed.")
+            extra["metric"] = metric
+        others = [
+            f"{name} {value:.4f}"
+            for name, value in sorted(outcome.metrics.items())
+            if name != metric
+        ]
+        if others:
+            parts.append("Other metrics: " + ", ".join(others[:_MAX_MODELS]) + ".")
+        if outcome.best_model_stale_reason:
+            parts.append(
+                f"Its best model was stale: {clip(outcome.best_model_stale_reason, _PREVIEW)}."
+            )
+    return MemoryFact(kind=RUN_OUTCOME, content=" ".join(parts), evidence={**evidence, **extra})
+
+
+def best_recipe_fact(
+    subject: str, termination_reason: str, outcome: DsOutcome | None, evidence: JsonObject
+) -> MemoryFact | None:
+    """A ``ds.best_recipe`` fact from ``outcome.best_config``; ``None`` without one."""
+    if outcome is None or not outcome.best_config:
+        return None
+    recipe = clip(json.dumps(outcome.best_config, sort_keys=True, default=str), _RECIPE)
+    return MemoryFact(
+        kind=BEST_RECIPE,
+        content=f"The best configuration of {subject} (ended {termination_reason}): {recipe}",
+        evidence=evidence,
+    )
 
 
 class DsMemoryPolicy:
@@ -284,17 +364,19 @@ class DsMemoryPolicy:
     def _backtrack(self, context: PhaseMemoryContext) -> MemoryFact | None:
         if context.trigger == context.success_trigger:
             return None
-        content = (
-            f"{context.phase} (run {context.run_id}, visit {context.visit}) did not go forward: "
-            f"it ended with {context.trigger}."
-        )
         hypothesis = context.directive.hypothesis if context.directive else ""
-        if hypothesis.strip():
-            content += f" The stated reason: {clip(_one_line(hypothesis), _HYPOTHESIS)}"
         exhausted = context.outcome.exhausted
-        if exhausted is not None:
-            content += f" The visit ran out of its {exhausted.value} budget."
-        return MemoryFact(kind=BACKTRACK, content=content, evidence=_evidence(context))
+        return MemoryFact(
+            kind=BACKTRACK,
+            content=backtrack_text(
+                context.phase,
+                f"run {context.run_id}, visit {context.visit}",
+                context.trigger,
+                hypothesis,
+                exhausted.value if exhausted is not None else None,
+            ),
+            evidence=_evidence(context),
+        )
 
     # ----- after the run -------------------------------------------------------------
 
@@ -318,57 +400,30 @@ class DsMemoryPolicy:
     def _run_outcome(
         self, context: RunMemoryContext, outcome: DsOutcome | None, evidence: JsonObject
     ) -> MemoryFact:
-        goal = (outcome.goal if outcome else None) or context.goal or "data-science"
-        parts = [
-            f"Run {context.run_id} ({goal}"
-            + (f", target column {outcome.target_col}" if outcome and outcome.target_col else "")
-            + f") ended with {context.termination_reason} after {len(context.history)} visits."
-        ]
-        extra: JsonObject = {}
-        if outcome is not None:
-            metric = outcome.configured_target_metric
-            score = outcome.metrics.get(metric) if metric else None
-            if metric and score is not None:
-                line = f"Its best {metric} was {score:.4f}"
-                if outcome.target_score is not None:
-                    reached = not better(outcome.target_score, score, metric)
-                    line += (
-                        f" against a target of {outcome.target_score:.4f}"
-                        f" ({'reached' if reached else 'not reached'})"
-                    )
-                    extra["reached_target"] = reached
-                parts.append(line + ".")
-                extra.update(metric=metric, score=score)
-            elif metric:
-                parts.append(f"Its target metric {metric} was never computed.")
-                extra["metric"] = metric
-            others = [
-                f"{name} {value:.4f}"
-                for name, value in sorted(outcome.metrics.items())
-                if name != metric
-            ]
-            if others:
-                parts.append("Other metrics: " + ", ".join(others[:_MAX_MODELS]) + ".")
-            if outcome.best_model_stale_reason:
-                parts.append(
-                    f"Its best model was stale: {clip(outcome.best_model_stale_reason, _PREVIEW)}."
-                )
-        return MemoryFact(kind=RUN_OUTCOME, content=" ".join(parts), evidence={**evidence, **extra})
+        return run_outcome_fact(
+            f"Run {context.run_id}",
+            goal=context.goal,
+            termination_reason=context.termination_reason,
+            visits=len(context.history),
+            outcome=outcome,
+            evidence=evidence,
+        )
 
     def _best_recipe(
         self, context: RunMemoryContext, outcome: DsOutcome | None, evidence: JsonObject
     ) -> MemoryFact | None:
-        if outcome is None or not outcome.best_config:
-            return None
-        recipe = clip(json.dumps(outcome.best_config, sort_keys=True, default=str), _RECIPE)
-        return MemoryFact(
-            kind=BEST_RECIPE,
-            content=(
-                f"The best configuration of run {context.run_id} (ended "
-                f"{context.termination_reason}): {recipe}"
-            ),
-            evidence=evidence,
+        return best_recipe_fact(
+            f"run {context.run_id}", context.termination_reason, outcome, evidence
         )
+
+    # ----- backfill (plan 4.6) -------------------------------------------------------------
+
+    def read_history(self, source: HistorySource) -> ImportedRun:
+        """A GOVERNOR run's results directory as facts (:mod:`governor_data_science.pack.backfill`)."""
+        # Imported here: the backfill module builds its facts with this module's helpers.
+        from governor_data_science.pack.backfill import read_governor_run
+
+        return read_governor_run(source)
 
     # ----- rendering ---------------------------------------------------------------------
 
