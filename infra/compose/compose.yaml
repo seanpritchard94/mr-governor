@@ -193,12 +193,13 @@ services:
       GOVERNOR_MODELS: '{"standard": "${MRG_MODEL:-claude-haiku-5-5}"}'
       # Every registered target gets the backend TLS settings and the caller's
       # token subject (x-mrg-caller-sub, set from the verified token, so a
-      # client cannot forge it), which the tool server's visit fence checks
+      # client cannot forge it), which the tool server's visit fence checks and,
+      # with MRG_MCP_REQUIRE_CALLER, requires
       # (plan 2.3, governor_mcp_kit.fence).
       GOVERNOR_LAUNCHER: >-
         {"adapter": "docker", "options": {
           "network": {"gateway_container": "${MRG_STACK:-mrg}-agentgateway-1"},
-          "env": {"MRG_MCP_TLS_CERT_FILE": "/certs/self/tls.crt", "MRG_MCP_TLS_KEY_FILE": "/certs/self/tls.key"},
+          "env": {"MRG_MCP_TLS_CERT_FILE": "/certs/self/tls.crt", "MRG_MCP_TLS_KEY_FILE": "/certs/self/tls.key", "MRG_MCP_REQUIRE_CALLER": "true"},
           "mounts": [
             {"source": "${MRG_STACK:-mrg}-certs", "subpath": "tool-server", "target": "/certs/self"},
             {"source": "${MRG_STACK:-mrg}-datasets", "target": "/datasets"}],

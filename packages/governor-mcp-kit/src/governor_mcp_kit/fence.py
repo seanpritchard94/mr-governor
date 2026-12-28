@@ -27,7 +27,8 @@ them between visits.
    engine's own token). So a finished visit's token, still valid for a few
    minutes, can no longer change the ledger of the next visit. A call with no
    caller (an in-process server, no gateway in front) is checked for an open
-   visit only.
+   visit only, unless :attr:`VisitFence.require_caller` is set, as a server
+   behind the gateway sets it (``MRG_MCP_REQUIRE_CALLER``): then it is refused.
 """
 
 from __future__ import annotations
@@ -64,7 +65,9 @@ class DrainReport:
 class VisitFence:
     """Tracks the open visit and the fenced calls in flight. Runs on the server's event loop."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, require_caller: bool = False) -> None:
+        self.require_caller = require_caller
+        """Refuse a fenced call that names no caller (a server behind the gateway)."""
         self._visit: int | None = None
         self._sub: str | None = None
         self._opener: str | None = None
@@ -127,6 +130,11 @@ class VisitFence:
         if self._visit is None:
             raise VisitClosedError(
                 "no phase visit is open: the tool server refuses calls between visits"
+            )
+        if caller is None and self.require_caller:
+            raise VisitClosedError(
+                "the call names no caller: this server only takes calls the gateway "
+                "names (x-mrg-caller-sub)"
             )
         if caller is not None and caller not in (self._sub, self._opener):
             raise VisitClosedError(

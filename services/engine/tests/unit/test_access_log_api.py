@@ -8,6 +8,7 @@ serves it.
 from __future__ import annotations
 
 import asyncio
+import logging
 from pathlib import Path
 
 import httpx2
@@ -118,9 +119,10 @@ def test_the_gateways_tool_calls_reach_the_call_log(tmp_path: Path) -> None:
     ids=["no-key", "wrong-key", "not-bearer", "json"],
 )
 def test_an_export_without_the_key_or_in_another_encoding_is_refused(
-    tmp_path: Path, headers: dict[str, str], status: int
+    tmp_path: Path, headers: dict[str, str], status: int, caplog: pytest.LogCaptureFixture
 ) -> None:
     log = InMemoryCallLog()
+    caplog.set_level(logging.WARNING, logger="governor_engine.api")
 
     async def scenario() -> None:
         async with _service(tmp_path, log) as client:
@@ -132,6 +134,9 @@ def test_an_export_without_the_key_or_in_another_encoding_is_refused(
 
     asyncio.run(scenario())
     assert asyncio.run(log.records(SUB)) == ()
+    # A refused export is gateway record the call log never sees: never silent.
+    assert any("Refused an access-log export" in r.message for r in caplog.records)
+    assert all(KEY not in r.getMessage() for r in caplog.records)
 
 
 def test_a_body_that_is_no_export_or_too_large_is_refused(tmp_path: Path) -> None:

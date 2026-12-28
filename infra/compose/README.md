@@ -30,7 +30,7 @@ flowchart LR
 
 | Service | What it is | Reached on |
 |---|---|---|
-| `init` | One shot, as root, before everything else (`init.sh`): the development CA and certificates (`infra/certs`), the run-store and dataset volumes, the gateway's configuration rendered with a fresh session key and the domain's compiled policy (`MRG_DOMAIN`), the gateway's trust bundle (system CAs plus the stack CA, for the engine's JWKS), and a fresh access-log key that only the gateway and the engine can read. | nothing |
+| `init` | One shot, as root, before everything else (`init.sh`): the development CA and certificates (`infra/certs`), the run-store and dataset volumes, the gateway's configuration rendered with a fresh session key and the domain's compiled policy (`MRG_DOMAIN`), the gateway's trust bundle (system CAs plus the stack CA, for the engine's JWKS), and an access-log key (made once per volume) that only the gateway and the engine can read. | nothing |
 | `engine` | The run API, the workflow engine and the Docker launcher (`services/engine`). It alone holds the Docker socket, the run-store volume and the gateway's admin socket. It serves the JWKS the gateway checks tokens against, and receives the gateway's access log (`POST /v1/logs`), which feeds its call log. | `https://localhost:8443` on the host's loopback |
 | `agent-worker` | The phase-run API and the reference runtime (`services/agent-worker`). It holds no provider key and no other credential. | the `control` network |
 | `agentgateway` | MCP on 3443 (one endpoint per run, `/runs/<run_id>/mcp`) and the LLM listener on 4443 (Anthropic's Messages API and OpenAI's Chat Completions API), with the provider keys (`infra/agentgateway`). Both listen only on its fixed `control` address; the admin API is a Unix socket. | `control`, `provider`, and each run's own network |
@@ -108,4 +108,4 @@ uv run mrg submit --launch '{"data_path": "/datasets/sample-classification"}' --
 
 Datasets go in `datasets/` (only the sample is tracked); `init` copies them into the datasets volume on each `up`, and a run names them under `/datasets`. The mock answers from the script loaded last (`PUT http://127.0.0.1:18080/_mock/script`, as `apps/mrg-cli/tests/compose/scenarios/` do), one turn per model call, on either wire protocol.
 
-Start order: `init`, then the engine (healthy), then the gateway, which needs the engine's JWKS and access-log endpoint, then the worker. `init` runs again on every `up` and rewrites the gateway's configuration and the access-log key, which drops any run registered on it, so do not `up` while a run is going.
+Start order: `init`, then the engine (healthy), then the gateway, which needs the engine's JWKS and access-log endpoint, then the worker. `init` runs again on every `up` and rewrites the gateway's configuration, which drops any run registered on it, so do not `up` while a run is going.

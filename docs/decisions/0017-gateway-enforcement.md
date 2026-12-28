@@ -106,7 +106,8 @@ for the JWKS (2.1 item 4) and hybrid storage (1.7 item 4).
    `visit_closed`, so a finished visit's token cannot change the next
    visit's ledger. The header is trusted because only the gateway reaches a
    tool server (record 0012). A call with no header (an in-process server)
-   is checked for an open visit only.
+   is checked for an open visit only; a server behind the gateway sets
+   `MRG_MCP_REQUIRE_CALLER`, so a call that names no caller is refused there.
 
 ## Consequences
 
@@ -120,5 +121,5 @@ for the JWKS (2.1 item 4) and hybrid storage (1.7 item 4).
   compare them with this record.
 - The LLM listener still accepts any caller on the control network; 3.3 adds
   its token check.
-- Rotating the access-log key needs a stack `up` (both sides read the file;
+- Rotating the access-log key needs the `gateway-admin` volume removed and a stack `up` (init makes the key once per volume; both sides read the file;
   the engine reads it at start).

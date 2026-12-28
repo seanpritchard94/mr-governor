@@ -19,7 +19,7 @@
 #    Registrations of an earlier stack are dropped with it;
 # 5. prepares the admin API's socket directory: the gateway's (65532), with
 #    the engine's group (10001) inherited by the socket (setgid), and nothing
-#    for anyone else. A fresh access-log key goes there too, which the
+#    for anyone else. An access-log key goes there too (once per volume), which the
 #    gateway sends with its OTLP export and the engine checks (plan 2.3);
 #    both can read it, nobody else can;
 # 6. prepares the engine's signing-key volume (identity-local, plan 2.1),
@@ -63,8 +63,11 @@ chmod 600 /gateway/config.yaml
 mkdir -p /gateway-admin
 chown 65532:10001 /gateway-admin
 chmod 2770 /gateway-admin
-# In place too: the gateway watches the file it reads the key from.
-openssl rand -hex 32 >/gateway-admin/access-log.key
+# Made once per volume, not on every `up`: the engine reads it at start, and
+# an `up` that reran init without recreating the engine would leave the two
+# sides with different keys, so every export would be refused and the
+# gateway's record lost. Remove the gateway-admin volume to rotate it.
+[ -s /gateway-admin/access-log.key ] || openssl rand -hex 32 >/gateway-admin/access-log.key
 chown 65532:10001 /gateway-admin/access-log.key
 chmod 440 /gateway-admin/access-log.key
 mkdir -p /engine-keys

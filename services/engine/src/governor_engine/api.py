@@ -34,6 +34,7 @@ Served over HTTPS when the settings name a certificate (architecture 9).
 from __future__ import annotations
 
 import hmac
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -80,6 +81,8 @@ class AccessLogReceiver:
     key: SecretStr
     ingest: Callable[[bytes], int]
 
+
+_log = logging.getLogger(__name__)
 
 _RUN_ID: TypeAdapter[str] = TypeAdapter(RunId)
 _UNAUTHENTICATED = frozenset({RefreshRefusal.UNKNOWN_TOKEN, RefreshRefusal.EXPIRED})
@@ -252,22 +255,29 @@ def build_app(
         header = request.headers.get("authorization", "")
         presented = header[len(_BEARER) :].strip() if header.lower().startswith(_BEARER) else ""
         expected = access_log.key.get_secret_value()
+        # Every refusal is logged: a refused export is gateway record the call
+        # log never sees, so it must not pass silently.
         if not presented or not hmac.compare_digest(presented.encode(), expected.encode()):
+            _log.warning("Refused an access-log export: no valid key")
             return _unauthenticated("the access-log key is required")
         media = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
         if media != _PROTOBUF:
+            _log.warning("Refused an access-log export: content type %r", media)
             return _error(415, f"an OTLP export must be {_PROTOBUF}")
         declared = request.headers.get("content-length")
         if declared is not None and declared.isdigit() and int(declared) > MAX_EXPORT_BYTES:
+            _log.warning("Refused an access-log export of %s bytes", declared)
             return _error(413, "the export is too large")
         body = bytearray()
         async for chunk in request.stream():
             body.extend(chunk)
             if len(body) > MAX_EXPORT_BYTES:
+                _log.warning("Refused an access-log export over %d bytes", MAX_EXPORT_BYTES)
                 return _error(413, "the export is too large")
         try:
             access_log.ingest(bytes(body))
         except ValueError as exc:
+            _log.warning("Refused an access-log export that does not decode: %s", exc)
             return _error(400, str(exc))
         # An empty ExportLogsServiceResponse: every record was accepted.
         return Response(b"", media_type=_PROTOBUF)

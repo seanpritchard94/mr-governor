@@ -120,6 +120,7 @@ def test_the_fence_reads_the_caller_the_gateway_names_over_http(
 ) -> None:
     """The ``x-mrg-caller-sub`` header reaches the fence through the real HTTP transport."""
     settings, _ = tls
+    settings = settings.model_copy(update={"require_caller": True})
     kit = KitServer("example")
 
     @kit.tool(params=ToolParams, description="Write one key.")
@@ -143,6 +144,7 @@ def test_the_fence_reads_the_caller_the_gateway_names_over_http(
                 "run-1/engine", "open_visit", {"visit": 1, "sub": "run-1/phase-1"}
             )
             assert not await as_caller("run-1/phase-0", "write", {}), "a stale visit's token"
+            assert not await as_caller("", "write", {}), "no caller, and the server requires one"
             assert await as_caller("run-1/phase-1", "write", {})
 
     asyncio.run(body())

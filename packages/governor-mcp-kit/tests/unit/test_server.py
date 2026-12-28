@@ -628,3 +628,22 @@ def test_a_reads_all_child_tool_gets_a_copy_of_the_whole_ledger() -> None:
 
     structured = run(body())
     assert set(structured["inputs"]) == {"dataset", "_config_target_col"}
+
+
+def test_a_server_behind_the_gateway_refuses_a_fenced_call_that_names_no_caller() -> None:
+    """``require_caller`` (``MRG_MCP_REQUIRE_CALLER``): a gateway that stopped naming
+    callers fails closed instead of skipping the ``sub`` check."""
+    kit = build()
+    kit.fence.require_caller = True
+
+    async def body() -> list[CallToolResult]:
+        await kit.call("open_visit", {"visit": 0, "sub": f"{RUN}/phase-0"}, caller=f"{RUN}/engine")
+        return [
+            await kit.call("write", {"keys": ["unnamed"]}),
+            await kit.call("write", {"keys": ["named"]}, caller=f"{RUN}/phase-0"),
+            await kit.call("get_ledger_summary", {}),
+        ]
+
+    unnamed, named, summary = run(body())
+    assert unnamed.is_error and "names no caller" in str(unnamed.content)
+    assert not named.is_error and not summary.is_error
