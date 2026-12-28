@@ -18,8 +18,8 @@ the gateway's LLM listener plays in the stack.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable, Iterator
-from contextlib import AbstractAsyncContextManager, contextmanager
+from collections.abc import AsyncIterator, Iterable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -84,22 +84,22 @@ class Script(Protocol):
     def assert_exhausted(self) -> None: ...
 
 
-@contextmanager
-def scripted(script: Iterable[ScriptStep]) -> Iterator[tuple[ModelClient, Script, str]]:
+@asynccontextmanager
+async def scripted(script: Iterable[ScriptStep]) -> AsyncIterator[tuple[ModelClient, Script, str]]:
     model = ScriptedModelClient(script)
     yield model, model, SCRIPTED_MODEL
 
 
-@contextmanager
-def through_mock_provider(
+@asynccontextmanager
+async def through_mock_provider(
     script: Iterable[ScriptStep],
-) -> Iterator[tuple[ModelClient, Script, str]]:
+) -> AsyncIterator[tuple[ModelClient, Script, str]]:
     mock = MockLlm(api_key=MOCK_KEY)
     mock.load(MockScript(turns=mock_turns(script)))
     with serve_provider(mock) as url:
         # The gateway's part: attach the provider key (the worker holds none).
-        http = httpx2.AsyncClient(headers={"x-api-key": MOCK_KEY}, timeout=30)
-        yield AnthropicMessagesClient(url, http), mock, CATALOG_MODEL
+        async with httpx2.AsyncClient(headers={"x-api-key": MOCK_KEY}, timeout=30) as http:
+            yield AnthropicMessagesClient(url, http), mock, CATALOG_MODEL
     assert all(c.had_provider_key and not c.had_caller_token for c in mock.state().calls)
 
 
@@ -139,10 +139,14 @@ class World:
         **request: Any,
     ) -> tuple[RunResult, Script]:
         models = through_mock_provider if self.provider == "mock-provider" else scripted
-        with models(script) as (model, check, model_id):
-            return self._run(model, model_id, run_id, options, **request), check
 
-    def _run(
+        async def go() -> tuple[RunResult, Script]:
+            async with models(script) as (model, check, model_id):
+                return await self._run(model, model_id, run_id, options, **request), check
+
+        return asyncio.run(go())
+
+    async def _run(
         self,
         model: ModelClient,
         model_id: str,
@@ -184,10 +188,8 @@ class World:
             images={TARGET: IMAGE},
             default_models={"standard": model_id},
         )
-        return asyncio.run(
-            engine.run(
-                RunRequest(run_id=run_id, launch_options=options.model_dump(mode="json"), **request)
-            )
+        return await engine.run(
+            RunRequest(run_id=run_id, launch_options=options.model_dump(mode="json"), **request)
         )
 
 
