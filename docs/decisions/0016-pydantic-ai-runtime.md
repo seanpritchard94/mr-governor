@@ -1,4 +1,4 @@
-# 0015: The Pydantic AI runtime adapter
+# 0016: The Pydantic AI runtime adapter
 
 **Status:** Accepted · **Date:** 2026-12-28 · **Subphase:** 7.1 · **Code:** [`adapters/runtime-pydantic-ai/`](../../adapters/runtime-pydantic-ai/README.md)
 
