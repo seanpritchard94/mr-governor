@@ -23,4 +23,5 @@ Plan 6.5: G5's classifier runs in guard-service, and memory-service calls it on 
 - G5's classifier guard on a decision model is proven live (on Jev and Haiku through a loopback agentgateway, `services/memory-service/tests/live/test_live_g5.py`) but is not in the stack: guard-service has no route to the gateway's LLM listener until 3.3 gives decision callers an engine-minted token naming their model.
 - The research example domain (8.3, PR #47) needs its own `output_guard()` when it merges: the protocol method is new, and the domain contract test checks it.
 - The outbox (4.3, PR #55) must treat `blocked` as terminal, like a drop, and `guard_unavailable` as retryable.
+- `mrg results` fetches a run's records even when its artifacts are refused, and says so. A run finished before 6.5 has no clearance marker, so with an output guard its artifacts are refused too (fail closed).
 - Each write and each finished run costs one more HTTPS call to guard-service (one per screened item for G6, concurrently, eight at a time).

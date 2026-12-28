@@ -309,7 +309,14 @@ def _safe_path(root: Path, name: str) -> Path:
 
 async def _download(client: EngineClient, run_id: str, output: Path, out: TextIO) -> None:
     for tree in Tree:
-        listing = await client.files(run_id, tree)
+        try:
+            listing = await client.files(run_id, tree)
+        except EngineError as exc:
+            if tree is not Tree.ARTIFACTS or exc.status != 409:
+                raise
+            # The output guard has not cleared them (G6, plan 6.5): the records still come.
+            print(f"artifacts not fetched: {exc}", file=out)
+            continue
         for name in listing.names:
             target = _safe_path(output / run_id / tree.value, name)
             target.parent.mkdir(parents=True, exist_ok=True)
