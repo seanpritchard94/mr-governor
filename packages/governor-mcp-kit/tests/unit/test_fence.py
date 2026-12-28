@@ -63,3 +63,16 @@ def test_a_call_still_running_at_the_timeout_is_abandoned_and_its_handle_closed(
         return report.finished, report.abandoned, stuck.is_open
 
     assert asyncio.run(body()) == (0, 1, False)
+
+
+def test_closing_a_closed_fence_keeps_the_first_closes_calls() -> None:
+    async def body() -> tuple[int, int]:
+        fence = VisitFence()
+        fence.open(0, "run-1/phase-0")
+        async with fence.track(handle()):
+            fence.close()
+        fence.close()  # an overlapping cancel_jobs, after the call finished
+        report = await fence.drain(timeout=1.0)
+        return report.finished, report.abandoned
+
+    assert asyncio.run(body()) == (1, 0)

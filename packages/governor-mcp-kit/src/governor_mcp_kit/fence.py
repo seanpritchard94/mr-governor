@@ -45,7 +45,7 @@ class VisitOpenError(RuntimeError):
 @dataclass(frozen=True, slots=True)
 class DrainReport:
     finished: int
-    """In-flight calls that finished within the drain timeout."""
+    """Calls in flight at the close that finished before the drain timeout (some before the drain began)."""
     abandoned: int
     """Calls still running at the timeout, whose ledger handles were closed."""
 
@@ -92,10 +92,13 @@ class VisitFence:
 
         The calls in flight at this moment are the ones the next :meth:`drain`
         reports on, even if some finish before it starts (``cancel_jobs``
-        cancels the run's jobs in between, which can take a while).
+        cancels the run's jobs in between, which can take a while). Closing a
+        fence that is already closed keeps the first close's snapshot, so an
+        overlapping ``cancel_jobs`` cannot hide a call from the report.
         """
         visit, self._visit, self._sub = self._visit, None, None
-        self._at_close = set(self._in_flight)
+        if visit is not None:
+            self._at_close = set(self._in_flight)
         return visit
 
     def check(self) -> None:
