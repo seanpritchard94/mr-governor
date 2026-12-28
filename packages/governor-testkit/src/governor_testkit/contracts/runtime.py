@@ -26,6 +26,13 @@ runs the loop (architecture 7.7, plan 7.3):
   declare, or whose success comes before the directive's required tools,
   and asks again; :class:`~governor_core.gates.InvalidTriggerGate` only
   counts and exits (decision record 0003, note 2);
+- it counts the finish calls it rejects in a row, any successful tool call
+  resetting the count, and shows the count to the gates, so
+  :class:`~governor_core.gates.RejectedFinishGate` ends a visit that cannot
+  finish before another model call (decision record 0027);
+- a text answer is re-prompted, never taken as a finish, so
+  :class:`~governor_core.gates.SilenceGate` can end a silent visit on any
+  runtime (decision record 0027);
 - a tool the directive forbids is refused without reaching the session;
 - ``Exit`` from ``before_model`` makes no model call, ``Exit`` from
   ``after_tool`` makes no further one, and ``Inject`` reaches the next
@@ -45,7 +52,7 @@ from pydantic import HttpUrl, SecretStr
 
 from governor_core.budget import BudgetDimension
 from governor_core.events import EventBus, ToolCalled
-from governor_core.gates import InvalidTriggerGate
+from governor_core.gates import InvalidTriggerGate, RejectedFinishGate, SilenceGate
 from governor_core.hooks import (
     CONTINUE,
     AfterTool,
@@ -59,6 +66,7 @@ from governor_core.hooks import (
     RuntimeCapability,
 )
 from governor_core.lifecycle.schema import Budgets
+from governor_core.policy.names import QualifiedTool
 from governor_core.ports.model import ModelClient, ModelRequest
 from governor_core.ports.runtime import AgentRuntime, PhaseOutcome, PhaseSpec
 from governor_core.ports.tools import StubToolSession, ToolSession
@@ -73,6 +81,7 @@ from governor_testkit.scripted_llm import (
     ScriptStep,
     call,
     finish,
+    say,
 )
 
 __all__ = [
@@ -331,6 +340,76 @@ class AgentLoopContract(AgentRuntimeContract):
         assert len(visit.model.requests) == 3
         (rejection,) = _results(visit.model.requests[1])
         assert rejection.is_error and str(ECHO) in rejection.text
+
+    def test_rejected_finishes_end_the_visit_through_the_gate_before_another_call(
+        self, build_runtime: RuntimeFactory
+    ) -> None:
+        # The 7.4 runaway: the directive requires a tool the phase cannot call,
+        # so every success is rejected and the model resends it.
+        unreachable = QualifiedTool(target="cleaning", tool="replace_values")
+        spec = contract_spec(directive=BacktrackDirective(required_tools=frozenset({unreachable})))
+        gate = RejectedFinishGate("data_issue")
+        outcome, visit = self._run(build_runtime, [finish("success")] * 5, spec=spec, gates=(gate,))
+        assert outcome.trigger == "data_issue"
+        assert outcome.exited_by == gate.name
+        assert len(visit.model.requests) == 3
+        assert visit.model.remaining == 2
+
+    def test_a_successful_tool_call_resets_the_rejected_finish_count(
+        self, build_runtime: RuntimeFactory
+    ) -> None:
+        unreachable = QualifiedTool(target="cleaning", tool="replace_values")
+        spec = contract_spec(directive=BacktrackDirective(required_tools=frozenset({unreachable})))
+        outcome, visit = self._run(
+            build_runtime,
+            [
+                finish("success"),
+                finish("success"),
+                call(str(ECHO), {"text": "hello"}),
+                finish("success"),
+                finish("success"),
+                finish("data_issue"),
+            ],
+            spec=spec,
+            gates=(RejectedFinishGate("data_issue"),),
+        )
+        assert outcome.trigger == "data_issue"
+        assert outcome.exited_by is None
+        visit.model.assert_exhausted()
+
+    def test_a_failed_tool_call_does_not_reset_the_rejected_finish_count(
+        self, build_runtime: RuntimeFactory
+    ) -> None:
+        unreachable = QualifiedTool(target="cleaning", tool="replace_values")
+        spec = contract_spec(directive=BacktrackDirective(required_tools=frozenset({unreachable})))
+        gate = RejectedFinishGate("data_issue")
+        outcome, visit = self._run(
+            build_runtime,
+            [finish("success"), call(str(FAIL)), finish("success"), finish("success"), say("x")],
+            spec=spec,
+            gates=(gate,),
+        )
+        assert outcome.exited_by == gate.name
+        assert len(visit.model.requests) == 4
+
+    def test_a_text_answer_is_reprompted_not_taken_as_a_finish(
+        self, build_runtime: RuntimeFactory
+    ) -> None:
+        outcome, visit = self._run(build_runtime, [say("Thinking it over."), finish("success")])
+        assert outcome.trigger == "success"
+        assert len(visit.model.requests) == 2
+
+    def test_silent_turns_end_the_visit_through_the_silence_gate(
+        self, build_runtime: RuntimeFactory
+    ) -> None:
+        gate = SilenceGate("data_issue")
+        outcome, visit = self._run(
+            build_runtime, [say("Hmm.")] * 3 + [finish("success")], gates=(gate,)
+        )
+        assert outcome.trigger == "data_issue"
+        assert outcome.exited_by == gate.name
+        assert len(visit.model.requests) == 3
+        assert visit.model.remaining == 1
 
     # ----- gates -------------------------------------------------------------------
 

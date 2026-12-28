@@ -256,12 +256,21 @@ class VisitWiring:
 
     def stuck_trigger(self, spec: PhaseSpec) -> str:
         """The trigger a stuck visit exits with: the phase's budget-exhausted trigger."""
+        return self._lifecycle_trigger(spec, rejected_finish=False)
+
+    def rejected_finish_trigger(self, spec: PhaseSpec) -> str:
+        """The trigger ``RejectedFinishGate`` exits with: the domain's choice, else the stuck one."""
+        return self._lifecycle_trigger(spec, rejected_finish=True)
+
+    def _lifecycle_trigger(self, spec: PhaseSpec, *, rejected_finish: bool) -> str:
         lifecycle = self._lifecycle
         if lifecycle is None:
             return choose_budget_exhausted_trigger(
                 spec.triggers, preference=(), success_trigger=self._success
             )
         try:
+            if rejected_finish:
+                return lifecycle.rejected_finish_trigger(spec.phase)
             return lifecycle.budget_exhausted_trigger(spec.phase)
         except KeyError:
             raise UnknownPhaseError(
@@ -272,7 +281,11 @@ class VisitWiring:
         domain_gates = self._domain.phase_gates() if self._domain is not None else ()
         return PhaseHooks(
             (
-                *generic_gates(self.stuck_trigger(spec), finish_tool=spec.finish_tool.name),
+                *generic_gates(
+                    self.stuck_trigger(spec),
+                    finish_tool=spec.finish_tool.name,
+                    rejected_finish_trigger=self.rejected_finish_trigger(spec),
+                ),
                 *domain_gates,
             )
         )

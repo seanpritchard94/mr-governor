@@ -455,7 +455,7 @@ A **domain pack** is a package that provides:
 | `GoalConfig`, `report_metrics` | `data-science` `domain_config` |
 | `best_config`, `target_metric_ever_computed` in `WorkflowResult` | `domain_outcome` |
 | Phase tool lists | `data-science` roles, compiled into gateway policy |
-| Silence, error-loop and invalid-trigger gates | Core generic gates (kept) |
+| Silence, error-loop and invalid-trigger gates | Core generic gates (kept), with a rejected-finish gate added (record 0027) |
 | Max-call gate, with its forced non-success exit | Budget breaker (section 8), with the budget-exhausted exit in section 7.7 |
 | `LoopGuard` | Backtrack cap in the engine |
 

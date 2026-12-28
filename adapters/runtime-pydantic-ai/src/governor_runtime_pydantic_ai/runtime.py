@@ -19,6 +19,14 @@ One visit is one ``Agent.run``. The pieces:
   trigger) that comes before every tool ``spec.directive`` requires; the
   model sees the rejection and may try again (a duty of every runtime,
   record 0003 note 2).
+  It counts the rejections in a row (a successful tool call resets the
+  count) in ``GateContext.finish_rejections``, for ``RejectedFinishGate``.
+- **Text answers.** Beside the finish tool the agent has a text output
+  (``TextOutput``) that never ends the run: it re-prompts with
+  :data:`REPROMPT`, as the reference runtime does. With text allowed,
+  Pydantic AI sends ``tool_choice: auto`` rather than forcing a tool call,
+  so the model may fall silent and ``SilenceGate`` can end the visit
+  (record 0027; record 0024 found the forced tool use).
 - **Gates.** :class:`_GateCapability` asks ``before_model`` and
   ``after_model`` from Pydantic AI's model-request hooks, and ``before_tool``
   for the finish tool from its output-validation hook (never ``after_tool``,
@@ -71,7 +79,7 @@ import pydantic_ai
 from opentelemetry import context as otel_context
 from opentelemetry import propagate
 from pydantic import ValidationError
-from pydantic_ai import Agent, RunContext, StructuredDict, ToolOutput
+from pydantic_ai import Agent, RunContext, StructuredDict, TextOutput, ToolOutput
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.exceptions import (
     ModelAPIError,
@@ -172,6 +180,7 @@ from governor_runtime_pydantic_ai.names import QUALIFIED_NAME, ToolNames
 __all__ = [
     "KICKOFF",
     "PYDANTIC_AI_CAPABILITIES",
+    "REPROMPT",
     "RETRY_HEADROOM",
     "PydanticAIRuntime",
     "SessionOpener",
@@ -202,8 +211,9 @@ PYDANTIC_AI_CAPABILITIES: frozenset[RuntimeCapability] = frozenset(RuntimeCapabi
 """Every hook point and decision maps onto Pydantic AI 2.84 (record 0003)."""
 
 _NOT_RUN = "Not run: the phase ended."
-_REPROMPT = "Please include your response in a tool call."
-"""Pydantic AI's own re-prompt after a turn with no tool call, as gates see it."""
+REPROMPT = "Please call a tool or signal_transition to proceed."
+"""The re-prompt after a turn with no tool call: the reference runtime's words
+(GOVERNOR's), sent as the text output's retry (record 0027)."""
 
 _ANY_ARGS = SchemaValidator(
     schema=core_schema.dict_schema(core_schema.str_schema(), core_schema.any_schema())
@@ -234,6 +244,8 @@ class _Visit:
     tool_calls: int = 0
     tool_errors: int = 0
     invalid_triggers: int = 0
+    finish_rejections: int = 0
+    """Finish calls rejected in a row; a successful tool call resets it."""
     called: set[QualifiedTool] = field(default_factory=set)
     pending: list[Block] = field(default_factory=list)
     """Blocks for the next user turn: tool results, rejections and injected sections."""
@@ -266,6 +278,7 @@ class _Visit:
             turn=self.turns,
             tool_calls=self.tool_calls,
             triggers=spec.triggers,
+            finish_rejections=self.finish_rejections,
         )
 
     def stats(self) -> PhaseStats:
@@ -421,7 +434,7 @@ class _GateCapability(AbstractCapability[_Visit]):
         visit.charge = canonical.cost.usd
         visit.messages.append(canonical.message)
         if not canonical.message.tool_calls:
-            visit.pending.append(Section(text=_REPROMPT, source=Source.GATE, key="reprompt"))
+            visit.pending.append(Section(text=REPROMPT, source=Source.GATE, key="reprompt"))
         decision, gate = _ask(
             visit.gates,
             lambda g: g.after_model(AfterModel(context=visit.context(), response=canonical)),
@@ -461,6 +474,7 @@ class _GateCapability(AbstractCapability[_Visit]):
         held = decision.sections if isinstance(decision, Inject) else ()
         rejection, signal = _check_finish(visit, call)
         if rejection is not None:
+            visit.finish_rejections += 1
             visit.pending.append(
                 ToolResultBlock(call_id=call.id, result=ToolResult(text=rejection, is_error=True))
             )
@@ -477,6 +491,19 @@ class _GateCapability(AbstractCapability[_Visit]):
             stats=visit.stats(),
         )
         return output
+
+
+def _reprompt_text(ctx: RunContext[_Visit], text: str) -> dict[str, Any]:
+    """The text output: never a finish. Re-prompt, so ``SilenceGate`` decides when to stop.
+
+    A text answer after a gate or a budget ended the visit (the cancellation
+    has yet to land) ends the run instead; ``run_phase`` returns the visit's
+    outcome and ignores this value.
+    """
+    # Any: the agent's output type, the finish tool's arguments.
+    if ctx.deps.outcome is not None:
+        return {}
+    raise ModelRetry(REPROMPT)
 
 
 def _show_unlisted(visit: _Visit, messages: Sequence[ModelMessage]) -> None:
@@ -663,6 +690,8 @@ class _GatewayToolset(AbstractToolset[_Visit]):
             raise ToolFailed(_NOT_RUN)  # the tool-call budget ran out
         if result.is_error:
             visit.tool_errors += 1
+        else:
+            visit.finish_rejections = 0
         if qualified is not None:
             visit.called.add(qualified)
         # ``qualified`` is None exactly when the call was refused here, before the gateway.
@@ -838,17 +867,23 @@ class PydanticAIRuntime:
         agent = Agent[_Visit, dict[str, Any]](
             model,
             deps_type=_Visit,
-            output_type=ToolOutput(
-                StructuredDict(
-                    # Deep copies: Pydantic AI may edit a schema in place.
-                    copy.deepcopy(finish.input_schema),
+            output_type=[
+                ToolOutput(
+                    StructuredDict(
+                        # Deep copies: Pydantic AI may edit a schema in place.
+                        copy.deepcopy(finish.input_schema),
+                        name=finish.name,
+                        description=finish.description or None,
+                    ),
                     name=finish.name,
                     description=finish.description or None,
+                    max_retries=RETRY_HEADROOM,
                 ),
-                name=finish.name,
-                description=finish.description or None,
-                max_retries=RETRY_HEADROOM,
-            ),
+                # A text output, so the model may answer in prose and Pydantic AI
+                # sends tool_choice auto, as the reference runtime does; the
+                # answer is re-prompted, never accepted (record 0027).
+                TextOutput(_reprompt_text),
+            ],
             retries={"tools": RETRY_HEADROOM, "output": RETRY_HEADROOM},
             instructions=instructions(spec.system),
             toolsets=[toolset],

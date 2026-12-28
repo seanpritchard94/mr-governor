@@ -14,6 +14,7 @@ from governor_runtime_pydantic_ai.port_model import client_models
 from governor_runtime_pydantic_ai.runtime import (
     KICKOFF,
     PYDANTIC_AI_CAPABILITIES,
+    REPROMPT,
     RETRY_HEADROOM,
     PydanticAIRuntime,
     SessionOpener,
@@ -25,6 +26,7 @@ __all__ = [
     "KICKOFF",
     "PYDANTIC_AI_CAPABILITIES",
     "QUALIFIED_NAME",
+    "REPROMPT",
     "RETRY_HEADROOM",
     "AnthropicGateway",
     "GatewayModel",

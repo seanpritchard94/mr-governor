@@ -27,6 +27,7 @@ from governor_core.ports.runtime import PhaseSpec
 from governor_core.ports.tools import StubToolSession, ToolSession
 from governor_core.types.messages import Section, Source
 from governor_runtime_pydantic_ai import (
+    REPROMPT,
     AnthropicGateway,
     PydanticAIModelError,
     PydanticAIRuntime,
@@ -40,7 +41,7 @@ from governor_testkit.mock_llm import (
     mock_turns,
     serve_provider,
 )
-from governor_testkit.scripted_llm import call, finish
+from governor_testkit.scripted_llm import call, finish, say
 
 MOCK_KEY = "mock-provider-key"
 TRIGGERS = ("success", "data_issue")
@@ -165,3 +166,19 @@ def test_the_engine_span_context_reaches_the_llm_listener() -> None:
         asyncio.run(runtime(url, gateway).run_phase(spec(span_context=carrier), PhaseHooks()))
     traceparent = gateway.sent[0].headers["traceparent"]
     assert traceparent.split("-")[1] == f"{trace_id:032x}"
+
+
+def test_the_model_may_answer_in_text_and_is_reprompted() -> None:
+    # Record 0027: with a text output beside the finish tool, Pydantic AI lets
+    # the model answer in prose (tool_choice auto, as the reference runtime
+    # sends none), so SilenceGate can end a visit on this runtime too. With
+    # the finish tool as the only output it sent tool_choice any (record 0024).
+    turns = mock_turns([say("Let me think."), finish("success")])
+    gateway = GatewayStandIn()
+    with mock_provider(turns) as (_, url):
+        outcome = asyncio.run(runtime(url, gateway).run_phase(spec(), PhaseHooks()))
+    assert outcome.trigger == "success"
+    assert outcome.stats.turns == 2
+    assert [s.body.get("tool_choice") for s in gateway.sent] == [{"type": "auto"}] * 2
+    reprompt = json.dumps(gateway.sent[1].body["messages"][-1])
+    assert REPROMPT in reprompt

@@ -44,6 +44,7 @@ from governor_core.ports.model import ModelClient, ModelRequest, ModelResponse
 from governor_core.ports.monitor import SpanKind
 from governor_core.ports.runtime import PhaseSpec
 from governor_core.ports.tools import ToolSession
+from governor_core.types.directives import BacktrackDirective
 from governor_core.types.messages import Message, Section, Source
 from governor_core.types.messages import Role as MessageRole
 from governor_gateway_agentgateway import AGENTGATEWAY_DENIALS
@@ -245,6 +246,56 @@ def test_domain_gates_run_after_the_core_gates(served: tuple[str, FakeCredential
     ended = events[-1]
     assert isinstance(ended, PhaseRunEnded) and ended.outcome.trigger == "data_issue"
     assert ended.outcome.exited_by == "_StopOnEcho"
+
+
+def _rejected_finish_spec(served: tuple[str, FakeCredentialIssuer]) -> PhaseSpec:
+    triggers = ("success", "data_issue", "another_pass")
+    unreachable = QualifiedTool.parse("cleaning/replace_values")
+    return _spec(served).model_copy(
+        update={
+            "triggers": triggers,
+            "finish_tool": finish_tool_spec(triggers),
+            "directive": BacktrackDirective(required_tools=frozenset({unreachable})),
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("chosen", "trigger"),
+    [("", "data_issue"), ("rejected_finish_triggers: [another_pass]\n", "another_pass")],
+)
+def test_rejected_finishes_end_the_visit_with_the_domains_trigger(
+    served: tuple[str, FakeCredentialIssuer], chosen: str, trigger: str
+) -> None:
+    # Record 0027: the worker's core gates end a visit whose finish calls keep
+    # being rejected, with the trigger the domain chose, else the stuck one.
+    lifecycle = parse_lifecycle(
+        f"""
+domain: test
+initial_phase: Work
+model_tiers: [standard]
+default_model_tier: standard
+budget_exhausted_triggers: [data_issue]
+{chosen}roles:
+  test.agent: {{ tools: [contract/echo] }}
+phases:
+  - id: Work
+    role: test.agent
+    prompt: p
+    transitions:
+      - {{ "on": success }}
+      - {{ "on": data_issue, target: Work }}
+      - {{ "on": another_pass, target: Work }}
+"""
+    )
+    model = ScriptedModelClient([finish("success")] * 4)
+    app = build_app(_wiring(model, StubDomainPack(lifecycle)))
+    _, events, _ = asyncio.run(_visit(app, _rejected_finish_spec(served)))
+    ended = events[-1]
+    assert isinstance(ended, PhaseRunEnded)
+    assert ended.outcome.trigger == trigger
+    assert ended.outcome.exited_by == "RejectedFinishGate"
+    assert model.remaining == 1
 
 
 def test_an_unknown_phase_is_refused(served: tuple[str, FakeCredentialIssuer]) -> None:
