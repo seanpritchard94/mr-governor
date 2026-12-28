@@ -21,6 +21,7 @@ import asyncio
 from collections.abc import AsyncIterator, Iterable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any, Protocol
 
 import httpx2
@@ -31,7 +32,6 @@ from governor_core.engine import (
     LOOP_GUARD,
     TERMINAL_SUCCESS,
     ModelPrice,
-    PriceTable,
     RunRequest,
     RunResult,
     StartKind,
@@ -60,6 +60,7 @@ from governor_testkit.engine import GatewayLauncher, GatewaySessions
 from governor_testkit.events import EventSink
 from governor_testkit.gateway import FakeGateway
 from governor_testkit.mock_llm import MockLlm, MockScript, mock_turns, serve_provider
+from governor_testkit.models import stub_model_catalog
 from governor_testkit.monitor import InMemoryMonitor
 from governor_testkit.scripted_llm import ScriptedModelClient, ScriptStep, call, finish
 from governor_testkit.stores import FakeRunStore
@@ -182,7 +183,7 @@ class World:
             issuer=self.issuer,
             call_log=gateway.call_log,
             run_store=self.store,
-            pricing=PriceTable({model_id: ModelPrice(input=1, output=2)}),
+            pricing=stub_model_catalog({model_id: ModelPrice(input=Decimal(1), output=Decimal(2))}),
             monitor=InMemoryMonitor(),
             bus=self.bus,
             images={TARGET: IMAGE},

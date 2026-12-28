@@ -5,7 +5,7 @@ from __future__ import annotations
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, PositiveInt
 
 from governor_core.config import AdapterSelection, GovernorSettings
-from governor_core.engine import DEFAULT_MAX_ITERATIONS, ModelPrice
+from governor_core.engine import DEFAULT_MAX_ITERATIONS
 from governor_core.ports.launcher import ImageRef
 
 __all__ = ["EngineSettings", "TlsSettings"]
@@ -49,8 +49,13 @@ class EngineSettings(GovernorSettings):
     """The image each launched tool server starts from, by target."""
     models: dict[str, str] = Field(default_factory=dict)
     """Model tier to model id, the default binding for every run."""
-    prices: dict[str, ModelPrice] = Field(default_factory=dict)
-    """USD per million tokens by model id, until the model catalog (3.2)."""
+    model_catalog: str | None = Field(default=None, min_length=1)
+    """A model catalog file (``governor_core.model_catalog``) in place of the core's default.
+
+    The catalog is the only price list: preflight rejects a run whose tiers
+    bind a model it cannot price. The worker's model adapter must read the
+    same catalog, or a model priced here is refused there.
+    """
     public_url: HttpUrl | None = None
     max_iterations: PositiveInt = DEFAULT_MAX_ITERATIONS
     token_ttl_seconds: PositiveInt = 300
