@@ -97,3 +97,24 @@ def test_a_tool_the_request_did_not_offer_and_an_exhausted_script_are_refused() 
     assert "signal_transition" in second.json()["error"]["message"]
     assert mock.state().remaining == 1
     assert third.status_code == 400
+
+
+def test_a_turn_can_hold_its_answer_back() -> None:
+    mock = MockLlm(api_key=KEY)
+    slept: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        slept.append(seconds)
+
+    async def go() -> list[int]:
+        async with _client(control_app(mock), "http://control") as control:
+            script = {"turns": [{"text": "wait", "delay_seconds": 2.5}, {"text": "now"}]}
+            assert (await control.put("/_mock/script", content=json.dumps(script))).is_success
+        body, headers = _request([])
+        async with _client(messages_app(mock, sleep=sleep), "https://mock") as provider:
+            first = await provider.post("/v1/messages", json=body, headers=headers)
+            second = await provider.post("/v1/messages", json=body, headers=headers)
+        return [first.status_code, second.status_code]
+
+    assert asyncio.run(go()) == [200, 200]
+    assert slept == [2.5]

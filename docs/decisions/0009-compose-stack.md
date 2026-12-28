@@ -17,11 +17,11 @@ Plan 1.7 brings the whole system up from one compose file: a development CA, age
 5. **The gateway's config is seeded, in place, on every `up`,** with a fresh `config.session.key`, into a writable volume (review queue, spikes S1 and S2, item 9). Registrations from an earlier stack are dropped with it.
 6. **The engine's run API serves a run's records and artifacts** (`GET /runs/{run_id}/files/{records|artifacts}[/{name}]`), read from the run store, so `mrg results` can fetch them without a host mount. Checkpoints are never served.
 7. **Approved images are the ones just built.** `make stack-up` builds every image, then sets the engine's `images` from `docker image inspect --format '{{.Id}}'` (1.9 item 5). Plain `docker compose up` refuses to start without them.
-8. **Four networks** as a first cut of 2.5: `control` (engine, worker, gateway), `tools` (gateway and launched tool servers), `provider` (gateway and mock) and `telemetry` (Phoenix, engine, worker). Not enforced yet: the gateway's admin API listens on `control`, which the worker can reach.
+8. **Four networks** as a first cut of 2.5: `control` (engine, worker, gateway), `tools` (gateway and launched tool servers), `provider` (gateway and mock) and `telemetry` (Phoenix, engine, worker). Not enforced yet: the gateway's admin API listens on `control`, which the worker can reach. **Replaced in 2.5** ([record 0012](0012-network-isolation.md)): one network per launch instead of `tools`, the listeners bound to the gateway's control address, and the admin API on a Unix socket.
 
 ## Consequences
 
 - An example run and a data-science run pass through the stack with `mrg` (`make stack-test`), and the engine's and worker's spans reach Phoenix, including `grid_search`'s polled final result.
 - 2.3 changes `config.yaml` (jwtAuth, compiled rules) and may move the gateway to `config.storage.mode: hybrid`; 2.5 moves the admin API off the worker's network.
 - 2.6 points `baseUrl` at Anthropic and gives the gateway a real key, outside the repository.
-- The volumes and the `mrg-tools` network have fixed names, so one stack runs per Docker host.
+- The volumes and the `mrg-tools` network have fixed names, so one stack runs per Docker host. (2.5 removed `mrg-tools` and named the volumes after `MRG_STACK`.)

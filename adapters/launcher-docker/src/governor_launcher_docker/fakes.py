@@ -3,7 +3,8 @@ mock transports, so the adapter's real HTTP code runs in tests with no daemon an
 
 They model only what the launcher relies on: images by id and repo digest,
 containers that start, turn healthy (or not) after a number of inspections
-and stop; and a gateway whose run endpoints become routable a number of
+and stop; bridge networks that containers join, which refuse removal while
+anything is attached; and a gateway whose run endpoints become routable a number of
 probes after their target is registered, as a file-watched reload does.
 """
 
@@ -22,7 +23,18 @@ from governor_launcher_docker.gateway import AgentgatewayRegistrar
 from governor_launcher_docker.launcher import DockerLauncher
 from governor_launcher_docker.options import DockerLauncherOptions
 
-__all__ = ["FakeAgentgateway", "FakeContainer", "FakeDocker", "FakeTime", "build_launcher"]
+__all__ = [
+    "GATEWAY_CONTAINER",
+    "FakeAgentgateway",
+    "FakeContainer",
+    "FakeDocker",
+    "FakeNetwork",
+    "FakeTime",
+    "build_launcher",
+]
+
+GATEWAY_CONTAINER = "mrg-agentgateway"
+"""The gateway's container name in :func:`build_launcher`'s options."""
 
 
 @dataclass
@@ -34,6 +46,16 @@ class FakeContainer:
     health: str | None = "starting"
     inspections: int = 0
     stopped: bool = False
+
+
+@dataclass
+class FakeNetwork:
+    id: str
+    name: str
+    internal: bool
+    labels: dict[str, str]
+    attached: dict[str, str] = field(default_factory=dict)
+    """Attached containers: id to name (the gateway's name is its id here)."""
 
 
 @dataclass
@@ -51,7 +73,14 @@ class FakeDocker:
     """Create the container, then answer 500, as when the reply is lost."""
     cancel_create: bool = False
     """Create the container, then cancel the caller, as when a run is cancelled mid-create."""
+    networks: dict[str, FakeNetwork] = field(default_factory=dict)
+    """Networks by name."""
+    lose_network_reply: bool = False
+    """Create the network, then answer 500, as when the reply is lost."""
+    refuse_connect: bool = False
+    """Answer every network connect with 500."""
     removed: list[str] = field(default_factory=list)
+    removed_networks: list[str] = field(default_factory=list)
     requests: list[tuple[str, str]] = field(default_factory=list)
 
     def add_image(self, repository: str, image_id: str, repo_digest: str | None = None) -> None:
@@ -80,6 +109,8 @@ class FakeDocker:
         if request.method == "GET" and parts[0] == "images":
             body = self.images.get(unquote("/".join(parts[1:-1])))
             return httpx2.Response(200, json=body) if body else _missing("no such image")
+        if parts[0] == "networks":
+            return self._network(request, parts)
         if parts[0] != "containers":
             return _missing("unknown endpoint")
         if parts[1] == "create" and request.method == "POST":
@@ -91,6 +122,8 @@ class FakeDocker:
             spec = json.loads(request.content)
             if spec["Image"] not in self.images:
                 return _missing("no such image")
+            if spec["HostConfig"]["NetworkMode"] not in self.networks:
+                return _missing("network not found")
             cid = f"c{len(self.containers) + 1:063d}"
             self.containers[cid] = FakeContainer(id=cid, name=name, spec=spec)
             if self.lose_create_reply:
@@ -104,6 +137,8 @@ class FakeDocker:
         action = parts[2] if len(parts) > 2 else ""
         if request.method == "POST" and action == "start":
             container.status = "running"
+            network = self.networks[container.spec["HostConfig"]["NetworkMode"]]
+            network.attached[container.id] = container.name
             return httpx2.Response(204)
         if request.method == "POST" and action == "stop":
             container.stopped = True
@@ -111,10 +146,64 @@ class FakeDocker:
             return httpx2.Response(204)
         if request.method == "DELETE" and action == "":
             del self.containers[container.id]
+            for network in self.networks.values():
+                network.attached.pop(container.id, None)
             self.removed.append(container.name)
             return httpx2.Response(204)
         if request.method == "GET" and action == "json":
             return httpx2.Response(200, json=self._inspect(container))
+        return _missing("unknown endpoint")
+
+    def _network(self, request: httpx2.Request, parts: list[str]) -> httpx2.Response:
+        if parts[1] == "create" and request.method == "POST":
+            body = json.loads(request.content)
+            name = body["Name"]
+            if name in self.networks:
+                return httpx2.Response(
+                    409, json={"message": f"network with name {name} already exists"}
+                )
+            nid = f"n{len(self.networks) + len(self.removed_networks) + 1:063d}"
+            self.networks[name] = FakeNetwork(
+                id=nid, name=name, internal=body["Internal"], labels=body["Labels"]
+            )
+            if self.lose_network_reply:
+                return httpx2.Response(500, json={"message": "connection reset"})
+            return httpx2.Response(201, json={"Id": nid, "Warning": ""})
+        network = self.networks.get(parts[1])
+        if network is None:
+            return _missing(f"network {parts[1]} not found")
+        action = parts[2] if len(parts) > 2 else ""
+        if request.method == "GET" and action == "":
+            return httpx2.Response(
+                200,
+                json={
+                    "Id": network.id,
+                    "Name": network.name,
+                    "Internal": network.internal,
+                    "Labels": network.labels,
+                    "Containers": {cid: {"Name": n} for cid, n in network.attached.items()},
+                },
+            )
+        if request.method == "POST" and action in ("connect", "disconnect"):
+            who = json.loads(request.content)["Container"]
+            key = next((cid for cid, n in network.attached.items() if who in (cid, n)), None)
+            if action == "connect":
+                if self.refuse_connect:
+                    return httpx2.Response(500, json={"message": "cannot connect"})
+                if key is not None:
+                    return httpx2.Response(403, json={"message": "endpoint already exists"})
+                network.attached[who] = who
+                return httpx2.Response(200)
+            if key is None:
+                return httpx2.Response(500, json={"message": f"{who} is not connected"})
+            del network.attached[key]
+            return httpx2.Response(200)
+        if request.method == "DELETE" and action == "":
+            if network.attached:
+                return httpx2.Response(403, json={"message": "network has active endpoints"})
+            del self.networks[network.name]
+            self.removed_networks.append(network.name)
+            return httpx2.Response(204)
         return _missing("unknown endpoint")
 
     # Any: a Docker container inspect body is free-form JSON
@@ -237,7 +326,7 @@ def build_launcher(
     time = time or FakeTime()
     options = DockerLauncherOptions.model_validate(
         {
-            "network": "mrg",
+            "network": {"gateway_container": GATEWAY_CONTAINER},
             "run_store": {"volume": "mrg-runstore", "local_root": run_store_root},
             "gateway": {
                 "admin_url": "http://agentgateway:15000",

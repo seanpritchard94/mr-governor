@@ -207,7 +207,7 @@ def test_the_engines_registries_find_the_run_store_and_launcher_adapters(tmp_pat
     launcher = registries.launcher.resolve(
         "docker",
         {
-            "network": "mrg",
+            "network": {"gateway_container": "gw"},
             "run_store": {"volume": "mrg-runstore", "local_root": str(tmp_path)},
             "gateway": {"admin_url": "http://gw:15000", "mcp_url": "https://gw:8443"},
         },
