@@ -42,8 +42,7 @@ Translation at the boundary:
 from __future__ import annotations
 
 import asyncio
-import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import Annotated, Final, Literal
 
 import httpx2
@@ -57,16 +56,19 @@ from governor_core.model_catalog import (
     default_model_catalog,
 )
 from governor_core.ports.decisions import (
+    REQUEST_ERROR_STATUSES,
+    SUM_TOLERANCE,
     Answer,
     DecisionError,
     DecisionInput,
     DecisionRequestError,
     DecisionUnavailableError,
-    Distribution,
     Probability,
     Question,
     QuestionKind,
     Refused,
+    distribution_over,
+    in_question_order,
 )
 from governor_core.telemetry import DecisionAttr
 from governor_core.types.cost import Usage
@@ -83,14 +85,8 @@ __all__ = [
 GUARD_TIMEOUT_SECONDS: Final = 1.0
 """The guard path's timeout (decision record 0004: about four times the measured p99)."""
 
-REQUEST_ERROR_STATUSES: Final = frozenset({400, 404, 413, 415, 422})
-"""Statuses that mean the request or the configuration is wrong (decision record 0004)."""
-
 REQUEST_ID_HEADERS: Final = ("x-typesafe-request-id", "x-request-id")
 """Provider request-id headers, first match wins. The gateway passes upstream headers through."""
-
-SUM_TOLERANCE: Final = 0.02
-"""How far a distribution's reported probabilities may sum from 1 before the reply is unreadable."""
 
 _UNTRANSLATABLE = "failed to process LLM response"
 """agentgateway's fixed ``text/plain`` 502 body for an upstream answer it cannot parse."""
@@ -319,21 +315,14 @@ def _read(response: httpx2.Response, request_id: str | None) -> _WireDecision:
 
 
 def _answers(wire: Sequence[_WireAnswer], questions: tuple[Question, ...]) -> tuple[Answer, ...]:
-    by_name: dict[str, _WireAnswer] = {}
+    named: list[tuple[str, _WireAnswer]] = []
     for answer in wire:
         if answer.name is None:
             raise ValueError("an answer has no name")
-        if answer.name in by_name:
-            raise ValueError(f"two answers for {answer.name!r}")
-        by_name[answer.name] = answer
-    asked = {q.name for q in questions}
-    unasked = sorted(set(by_name) - asked)
-    if unasked:
-        raise ValueError(f"answers for questions not asked: {unasked}")
-    missing = [q.name for q in questions if q.name not in by_name]
-    if missing:
-        raise ValueError(f"no answer for {missing}")
-    return tuple(_answer(by_name[q.name], q) for q in questions)
+        named.append((answer.name, answer))
+    return tuple(
+        _answer(answer, question) for question, answer in in_question_order(named, questions)
+    )
 
 
 def _answer(answer: _WireAnswer, question: Question) -> Answer:
@@ -354,16 +343,4 @@ def _answer(answer: _WireAnswer, question: Question) -> Answer:
     reported = dict(pairs)
     if len(reported) != len(pairs):
         raise ValueError(f"{question.name!r} lists an option more than once")
-    return Distribution(
-        question=question.name, probabilities=_distribution(reported, question.options)
-    )
-
-
-def _distribution(reported: Mapping[str, float], options: tuple[str, ...]) -> dict[str, float]:
-    unknown = sorted(set(reported) - set(options))
-    if unknown:
-        raise ValueError(f"probabilities for options not offered: {unknown}")
-    total = sum(reported.values())
-    if not math.isclose(total, 1.0, abs_tol=SUM_TOLERANCE):
-        raise ValueError(f"the probabilities sum to {total:g}, not 1")
-    return {option: reported.get(option, 0.0) / total for option in options}
+    return distribution_over(question, reported)

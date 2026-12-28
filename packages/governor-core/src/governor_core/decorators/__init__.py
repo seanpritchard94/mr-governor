@@ -13,6 +13,9 @@ breaker is outermost, so a call the budget refuses never reaches the breaker.
 The agent worker wires them in this order (plan 3.5).
 
 No retry decorator, on purpose: see :mod:`governor_core.decorators.base`.
+:class:`DecisionFallback` is not an interceptor but a ``DecisionClient`` over
+other clients (Chain of Responsibility): see
+:mod:`governor_core.decorators.fallback`.
 """
 
 from governor_core.budget import BudgetExhaustedError
@@ -25,10 +28,21 @@ from governor_core.decorators.circuit import (
     counts_as_decision_failure,
     counts_as_failure,
 )
+from governor_core.decorators.fallback import (
+    FAIL_MODE_SOURCE,
+    FAIL_OPEN_REASON,
+    DecisionFallback,
+    DecisionFallbackExhaustedError,
+    FallbackLink,
+    falls_back,
+    is_fail_open,
+)
 from governor_core.decorators.monitoring import Monitoring
 from governor_core.decorators.timeout import PortTimeoutError, Timeout
 
 __all__ = [
+    "FAIL_MODE_SOURCE",
+    "FAIL_OPEN_REASON",
     "MODEL_METER",
     "TOOL_CALL_METER",
     "BreakerState",
@@ -36,6 +50,9 @@ __all__ = [
     "BudgetExhaustedError",
     "CircuitBreaker",
     "CircuitOpenError",
+    "DecisionFallback",
+    "DecisionFallbackExhaustedError",
+    "FallbackLink",
     "Interceptor",
     "Meter",
     "Monitoring",
@@ -46,4 +63,6 @@ __all__ = [
     "counts_as_decision_failure",
     "counts_as_failure",
     "decorate",
+    "falls_back",
+    "is_fail_open",
 ]

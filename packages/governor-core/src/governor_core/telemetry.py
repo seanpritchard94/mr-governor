@@ -153,7 +153,8 @@ class DecisionAttr:
 
     The ``Monitoring`` decorator opens the span and records the questions;
     the ``DecisionClient`` adapter adds what only the reply tells it, through
-    :func:`~governor_core.decorators.monitoring.annotate_call_span`. A
+    :func:`~governor_core.decorators.monitoring.annotate_call_span`, and a
+    fallback chain adds which link answered. A
     ``DecisionPolicy`` (plan 5.4) adds the threshold and the action.
     """
 
@@ -172,6 +173,11 @@ class DecisionAttr:
     """Metered inline from the model catalog, as a decimal string."""
     REFUSED: Final = "governor.decision.refused"
     """The names of the questions the model refused."""
+    SOURCE: Final = "governor.decision.source"
+    """Which link of a fallback chain answered (``decisions-api``, ``llm-judge``), or
+    ``fail_mode`` when none did (plan 5.2)."""
+    FALLBACK_FROM: Final = "governor.decision.fallback_from"
+    """The links of a fallback chain that failed before one answered, in order."""
 
 
 class RunAttr:
