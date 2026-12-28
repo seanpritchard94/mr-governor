@@ -1,6 +1,6 @@
 # Spike S4: decision model access
 
-This directory holds the latency script for spike S4 (plan 0.2). The findings and the provisional decision are in [decision 0004](../../docs/decisions/0004-spike-s4-decision-model.md).
+This directory holds the latency script for spike S4 (plan 0.2). The findings, the measurements and the decision are in [decision 0004](../../docs/decisions/0004-spike-s4-decision-model.md).
 
 It is a standalone project, not a member of the uv workspace. Both scripts use only the standard library of Python 3.12 or later, so there is nothing to install. Run them from this directory:
 
@@ -32,13 +32,13 @@ It prints one line per call and then a JSON summary:
 - `error_kinds`: failed calls counted by status plus the error's message (the body's `error`, `detail` or `message` field, with an error object's `type` and `code`; else the raw body), so that different 502s count apart. A 200 whose body is not a JSON object counts here as an error;
 - `warmup_error_kinds` and `warmup_unparsed_calls`, counted separately from the timed calls.
 
-Through agentgateway (the Decisions shape) a refused translation comes back as a 502, not as a refusal answer, so `refused_calls` stays 0 for that run: count the refusals in `error_kinds` instead, and confirm them from the bodies in the JSON file.
+Through agentgateway (the Decisions shape) an upstream answer the gateway cannot translate (a `refusal` among them) comes back as a `text/plain` 502 `failed to process LLM response`, not as a refusal answer, so `refused_calls` stays 0 for that run. Jev itself never refuses. An upstream 502 passes through with the upstream's own body; `error_kinds` counts the two apart.
 
 `--probe-errors` adds one malformed request at the end, to capture the validation error shape. `--json-out FILE` writes every call, warmups included. It keeps the full body and headers (in order, repeats kept) of every error, the full body of every refused or unparsed 200, and the body of the first call as a sample of a normal answer, because the shape of an answer, a refusal or a 502 is one of the things the spike must record. The file is opened for writing (without truncating it) before any call is sent, so a bad path fails at once. The file holds the endpoint and model, never the key, but it does hold response headers, so it stays local: `.gitignore` here ignores `results-*.json`, and the `agentgateway` binary and `decisions.yaml` from the finishing steps.
 
 Before sending anything it prints the number of calls and a cost ceiling, and asks for confirmation. Without a terminal to ask on, it refuses to start unless `--yes` is given.
 
-The exit code is 0 only when every call, warmups included, got a 200 with parseable answers (refusal answers count as parseable) and the run was not interrupted; 1 otherwise; and 2 for a configuration error, which is reported before any call is sent. A run through agentgateway that meets a refused translation therefore exits 1.
+The exit code is 0 only when every call, warmups included, got a 200 with parseable answers (refusal answers count as parseable) and the run was not interrupted; 1 otherwise; and 2 for a configuration error, which is reported before any call is sent. A run through agentgateway that meets an untranslatable answer therefore exits 1.
 
 ## Configuration
 
@@ -66,7 +66,7 @@ AIMLAPI's `/v1/decisions` takes the SystemOne-style body for Jev, despite its pa
 
 ## Check the script first, without a key
 
-`fake_server.py` is a local stand-in that answers both shapes on 127.0.0.1 and costs nothing. It can refuse every Kth call and return a 502 every Kth call, so you can see how the script reports both. Its refusals follow the real endpoints: a per-question `refusal` answer in the SystemOne-style shape (as OpenRouter returns), and a 502 for the whole request in the Decisions shape (as agentgateway reports a refused translation).
+`fake_server.py` is a local stand-in that answers both shapes on 127.0.0.1 and costs nothing. It can refuse every Kth call and return a 502 every Kth call, so you can see how the script reports both. Its refusals follow the real endpoints: a per-question `refusal` answer in the SystemOne-style shape (as OpenRouter returns), and a `text/plain` 502 for the whole request in the Decisions shape (as agentgateway v1.8.1 answers when it cannot translate an upstream answer).
 
 ```sh
 python3 fake_server.py --port 8787 --refuse-every 7 --fail-every 11 &
@@ -81,7 +81,7 @@ The `sleep` gives the fake time to start listening. The run exits 1, because of 
 
 ## Finishing the spike
 
-Decision 0004 lists the steps (create a TypeSafe account and key, run the script directly and through agentgateway, fill in the results). The cost estimate uses TypeSafe's standard rate, $0.042 per million input tokens (the default), which is the rate the record's cost figures use, even for a run made while Jev 1.16's introductory $0.021 lasts (until 2026-12-31).
+Decision 0004 records how the spike was finished on 2026-12-28 and the results. The steps below repeat the runs, for example after an agentgateway upgrade. The cost estimate uses TypeSafe's standard rate, $0.042 per million input tokens (the default), which is the rate the record's cost figures use, even for a run made while Jev 1.16's introductory $0.021 lasts (until 2026-12-31).
 
 Export the key from your password manager (never commit it or paste it into chat), then run:
 
