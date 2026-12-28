@@ -59,12 +59,12 @@ if TYPE_CHECKING:
 URL = os.environ.get("MRG_TRIAGE_LIVE_URL", "").strip()
 pytestmark = pytest.mark.skipif(not URL, reason="MRG_TRIAGE_LIVE_URL is not set")
 
-JEV = {
+JEV: dict[str, Any] = {
     "name": "decisions-api",
     "model": "jev-1.16.0",
     "client": {"adapter": "decisions-api", "options": {"base_url": URL, "timeout_seconds": 10}},
 }
-JUDGE = {
+JUDGE: dict[str, Any] = {
     "name": "llm-judge",
     "model": "claude-haiku-5-5",
     "client": {
@@ -158,9 +158,9 @@ def test_advisory_triage_asks_a_live_model_for_every_write(
         assert out["triage"]["source"] in ("decisions-api", "llm-judge")
     # The person's name was redacted before triage saw the item.
     texts = [
-        s.input["text"]
+        text
         for s in monitor.by_name("decision.memory-triage")
-        if isinstance(s.input, dict) and isinstance(s.input.get("text"), str)
+        if isinstance(s.input, dict) and isinstance(text := s.input.get("text"), str)
     ]
     assert len(texts) == len(ITEMS)
     assert not any("Maria" in t for t in texts)
