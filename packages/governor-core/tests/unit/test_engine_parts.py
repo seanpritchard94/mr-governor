@@ -4,6 +4,7 @@ The workflow engine itself is tested on the real path in ``services/engine``.
 """
 
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 import pytest
 from pydantic import ValidationError
@@ -21,7 +22,6 @@ from governor_core.engine import (
     EngineProfile,
     InvalidTransitionError,
     ModelPrice,
-    PriceTable,
     Progress,
     RestartError,
     StagnationRule,
@@ -41,6 +41,7 @@ from governor_core.engine.checkpoints import checkpoint_name, is_checkpoint_name
 from governor_core.engine.prompting import attempt_sections, directive_sections
 from governor_core.engine_policy import VisitRecord
 from governor_core.lifecycle import LifecycleSchema, parse_lifecycle
+from governor_core.model_catalog import ModelCatalog, ModelEntry, default_model_catalog
 from governor_core.policy import QualifiedTool, ToolCatalog
 from governor_core.ports.runtime import PhaseOutcome
 from governor_core.types.directives import BacktrackDirective
@@ -370,14 +371,38 @@ def test_restart_errors(schema: LifecycleSchema) -> None:
 # ----- pricing -------------------------------------------------------------------
 
 
+def _catalog(*model_ids: str) -> ModelCatalog:
+    price = ModelPrice(input=Decimal(1), output=Decimal(1))
+    return ModelCatalog(
+        as_of="test",
+        source="test",
+        models=tuple(ModelEntry(id=m, provider="test", price=price) for m in model_ids),
+    )
+
+
 def test_every_phase_tier_must_be_bound_and_priced(schema: LifecycleSchema) -> None:
-    prices = PriceTable({"m1": ModelPrice(input=1, output=1), "m2": ModelPrice(input=1, output=1)})
+    prices = _catalog("m1", "m2")
     bound = bind_models(schema, {"standard": "m1", "fast": "m2"}, prices)
     assert bound == {"A": "m1", "B": "m2", "C": "m1"}
     with pytest.raises(UnpricedModelError, match="binds no model"):
         bind_models(schema, {"standard": "m1"}, prices)
-    with pytest.raises(UnpricedModelError, match="no price"):
+    with pytest.raises(UnpricedModelError, match="cannot price"):
         bind_models(schema, {"standard": "m1", "fast": "unknown"}, prices)
+
+
+def test_a_binding_for_an_undeclared_tier_is_refused(schema: LifecycleSchema) -> None:
+    with pytest.raises(UnpricedModelError, match="'standrad', which the lifecycle does not"):
+        bind_models(schema, {"standard": "m1", "fast": "m1", "standrad": "m1"}, _catalog("m1"))
+
+
+def test_the_default_catalog_prices_preflight(schema: LifecycleSchema) -> None:
+    catalog = default_model_catalog()
+    bound = bind_models(
+        schema, {"standard": "claude-haiku-5-5", "fast": "claude-haiku-5-5"}, catalog
+    )
+    assert set(bound.values()) == {"claude-haiku-5-5"}
+    with pytest.raises(UnpricedModelError, match="claude-imaginary"):
+        bind_models(schema, {"standard": "claude-imaginary", "fast": "claude-haiku-5-5"}, catalog)
 
 
 # ----- the profile and prompts ---------------------------------------------------

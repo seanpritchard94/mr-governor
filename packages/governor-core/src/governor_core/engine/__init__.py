@@ -26,7 +26,6 @@ from governor_core.engine.dispatch import (
 from governor_core.engine.pricing import (
     ModelPrice,
     ModelPricing,
-    PriceTable,
     UnpricedModelError,
     bind_models,
 )
@@ -104,7 +103,6 @@ __all__ = [
     "ModelPricing",
     "OpenFinding",
     "PhaseDispatcher",
-    "PriceTable",
     "Progress",
     "ProgressSignal",
     "RestartError",

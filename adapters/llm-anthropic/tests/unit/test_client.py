@@ -8,6 +8,7 @@ from typing import Any
 import httpx2
 import pytest
 
+from governor_core.model_catalog import ModelCatalog, ModelEntry, ModelPrice
 from governor_core.ports.model import ModelError, ModelRequest, ModelResponse, StopReason
 from governor_core.types.messages import (
     Message,
@@ -51,9 +52,13 @@ def _reply(*content: dict[str, object], stop: str = "end_turn", **usage: int) ->
     }
 
 
-def _complete(endpoint: _Endpoint, request: ModelRequest) -> ModelResponse:
+def _complete(
+    endpoint: _Endpoint, request: ModelRequest, catalog: ModelCatalog | None = None
+) -> ModelResponse:
     client = AnthropicMessagesClient(
-        "https://gateway.invalid/", httpx2.AsyncClient(transport=httpx2.MockTransport(endpoint))
+        "https://gateway.invalid/",
+        httpx2.AsyncClient(transport=httpx2.MockTransport(endpoint)),
+        catalog=catalog,
     )
     return asyncio.run(client.complete(request))
 
@@ -187,9 +192,49 @@ def test_cost_is_metered_from_the_catalog() -> None:
     assert response.usage.cache_read_tokens == 1_000_000
 
 
+@pytest.mark.parametrize(
+    ("model", "thinking"),
+    [
+        ("claude-haiku-5-5", {"type": "disabled"}),
+        ("claude-sonnet-5-5", {"type": "between_tools"}),
+        ("claude-sonnet-5-6", None),
+        ("claude-opus-5-6", None),
+        ("claude-haiku-4-5", None),
+    ],
+)
+def test_thinking_follows_the_catalog(model: str, thinking: dict[str, str] | None) -> None:
+    endpoint = _Endpoint(_reply())
+    _complete(endpoint, _request(model=model))
+    assert endpoint.body().get("thinking") == thinking
+
+
+def test_a_model_without_prompt_caching_gets_no_cache_markers() -> None:
+    catalog = ModelCatalog(
+        as_of="test",
+        source="test",
+        models=(
+            ModelEntry(
+                id="plain-model",
+                provider="test",
+                price=ModelPrice(input=Decimal(1), output=Decimal(2)),
+            ),
+        ),
+    )
+    endpoint = _Endpoint(_reply(input_tokens=1_000_000, output_tokens=1_000_000))
+    response = _complete(endpoint, _request(model="plain-model"), catalog)
+    body = endpoint.body()
+    assert all("cache_control" not in block for block in body["system"])
+    assert all("cache_control" not in tool for tool in body["tools"])
+    assert "thinking" not in body
+    assert response.cost.usd == Decimal(3)
+    # The deployment's catalog replaces the default: a default model is now unpriced.
+    with pytest.raises(ModelError, match="not in the model catalog"):
+        _complete(endpoint, _request(), catalog)
+
+
 def test_an_unpriced_model_is_refused_before_any_call() -> None:
     endpoint = _Endpoint(_reply())
-    with pytest.raises(ModelError, match="Unsupported model"):
+    with pytest.raises(ModelError, match="not in the model catalog"):
         _complete(endpoint, _request(model="gpt-unknown"))
     assert endpoint.requests == []
 

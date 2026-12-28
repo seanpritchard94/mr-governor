@@ -53,6 +53,7 @@ import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import AbstractAsyncContextManager, contextmanager
 from dataclasses import dataclass, field
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
 
@@ -70,7 +71,6 @@ from governor_core.engine import (
     InProcessDispatcher,
     ModelPrice,
     PhaseDispatcher,
-    PriceTable,
     RunResult,
     StartKind,
     ToolSessionFactory,
@@ -113,6 +113,7 @@ from governor_testkit.engine import GatewayLauncher, GatewaySessions
 from governor_testkit.gateway import FakeGateway, JobProtocol
 from governor_testkit.gateway.http import HttpGateway, serve_asgi, serve_http_gateway
 from governor_testkit.mock_anthropic import MockCall, MockScript, MockTurn
+from governor_testkit.models import stub_model_catalog
 from governor_testkit.monitor import InMemoryMonitor
 from governor_testkit.scripted_llm import FINISH_TOOL, ScriptedModelClient, ScriptStep, call, finish
 from governor_testkit.scripted_runtime import ScriptedRuntime, ScriptedVisit, VisitScripts
@@ -451,7 +452,7 @@ class World:
             sessions=sessions,
             issuer=self.issuer,
             run_store=self.store,
-            pricing=PriceTable({MODEL: ModelPrice(input=0, output=0)}),
+            pricing=stub_model_catalog({MODEL: ModelPrice(input=Decimal(0), output=Decimal(0))}),
             monitor=InMemoryMonitor(),
             bus=bus,
             images={TARGET: IMAGE},

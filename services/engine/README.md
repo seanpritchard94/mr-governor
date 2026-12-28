@@ -33,8 +33,14 @@ launcher and issuer; the compose stack (`infra/compose`) selects `fs`, `docker` 
 `phoenix`, and the image ships both in-tree domain packs. Tool sessions use MCP streamable HTTP
 (`governor-runtime`'s adapter; option `ca_file` for a private CA). `GOVERNOR_WORKER_URL` is the agent-worker's phase-run API and
 `GOVERNOR_GATEWAY_MCP_URL` the gateway's MCP endpoint. `GOVERNOR_IMAGES`
-maps each tool server to its image, `GOVERNOR_MODELS` binds tiers to model
-ids and `GOVERNOR_PRICES` prices them until the model catalog (3.2).
+maps each tool server to its image and `GOVERNOR_MODELS` binds tiers to model
+ids (a run's request may rebind them). The model catalog
+(`governor_core.model_catalog`) is the only price list: the core's default,
+or the file `GOVERNOR_MODEL_CATALOG` names. Before any paid call the engine
+refuses a run whose tiers bind a model the catalog cannot price, leave a
+phase's tier unbound, or bind a tier the lifecycle does not declare. The
+worker's model adapter must read the same catalog (its `model_catalog`
+option).
 
 ## Build and check
 
