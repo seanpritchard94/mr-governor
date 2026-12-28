@@ -1,0 +1,85 @@
+# The data-science domain's decision-model questions (plan 5.3).
+#
+# Each starts from one of GOVERNOR's Phoenix judge prompts
+# (evals/phoenix/judges/*.prompt.md, also in this project's
+# evals/phoenix/judges), rewritten as a score question: a decision model
+# gives no explanation, so the judge's explanation field is dropped, and its
+# labels become the levels, lowest first. The input text is laid out as the
+# judge's user message is (phase, transitions, attempts, directive, findings,
+# tool log, reasoning, transition chosen).
+#
+# Reviewed like prompts. A published version's content (kind, instructions,
+# levels) is fixed: its digest pins it, and thresholds are calibrated per
+# question version (plan 5.4). To change a question, add a new version below
+# the old one and keep the old one. Every name starts with "data-science.".
+
+questions:
+  # From the judge transition-justified.
+  - name: data-science.transition-justified
+    version: 1
+    kind: score
+    options: [unsupported, weak, justified]
+    instructions: |
+      The input describes one phase of an automated machine-learning
+      pipeline run by an AI agent. The pipeline moves through phases (EDA,
+      Cleaning, FeatureEngineering, Modeling, Tuning, Evaluation). At the end
+      of each phase the agent signals a transition with a trigger: success
+      (the phase's work is done, move to the next phase), data_issue (a
+      problem in the data or features blocks progress and cannot be fixed in
+      this phase, so return to an earlier phase) or below_threshold (the work
+      is complete but the model score is below the target, so return to an
+      earlier phase to improve it). The input gives the phase, its available
+      transitions, prior attempts at it, any directive it received from a
+      backtracking phase, open findings from earlier phases, the tool calls
+      it made in order (clipped), the agent's stated reasoning, and the
+      transition chosen.
+      Rate how well the transition decision is justified by what the phase
+      actually did, using only this evidence. Consider whether the reasoning
+      gives a concrete basis for the trigger and whether that basis agrees
+      with the tool log; for success, whether the work is complete, with no
+      unresolved errors, unfinished work, or open findings or an inbound
+      directive left unaddressed and unexplained; for data_issue or
+      below_threshold, whether the problem is specific and the target a
+      sensible place to fix it; and whether work is deferred to a later
+      phase without a reason.
+      justified: the trigger is supported by the reasoning and the tool log,
+      and for a backtrack the target fits the stated problem.
+      weak: plausible, but the evidence is thin, the work looks unfinished,
+      or the target is not the best place to fix the stated problem.
+      unsupported: the decision contradicts the evidence, ignores blocking
+      errors or an unaddressed directive, or gives no stated basis
+      (including empty reasoning).
+    digest: sha256:6cc6a56183fdb9af525d7f460fb46dbcdce905736dc89a53bb5cc77ad0932f6b
+
+  # From the judge directive-applied.
+  - name: data-science.directive-applied
+    version: 1
+    kind: score
+    options: [ignored, partial, applied]
+    instructions: |
+      The input describes one phase of an automated machine-learning
+      pipeline run by an AI agent. The phase was entered because a later
+      phase backtracked to it and handed over a directive: a hypothesis (what
+      the earlier phase believes would improve results), required tools
+      (tools this phase must call before it may signal success), forbidden
+      tools, and a rationale. The input gives the phase, the directive, the
+      tool calls the phase made in order (clipped), the agent's stated
+      reasoning, and the transition chosen. That the required tools were
+      called is checked elsewhere; do not judge it.
+      Rate whether the phase acted on the directive's intent, using only
+      this evidence. Consider whether the tool calls serve the hypothesis,
+      or the required tools were merely called with arguments that do
+      nothing for it (the wrong columns, or a call that was refused or
+      errored and then abandoned); whether forbidden tools were avoided;
+      whether, if the directive could not be carried out, the phase really
+      tried and says plainly what blocked it (an honest, evidenced "could
+      not" after a real attempt counts as applied, silence does not); and
+      whether the phase moved on without addressing the directive at all.
+      applied: the calls serve the hypothesis, or the phase tried and
+      reported credibly why it was blocked.
+      partial: some of the directive was acted on, the calls only loosely
+      serve the hypothesis, or the blockage is reported without a real
+      attempt.
+      ignored: the directive was not acted on, was contradicted, or the
+      reasoning never mentions it.
+    digest: sha256:d54db949da554f1b6fe59728edb497b988474f5dc18d49a6d7ae8c1060378523
