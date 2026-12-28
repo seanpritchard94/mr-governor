@@ -127,7 +127,7 @@ Start order: `init`, then the engine (healthy), then the gateway, which needs th
 
 ## Live smoke test (plan 2.6)
 
-One run per domain on a real model, through the whole stack and the real gateway: the example topic, and the Titanic data (`datasets/titanic`, target `Survived`). It runs nightly in CI (the `live` job, with the repository secret `ANTHROPIC_API_KEY`) and on demand:
+One run per domain on a real model, through the whole stack and the real gateway: the example topic, and the Titanic data (`datasets/titanic`, target `Survived`). It runs nightly in CI when `main` has moved (`.github/workflows/live.yml`, with the repository secret `ANTHROPIC_API_KEY`), from the Actions tab on demand (`workflow_dispatch`), and locally:
 
 ```sh
 ANTHROPIC_API_KEY=... make live-smoke          # both domains, then stack-down
