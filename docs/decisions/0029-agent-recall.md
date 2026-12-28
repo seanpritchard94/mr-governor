@@ -1,4 +1,4 @@
-# 0027: agent recall, and a memory outage that fails only the memory call
+# 0029: agent recall, and a memory outage that fails only the memory call
 
 As of 2026-12-28. Subphase 4.4. Stacked on 4.3 (record 0024, PR #55), which is stacked on 4.1, 4.2, 5.6 and Phase 2; none merged while CI is blocked.
 

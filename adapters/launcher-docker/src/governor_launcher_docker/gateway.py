@@ -19,7 +19,7 @@ engine's key yet) is not ready, and polling goes on. Without probe tokens
 
 The own-token probe also lists tools in its session and needs one of the
 launched target's (``<target>_...``). The gateway fails open on a target it
-cannot reach (``failureMode: failOpen``, plan 4.4, decision record 0027), so
+cannot reach (``failureMode: failOpen``, plan 4.4, decision record 0029), so
 with a shared target on the endpoint ``initialize`` answers 200 even while
 the launched target is not yet routable; only its tools in the listing show
 it is.

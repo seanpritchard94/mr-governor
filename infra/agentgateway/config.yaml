@@ -108,7 +108,7 @@ mcp:
   # never renames tools (decision record 0001).
   prefixMode: always
   # A target that is down drops out of the session instead of failing it
-  # (plan 4.4, record 0027). memory-service joins every run's endpoint beside
+  # (plan 4.4, record 0029). memory-service joins every run's endpoint beside
   # the run's tool server, so agents can call memory/recall_memory; with the
   # default, failClosed, stopping memory-service made agentgateway answer 500
   # for the whole run endpoint (record 0024). With failOpen a memory outage
@@ -138,7 +138,7 @@ mcp:
         passthrough: {}
       # As on run endpoints (compose.yaml): a stopped memory-service fails a
       # priming recall or a delivery within a second, not agentgateway's
-      # default 11 s connect timeout (plan 4.4, record 0027). No request
+      # default 11 s connect timeout (plan 4.4, record 0029). No request
       # timeout here: a write (redaction, then triage) may take longer.
       tcp:
         connectTimeout: 1s
