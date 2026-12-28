@@ -9,11 +9,15 @@ enforcement), with the testkit's fakes in place of ``_ScriptedLLM`` and
 
 import asyncio
 from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime, timedelta
 from typing import ClassVar
 
+import pytest
+
 from governor_core.budget import BudgetDimension
-from governor_core.events import ToolCalled
+from governor_core.decorators import PortTimeoutError, Timeout, decorate
+from governor_core.events import EventBus, ToolCalled
 from governor_core.hooks import (
     CONTINUE,
     AfterTool,
@@ -25,8 +29,9 @@ from governor_core.hooks import (
 )
 from governor_core.lifecycle.schema import Budgets
 from governor_core.policy.names import QualifiedTool
-from governor_core.ports.model import ModelRequest
+from governor_core.ports.model import ModelRequest, ModelResponse
 from governor_core.ports.runtime import PhaseOutcome, PhaseSpec
+from governor_core.ports.tools import ToolSession
 from governor_core.types.cost import Cost
 from governor_core.types.directives import BacktrackDirective
 from governor_core.types.json import JsonObject
@@ -44,6 +49,7 @@ SECRET = "contract/secret"
 type MakeRuntime = Callable[..., tuple[ReferenceRuntime, ScriptedModelClient]]
 type MakeSpec = Callable[..., PhaseSpec]
 type MakeHooks = Callable[..., PhaseHooks]
+type Opener = Callable[[PhaseSpec], AbstractAsyncContextManager[ToolSession]]
 
 
 def _run(runtime: ReferenceRuntime, spec: PhaseSpec, hooks: PhaseHooks) -> PhaseOutcome:
@@ -287,6 +293,32 @@ class TestBudgets:
         outcome = _run(runtime, make_spec(budgets=Budgets(cost_usd=1.0)), make_hooks())
         assert outcome.exhausted is BudgetDimension.COST
         assert outcome.cost.usd == Decimal("1.2")
+
+    def test_a_spent_turn_budget_ends_the_visit_when_tool_calls_are_spent_too(
+        self, make_runtime: MakeRuntime, make_spec: MakeSpec, make_hooks: MakeHooks
+    ) -> None:
+        # Both budgets run out on the first turn. The tool-call budget lets
+        # the model finish, but the spent turn budget must still stop the
+        # second model call (before 3.5 it was hidden behind the tool calls).
+        runtime, model = make_runtime([call(ECHO, {"text": "1"}), finish("success")])
+        outcome = _run(runtime, make_spec(budgets=Budgets(tool_calls=1, turns=1)), make_hooks())
+        assert outcome.exhausted is BudgetDimension.TURNS
+        assert len(model.requests) == 1
+
+    def test_a_calls_own_timeout_is_not_reported_as_the_deadline(
+        self, opener: Opener, bus: EventBus, make_spec: MakeSpec, make_hooks: MakeHooks
+    ) -> None:
+        class _Hang:
+            async def complete(self, request: ModelRequest) -> ModelResponse:
+                await asyncio.Event().wait()
+                raise AssertionError("unreachable")
+
+        model = decorate(_Hang(), Timeout(0.01), port="model")
+        runtime = ReferenceRuntime(model, opener, bus)
+        future = datetime.now(UTC) + timedelta(minutes=5)
+        spec = make_spec(budgets=Budgets(deadline_seconds=300), deadline=future)
+        with pytest.raises(PortTimeoutError):
+            _run(runtime, spec, make_hooks())
 
     def test_a_passed_deadline_ends_the_visit_before_any_model_call(
         self, make_runtime: MakeRuntime, make_spec: MakeSpec, make_hooks: MakeHooks

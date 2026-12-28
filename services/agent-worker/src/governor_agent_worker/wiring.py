@@ -9,10 +9,17 @@ startup it refuses a runtime that cannot honour the gates
 (``check_runtime_supports``), before any paid call. Every tool call the
 visit makes runs through the ``Monitoring`` decorator, so it gets a tool span
 named by the span contract (plan 1.6).
+
+The model is wrapped once, for the worker's lifetime (:func:`resilient_model`,
+plan 3.5): a per-call timeout inside a circuit breaker, so a timeout counts as
+a failure and the breaker's state is shared by every visit, since they all
+reach the same gateway. The runtime adds a budget breaker per visit, over the
+visit's ledger. There is no retry decorator: retries belong to the gateway.
 """
 
 from __future__ import annotations
 
+import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
@@ -20,9 +27,9 @@ import httpx2
 from starlette.applications import Starlette
 
 from governor_agent_worker.app import PhaseRunService, UnknownPhaseError, create_app
-from governor_agent_worker.settings import AgentWorkerSettings
+from governor_agent_worker.settings import AgentWorkerSettings, ModelResilience
 from governor_core.composition import Resolver
-from governor_core.decorators import Monitoring, decorate
+from governor_core.decorators import CircuitBreaker, Monitoring, Timeout, decorate
 from governor_core.events import EventBus
 from governor_core.gates import generic_gates
 from governor_core.hooks import PhaseHooks, check_runtime_supports
@@ -38,9 +45,41 @@ from governor_runtime.mcp_session import open_mcp_session
 from governor_runtime.runtime import REFERENCE_CAPABILITIES, ReferenceRuntime
 from governor_runtime.token_refresh import RefreshingBearer
 
-__all__ = ["VisitWiring", "build_app", "monitored_sessions", "phase_session", "wire"]
+__all__ = [
+    "VisitWiring",
+    "build_app",
+    "monitored_sessions",
+    "phase_session",
+    "resilient_model",
+    "wire",
+]
 
 type SessionOpener = Callable[[PhaseSpec], AbstractAsyncContextManager[ToolSession]]
+
+
+def resilient_model(
+    model: ModelClient,
+    settings: ModelResilience,
+    *,
+    clock: Callable[[], float] = time.monotonic,
+) -> ModelClient:
+    """``model`` behind a per-call timeout, inside a circuit breaker.
+
+    The timeout is innermost, so a call it cancels is a ``PortTimeoutError``
+    the breaker counts as a failure. An open breaker refuses at once with
+    ``CircuitOpenError``, which fails the visit, instead of letting every
+    visit wait out the timeout on a gateway that is down. ``clock`` is the
+    breaker's (monotonic seconds); inject one in tests.
+    """
+    timed = decorate(
+        model, Timeout(settings.timeout_seconds), port=MODEL_PORT.name, methods=("complete",)
+    )
+    breaker = CircuitBreaker(
+        failure_threshold=settings.breaker_failures,
+        reset_after=settings.breaker_reset_seconds,
+        clock=clock,
+    )
+    return decorate(timed, breaker, port=MODEL_PORT.name, methods=("complete",))
 
 
 def monitored_sessions(open_session: SessionOpener, monitor: Monitor) -> SessionOpener:
@@ -177,7 +216,9 @@ def wire(
     Returns the app and the settings it was built from, so the entrypoint
     serves with the same, once-read configuration.
     """
-    model = adapters.resolve(Registry(MODEL_PORT), settings.model)
+    model = resilient_model(
+        adapters.resolve(Registry(MODEL_PORT), settings.model), settings.model_resilience
+    )
     monitor = adapters.resolve(Registry(MONITOR_PORT), settings.monitor)
     domain = adapters.resolve(Registry(DOMAIN_PORT), settings.domain) if settings.domain else None
     verify: str | bool = settings.gateway_ca_bundle or True

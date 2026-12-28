@@ -2,6 +2,8 @@
 MCP session on the testkit's HTTP gateway, and streams the visit's events."""
 
 import asyncio
+import json
+import socket
 from collections.abc import Iterator
 from contextlib import AbstractAsyncContextManager
 from datetime import timedelta
@@ -11,7 +13,9 @@ import pytest
 from pydantic import HttpUrl, SecretStr
 
 from governor_agent_worker.app import PhaseRunService, create_app
-from governor_agent_worker.wiring import VisitWiring, build_app
+from governor_agent_worker.settings import AgentWorkerSettings, ModelResilience
+from governor_agent_worker.wiring import VisitWiring, build_app, resilient_model, wire
+from governor_core.composition import compose
 from governor_core.events import ToolCalled
 from governor_core.hooks import BaseGate, Exit, GateDecision, RuntimeCapability
 from governor_core.hooks import BeforeTool as BeforeToolEvent
@@ -30,11 +34,12 @@ from governor_core.policy import PolicyModel, Role, RoleKind
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.credentials import TokenRequest
 from governor_core.ports.domain import StubDomainPack
-from governor_core.ports.model import ModelClient
+from governor_core.ports.model import ModelClient, ModelRequest, ModelResponse
 from governor_core.ports.monitor import SpanKind
 from governor_core.ports.runtime import PhaseSpec
 from governor_core.ports.tools import ToolSession
-from governor_core.types.messages import Section, Source
+from governor_core.types.messages import Message, Section, Source
+from governor_core.types.messages import Role as MessageRole
 from governor_runtime.finish import finish_tool_spec
 from governor_runtime.mcp_session import open_mcp_session
 from governor_testkit.credentials import FakeCredentialIssuer
@@ -317,3 +322,85 @@ def test_unknown_runs_are_not_found_and_health_answers() -> None:
             ]
 
     assert asyncio.run(go()) == [200, 404, 404, 404]
+
+
+# ----- Model resilience (plan 3.5) ---------------------------------------------------
+
+
+def _refusing_url() -> str:
+    """A local URL nothing listens on, so every connection is refused."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    return f"http://127.0.0.1:{port}"
+
+
+def test_a_down_llm_listener_opens_the_breaker_for_later_visits(
+    served: tuple[str, FakeCredentialIssuer], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The real composition root and adapter, against a listener that is down.
+    options = {"base_url": _refusing_url()}
+    monkeypatch.setenv("GOVERNOR_MODEL", json.dumps({"adapter": "anthropic", "options": options}))
+    monkeypatch.setenv("GOVERNOR_MODEL_RESILIENCE__BREAKER_FAILURES", "2")
+    (app, _), _ = compose(AgentWorkerSettings, wire)
+    spec = _spec(served).model_copy(update={"model": "claude-haiku-4-5"})
+
+    async def three_visits() -> list[str]:
+        errors: list[str] = []
+        for _ in range(3):
+            _, events, status = await _visit(app, spec)
+            failed = events[-1]
+            assert isinstance(failed, PhaseRunFailed) and status.state is PhaseRunState.FAILED
+            errors.append(failed.error)
+        return errors
+
+    first, second, third = asyncio.run(three_visits())
+    assert first.startswith("AnthropicError") and second.startswith("AnthropicError")
+    assert third.startswith("CircuitOpenError")
+
+
+def test_a_model_call_past_its_timeout_fails_the_visit(
+    served: tuple[str, FakeCredentialIssuer],
+) -> None:
+    class _Hang:
+        async def complete(self, request: ModelRequest) -> ModelResponse:
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable")
+
+    model = resilient_model(_Hang(), ModelResilience(timeout_seconds=0.05))
+    _, events, _ = asyncio.run(_visit(build_app(_wiring(model)), _spec(served)))
+    failed = events[-1]
+    assert isinstance(failed, PhaseRunFailed)
+    assert failed.error.startswith("PortTimeoutError")
+
+
+def test_the_breaker_lets_a_trial_through_after_its_reset_time() -> None:
+    now = [0.0]
+    inner = ScriptedModelClient([])  # every call fails: the script is empty
+    model = resilient_model(
+        inner, ModelResilience(breaker_failures=1, breaker_reset_seconds=30), clock=lambda: now[0]
+    )
+    request = ModelRequest(
+        model="m",
+        messages=(
+            Message(
+                role=MessageRole.USER, content=(Section(text="hi", source=Source.INSTRUCTION),)
+            ),
+        ),
+        max_tokens=10,
+    )
+
+    async def calls() -> list[str]:
+        seen: list[str] = []
+        for advance in (0.0, 1.0, 30.0):
+            now[0] += advance
+            try:
+                await model.complete(request)
+            except Exception as exc:
+                seen.append(type(exc).__name__)
+        return seen
+
+    failures = asyncio.run(calls())
+    assert failures[1] == "CircuitOpenError"
+    assert failures[0] == failures[2] != "CircuitOpenError"
+    assert len(inner.requests) == 2

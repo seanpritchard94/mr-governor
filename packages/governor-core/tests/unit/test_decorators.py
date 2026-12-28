@@ -498,3 +498,118 @@ def test_a_failed_call_releases_its_reservation() -> None:
         run(session.call_tool(ToolCall(id="1", name="t/a")))
     assert ledger.reserved == Spend()
     assert ledger.exhausted() is None
+
+
+# ----- Budget breaker on model calls (plan 3.5) ------------------------------------
+
+
+def test_ignoring_a_dimension_reports_the_next_exhausted_one() -> None:
+    ledger = BudgetLedger(Budgets(tool_calls=1, turns=1))
+    ledger.charge(Spend(tool_calls=1, turns=1))
+    assert ledger.exhausted() is BudgetDimension.TOOL_CALLS
+    assert ledger.exhausted(ignore={BudgetDimension.TOOL_CALLS}) is BudgetDimension.TURNS
+
+
+def test_a_spent_tool_call_budget_does_not_stop_a_model_call() -> None:
+    ledger = BudgetLedger(Budgets(tool_calls=1, turns=2))
+    ledger.charge(Spend(tool_calls=1))
+    client = decorate(
+        StubModelClient([_reply(), _reply()]), BudgetBreaker(ledger, MODEL_METER), port="model"
+    )
+    run(client.complete(_request()))
+    run(client.complete(_request()))
+    with pytest.raises(BudgetExhaustedError) as raised:
+        run(client.complete(_request()))
+    assert raised.value.dimension is BudgetDimension.TURNS
+
+
+class _Overlapping:
+    """A model client that records how many calls overlap, each costing ``usd``."""
+
+    def __init__(self, usd: str) -> None:
+        self.usd = usd
+        self.running = 0
+        self.most_at_once = 0
+        self.calls = 0
+
+    async def complete(self, request: ModelRequest) -> ModelResponse:
+        self.calls += 1
+        self.running += 1
+        self.most_at_once = max(self.most_at_once, self.running)
+        await asyncio.sleep(0.01)
+        self.running -= 1
+        return _reply(self.usd)
+
+
+def _parallel(client: ModelClient, n: int) -> list[object]:
+    async def scenario() -> list[object]:
+        calls = [client.complete(_request()) for _ in range(n)]
+        return await asyncio.gather(*calls, return_exceptions=True)
+
+    return run(scenario())
+
+
+def test_parallel_model_calls_overshoot_a_cost_budget_by_one_call_at_most() -> None:
+    # Each call costs 0.04 against a 0.10 budget: three calls reach it (0.12),
+    # one call past it at most, and the other three are refused.
+    ledger = BudgetLedger(Budgets(cost_usd=0.10))
+    inner = _Overlapping("0.04")
+    client = decorate(inner, BudgetBreaker(ledger, MODEL_METER), port="model")
+    results = _parallel(client, 6)
+    assert inner.most_at_once == 1
+    assert inner.calls == 3
+    assert ledger.spent.cost_usd == Decimal("0.12")
+    refused = [r for r in results if isinstance(r, BudgetExhaustedError)]
+    assert len(refused) == 3 and all(r.dimension is BudgetDimension.COST for r in refused)
+    assert ledger.reserved == Spend()
+
+
+def test_one_model_call_at_a_time_holds_across_breakers_on_one_ledger() -> None:
+    ledger = BudgetLedger(Budgets(cost_usd=1.0))
+    inner = _Overlapping("0.01")
+    first = decorate(inner, BudgetBreaker(ledger, MODEL_METER), port="model")
+    second = decorate(inner, BudgetBreaker(ledger, MODEL_METER), port="model")
+
+    async def scenario() -> None:
+        await asyncio.gather(first.complete(_request()), second.complete(_request()))
+
+    run(scenario())
+    assert inner.most_at_once == 1
+
+
+def test_model_calls_without_a_cost_limit_run_in_parallel() -> None:
+    ledger = BudgetLedger(Budgets(turns=10))
+    inner = _Overlapping("0.04")
+    client = decorate(inner, BudgetBreaker(ledger, MODEL_METER), port="model")
+    _parallel(client, 3)
+    assert inner.most_at_once == 3
+    assert ledger.spent.turns == 3
+
+
+def test_a_cancelled_model_call_frees_the_next_one() -> None:
+    ledger = BudgetLedger(Budgets(cost_usd=1.0))
+    inner = _Overlapping("0.01")
+    client = decorate(inner, BudgetBreaker(ledger, MODEL_METER), port="model")
+
+    async def scenario() -> None:
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(0.001):
+                await client.complete(_request())
+        await client.complete(_request())
+
+    run(scenario())
+    assert ledger.spent.turns == 1
+    assert ledger.reserved == Spend()
+
+
+def test_a_timeout_inside_the_breaker_counts_as_a_failure() -> None:
+    class _Hangs:
+        async def complete(self, request: ModelRequest) -> ModelResponse:
+            await asyncio.sleep(10)
+            raise AssertionError("not reached")
+
+    breaker = CircuitBreaker(failure_threshold=1, reset_after=30)
+    client = decorate(decorate(_Hangs(), Timeout(0.01), port="model"), breaker, port="model")
+    with pytest.raises(PortTimeoutError):
+        run(client.complete(_request()))
+    assert _state(breaker) is BreakerState.OPEN
