@@ -12,7 +12,8 @@ SDK, with every message put through JSON (:class:`WireTransport`):
   :class:`~governor_core.ports.tools.ToolSessionError`.
 - **Listing** shows a tool only if a reachable target serves it and the
   policy lets the token's role, less its ``deny`` overlay, list it. The
-  ``catalog`` role lists every catalog tool and can call none.
+  ``catalog`` role lists every served tool, in the domain's catalog or not,
+  as agentgateway's compiled rule does (plan 6.6), and can call none.
 - **Calls** outside the role (or inside the overlay), and calls to a tool
   no reachable target serves, are refused as agentgateway refuses them:
   JSON-RPC ``-32602 "unknown resource"``, before any lookup, so a caller
@@ -37,7 +38,8 @@ SDK, with every message put through JSON (:class:`WireTransport`):
   and ``jti``, as the access log the ``CallLog`` port reads.
 
 Simplifications: shared targets (mounted with no run) are reachable from
-every endpoint; tool-call limits keyed by ``sub`` are not enforced (the
+every endpoint, unless mounted ``on_runs=False`` (memory-service from plan
+4.3, served on ``/mcp`` alone); tool-call limits keyed by ``sub`` are not enforced (the
 engine's own budget check reads the call log); ``tools/list`` requests are
 not logged.
 """
@@ -106,6 +108,7 @@ class _Mount:
     target: str
     server: McpServer
     run_id: str | None
+    on_runs: bool = True
 
 
 class FakeGateway:
@@ -134,8 +137,13 @@ class FakeGateway:
         self._clock = clock or (issuer.now if issuer is not None else utc_now)
         self._mounts: dict[tuple[str, str | None], _Mount] = {}
 
-    def mount(self, target: str, server: McpServer, *, run_id: str | None = None) -> None:
+    def mount(
+        self, target: str, server: McpServer, *, run_id: str | None = None, on_runs: bool = True
+    ) -> None:
         """Serve ``server`` as ``target``: for one run, or shared if ``run_id`` is ``None``.
+
+        A shared target is also routed from every run's endpoint unless
+        ``on_runs`` is false, when only the shared endpoint serves it.
 
         Mount a fresh server object per run: the server's state (its ledger,
         its jobs) belongs to the run, as with one container per run.
@@ -147,14 +155,18 @@ class FakeGateway:
         key = (target, run_id)
         if key in self._mounts:
             raise ValueError(f"target {target!r} is already mounted for run {run_id!r}")
-        self._mounts[key] = _Mount(target, server, run_id)
+        self._mounts[key] = _Mount(target, server, run_id, on_runs)
 
     def unmount(self, target: str, *, run_id: str | None = None) -> None:
         self._mounts.pop((target, run_id), None)
 
     def _reachable(self, endpoint_run: str | None) -> dict[str, _Mount]:
         """The targets an endpoint routes to: shared ones, then the run's own."""
-        found = {m.target: m for m in self._mounts.values() if m.run_id is None}
+        found = {
+            m.target: m
+            for m in self._mounts.values()
+            if m.run_id is None and (endpoint_run is None or m.on_runs)
+        }
         if endpoint_run is not None:
             found |= {m.target: m for m in self._mounts.values() if m.run_id == endpoint_run}
         return found
@@ -179,7 +191,9 @@ class FakeGateway:
 
         ``endpoint`` defaults to the token's own run, as a worker connects to
         its run's endpoint. Pass another run's id to test the run binding.
-        ``shared`` opens the shared endpoint (``/mcp``) instead.
+        With ``shared``, the session is on the shared endpoint, which only
+        a catalog token (record 0018) or an engine role's token (plan 4.3)
+        may use and which routes to the shared targets alone.
         """
         claims = self._claims(token)
         endpoint_run: str | None
@@ -270,7 +284,13 @@ class FakeToolSession:
                 listing = await client.list_tools(cursor=cursor)
                 for tool in listing.tools:
                     name = QualifiedTool(target=target, tool=tool.name)
-                    if policy.allows(claims.role, name, Action.LIST, claims.deny):
+                    # The catalog role lists every served tool, as the compiled
+                    # rule does (plan 6.6), not only the domain's catalog: so an
+                    # unapproved tool shows up in the engine's comparison.
+                    listed = (
+                        claims.role == CATALOG_ROLE and name not in claims.deny
+                    ) or policy.allows(claims.role, name, Action.LIST, claims.deny)
+                    if listed:
                         specs.append(
                             ToolSpec(
                                 name=str(name),

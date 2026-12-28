@@ -9,6 +9,7 @@ from pydantic import AwareDatetime, Field, NonNegativeInt
 from governor_core.engine.checkpoints import StartKind
 from governor_core.engine_policy import VisitRecord
 from governor_core.engine_tools import Denial
+from governor_core.output_guard import OutputGuardReport
 from governor_core.types.base import FrozenModel
 from governor_core.types.cost import Cost
 from governor_core.types.ids import RunId
@@ -79,6 +80,13 @@ class RunResult(FrozenModel):
     tool_calls: NonNegativeInt = 0
     cost: Cost = Cost()
     domain_outcome: JsonObject = Field(default_factory=dict)
+    """As the output guard let it leave the system (G6), when one is configured."""
+    outputs: OutputGuardReport | None = None
+    """What the output guard (G6) did to the report and artifacts; ``None`` without one."""
     denials: tuple[Denial, ...] = ()
     started_at: AwareDatetime
     finished_at: AwareDatetime
+    records_error: str | None = Field(default=None, exclude=True)
+    """Why the engine could not write the run's records (its summary or denials), or
+    ``None``. Never serialized, so the stored summary does not carry it: the run
+    API reports it beside the result, so a lost record is visible, never skipped."""

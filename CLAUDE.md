@@ -53,7 +53,7 @@ The design principles in the reference architecture are binding. In particular: 
   Keep any exclusion narrow and comment on it (for example, generated migration code). Don't widen the exclusion to make a failure go away.
 - **pytest** for tests. `uv sync --all-packages` installs the workspace packages editable, so don't add `pythonpath` entries to make imports resolve. If async tests are used, set `asyncio_mode = "auto"` once rather than marking each test.
 - **pre-commit** hooks run the fast checks locally. CI runs the full set.
-- **One entry point for the build.** `make build` (or an equivalent script) runs lint, format check, type check, import-linter and tests, and CI runs the same target on every push and pull request. Run it before pushing.
+- **One entry point for the build.** `make build` (or an equivalent script) runs lint, format check, type check, import-linter and tests, and CI runs the same target on every pull request and every push to `main` (pushes to other branches run nothing, because their pull request runs the same checks). Run it before pushing.
 - **Plain scripts** that must run without the project environment should be avoided. If one is unavoidable, it must not import the package, and its tests belong in the main pytest suite.
 - **Spikes are the exception.** Each spike under `spikes/` is a standalone, throwaway project with its own `pyproject.toml`, excluded from the workspace and from every check (lint, type checks, tests and import-linter). Only these rules bind spike code: read the vendor's docs before calling an endpoint, never put secrets or credentials in the code, GOVERNOR is read-only, Writing, and the Git rules. A spike ends in a decision record (see Design Documents), and production code never imports it.
 

@@ -32,6 +32,7 @@ from governor_memory_service.healthcheck import main as healthcheck
 from governor_memory_service.settings import MemoryServiceSettings
 from governor_memory_service.tools import MemoryTools
 from governor_memory_service.wiring import wire
+from governor_testkit.guards import AllowingGuard
 
 if TYPE_CHECKING:
     from tests.conftest import Tokens  # the fixture's type only
@@ -90,7 +91,9 @@ def test_the_service_over_https_scopes_redacts_and_stores(
     store_root = tmp_path / "memory"
     store_root.mkdir()
     verifier = tokens.verifier()
-    tools = MemoryTools(store=FsMemoryStore(store_root), guard=guard, verifier=verifier)
+    tools = MemoryTools(
+        store=FsMemoryStore(store_root), guard=guard, classifier=AllowingGuard(), verifier=verifier
+    )
     app = build_app(tools, verifier=verifier)
     port = free_port()
     engine, phase = tokens.mint(), tokens.phase()
@@ -179,6 +182,10 @@ def test_the_composition_root_wires_the_selected_adapters(
         "GOVERNOR_TOKENS",
         '{"jwks_url": "https://engine:8443/.well-known/jwks.json", "issuer": "https://engine:8443"}',
     )
+    monkeypatch.setenv(
+        "GOVERNOR_CLASSIFIER",
+        '{"adapter": "guard-service", "options": {"url": "https://guard-service:8443"}}',
+    )
     app, report = compose(MemoryServiceSettings, wire)
     assert report.degraded == ()
     assert {r.port for r in report.resolutions} == {"memory", "guard", "monitor"}
@@ -194,6 +201,10 @@ def test_a_missing_store_root_degrades_to_the_refusing_store(
         "GOVERNOR_TOKENS",
         '{"jwks_url": "https://engine:8443/.well-known/jwks.json", "issuer": "https://engine:8443"}',
     )
+    monkeypatch.setenv(
+        "GOVERNOR_CLASSIFIER",
+        '{"adapter": "guard-service", "options": {"url": "https://guard-service:8443"}}',
+    )
     _, report = compose(MemoryServiceSettings, wire)
     assert [r.port for r in report.degraded] == ["memory"]
 
@@ -201,8 +212,55 @@ def test_a_missing_store_root_degrades_to_the_refusing_store(
 def test_plain_http_jwks_and_unknown_settings_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GOVERNOR_STORE", '{"adapter": "fs", "options": {"root": "/tmp"}}')
     monkeypatch.setenv("GOVERNOR_TOKENS", '{"jwks_url": "http://engine/jwks", "issuer": "x"}')
+    monkeypatch.setenv(
+        "GOVERNOR_CLASSIFIER",
+        '{"adapter": "guard-service", "options": {"url": "https://guard-service:8443"}}',
+    )
     with pytest.raises(ConfigurationError, match="jwks_url"):
         compose(MemoryServiceSettings, wire)
     monkeypatch.setenv("GOVERNOR_STOER", "{}")
     with pytest.raises(ConfigurationError, match="GOVERNOR_STOER"):
+        compose(MemoryServiceSettings, wire)
+
+
+def test_the_composition_root_wires_g5s_classifier_from_guard_service(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stack's selection (plan 6.5): the ``guard-service`` adapter, found by entry point."""
+    monkeypatch.setenv(
+        "GOVERNOR_STORE", f'{{"adapter": "fs", "options": {{"root": "{tmp_path}"}}}}'
+    )
+    monkeypatch.setenv(
+        "GOVERNOR_TOKENS",
+        '{"jwks_url": "https://engine:8443/.well-known/jwks.json", "issuer": "https://engine:8443"}',
+    )
+    monkeypatch.setenv(
+        "GOVERNOR_CLASSIFIER",
+        '{"adapter": "guard-service", "options": {"url": "https://guard-service:8443"}}',
+    )
+    _, report = compose(MemoryServiceSettings, wire)
+    guards = [r for r in report.resolutions if r.port == "guard"]
+    assert sorted(r.requested for r in guards) == ["guard-service", "presidio"]
+    assert report.degraded == ()
+    monkeypatch.setenv(
+        "GOVERNOR_CLASSIFIER",
+        '{"adapter": "guard-service", "options": {"url": "http://guard-service:8443"}}',
+    )
+    with pytest.raises(ConfigurationError):
+        compose(MemoryServiceSettings, wire)
+
+
+def test_without_g5s_classifier_the_service_does_not_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A guard port has no off mode (plan 6.5)."""
+    monkeypatch.setenv(
+        "GOVERNOR_STORE", f'{{"adapter": "fs", "options": {{"root": "{tmp_path}"}}}}'
+    )
+    monkeypatch.setenv(
+        "GOVERNOR_TOKENS",
+        '{"jwks_url": "https://engine:8443/.well-known/jwks.json", "issuer": "https://engine:8443"}',
+    )
+    monkeypatch.delenv("GOVERNOR_CLASSIFIER", raising=False)
+    with pytest.raises(ConfigurationError, match="classifier"):
         compose(MemoryServiceSettings, wire)

@@ -16,6 +16,7 @@ from pathlib import Path
 
 import httpx2
 import pytest
+from pydantic import SecretStr
 
 from governor_core.engine import RunRequest, RunResult
 from governor_core.events import EventBus
@@ -35,7 +36,7 @@ from governor_mrg_cli.cli import CliSettings, run
 from governor_mrg_cli.client import EngineClient
 
 NOW = datetime(2026, 12, 28, tzinfo=UTC)
-SETTINGS = CliSettings(engine_url="https://engine.invalid")
+OPERATOR_KEY = "operator-test-key"
 FIXTURES = Path(__file__).parents[4] / "domains/data-science/tests/fixtures/governor-results"
 TITANIC = FIXTURES / "2026-04-19-13-07-46-Titanic-Dataset"
 HEART = FIXTURES / "2026-04-20-14-28-02-heart-disease-all"
@@ -78,22 +79,30 @@ class Engine:
         manager = RunManager(
             NoRuns(), bus, recorder, store, importer=self.importer, clock=lambda: NOW
         )
-        self.app = build_app(manager)
+        self.app = build_app(manager, operator_key=SecretStr(OPERATOR_KEY))
         self.connected = 0
+        self.settings = CliSettings(engine_url="https://engine.invalid")
 
-    def client(self, base_url: str, verify: str | bool) -> EngineClient:
+    def client(self, base_url: str, verify: str | bool, key: SecretStr | None) -> EngineClient:
         self.connected += 1
-        return EngineClient(base_url, transport=httpx2.ASGITransport(app=self.app))
+        return EngineClient(
+            base_url, operator_key=key, transport=httpx2.ASGITransport(app=self.app)
+        )
 
     def mrg(self, *argv: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
-        code = run(argv, out=out, err=err, settings=SETTINGS, client_factory=self.client)
+        code = run(argv, out=out, err=err, settings=self.settings, client_factory=self.client)
         return code, out.getvalue(), err.getvalue()
 
 
 @pytest.fixture
-def engine() -> Engine:
-    return Engine()
+def engine(tmp_path: Path) -> Engine:
+    """The engine, and ``mrg`` settings that present its operator key (record 0030)."""
+    key = tmp_path / "operator.key"
+    key.write_text(OPERATOR_KEY + "\n")
+    engine = Engine()
+    engine.settings = CliSettings(engine_url="https://engine.invalid", operator_key_file=str(key))
+    return engine
 
 
 LAUNCH = json.dumps({"data_path": "/datasets/titanic"})

@@ -47,6 +47,7 @@ from governor_memory_service.triage import (
 )
 from governor_memory_service.wiring import wire
 from governor_testkit.decisions import ScriptedDecisionClient
+from governor_testkit.guards import AllowingGuard
 from governor_testkit.memory import InMemoryMemoryStore
 from governor_testkit.monitor import InMemoryMonitor
 
@@ -169,6 +170,7 @@ def triage_tools(
     return MemoryTools(
         store=store,
         guard=EmailGuard(),
+        classifier=AllowingGuard(),
         verifier=tokens.verifier(),
         triage=use,
         monitor=monitor,
@@ -317,7 +319,9 @@ def test_a_refusal_escalates_to_the_judge(tokens: Tokens) -> None:
 
 def test_without_triage_every_redacted_write_is_stored(tokens: Tokens) -> None:
     store = InMemoryMemoryStore()
-    t = MemoryTools(store=store, guard=EmailGuard(), verifier=tokens.verifier())
+    t = MemoryTools(
+        store=store, guard=EmailGuard(), classifier=AllowingGuard(), verifier=tokens.verifier()
+    )
     out = data(call(t, "remember", remember_args(), tokens.mint()))
     assert out["stored"] is True and "triage" not in out
 
@@ -360,6 +364,10 @@ def _env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, triage: str) -> None:
     monkeypatch.setenv(
         "GOVERNOR_TOKENS",
         '{"jwks_url": "https://engine:8443/.well-known/jwks.json", "issuer": "https://engine:8443"}',
+    )
+    monkeypatch.setenv(
+        "GOVERNOR_CLASSIFIER",
+        '{"adapter": "guard-service", "options": {"url": "https://guard-service:8443"}}',
     )
     monkeypatch.setenv("GOVERNOR_TRIAGE", triage)
 

@@ -8,10 +8,11 @@
 # It serves MCP over HTTPS on $GOVERNOR_PORT (8443) when GOVERNOR_TLS__CERTFILE
 # and GOVERNOR_TLS__KEYFILE name a certificate, and reports healthy while its
 # own probe gets 200 from /healthz. It needs GOVERNOR_STORE (the memory store,
-# for example the filesystem store on a volume) and GOVERNOR_TOKENS (the
-# engine's JWKS URL and issuer; README.md). Presidio's spaCy model is part of
-# the environment, and tldextract uses the public suffix list it ships, so the
-# service needs no network beyond the engine's JWKS.
+# for example the filesystem store on a volume), GOVERNOR_TOKENS (the
+# engine's JWKS URL and issuer) and GOVERNOR_CLASSIFIER (G5's screening
+# client; README.md). Presidio's spaCy model is part of the environment, and
+# tldextract uses the public suffix list it ships, so the service needs no
+# network beyond the engine's JWKS and guard-service.
 
 ARG PYTHON_IMAGE=python:3.14-slim-trixie
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.11.21

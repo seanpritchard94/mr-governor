@@ -3,6 +3,15 @@
 Phase 1 runs one run at a time (plan section 5, Phase 1's refinements), so a
 submit while a run is active is refused. Each run keeps its event history,
 so an event stream that connects late replays it from the start.
+
+**A run is finished only once its records are written** (record 0031). When
+the engine returns, the run is ``auditing`` while the audit recorder writes
+``audit.jsonl`` (which waits up to its settle time for the gateway's last
+access-log export). Until then the view carries no result and the event
+stream holds back ``run_finished``, so a client that fetches the run's files
+on seeing the result or the end of the stream finds its audit log. A record
+the engine or the recorder could not write is ``records_error`` on the
+finished view, never only a log line.
 """
 
 from __future__ import annotations
@@ -23,7 +32,8 @@ from governor_core.engine import FAILED, RunRequest, RunResult
 from governor_core.engine.backfill import inspection_run_id
 from governor_core.events import DomainEvent, EventBus, RunFinished
 from governor_core.memory_import import ImportReport, ImportRequest
-from governor_core.ports.run_store import RunStoreReader, StoredRef, StoreTree
+from governor_core.output_guard import CLEARED_ENTRY, is_withheld_entry
+from governor_core.ports.run_store import EntryNotFoundError, RunStoreReader, StoredRef, StoreTree
 from governor_core.types.base import FrozenModel
 from governor_core.types.ids import RunId
 from governor_core.types.json import JsonObject
@@ -53,6 +63,8 @@ server reads after checking their hash, so the API never hands them out."""
 
 class RunStatus(StrEnum):
     RUNNING = "running"
+    AUDITING = "auditing"
+    """The engine has returned; the run's audit log is being written. No result yet."""
     FINISHED = "finished"
 
 
@@ -72,10 +84,16 @@ class RunView(FrozenModel):
     status: RunStatus
     submitted_at: datetime
     result: RunResult | None = None
+    records_error: str | None = None
+    """Set on a finished run whose summary, denials or audit log could not be written."""
 
 
 class RunBusyError(Exception):
     """A run is already active."""
+
+
+class ArtifactsNotClearedError(Exception):
+    """The output guard has not cleared the run's artifacts (G6, plan 6.5)."""
 
 
 class RunExistsError(RunBusyError):
@@ -98,7 +116,10 @@ class _Run:
     events: list[DomainEvent] = field(default_factory=list)
     changed: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task[RunResult] | None = None
+    auditing: bool = False
     result: RunResult | None = None
+    """Set only once the run's records are written (or their failure is known)."""
+    records_error: str | None = None
 
 
 class Engine(Protocol):
@@ -192,12 +213,18 @@ class RunManager:
                 started_at=run.submitted_at,
                 finished_at=now,
             )
-        run.result = result
-        self._active = None
+        run.auditing = True
+        errors = [f"records: {result.records_error}"] if result.records_error else []
         try:
             await self._recorder.flush(run_id)
-        except Exception:
+        except Exception as exc:
             _log.exception("Could not write the audit log of %s", run_id)
+            errors.append(f"audit: {type(exc).__name__}: {exc}")
+        # The result is published only now, with any record it lost: a client
+        # that sees it can fetch the run's records, or knows which are missing.
+        run.records_error = "; ".join(errors) or None
+        run.result = result
+        self._active = None
         run.changed.set()
         return result
 
@@ -236,11 +263,16 @@ class RunManager:
 
     def view(self, run_id: str) -> RunView:
         run = self._get(run_id)
+        if run.result is not None:
+            status = RunStatus.FINISHED
+        else:
+            status = RunStatus.AUDITING if run.auditing else RunStatus.RUNNING
         return RunView(
             run_id=run_id,
-            status=RunStatus.FINISHED if run.result is not None else RunStatus.RUNNING,
+            status=status,
             submitted_at=run.submitted_at,
             result=run.result,
+            records_error=run.records_error,
         )
 
     def cancel(self, run_id: str) -> RunView:
@@ -253,13 +285,45 @@ class RunManager:
         Read from the store, not this process, so a run an earlier engine
         process finished can still be fetched.
         """
-        _check_shared(tree)
-        return tuple(ref.name for ref in await self._store.list(run_id, tree))
+        await self._check_served(run_id, tree)
+        return tuple(
+            ref.name
+            for ref in await self._store.list(run_id, tree)
+            if not _withheld(tree, ref.name)
+        )
 
     async def read_file(self, run_id: str, tree: StoreTree, name: str) -> bytes:
         """One entry of the run's shared trees. Raises ``EntryNotFoundError``."""
+        await self._check_served(run_id, tree)
+        ref = StoredRef(run_id=run_id, tree=tree, name=name)
+        if _withheld(tree, ref.name):
+            raise EntryNotFoundError(ref)
+        return await self._store.read(ref)
+
+    async def _check_served(self, run_id: str, tree: StoreTree) -> None:
+        """Refuse a tree the API never serves, and artifacts G6 has not cleared.
+
+        A run's artifacts are served once the output guard (G6, plan 6.5)
+        has cleared them, which it does as the run ends: never while it
+        runs, and only if the run's records hold the clearance (a run whose
+        screen failed, or that never ended, has none).
+        """
         _check_shared(tree)
-        return await self._store.read(StoredRef(run_id=run_id, tree=tree, name=name))
+        if tree is not StoreTree.ARTIFACTS:
+            return
+        run = self._runs.get(run_id)
+        if run is not None and run.result is None:
+            raise RunBusyError(
+                f"run {run_id} is still running: its artifacts are served once it has ended"
+            )
+        try:
+            await self._store.read(
+                StoredRef(run_id=run_id, tree=StoreTree.RECORDS, name=CLEARED_ENTRY)
+            )
+        except EntryNotFoundError:
+            raise ArtifactsNotClearedError(
+                f"the output guard has not cleared run {run_id}'s artifacts"
+            ) from None
 
     async def wait(self, run_id: str) -> RunResult:
         run = self._get(run_id)
@@ -267,21 +331,34 @@ class RunManager:
         return await asyncio.shield(run.task)
 
     async def events(self, run_id: str) -> AsyncIterator[DomainEvent]:
-        """Every event of the run, from the start, until it finished."""
+        """Every event of the run, from the start, until it finished.
+
+        ``run_finished`` is held back until the run's records are written, so
+        the stream ends only when the run is ``finished``.
+        """
         run = self._get(run_id)
         sent = 0
         while True:
             while sent < len(run.events):
                 event = run.events[sent]
+                if isinstance(event, RunFinished) and run.result is None:
+                    break  # held until the audit log is written
                 sent += 1
                 yield event
                 if isinstance(event, RunFinished):
                     return
             if run.result is not None:
-                return
+                if sent >= len(run.events):
+                    return
+                continue  # finished while an event was out: send the rest
             # No await between the checks above and the clear, so no event is missed.
             run.changed.clear()
             await run.changed.wait()
+
+
+def _withheld(tree: StoreTree, name: str) -> bool:
+    """What the output guard withheld, kept in the records, is never served."""
+    return tree is StoreTree.RECORDS and is_withheld_entry(name)
 
 
 def _check_shared(tree: StoreTree) -> None:

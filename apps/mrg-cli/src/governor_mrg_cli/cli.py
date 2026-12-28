@@ -12,9 +12,10 @@ run API over HTTPS::
     mrg cancel RUN_ID
     mrg results RUN_ID --output results/
     mrg memory import RESULTS_DIR... --launch '{"data_path": "/datasets/titanic"}'
-    mrg policy compile [--check] [--domain NAME] [--out DIR]
+    mrg policy compile [--check] [--domain NAME] [--out DIR] [--catalog FILE]
     mrg decisions calibrate --question REF --model MODEL --adverse READING --out DIR \\
         (--labels FILE --client JSON | --phoenix URL --use USE)
+    mrg catalog approve --catalog FILE [--image TARGET=REF]... [--live [--first-party NAME]...]
 
 A submit resumes from a matching checkpoint unless ``--no-resume`` is given,
 as GOVERNOR's ``--resume`` default did; ``--restart-from PHASE`` restarts
@@ -23,9 +24,12 @@ parse (``target_score=0.9``), and kept as text otherwise.
 
 Settings (``MRG_*`` environment variables, overridden by the options):
 ``MRG_ENGINE_URL`` (default ``https://localhost:8443``, the compose stack's
-engine on the host's loopback) and ``MRG_CA_FILE`` (the CA that signed the
+engine on the host's loopback), ``MRG_CA_FILE`` (the CA that signed the
 engine's certificate: the compose stack's ``infra/certs/out/ca.crt``; the
-system store when unset).
+system store when unset) and ``MRG_OPERATOR_KEY_FILE`` (the operator's key,
+which every command that calls the engine presents, because the engine's run
+API answers no one else: the compose stack's
+``infra/compose/operator/<stack>/operator.key``, records 0028 and 0030).
 
 ``mrg memory import`` sends finished GOVERNOR runs (their ``results/<run>/``
 directories) to the engine, which imports their facts as memories for the
@@ -37,10 +41,17 @@ gateway policy offline (:mod:`governor_mrg_cli.policy`, plan 2.2).
 ``mrg decisions calibrate`` needs no engine either: it fits a calibration
 record from labelled decisions (:mod:`governor_mrg_cli.decisions`, plan 5.4).
 
+``mrg catalog approve`` writes the pinned tool catalog
+(:mod:`governor_mrg_cli.catalog`, plan 6.6): ``--image`` needs only the
+local Docker daemon, and ``--live`` asks the engine to list the gateway's
+shared targets.
+
 Exit codes: 0 when the command worked (for ``--follow``, ``status`` and
 ``results``, when the run, if it has ended, ended in success), 1 when the run
-did not succeed (or, for ``results``, is still running; for ``policy compile
---check``, a compiled file is stale), 2 for a usage error
+did not succeed or the engine could not write one of its records (or, for
+``results``, is still running or auditing; for ``policy compile
+--check``, a compiled file is stale; for ``catalog approve --check``, the
+catalog would change), 2 for a usage error
 or when the engine refused or could not be reached.
 """
 
@@ -50,18 +61,20 @@ import argparse
 import asyncio
 import json
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import TextIO
 
-from pydantic import Field, ValidationError
+from pydantic import Field, SecretStr, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from governor_core.decisions import FitTargets
 from governor_core.engine import TERMINAL_SUCCESS, RunResult
 from governor_core.errors import StartupError
+from governor_core.policy.pinned import PinnedCatalog
 from governor_core.types.json import JsonObject, JsonValue
-from governor_mrg_cli import decisions, memory, policy
+from governor_core.types.tools import ToolSpec
+from governor_mrg_cli import catalog, decisions, memory, policy
 from governor_mrg_cli.client import (
     EngineClient,
     EngineError,
@@ -78,7 +91,8 @@ EXIT_OK = 0
 EXIT_RUN_FAILED = 1
 EXIT_USAGE = 2
 
-type ClientFactory = Callable[[str, str | bool], EngineClient]
+type ClientFactory = Callable[[str, str | bool, SecretStr | None], EngineClient]
+"""Builds the engine client from the base URL, the CA to verify against and the operator key."""
 
 
 class CliSettings(BaseSettings):
@@ -86,6 +100,8 @@ class CliSettings(BaseSettings):
 
     engine_url: str = Field(default="https://localhost:8443", min_length=1)
     ca_file: str | None = Field(default=None, min_length=1)
+    operator_key_file: str | None = Field(default=None, min_length=1)
+    """The operator's key, which every call to the engine presents (record 0030)."""
 
 
 class UsageError(Exception):
@@ -222,6 +238,38 @@ def _parser() -> argparse.ArgumentParser:
     compile_.add_argument(
         "--check", action="store_true", help="write nothing; exit 1 if a file is stale"
     )
+    compile_.add_argument(
+        "--catalog", help="the pinned tool catalog, which must approve every role's tools"
+    )
+
+    catalog_parser = commands.add_parser("catalog", help="the pinned tool catalog (plan 6.6)")
+    catalog_commands = catalog_parser.add_subparsers(dest="catalog_command", required=True)
+    approve = catalog_commands.add_parser(
+        "approve", help="approve images and live targets into the catalog (its only writer)"
+    )
+    approve.add_argument("--catalog", required=True, help="the catalog file to update")
+    approve.add_argument(
+        "--image",
+        action="append",
+        default=[],
+        metavar="TARGET=REF",
+        help="approve a per-run image, listed offline (repeatable)",
+    )
+    approve.add_argument(
+        "--live",
+        action="store_true",
+        help="approve every other target, as the engine lists it through the gateway",
+    )
+    approve.add_argument(
+        "--first-party",
+        action="append",
+        default=[],
+        metavar="TARGET",
+        help="a live target that is first-party (others are third-party)",
+    )
+    approve.add_argument(
+        "--check", action="store_true", help="write nothing; exit 1 if the catalog would change"
+    )
 
     decisions_parser = commands.add_parser("decisions", help="decision-model calibration")
     decisions_commands = decisions_parser.add_subparsers(dest="decisions_command", required=True)
@@ -277,13 +325,64 @@ def _calibrate(args: argparse.Namespace, out: TextIO) -> int:
 
 
 def _policy(args: argparse.Namespace, out: TextIO) -> int:
+    pinned = None
+    if args.catalog is not None:
+        try:
+            pinned = PinnedCatalog.model_validate_json(Path(args.catalog).read_bytes())
+        except (OSError, ValidationError) as exc:
+            raise UsageError(f"cannot read the catalog {args.catalog}: {exc}") from exc
     stale = policy.compile_policies(
-        Path(args.out), domains=args.domain, check=args.check, stdout=out
+        Path(args.out), domains=args.domain, check=args.check, catalog=pinned, stdout=out
     )
     if args.check and stale:
         print("the compiled policy is stale: run `make policy`", file=out)
         return EXIT_RUN_FAILED
     return EXIT_OK
+
+
+def _approve(
+    args: argparse.Namespace,
+    connect: Callable[[SecretStr | None], EngineClient],
+    out: TextIO,
+    docker: catalog.DockerCli | None,
+    operator_key_file: str | None,
+) -> int:
+    images = [catalog.parse_image(text) for text in args.image]
+    if args.first_party and not args.live:
+        raise catalog.ApprovalError("--first-party applies only with --live")
+    # Only --live calls the engine, so only it needs the operator's key.
+    client = connect(_operator_key(operator_key_file) if args.live else None)
+    live: Callable[[], Awaitable[tuple[ToolSpec, ...]]] | None = None
+    if args.live:
+        live = client.shared_tools
+
+    async def go() -> bool:
+        async with client:
+            return await catalog.approve(
+                Path(args.catalog),
+                images=images,
+                live=live,
+                first_party=args.first_party,
+                check=args.check,
+                docker=docker,
+                stdout=out,
+            )
+
+    changed = asyncio.run(go())
+    return EXIT_RUN_FAILED if args.check and changed else EXIT_OK
+
+
+def _operator_key(path: str | None) -> SecretStr:
+    """The operator's key, which the engine's run API requires (records 0028 and 0030)."""
+    if path is None:
+        raise UsageError("calling the engine needs the operator's key: set MRG_OPERATOR_KEY_FILE")
+    try:
+        key = Path(path).read_text("utf-8").strip()
+    except OSError as exc:
+        raise UsageError(f"cannot read the operator key {path}: {exc}") from exc
+    if not key:
+        raise UsageError(f"the operator key {path} is empty")
+    return SecretStr(key)
 
 
 def _summary(result: RunResult) -> str:
@@ -310,17 +409,26 @@ def _summary(result: RunResult) -> str:
 
 
 def _exit_for(view: RunView) -> int:
+    if view.records_error is not None:
+        return EXIT_RUN_FAILED
     if view.result is None:
         return EXIT_OK
     return EXIT_OK if view.result.termination_reason == TERMINAL_SUCCESS else EXIT_RUN_FAILED
 
 
+def _print_result(view: RunView, out: TextIO) -> None:
+    if view.result is not None:
+        print(_summary(view.result), file=out)
+    if view.records_error is not None:
+        print(f"  records not written: {view.records_error}", file=out)
+
+
 async def _follow(client: EngineClient, run_id: str, out: TextIO) -> int:
+    # The stream ends only once the run is finished, its records written (record 0031).
     async for event in client.events(run_id):
         print(f"{event.event} {event.data}", file=out, flush=True)
     view = await client.status(run_id)
-    if view.result is not None:
-        print(_summary(view.result), file=out)
+    _print_result(view, out)
     return _exit_for(view)
 
 
@@ -334,7 +442,14 @@ def _safe_path(root: Path, name: str) -> Path:
 
 async def _download(client: EngineClient, run_id: str, output: Path, out: TextIO) -> None:
     for tree in Tree:
-        listing = await client.files(run_id, tree)
+        try:
+            listing = await client.files(run_id, tree)
+        except EngineError as exc:
+            if tree is not Tree.ARTIFACTS or exc.status != 409:
+                raise
+            # The output guard has not cleared them (G6, plan 6.5): the records still come.
+            print(f"artifacts not fetched: {exc}", file=out)
+            continue
         for name in listing.names:
             target = _safe_path(output / run_id / tree.value, name)
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -357,10 +472,10 @@ async def _results(client: EngineClient, run_id: str, output: str | None, out: T
         print(f"run {run_id} is not in this engine's memory; fetching its files", file=out)
         await _download(client, run_id, Path(output), out)
         return EXIT_OK
-    if view.status is RunStatus.RUNNING or view.result is None:
-        print(f"run {view.run_id} is still running", file=out)
+    if view.status is not RunStatus.FINISHED or view.result is None:
+        print(f"run {view.run_id} is still {view.status.value}", file=out)
         return EXIT_RUN_FAILED
-    print(_summary(view.result), file=out)
+    _print_result(view, out)
     if output:
         await _download(client, view.run_id, Path(output), out)
     return _exit_for(view)
@@ -395,8 +510,7 @@ async def _command(args: argparse.Namespace, client: EngineClient, out: TextIO) 
             case "status":
                 view = await client.status(args.run_id)
                 print(f"run {view.run_id}: {view.status.value}", file=out)
-                if view.result is not None:
-                    print(_summary(view.result), file=out)
+                _print_result(view, out)
                 return _exit_for(view)
             case "events":
                 return await _follow(client, args.run_id, out)
@@ -411,8 +525,10 @@ async def _command(args: argparse.Namespace, client: EngineClient, out: TextIO) 
     raise UsageError(f"unknown command {args.command!r}")
 
 
-def _default_client(base_url: str, verify: str | bool) -> EngineClient:
-    return EngineClient(base_url, verify=verify)
+def _default_client(
+    base_url: str, verify: str | bool, operator_key: SecretStr | None
+) -> EngineClient:
+    return EngineClient(base_url, verify=verify, operator_key=operator_key)
 
 
 def run(
@@ -422,13 +538,19 @@ def run(
     err: TextIO = sys.stderr,
     settings: CliSettings | None = None,
     client_factory: ClientFactory = _default_client,
+    docker: catalog.DockerCli | None = None,
 ) -> int:
-    """Run ``mrg`` with ``argv``; the exit code."""
+    """Run ``mrg`` with ``argv``; the exit code. ``docker`` replaces the host's
+    ``docker`` command for ``catalog approve``."""
     args = _parser().parse_args(list(argv))
     if args.command == "policy":
         try:
             return _policy(args, out)
-        except (StartupError, ValueError) as exc:  # an unknown domain, an invalid lifecycle
+        except policy.UnapprovedToolsError as exc:
+            print(f"mrg: {exc}", file=err)
+            return EXIT_RUN_FAILED
+        except (StartupError, ValueError, UsageError) as exc:
+            # an unknown domain, an invalid lifecycle, an unreadable catalog
             print(f"mrg: {exc}", file=err)
             return EXIT_USAGE
     if args.command == "decisions":
@@ -440,12 +562,25 @@ def run(
     settings = settings or CliSettings()  # fields come from the environment
     base_url = args.engine or settings.engine_url
     ca_file = args.ca_file or settings.ca_file
+    if args.command == "catalog":
+        try:
+            return _approve(
+                args,
+                lambda key: client_factory(base_url, ca_file or True, key),
+                out,
+                docker,
+                settings.operator_key_file,
+            )
+        except (catalog.ApprovalError, EngineError, UsageError) as exc:
+            print(f"mrg: {exc}", file=err)
+            return EXIT_USAGE
     try:
         if args.command == "submit":
             submit_body(args)  # refuse bad options before connecting
         elif args.command == "memory":
             _launch_and_parameters(args)
-        return asyncio.run(_command(args, client_factory(base_url, ca_file or True), out))
+        key = _operator_key(settings.operator_key_file)
+        return asyncio.run(_command(args, client_factory(base_url, ca_file or True, key), out))
     except UsageError as exc:
         print(f"mrg: {exc}", file=err)
         return EXIT_USAGE
