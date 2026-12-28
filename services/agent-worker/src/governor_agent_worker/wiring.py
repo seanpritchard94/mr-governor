@@ -1,39 +1,53 @@
 """The worker's composition root: the only module that names concrete adapters.
 
 For each visit the worker builds a fresh gate chain, the core's generic
-gates then the domain pack's (architecture 7.7), and a reference runtime
-whose session opens on the visit's gateway URL with the visit's token,
-renewed through the engine's refresh endpoint when the spec names one
-(:func:`phase_session`). At
-startup it refuses a runtime that cannot honour the gates
-(``check_runtime_supports``), before any paid call. Every tool call the
-visit makes runs through the ``Monitoring`` decorator, so it gets a tool span
-named by the span contract (plan 1.6).
+gates then the domain pack's (architecture 7.7), and a runtime whose session
+opens on the visit's gateway URL with the visit's token, renewed through the
+engine's refresh endpoint when the spec names one (:func:`phase_session`).
+The runtime is the one ``GOVERNOR_RUNTIME`` selects: the reference runtime
+(:func:`reference_runtime`) or the Pydantic AI runtime
+(:func:`pydantic_ai_runtime`, plan 7.2). At startup the worker builds the
+selected runtime once and refuses to serve if the capabilities it declares
+cannot honour the gates (``check_runtime_supports``), before any paid call.
+Every tool call the visit makes runs through the ``Monitoring`` decorator, so
+it gets a tool span named by the span contract (plan 1.6).
 
-The model is wrapped once, for the worker's lifetime (:func:`resilient_model`,
-plan 3.5): a per-call timeout inside a circuit breaker, so a timeout counts as
-a failure and the breaker's state is shared by every visit, since they all
-reach the same gateway. The runtime adds a budget breaker per visit, over the
-visit's ledger. There is no retry decorator: retries belong to the gateway.
+The model's resilience is built once, for the worker's lifetime (plan 3.5): a
+per-call timeout inside a circuit breaker (:func:`resilience_interceptors`),
+so a timeout counts as a failure and the breaker's state is shared by every
+visit, since they all reach the same gateway. The reference runtime gets them
+as decorators on its ``ModelClient`` (:func:`resilient_model`); the Pydantic AI
+runtime runs the same two around each model request (``model_interceptors``).
+Each runtime adds a budget breaker per visit, over the visit's ledger. There
+is no retry decorator: retries belong to the gateway.
 """
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from pathlib import Path
 
 import httpx2
 from starlette.applications import Starlette
 
 from governor_agent_worker.app import PhaseRunService, UnknownPhaseError, create_app
-from governor_agent_worker.settings import AgentWorkerSettings, ModelResilience
+from governor_agent_worker.settings import (
+    AgentWorkerSettings,
+    ModelResilience,
+    PydanticAIRuntimeSettings,
+)
 from governor_core.composition import Resolver
 from governor_core.decorators import CircuitBreaker, Monitoring, Timeout, decorate
+from governor_core.decorators.base import Interceptor
+from governor_core.errors import ConfigurationError
 from governor_core.events import EventBus
 from governor_core.gates import generic_gates
 from governor_core.hooks import PhaseHooks, check_runtime_supports
 from governor_core.lifecycle.triggers import choose_budget_exhausted_trigger
+from governor_core.model_catalog import ModelCatalog, load_model_catalog
 from governor_core.ports.domain import DOMAIN_PORT, DomainPack
 from governor_core.ports.model import MODEL_PORT, ModelClient
 from governor_core.ports.monitor import MONITOR_PORT, Monitor, NoopMonitor, SpanKind
@@ -43,19 +57,53 @@ from governor_core.registry import Registry
 from governor_core.telemetry import PHASE, RUN_ID, PhaseAttr
 from governor_gateway_agentgateway import AGENTGATEWAY_DENIALS
 from governor_runtime.mcp_session import open_mcp_session
-from governor_runtime.runtime import REFERENCE_CAPABILITIES, ReferenceRuntime
+from governor_runtime.runtime import ReferenceRuntime
 from governor_runtime.token_refresh import RefreshingBearer
+from governor_runtime_pydantic_ai import AnthropicGateway, PydanticAIRuntime
 
 __all__ = [
+    "RuntimeBuilder",
     "VisitWiring",
     "build_app",
     "monitored_sessions",
     "phase_session",
+    "pydantic_ai_runtime",
+    "reference_runtime",
+    "resilience_interceptors",
     "resilient_model",
     "wire",
 ]
 
+_log = logging.getLogger(__name__)
+
 type SessionOpener = Callable[[PhaseSpec], AbstractAsyncContextManager[ToolSession]]
+
+type RuntimeBuilder = Callable[[SessionOpener, EventBus, str], AgentRuntime]
+"""Builds one visit's runtime from its session opener, its event bus and the
+success trigger. The worker also builds one at startup, to read the
+capabilities the runtime declares."""
+
+
+def resilience_interceptors(
+    settings: ModelResilience,
+    *,
+    clock: Callable[[], float] = time.monotonic,
+) -> tuple[Interceptor, Interceptor]:
+    """The circuit breaker and the per-call timeout, outermost first.
+
+    The timeout is innermost, so a call it cancels is a ``PortTimeoutError``
+    the breaker counts as a failure. An open breaker refuses at once with
+    ``CircuitOpenError``, which fails the visit, instead of letting every
+    visit wait out the timeout on a gateway that is down. ``clock`` is the
+    breaker's (monotonic seconds); inject one in tests. Build them once per
+    worker, so every visit shares the breaker's state.
+    """
+    breaker = CircuitBreaker(
+        failure_threshold=settings.breaker_failures,
+        reset_after=settings.breaker_reset_seconds,
+        clock=clock,
+    )
+    return breaker, Timeout(settings.timeout_seconds)
 
 
 def resilient_model(
@@ -64,23 +112,67 @@ def resilient_model(
     *,
     clock: Callable[[], float] = time.monotonic,
 ) -> ModelClient:
-    """``model`` behind a per-call timeout, inside a circuit breaker.
+    """``model`` behind a per-call timeout, inside a circuit breaker
+    (:func:`resilience_interceptors`)."""
+    wrapped = model
+    for interceptor in reversed(resilience_interceptors(settings, clock=clock)):
+        wrapped = decorate(wrapped, interceptor, port=MODEL_PORT.name, methods=("complete",))
+    return wrapped
 
-    The timeout is innermost, so a call it cancels is a ``PortTimeoutError``
-    the breaker counts as a failure. An open breaker refuses at once with
-    ``CircuitOpenError``, which fails the visit, instead of letting every
-    visit wait out the timeout on a gateway that is down. ``clock`` is the
-    breaker's (monotonic seconds); inject one in tests.
+
+def reference_runtime(model: ModelClient, *, max_tokens: int = 4096) -> RuntimeBuilder:
+    """The reference runtime (plan 1.5) over ``model``, already wrapped for resilience."""
+
+    def build(open_session: SessionOpener, bus: EventBus, success_trigger: str) -> AgentRuntime:
+        return ReferenceRuntime(
+            model, open_session, bus, success_trigger=success_trigger, max_tokens=max_tokens
+        )
+
+    return build
+
+
+def pydantic_ai_runtime(
+    settings: PydanticAIRuntimeSettings,
+    resilience: ModelResilience,
+    *,
+    max_tokens: int = 4096,
+    interceptors: tuple[Interceptor, ...] | None = None,
+) -> RuntimeBuilder:
+    """The Pydantic AI runtime (plans 7.1 and 7.2) on the gateway's LLM listener.
+
+    Its model is Pydantic AI's Anthropic model, built per visit with the
+    visit's phase token as its only credential (decision record 0016). The
+    worker's breaker and timeout run around each model request; they are
+    built here once, so every visit shares the breaker, unless
+    ``interceptors`` gives them (tests inject a clock that way).
     """
-    timed = decorate(
-        model, Timeout(settings.timeout_seconds), port=MODEL_PORT.name, methods=("complete",)
+    models = AnthropicGateway(
+        str(settings.llm_url),
+        verify=settings.llm_ca_bundle or True,
+        max_tokens=max_tokens,
+        timeout_seconds=resilience.timeout_seconds,
     )
-    breaker = CircuitBreaker(
-        failure_threshold=settings.breaker_failures,
-        reset_after=settings.breaker_reset_seconds,
-        clock=clock,
-    )
-    return decorate(timed, breaker, port=MODEL_PORT.name, methods=("complete",))
+    catalog = None if settings.model_catalog is None else _catalog(settings.model_catalog)
+    shared = interceptors if interceptors is not None else resilience_interceptors(resilience)
+
+    def build(open_session: SessionOpener, bus: EventBus, success_trigger: str) -> AgentRuntime:
+        return PydanticAIRuntime(
+            models,
+            open_session,
+            bus,
+            catalog=catalog,
+            model_interceptors=shared,
+            success_trigger=success_trigger,
+        )
+
+    return build
+
+
+def _catalog(path: str) -> ModelCatalog:
+    try:
+        return load_model_catalog(Path(path))
+    except (OSError, ValueError) as exc:
+        raise ConfigurationError(f"cannot read the model catalog {path!r}: {exc}") from exc
 
 
 def monitored_sessions(open_session: SessionOpener, monitor: Monitor) -> SessionOpener:
@@ -145,15 +237,14 @@ class VisitWiring:
 
     def __init__(
         self,
-        model: ModelClient,
+        runtime: RuntimeBuilder,
         domain: DomainPack | None,
         *,
         open_session: SessionOpener,
         monitor: Monitor | None = None,
         success_trigger: str = "success",
-        max_tokens: int = 4096,
     ) -> None:
-        self._model = model
+        self._build_runtime = runtime
         self._domain = domain
         self.monitor: Monitor = monitor or NoopMonitor()
         self._open_session = monitored_sessions(open_session, self.monitor)
@@ -161,7 +252,6 @@ class VisitWiring:
         self._success = (
             self._lifecycle.success_trigger if self._lifecycle is not None else success_trigger
         )
-        self._max_tokens = max_tokens
 
     def stuck_trigger(self, spec: PhaseSpec) -> str:
         """The trigger a stuck visit exits with: the phase's budget-exhausted trigger."""
@@ -187,19 +277,19 @@ class VisitWiring:
         )
 
     def runtime(self, bus: EventBus) -> AgentRuntime:
-        return ReferenceRuntime(
-            self._model,
-            self._open_session,
-            bus,
-            success_trigger=self._success,
-            max_tokens=self._max_tokens,
-        )
+        return self._build_runtime(self._open_session, bus, self._success)
 
     def check(self) -> None:
-        """Refuse to start if the runtime cannot honour the gates (architecture 7.7)."""
+        """Refuse to start if the runtime cannot honour the gates (architecture 7.7).
+
+        The capabilities are the ones the selected runtime declares
+        (``AgentRuntime.capabilities``), read from a runtime built for the
+        purpose and never run.
+        """
         domain_gates = self._domain.phase_gates() if self._domain is not None else ()
         check_runtime_supports(
-            REFERENCE_CAPABILITIES, PhaseHooks((*generic_gates(self._success), *domain_gates))
+            self.runtime(EventBus()).capabilities,
+            PhaseHooks((*generic_gates(self._success), *domain_gates)),
         )
 
 
@@ -219,9 +309,22 @@ def wire(
     Returns the app and the settings it was built from, so the entrypoint
     serves with the same, once-read configuration.
     """
-    model = resilient_model(
-        adapters.resolve(Registry(MODEL_PORT), settings.model), settings.model_resilience
-    )
+    runtime: RuntimeBuilder
+    if isinstance(settings.runtime, PydanticAIRuntimeSettings):
+        if settings.model is not None:
+            _log.warning(
+                "GOVERNOR_MODEL is set but not used: the pydantic-ai runtime builds its "
+                "own model client on runtime.llm_url."
+            )
+        runtime = pydantic_ai_runtime(
+            settings.runtime, settings.model_resilience, max_tokens=settings.max_tokens
+        )
+    else:
+        assert settings.model is not None  # AgentWorkerSettings requires one for this runtime
+        model = resilient_model(
+            adapters.resolve(Registry(MODEL_PORT), settings.model), settings.model_resilience
+        )
+        runtime = reference_runtime(model, max_tokens=settings.max_tokens)
     monitor = adapters.resolve(Registry(MONITOR_PORT), settings.monitor)
     domain = adapters.resolve(Registry(DOMAIN_PORT), settings.domain) if settings.domain else None
     verify: str | bool = settings.gateway_ca_bundle or True
@@ -231,11 +334,10 @@ def wire(
         return phase_session(spec, verify=verify, engine_verify=engine_verify)
 
     wiring = VisitWiring(
-        model,
+        runtime,
         domain,
         open_session=open_session,
         monitor=monitor,
         success_trigger=settings.success_trigger,
-        max_tokens=settings.max_tokens,
     )
     return build_app(wiring, keep=settings.finished_runs_kept), settings

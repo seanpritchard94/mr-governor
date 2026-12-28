@@ -65,7 +65,7 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, model_val
 import governor_ds_tools.engine_tools as ds_engine_tools
 import governor_ds_tools.server as ds_server
 from governor_agent_worker.app import PhaseRunService, create_app
-from governor_agent_worker.wiring import VisitWiring, monitored_sessions
+from governor_agent_worker.wiring import VisitWiring, monitored_sessions, reference_runtime
 from governor_core.budget import BudgetDimension
 from governor_core.engine import (
     InProcessDispatcher,
@@ -498,7 +498,8 @@ def _reference(
 def _worker_wiring(pack: DataSciencePack) -> VisitWiring:
     """The worker's gate chain: the core's generic gates, then the pack's."""
     return VisitWiring(
-        ScriptedModelClient(()),  # unused: each visit has its own scripted model
+        # Unused: each visit has its own scripted model.
+        reference_runtime(ScriptedModelClient(())),
         pack,
         open_session=_no_session,
     )

@@ -14,7 +14,13 @@ from pydantic import HttpUrl, SecretStr
 
 from governor_agent_worker.app import PhaseRunService, create_app
 from governor_agent_worker.settings import AgentWorkerSettings, ModelResilience
-from governor_agent_worker.wiring import VisitWiring, build_app, resilient_model, wire
+from governor_agent_worker.wiring import (
+    VisitWiring,
+    build_app,
+    reference_runtime,
+    resilient_model,
+    wire,
+)
 from governor_core.composition import compose
 from governor_core.events import ToolCalled
 from governor_core.hooks import BaseGate, Exit, GateDecision, RuntimeCapability
@@ -103,7 +109,7 @@ def _open(spec: PhaseSpec) -> AbstractAsyncContextManager[ToolSession]:
 
 
 def _wiring(model: ModelClient, domain: StubDomainPack | None = None) -> VisitWiring:
-    return VisitWiring(model, domain, open_session=_open)
+    return VisitWiring(reference_runtime(model), domain, open_session=_open)
 
 
 def _events(body: str) -> list[PhaseRunEvent]:
@@ -148,7 +154,9 @@ def test_a_visit_streams_tool_calls_then_its_outcome(
 def test_every_tool_call_gets_a_tool_span(served: tuple[str, FakeCredentialIssuer]) -> None:
     model = ScriptedModelClient([call(str(ECHO), {"text": "hi"}), finish("success")])
     monitor = InMemoryMonitor()
-    app = build_app(VisitWiring(model, None, open_session=_open, monitor=monitor))
+    app = build_app(
+        VisitWiring(reference_runtime(model), None, open_session=_open, monitor=monitor)
+    )
     asyncio.run(_visit(app, _spec(served)))
 
     # Named by the span contract: the bare tool, its target as an attribute.
@@ -167,7 +175,11 @@ def test_every_tool_call_gets_a_tool_span(served: tuple[str, FakeCredentialIssue
 
 def test_the_worker_flushes_its_monitor_on_shutdown() -> None:
     monitor = InMemoryMonitor()
-    app = build_app(VisitWiring(ScriptedModelClient([]), None, open_session=_open, monitor=monitor))
+    app = build_app(
+        VisitWiring(
+            reference_runtime(ScriptedModelClient([])), None, open_session=_open, monitor=monitor
+        )
+    )
 
     async def cycle() -> None:
         async with app.router.lifespan_context(app):

@@ -16,6 +16,8 @@ dependencies = [
     "governor-llm-anthropic",
     "governor-monitor-phoenix",
     "governor-runtime",
+    # The Pydantic AI runtime, selected by GOVERNOR_RUNTIME (plan 7.2).
+    "governor-runtime-pydantic-ai",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16",
     "sse-starlette>=5.0",
@@ -34,6 +36,7 @@ governor-example = { workspace = true }
 governor-llm-anthropic = { workspace = true }
 governor-monitor-phoenix = { workspace = true }
 governor-runtime = { workspace = true }
+governor-runtime-pydantic-ai = { workspace = true }
 governor-testkit = { workspace = true }
 
 [build-system]
