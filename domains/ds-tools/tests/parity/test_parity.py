@@ -82,6 +82,7 @@ from governor_core.ports.run_store import StoredRef, StoreTree
 from governor_core.ports.runtime import AgentRuntime, PhaseSpec
 from governor_core.ports.tools import ToolSession
 from governor_core.types.json import JsonObject
+from governor_core.types.messages import ToolResultBlock
 from governor_core.types.tools import ToolResult
 from governor_data_science.pack import DataSciencePack
 from governor_data_science.pack.config import DsRunParameters
@@ -652,10 +653,14 @@ def assert_denied_calls(outcome: Outcome) -> None:
         queues.setdefault(visit.phase, []).append(visit)
     for entry in outcome.scripts.log:
         visit = queues[entry.spec.phase].pop(0)
-        if entry.unused:
-            continue  # a gate or a budget ended it early; checked by its own test
         results = _tool_results(entry.requests)
         calls = visit.expanded()
+        if entry.unused:
+            # A gate or a budget ended the visit early: check the calls it answered.
+            assert len(results) <= len(calls), (
+                f"{where} {visit.phase}: {len(calls)} calls scripted, {len(results)} answered"
+            )
+            calls = calls[: len(results)]
         assert len(results) == len(calls), (
             f"{where} {visit.phase}: {len(calls)} calls scripted, {len(results)} answered"
         )
@@ -674,8 +679,6 @@ def assert_denied_calls(outcome: Outcome) -> None:
 
 def _tool_results(requests: tuple[Any, ...]) -> list[ToolResult]:
     # Any: ModelRequest; the results the model was shown, in call order.
-    from governor_core.types.messages import ToolResultBlock
-
     if not requests:
         return []
     results: list[ToolResult] = []
