@@ -944,9 +944,15 @@ forecasting = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "governor-agent-worker" },
     { name = "governor-data-science" },
+    { name = "governor-engine" },
+    { name = "governor-runtime" },
     { name = "governor-testkit" },
+    { name = "httpx2" },
     { name = "pandas-stubs" },
+    { name = "pyyaml" },
+    { name = "types-pyyaml" },
 ]
 
 [package.metadata]
@@ -976,9 +982,15 @@ provides-extras = ["forecasting"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "governor-agent-worker", editable = "services/agent-worker" },
     { name = "governor-data-science", editable = "domains/data-science" },
+    { name = "governor-engine", editable = "services/engine" },
+    { name = "governor-runtime", editable = "packages/governor-runtime" },
     { name = "governor-testkit", editable = "packages/governor-testkit" },
+    { name = "httpx2", specifier = ">=2.18.2" },
     { name = "pandas-stubs", specifier = ">=2.3.3,<3" },
+    { name = "pyyaml", specifier = ">=6.0" },
+    { name = "types-pyyaml", specifier = ">=6.0" },
 ]
 
 [[package]]

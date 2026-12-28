@@ -1,0 +1,12 @@
+# Ported from GOVERNOR tests/e2e/scenarios/metric_unsupported.py.
+# pr_auc is a real metric that ds-tools cannot compute, so preflight halts
+# the run before any phase runs. No tool call and no transition, so the
+# audit log need not hold either.
+id: metric_unsupported
+dataset: clf_binary_small.csv
+parameters: {target_col: y, goal: classification, metric: pr_auc, target_score: 0.85}
+visits: []
+expect:
+  termination_reason: metric_unsupported
+  phases_visited: []
+  audit_events: false

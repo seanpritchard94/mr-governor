@@ -1,0 +1,54 @@
+# Ported from GOVERNOR tests/e2e/scenarios/plateau_ceiling.py.
+# Three below_threshold trips in a row with no new best, and the last four
+# scored visits within the ceiling tolerance of the best: the run halts as
+# plateau_ceiling (converged), not global_stagnation (thrashing).
+#
+# | Visit | Phase              | Trigger         | Score | Trips |
+# |-------|--------------------|-----------------|-------|-------|
+# | 4     | Modeling           | success         | 0.987 | 0     |
+# | 5     | Tuning             | success         | 0.987 | 0     |
+# | 6     | Evaluation         | below_threshold | 0.987 | 1     |
+# | 8     | Modeling           | below_threshold | 0.987 | 2     |
+# | 10    | Modeling           | below_threshold | 0.987 | 3     |
+id: plateau_ceiling
+dataset: clf_binary_small.csv
+parameters: {target_col: y, goal: classification, metric: balanced_accuracy, target_score: 0.85}
+visits:
+  - phase: EDA
+    calls: [list_datasets]
+  - phase: Cleaning
+    calls:
+      - cast_dtype: {dataset: dataset, column: y, dtype: int}
+  - phase: FeatureEngineering
+    calls:
+      - one_hot_encode: {dataset: dataset, columns: [color]}
+  - phase: Modeling
+    calls:
+      - fit_lightgbm: &fit {dataset: dataset, target_col: y, params: {n_estimators: 40, learning_rate: 0.1}}
+  - phase: Tuning
+    calls:
+      - fit_lightgbm: *fit
+  - phase: Evaluation
+    calls:
+      - calc_metrics: {model: best_model, target_col: y}
+    trigger: below_threshold
+  # A no-op FE visit adds no score, so the next Modeling trip is the
+  # second barren one in a row.
+  - phase: FeatureEngineering
+    calls:
+      - get_stats: {dataset: dataset}
+  - phase: Modeling
+    calls:
+      - fit_lightgbm: *fit
+    trigger: below_threshold
+  - phase: FeatureEngineering
+    calls:
+      - get_stats: {dataset: dataset}
+  - phase: Modeling
+    calls:
+      - fit_lightgbm: *fit
+    trigger: below_threshold
+expect:
+  termination_reason: plateau_ceiling
+  phases_visited: [EDA, Cleaning, FeatureEngineering, Modeling, Tuning, Evaluation, FeatureEngineering, Modeling, FeatureEngineering, Modeling]
+  target_metric_ever_computed: true

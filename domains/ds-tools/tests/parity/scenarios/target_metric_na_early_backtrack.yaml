@@ -1,0 +1,42 @@
+# Ported from GOVERNOR tests/e2e/scenarios/target_metric_na_early_backtrack.py.
+# Modeling calls calc_metrics before any fit, so the target metric never
+# evaluates. The engine policy's early-backtrack guard overrides Modeling's
+# success to data_issue with its own directive (GOVERNOR marked it
+# origin=engine_early_backtrack_guard; here the visit record says the
+# transition was overridden). Where the run finally stops is the engine's
+# business: any documented exit passes.
+#
+# The guard's directive binds the FeatureEngineering visit it backtracks to:
+# it must call get_stats and resample before its success is accepted. GOVERNOR's
+# harness did not enforce directives, so its re-entered FE visits called only
+# get_stats; here they also resample (random_oversample, which the small
+# dataset allows), as the directive asks.
+id: target_metric_na_early_backtrack
+dataset: clf_binary_small.csv
+parameters: {target_col: y, goal: classification, metric: balanced_accuracy}
+visits:
+  - phase: EDA
+    calls: [list_datasets]
+  - phase: Cleaning
+    calls:
+      - cast_dtype: {dataset: dataset, column: y, dtype: int}
+  - phase: FeatureEngineering
+    calls:
+      - one_hot_encode: {dataset: dataset, columns: [color]}
+  # calc_metrics answers with an error: there is no best_model yet.
+  - &premature {phase: Modeling, calls: [{tool: calc_metrics, args: {model: best_model, target_col: y}, error: true}]}
+  - &fe
+    phase: FeatureEngineering
+    calls:
+      - get_stats: {dataset: dataset}
+      - resample: {dataset: dataset, target_col: y, method: random_oversample}
+  - *premature
+  - *fe
+  - *premature
+  - *fe
+  - *premature
+expect:
+  termination_in: [plateau_ceiling, global_stagnation, loop_guard, terminal_success, invalid_transition, max_iterations]
+  target_metric_ever_computed: false
+  overrides:
+    - {phase: Modeling, from_trigger: success, to_trigger: data_issue, required_tools: [get_stats, resample]}

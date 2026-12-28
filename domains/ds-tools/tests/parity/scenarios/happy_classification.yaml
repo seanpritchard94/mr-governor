@@ -1,0 +1,37 @@
+# Ported from GOVERNOR tests/e2e/scenarios/happy_classification.py.
+# The full lifecycle on a small binary dataset: terminal success, a LightGBM
+# best model at or above the target, the target metric computed, best_model
+# not stale at exit.
+id: happy_classification
+dataset: clf_binary_small.csv
+parameters: {target_col: y, goal: classification, metric: balanced_accuracy, target_score: 0.85}
+visits:
+  - phase: EDA
+    calls:
+      - list_datasets
+      - get_stats: {dataset: dataset}
+  - phase: Cleaning
+    calls:
+      - cast_dtype: {dataset: dataset, column: y, dtype: int}
+  - phase: FeatureEngineering
+    calls:
+      - one_hot_encode: {dataset: dataset, columns: [color]}
+  - phase: Modeling
+    calls:
+      - fit_lightgbm: {dataset: dataset, target_col: y, params: {n_estimators: 50, learning_rate: 0.1}}
+      - calc_metrics: {model: model, target_col: y}
+  - phase: Tuning
+    calls:
+      - fit_lightgbm: {dataset: dataset, target_col: y, params: {n_estimators: 100, learning_rate: 0.05, num_leaves: 15}}
+      # Not in the Tuning role: GOVERNOR's harness bypassed the phase's tool
+      # list, the gateway refuses it (see the scenario format in test_parity.py).
+      - {tool: calc_metrics, args: {model: model, target_col: y}, denied: true}
+  - phase: Evaluation
+    calls:
+      - calc_metrics: {model: best_model, target_col: y}
+expect:
+  termination_reason: terminal_success
+  phases_visited: [EDA, Cleaning, FeatureEngineering, Modeling, Tuning, Evaluation]
+  min_target_score: 0.85
+  best_model_class_contains: LGBM
+  target_metric_ever_computed: true

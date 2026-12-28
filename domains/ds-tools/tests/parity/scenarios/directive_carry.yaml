@@ -1,0 +1,46 @@
+# Ported from GOVERNOR tests/e2e/scenarios/directive_carry.py.
+# Modeling backtracks below_threshold with a directive; the re-entered
+# FeatureEngineering visit receives it (required_tools intact), and the
+# first, forward FeatureEngineering visit received none. Unlike GOVERNOR's
+# harness, the runtime here enforces the directive: the FE visit must call
+# create_interaction_term before its success is accepted, which it does.
+id: directive_carry
+dataset: clf_binary_small.csv
+parameters: {target_col: y, goal: classification, metric: balanced_accuracy, target_score: 0.85}
+visits:
+  - phase: EDA
+    calls: [list_datasets]
+  - phase: Cleaning
+    calls:
+      - cast_dtype: {dataset: dataset, column: y, dtype: int}
+  - phase: FeatureEngineering
+    calls:
+      - one_hot_encode: {dataset: dataset, columns: [color]}
+  - phase: Modeling
+    calls:
+      - fit_lightgbm: {dataset: dataset, target_col: y, params: {n_estimators: 20, max_depth: 2}}
+    trigger: below_threshold
+    directive:
+      hypothesis: Test directive carry from Modeling to FE.
+      required_tools: [create_interaction_term]
+      rationale: Add an interaction feature before refitting.
+  - phase: FeatureEngineering
+    calls:
+      - create_interaction_term: {dataset: dataset, col_a: x1, col_b: x2, operation: multiply}
+  - phase: Modeling
+    calls:
+      - fit_lightgbm: &fit {dataset: dataset, target_col: y, params: {n_estimators: 50}}
+  - phase: Tuning
+    calls:
+      - fit_lightgbm: *fit
+  - phase: Evaluation
+    calls:
+      - calc_metrics: {model: best_model, target_col: y}
+expect:
+  termination_reason: terminal_success
+  target_metric_ever_computed: true
+  inbound_directives:
+    # By visit to the phase (0 is the first), the required tools it was sent;
+    # null for no directive.
+    - {phase: FeatureEngineering, nth: 0, required_tools: null}
+    - {phase: FeatureEngineering, nth: 1, required_tools: [create_interaction_term]}

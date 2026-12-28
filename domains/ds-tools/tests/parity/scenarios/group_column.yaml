@@ -1,0 +1,31 @@
+# New (plan 1.8): a run with a group column, so the configuration the engine
+# seeds is tested end to end. GOVERNOR passed --group-col on the server's
+# command line; here preflight checks the column and seeds it with the rest
+# of the run's configuration (seed_run_config), and the fits read it from
+# the ledger: the holdout split keeps each region whole.
+id: group_column
+dataset: multi_file_clf
+parameters: {target_col: y, goal: classification, metric: balanced_accuracy, target_score: 0.70, group_col: region_id}
+visits:
+  - phase: EDA
+    calls: [list_datasets]
+  - phase: Cleaning
+    calls:
+      - get_stats: {dataset: dataset}
+  - phase: FeatureEngineering
+    calls:
+      - drop_columns: {dataset: dataset, columns: [id]}
+  - phase: Modeling
+    calls:
+      - fit_lightgbm: {dataset: dataset, target_col: y, params: {n_estimators: 30, learning_rate: 0.1}}
+      - calc_metrics: {model: model, target_col: y}
+  - phase: Tuning
+    calls:
+      - grid_search: {dataset: dataset, target_col: y, model_type: lightgbm, param_grid: {n_estimators: [20, 40]}}
+  - phase: Evaluation
+    calls:
+      - calc_metrics: {model: best_model, target_col: y}
+expect:
+  termination_reason: terminal_success
+  phases_visited: [EDA, Cleaning, FeatureEngineering, Modeling, Tuning, Evaluation]
+  target_metric_ever_computed: true

@@ -1,0 +1,44 @@
+# Ported from GOVERNOR tests/e2e/scenarios/global_stagnation.py.
+# Three barren below_threshold trips, but only three scored visits, so the
+# ceiling check (the last four within tolerance) cannot hold: the halt is
+# global_stagnation. The last Modeling visit fits nothing, so the scored
+# visits stay at three.
+id: global_stagnation
+dataset: clf_binary_small.csv
+parameters: {target_col: y, goal: classification, metric: balanced_accuracy, target_score: 0.85}
+visits:
+  - phase: EDA
+    calls: [list_datasets]
+  - phase: Cleaning
+    calls:
+      - cast_dtype: {dataset: dataset, column: y, dtype: int}
+  - phase: FeatureEngineering
+    calls:
+      - one_hot_encode: {dataset: dataset, columns: [color]}
+  - phase: Modeling
+    calls:
+      - fit_lightgbm: &fit {dataset: dataset, target_col: y, params: {n_estimators: 40, learning_rate: 0.1}}
+  - phase: Tuning
+    calls:
+      - fit_lightgbm: *fit
+    trigger: below_threshold
+  - phase: FeatureEngineering
+    calls:
+      - get_stats: {dataset: dataset}
+  - phase: Modeling
+    calls:
+      - fit_lightgbm: *fit
+    trigger: below_threshold
+  - phase: FeatureEngineering
+    calls:
+      - get_stats: {dataset: dataset}
+  - phase: Modeling
+    calls:
+      # get_stats is not in the Modeling role: GOVERNOR's harness ran it
+      # anyway. Refused here, it still produces no score, which is all the
+      # scenario needs.
+      - {tool: get_stats, args: {dataset: dataset}, denied: true}
+    trigger: below_threshold
+expect:
+  termination_reason: global_stagnation
+  phases_visited: [EDA, Cleaning, FeatureEngineering, Modeling, Tuning, FeatureEngineering, Modeling, FeatureEngineering, Modeling]

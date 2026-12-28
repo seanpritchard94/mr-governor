@@ -1,0 +1,33 @@
+# New (plan 1.8): the last-chance blend on a backtrack-cap halt. Modeling
+# fits and backtracks data_issue to FeatureEngineering four times (data_issue
+# is not a barren trip, so stagnation never halts first); the fourth
+# backtrack passes the lifecycle's cap of three and the run halts as
+# loop_guard. One fit is deliberately poor (2 trees at learning rate 0.01
+# score 0.5), so the scores do not cluster and the cap is not reported as
+# plateau_ceiling, which gets the same blend. Each Modeling exit archived
+# its best model, so finalize undoes any resample and blends the iteration
+# archive (GOVERNOR's last-chance blend), then refreshes the final metrics
+# against best_model.
+id: last_chance_blend
+dataset: clf_binary_small.csv
+parameters: {target_col: y, goal: classification, metric: balanced_accuracy, target_score: 0.99}
+visits:
+  - phase: EDA
+    calls: [list_datasets]
+  - phase: Cleaning
+    calls:
+      - cast_dtype: {dataset: dataset, column: y, dtype: int}
+  - phase: FeatureEngineering
+    calls:
+      - one_hot_encode: {dataset: dataset, columns: [color]}
+  - {phase: Modeling, calls: [{fit_lightgbm: {dataset: dataset, target_col: y, params: {n_estimators: 1, max_depth: 1}}}], trigger: data_issue}
+  - {phase: FeatureEngineering, calls: [{get_stats: {dataset: dataset}}]}
+  - {phase: Modeling, calls: [{fit_lightgbm: {dataset: dataset, target_col: y, params: {n_estimators: 50}}}], trigger: data_issue}
+  - {phase: FeatureEngineering, calls: [{get_stats: {dataset: dataset}}]}
+  - {phase: Modeling, calls: [{fit_lightgbm: {dataset: dataset, target_col: y, params: {n_estimators: 2, max_depth: 1, learning_rate: 0.01}}}], trigger: data_issue}
+  - {phase: FeatureEngineering, calls: [{get_stats: {dataset: dataset}}]}
+  - {phase: Modeling, calls: [{fit_lightgbm: {dataset: dataset, target_col: y, params: {n_estimators: 1, max_depth: 1, min_child_samples: 150}}}], trigger: data_issue}
+expect:
+  termination_reason: loop_guard
+  phases_visited: [EDA, Cleaning, FeatureEngineering, Modeling, FeatureEngineering, Modeling, FeatureEngineering, Modeling, FeatureEngineering, Modeling]
+  target_metric_ever_computed: true

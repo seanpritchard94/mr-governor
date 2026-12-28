@@ -1,0 +1,39 @@
+# Ported from GOVERNOR tests/e2e/scenarios/backtrack_fe_modeling.py.
+# Modeling backtracks below_threshold to FeatureEngineering; the pruned
+# Modeling visit lands in the attempts, the committed visits end at the
+# second Modeling, Tuning and Evaluation, and the run succeeds.
+id: backtrack_fe_modeling
+dataset: clf_binary_small.csv
+parameters: {target_col: y, goal: classification, metric: balanced_accuracy, target_score: 0.85}
+visits:
+  - phase: EDA
+    calls: [list_datasets]
+  - phase: Cleaning
+    calls:
+      - cast_dtype: {dataset: dataset, column: y, dtype: int}
+  - phase: FeatureEngineering
+    calls:
+      - one_hot_encode: {dataset: dataset, columns: [color]}
+  - phase: Modeling
+    calls:
+      - fit_lightgbm: {dataset: dataset, target_col: y, params: {n_estimators: 5, max_depth: 1}}
+    trigger: below_threshold
+  - phase: FeatureEngineering
+    calls:
+      - create_interaction_term: {dataset: dataset, col_a: x1, col_b: x2, operation: multiply}
+  - phase: Modeling
+    calls:
+      - fit_lightgbm: &strong {dataset: dataset, target_col: y, params: {n_estimators: 50, learning_rate: 0.1}}
+  - phase: Tuning
+    calls:
+      - fit_lightgbm: *strong
+  - phase: Evaluation
+    calls:
+      - calc_metrics: {model: best_model, target_col: y}
+expect:
+  termination_reason: terminal_success
+  phases_visited: [EDA, Cleaning, FeatureEngineering, Modeling, FeatureEngineering, Modeling, Tuning, Evaluation]
+  target_metric_ever_computed: true
+  best_model_class_contains: LGBM
+  attempted_phases_include: [Modeling]
+  last_committed_phase: Evaluation

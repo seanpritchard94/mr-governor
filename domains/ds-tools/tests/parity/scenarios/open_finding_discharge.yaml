@@ -1,0 +1,39 @@
+# Ported from GOVERNOR tests/e2e/scenarios/open_finding_discharge.py.
+# A forward (success) visit's directive becomes an open finding that later
+# phases see until one calls a required tool: Modeling sees it (from
+# FeatureEngineering), calls feature_importance, and Tuning no longer sees it.
+id: open_finding_discharge
+dataset: clf_binary_small.csv
+parameters: {target_col: y, goal: classification, metric: balanced_accuracy, target_score: 0.85}
+visits:
+  - phase: EDA
+    calls: [list_datasets]
+  - phase: Cleaning
+    calls:
+      - cast_dtype: {dataset: dataset, column: y, dtype: int}
+  - phase: FeatureEngineering
+    calls:
+      - one_hot_encode: {dataset: dataset, columns: [color]}
+    directive:
+      hypothesis: Inspect feature importances before tuning.
+      required_tools: [feature_importance]
+      rationale: Verify which features carry signal.
+  - phase: Modeling
+    calls:
+      - fit_lightgbm: {dataset: dataset, target_col: y, params: {n_estimators: 30, learning_rate: 0.1}}
+      # GOVERNOR's script passed top_k, which its schema did not have (it is
+      # top_n) and silently ignored. ds-tools refuses unknown arguments
+      # (extra="forbid", review queue 1.2), so the call says what it meant.
+      - feature_importance: {model: model, top_n: 5}
+  - phase: Tuning
+    calls:
+      - fit_lightgbm: {dataset: dataset, target_col: y, params: {n_estimators: 60}}
+  - phase: Evaluation
+    calls:
+      - calc_metrics: {model: best_model, target_col: y}
+expect:
+  termination_reason: terminal_success
+  target_metric_ever_computed: true
+  open_findings:
+    - {phase: Modeling, nth: 0, origin_phase: FeatureEngineering, required_tools: [feature_importance]}
+    - {phase: Tuning, nth: 0, origin_phase: null, required_tools: [feature_importance]}

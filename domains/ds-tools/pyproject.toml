@@ -44,18 +44,29 @@ forecasting = [
 [dependency-groups]
 # The DS pack is here only so contract tests can pin the served manifest and
 # result fields against what the pack reads (plan 1.2). ds-tools code never
-# imports it (import-linter).
+# imports it (import-linter). The parity suite (tests/parity, plan 1.8) runs
+# the pack's whole lifecycle against this server through the engine service,
+# the agent worker and the reference runtime, so those are here too.
 dev = [
+    "governor-agent-worker",
     "governor-data-science",
+    "governor-engine",
+    "governor-runtime",
     "governor-testkit",
+    "httpx2>=2.18.2",
     "pandas-stubs>=2.3.3,<3",
+    "pyyaml>=6.0",
+    "types-pyyaml>=6.0",
 ]
 
 [tool.uv.sources]
+governor-agent-worker = { workspace = true }
 governor-core = { workspace = true }
 governor-data-science = { workspace = true }
+governor-engine = { workspace = true }
 governor-mcp-kit = { workspace = true }
 governor-runstore-fs = { workspace = true }
+governor-runtime = { workspace = true }
 governor-testkit = { workspace = true }
 # CPU-only torch wheels on Linux (CI and the image): the default Linux wheel
 # pulls several gigabytes of CUDA libraries that a CPU container never uses.

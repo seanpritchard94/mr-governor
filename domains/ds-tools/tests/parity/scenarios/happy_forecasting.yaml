@@ -1,0 +1,46 @@
+# Ported from GOVERNOR tests/e2e/scenarios/happy_forecasting.py.
+# Directory mode: train.csv loads as `dataset` and holidays.csv as
+# `holidays`; cast, merge and date features; the forecasting tool set
+# (fit_xgboost_ts); terminal success. GOVERNOR's environment had the
+# forecasting extra installed; here the scenario's container reports the
+# capability (`capabilities`), since no scripted call needs prophet or
+# pmdarima. Forecasting fits store `model` but not `best_model`, so there is
+# no best-model class to check.
+#
+# GOVERNOR's script also called calc_forecast_metrics in Modeling and Tuning,
+# whose roles do not hold it (its harness bypassed the phase's tool list).
+# Those calls are dropped. In GOVERNOR they ran and computed the target
+# metric; refused by the gateway, they leave it uncomputed after an
+# evaluation call, which trips the early-backtrack guard and sends the run
+# back to FeatureEngineering. Only Evaluation evaluates, as the roles say.
+id: happy_forecasting
+dataset: ts_small
+parameters: {target_col: sales, goal: forecasting, metric: rmsle}
+capabilities: [forecasting]
+visits:
+  - phase: EDA
+    calls:
+      - list_datasets
+      - get_stats: {dataset: dataset}
+  - phase: Cleaning
+    calls:
+      - cast_dtype: {dataset: dataset, column: date, dtype: datetime}
+      - cast_dtype: {dataset: holidays, column: date, dtype: datetime}
+      - merge_datasets: {left: dataset, right: holidays, "on": [date], how: left, result_name: dataset}
+      - impute_nulls: {dataset: dataset, strategy: constant, columns: [is_holiday], fill_value: 0}
+  - phase: FeatureEngineering
+    calls:
+      - extract_date_features: {dataset: dataset, date_col: date, features: [day_of_week, month, is_weekend], drop_original: false}
+  - phase: Modeling
+    calls:
+      - fit_xgboost_ts: {dataset: dataset, target_col: sales, time_col: date, lags: [1, 7], rolling_windows: [7], params: {n_estimators: 50, max_depth: 4}}
+  - phase: Tuning
+    calls:
+      - fit_xgboost_ts: {dataset: dataset, target_col: sales, time_col: date, lags: [1, 7], rolling_windows: [7, 14], params: {n_estimators: 100, max_depth: 4, learning_rate: 0.05}}
+  - phase: Evaluation
+    calls:
+      - calc_forecast_metrics: {model: model, test_data: test_data, target_col: sales, time_col: date}
+expect:
+  termination_reason: terminal_success
+  phases_visited: [EDA, Cleaning, FeatureEngineering, Modeling, Tuning, Evaluation]
+  target_metric_ever_computed: true

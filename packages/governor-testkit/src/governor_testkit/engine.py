@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import itertools
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -166,8 +167,11 @@ def ledger_server(
     return server, kept
 
 
-type ServerFactory = Callable[[LaunchRequest], McpServer]
-"""Builds the run's server: a stand-in ``MCPServer`` or a kit server's low-level ``Server``."""
+type ServerFactory = Callable[[LaunchRequest], McpServer | Awaitable[McpServer]]
+"""Builds the run's server: a stand-in ``MCPServer`` or a kit server's low-level ``Server``.
+
+It may be a coroutine function, for a server that loads its data before it
+serves (as ds-tools loads the run's dataset at start)."""
 
 
 class GatewayLauncher:
@@ -175,21 +179,34 @@ class GatewayLauncher:
 
     ``servers`` may return a :func:`ledger_server` stand-in or a real MCP-kit
     server (``KitServer.server``), as the example domain's tests do.
+    ``base_url`` is where the run endpoints are served: the default names no
+    host, for the in-process gateway; give an
+    :class:`~governor_testkit.gateway.http.HttpGateway`'s URL to reach it over HTTP.
     """
 
-    def __init__(self, gateway: FakeGateway, servers: ServerFactory) -> None:
+    def __init__(
+        self,
+        gateway: FakeGateway,
+        servers: ServerFactory,
+        *,
+        base_url: str = "http://gateway.invalid",
+    ) -> None:
         self._gateway = gateway
         self._servers = servers
+        self._base_url = base_url.rstrip("/")
         self.launched: list[LaunchRequest] = []
         self.running: dict[str, LaunchedTarget] = {}
 
     async def launch(self, request: LaunchRequest) -> LaunchedTarget:
-        self._gateway.mount(request.target, self._servers(request), run_id=request.run_id)
+        server = self._servers(request)
+        if inspect.isawaitable(server):
+            server = await server
+        self._gateway.mount(request.target, server, run_id=request.run_id)
         self.launched.append(request)
         target = LaunchedTarget(
             run_id=request.run_id,
             target=request.target,
-            endpoint=HttpUrl(f"http://gateway.invalid/runs/{request.run_id}/mcp"),
+            endpoint=HttpUrl(f"{self._base_url}/runs/{request.run_id}/mcp"),
             handle=f"{request.run_id}/{request.target}",
         )
         self.running[target.handle] = target
