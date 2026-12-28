@@ -168,7 +168,7 @@ print(json.dumps([messages, chat, translated]))
 
 def test_both_wire_protocols_reach_the_mock_through_the_gateway() -> None:
     _load_script("wire-protocols.json")
-    out = _docker("exec", "mrg-agent-worker-1", "python", "-c", _WIRE_PROBE)
+    out = _docker("exec", f"{STACK}-agent-worker-1", "python", "-c", _WIRE_PROBE)
     messages, chat, translated = json.loads(out)
     assert messages["content"][1] == {
         "type": "tool_use",

@@ -1070,11 +1070,12 @@ def test_scenario_through_compose(name: str, tmp_path: Path) -> None:
     assert_run(scenario, result, records)
     state = _mock("GET", "/_mock/state")
     assert state["remaining"] == 0, f"[{name}] the mock has turns left: {state['remaining']}"
-    # The worker spoke the wire it was configured for (Makefile MRG_WIRE, plan 3.1).
+    # Any model call came over the wire the worker was configured for (Makefile
+    # MRG_WIRE, plan 3.1). A run that fails preflight makes none.
     wire = {"anthropic": "anthropic-messages", "openai": "openai-chat"}[
         os.environ.get("MRG_WIRE", "anthropic")
     ]
-    assert {c["protocol"] for c in state["calls"]} == {wire}, name
+    assert {c["protocol"] for c in state["calls"]} <= {wire}, name
 
 
 def _mock(method: str, path: str, body: bytes | None = None) -> Any:
