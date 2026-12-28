@@ -124,3 +124,18 @@ def test_a_primary_that_cannot_export_cannot_be_copied() -> None:
 
     with pytest.raises(TypeError, match="cannot export"):
         asyncio.run(CompositeMemoryStore(SearchOnly(), InMemoryMemoryStore()).copy_existing())
+
+
+def test_one_refused_item_does_not_keep_the_rest_from_being_copied() -> None:
+    class RefusesOne(InMemoryMemoryStore):
+        async def add(self, item: MemoryItem) -> str:
+            if item.idempotency_key == "k1":
+                raise MemoryUnavailableError("Mem0 rejects this one")
+            return await super().add(item)
+
+    fs, mem0 = InMemoryMemoryStore(), RefusesOne()
+    for n in range(3):
+        asyncio.run(fs.add(item(f"note {n}", f"k{n}")))
+    with pytest.raises(MemoryUnavailableError, match="1 of 3 items"):
+        asyncio.run(CompositeMemoryStore(fs, mem0).copy_existing())
+    assert [i.idempotency_key for i in mem0.items.values()] == ["k0", "k2"]

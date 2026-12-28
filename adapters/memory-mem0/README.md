@@ -10,7 +10,7 @@ What the adapter does at the boundary:
 - **Scope.** A scope becomes Mem0's `user_id` as `scope-<sha256>`, and the scope is stored in the metadata; a hit whose scope, `user_id` or id does not match is dropped.
 - **Items.** One message per item, stored with `infer` off. Kind, idempotency key, id, evidence and source hash go in the metadata (`governor_*` keys), and hits are rebuilt from them.
 - **Ids** are the core's `item_id(idempotency_key)`, as in every store, so `CompositeMemoryStore` gets one id from both of its stores.
-- **Idempotency.** Before a write, a search for the item's id in its scope; writes run one at a time.
+- **Idempotency.** Before a write, an unscored lookup of the item's id in its scope (`POST /memories/filter`, the server's one route that is not Mem0's); writes run one at a time.
 - **Failures.** A transport error, a timeout, a non-2xx status or an unreadable reply is a `MemoryUnavailableError`. No retries.
 
 During the migration memory-service wraps this store and the filesystem store in the core's `CompositeMemoryStore` (setting `migrate_to`; [memory-service](../../services/memory-service/README.md)).

@@ -17,9 +17,10 @@ over HTTPS (``wire`` has the shapes). Translation at the boundary:
   core's ``item_id`` of the idempotency key instead, the id every store
   gives the item, so a ``CompositeMemoryStore`` gets one id from both of
   its stores.
-- **Idempotency.** Mem0 has none, so before each write the store searches
-  the scope for the item's id (a metadata filter) and writes only if it is
-  not there. Writes run one at a time in this store, so two writes with the
+- **Idempotency.** Mem0 has none, so before each write the store looks the
+  item's id up in its scope (``/memories/filter``, Mem0's ``get_all`` by
+  metadata, unscored, so no similarity threshold can hide it) and writes
+  only if it is not there. Writes run one at a time in this store, so two writes with the
   same key cannot both miss: memory-service, the only writer, holds one
   store. A duplicate that got in anyway (two writers) is returned once.
 - **Search.** Mem0's hybrid search (semantic, plus BM25 where the server
@@ -52,9 +53,11 @@ from governor_core.ports.memory import (
 from governor_core.types.json import JsonObject, JsonValue
 from governor_memory_mem0.wire import (
     ADD_PATH,
+    FILTER_PATH,
     SEARCH_PATH,
     AddRequest,
     AddResponse,
+    FilterRequest,
     FoundMemory,
     Message,
     SearchRequest,
@@ -129,9 +132,8 @@ class Mem0MemoryStore:
 
     async def _stored(self, item: MemoryItem, new_id: str) -> bool:
         filters: JsonObject = {"user_id": mem0_user_id(item.scope), META_ITEM_ID: new_id}
-        # The id is the query text: never blank (Mem0 refuses a blank query), and
-        # with no threshold the filter alone decides.
-        found = await self._search(new_id, filters, top_k=1, threshold=0.0)
+        request = FilterRequest(filters=filters, top_k=1)
+        found = (await self._post(FILTER_PATH, request, SearchResponse)).results
         return any(_hit(memory, item.scope) is not None for memory in found)
 
     async def _search(

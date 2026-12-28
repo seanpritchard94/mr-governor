@@ -8,6 +8,12 @@ memory's ``id``, ``memory`` and ``event``; ``POST /search`` takes ``query``,
 with each memory's ``id``, ``memory``, ``score``, ``user_id`` and
 ``metadata``. Only these fields are used.
 
+One route is not Mem0's: ``POST /memories/filter`` takes ``filters`` and
+``top_k`` and answers like ``/search``, without scores, from Mem0's
+``get_all(filters=...)``. Mem0's REST server lists memories only by entity
+id; the adapter needs a lookup by metadata that no similarity score can
+hide (its idempotency check).
+
 Requests are ours, so they forbid unknown fields: a field the server does
 not support fails loudly instead of being dropped. Responses are Mem0's, so
 they ignore fields they do not name (CLAUDE.md, Type Safety).
@@ -17,17 +23,19 @@ from __future__ import annotations
 
 from typing import Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt
+from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt
 
 from governor_core.types.json import JsonObject
 
 __all__ = [
     "ADD_PATH",
+    "FILTER_PATH",
     "HEALTH_PATH",
     "SEARCH_PATH",
     "AddRequest",
     "AddResponse",
     "AddedMemory",
+    "FilterRequest",
     "FoundMemory",
     "Message",
     "SearchRequest",
@@ -36,6 +44,8 @@ __all__ = [
 
 ADD_PATH: Final = "/memories"
 SEARCH_PATH: Final = "/search"
+FILTER_PATH: Final = "/memories/filter"
+"""Not Mem0's: memories that match a filter, unscored (Mem0's ``get_all``)."""
 HEALTH_PATH: Final = "/healthz"
 """Not Mem0's: the infra/mem0 server's own probe."""
 
@@ -79,6 +89,12 @@ class SearchRequest(_Request):
     """Must hold ``user_id``; the other keys match metadata (Mem0's filter syntax)."""
     top_k: NonNegativeInt
     threshold: float = Field(ge=0.0, le=1.0)
+
+
+class FilterRequest(_Request):
+    filters: JsonObject
+    """Must hold ``user_id``, as for :class:`SearchRequest`."""
+    top_k: PositiveInt
 
 
 class FoundMemory(_Response):

@@ -100,12 +100,23 @@ class CompositeMemoryStore:
             return await second.search(query)
 
     async def copy_existing(self) -> CopyReport:
-        """Write every item the primary holds to the secondary (idempotent)."""
+        """Write every item the primary holds to the secondary (idempotent). Every
+        item is tried; if any failed, :class:`MemoryUnavailableError` says how many."""
         if not isinstance(self._primary, MemoryExport):
             raise TypeError(f"{type(self._primary).__name__} cannot export its items")
         items = await self._primary.export()
+        failed: list[MemoryUnavailableError] = []
         for item in items:
-            await self._secondary.add(item)
+            # One item the secondary refuses must not keep the rest from moving.
+            try:
+                await self._secondary.add(item)
+            except MemoryUnavailableError as exc:
+                failed.append(exc)
+        if failed:
+            raise MemoryUnavailableError(
+                f"{len(failed)} of {len(items)} items did not reach the new store "
+                f"(the first: {failed[0]})"
+            )
         return CopyReport(items=len(items))
 
 

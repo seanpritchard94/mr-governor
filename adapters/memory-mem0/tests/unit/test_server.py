@@ -97,3 +97,35 @@ def test_the_server_refuses_to_start_with_telemetry_on(
 def test_the_probe_fails_with_nothing_listening(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GOVERNOR_PORT", "9")
     assert healthcheck.main() == 1
+
+
+@pytest.mark.parametrize("body", [b"not json", b"\xff\xfe"])
+def test_a_body_that_is_not_json_is_a_400(mem0_http: httpx2.AsyncClient, body: bytes) -> None:
+    for path in ("/memories", "/search", "/memories/filter"):
+        response = asyncio.run(mem0_http.post(path, content=body))
+        assert response.status_code == 400, (path, response.text)
+
+
+def test_the_filter_route_lists_by_metadata_without_scores(mem0_http: httpx2.AsyncClient) -> None:
+    for content, tag in (("alpha", "a"), ("beta", "b")):
+        assert (
+            post(
+                mem0_http,
+                "/memories",
+                {
+                    **ADD,
+                    "messages": [{"role": "user", "content": content}],
+                    "metadata": {"tag": tag},
+                },
+            ).status_code
+            == 200
+        )
+    found = post(
+        mem0_http, "/memories/filter", {"filters": {"user_id": "u1", "tag": "b"}, "top_k": 5}
+    )
+    assert found.status_code == 200, found.text
+    assert [m["memory"] for m in found.json()["results"]] == ["beta"]
+    assert (
+        post(mem0_http, "/memories/filter", {"filters": {"tag": "b"}, "top_k": 5}).status_code
+        == 400
+    )
