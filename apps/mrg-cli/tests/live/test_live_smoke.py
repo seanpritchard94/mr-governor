@@ -316,7 +316,7 @@ def _trace(run_id: str) -> Json:
     tools = [s for s in spans if s.get("span_kind") == "TOOL"]
     llm = [s for s in spans if s.get("span_kind") == "LLM"]
 
-    def visit(span: Json) -> tuple[Any, Any]:
+    def visit(span: Json) -> tuple[Json, Json]:
         return span["attributes"].get(PHASE), span["attributes"].get(PhaseAttr.VISIT)
 
     def under_its_phase(tool: Json) -> bool:
