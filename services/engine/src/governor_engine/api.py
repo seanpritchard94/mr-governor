@@ -25,7 +25,7 @@
   with qualified names (:class:`~governor_core.policy.pinned.ToolListing`),
   listed with a catalog token, for ``mrg catalog approve`` to pin the
   targets the engine does not launch (plan 6.6). ``502`` when the gateway
-  cannot list; ``503`` without a domain.
+  cannot list; ``503`` without a domain or a shared gateway endpoint.
 - ``POST /v1/logs``: the gateway's access log, as an OTLP/HTTP protobuf
   logs export (plan 2.3), served only with an :class:`AccessLogReceiver`.
   The export must carry the receiver's key as its bearer token (``401``
@@ -57,6 +57,7 @@ from governor_core.engine.tokens import (
     TokenRefreshResponse,
     VisitTokens,
 )
+from governor_core.errors import ConfigurationError
 from governor_core.policy.pinned import ToolListing
 from governor_core.ports.credentials import JWKS_MAX_AGE_SECONDS, CredentialIssuer
 from governor_core.ports.run_store import EntryNotFoundError, RunStoreError, StoreTree
@@ -263,6 +264,8 @@ def build_app(
             return _error(503, "the engine has no domain configured")
         try:
             listed = await shared_tools()
+        except ConfigurationError as exc:
+            return _error(503, str(exc))
         except Exception as exc:
             # Any failure to list is the gateway's or the network's; approval
             # must not pin a partial listing.

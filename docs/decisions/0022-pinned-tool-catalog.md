@@ -46,7 +46,8 @@ never re-approves a third-party listing.
    equals the one a gateway session reads.
 4. **The engine reads the catalog at the start of every run** (a
    `PinnedCatalogSource`; the service's is a file, `GOVERNOR_TOOL_CATALOG`,
-   read once at start too so a bad file stops the engine). A re-approval
+   read once at start too, so a bad file, or one that does not approve the
+   domain's role tools and images, stops the engine). A re-approval
    takes effect at the next run without a restart. The run then:
    - fails before any launch if a role names a tool the catalog does not
      approve, or a tool server has no approved image;
@@ -60,7 +61,10 @@ never re-approves a third-party listing.
      approve several domains' images (the compose stack's does);
    - at the start of every phase visit, lists again and compares the
      third-party targets only, so a third-party tool changed after preflight
-     stops the run before the visit's worker sees it (the Phase 6 exit).
+     stops the run at the next visit (the Phase 6 exit). These checks read
+     the engine's own listing: a server that shows the engine the approved
+     tools and the worker other ones is not caught (see Consequences). A
+     tool listed twice is drift, whatever either copy says.
 5. **`mrg policy compile --catalog FILE`** fails (exit 1) if a compiled
    domain's role names a tool the catalog does not approve. Compile stays
    offline; without `--catalog` it checks the domain manifest as before, so
@@ -86,10 +90,15 @@ never re-approves a third-party listing.
   control.
 - The comparison costs one listing per run, plus one per visit when any
   target is third-party.
-- The guard-service option (compare every `tools/list` response at the MCP
-  guardrail hook, which spike S2 showed can see and rewrite listings) is not
-  built: 6.1's guard-service is not merged. The engine's comparison does
-  not depend on it.
+- **The engine compares its own listings, not the worker's.** A launched
+  server is pinned by digest, so its listings cannot differ; a live server
+  that answers each `tools/list` differently (the approved listing to the
+  engine's catalog token, an injected one to the worker's phase token) passes
+  every check here. Only a comparison of every response at the gateway
+  closes that: the guard-service option (the MCP guardrail hook, which spike
+  S2 showed can see and rewrite listings), not built because 6.1's
+  guard-service is not merged. Until then, a third-party target is trusted
+  not to answer adaptively.
 - Nothing in the stack is a live target yet: memory-service (Phase 4) and the
   third-party server (Phase 8) are the first, and should run `mrg catalog
   approve --live` (with `--first-party memory`) once the engine is up.

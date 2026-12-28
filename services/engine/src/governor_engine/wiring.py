@@ -19,7 +19,6 @@ from governor_core.errors import ConfigurationError
 from governor_core.events import EventBus
 from governor_core.fail_mode import FailMode
 from governor_core.model_catalog import ModelCatalog, default_model_catalog, load_model_catalog
-from governor_core.policy.pinned import PinnedCatalogSource, StaticPinnedCatalog
 from governor_core.ports.call_log import CALL_LOG_PORT, CallLog, CallLogWriter, InMemoryCallLog
 from governor_core.ports.credentials import (
     CREDENTIAL_ISSUER_PORT,
@@ -141,19 +140,14 @@ def _model_catalog(settings: EngineSettings) -> ModelCatalog:
         ) from exc
 
 
-def _tool_catalog(settings: EngineSettings, domain: DomainPack) -> PinnedCatalogSource:
-    """The pinned catalog's file, read once now so a bad one stops the engine at start."""
+def _tool_catalog(settings: EngineSettings) -> FilePinnedCatalog:
+    """The pinned catalog's file. A domain's roles name tools, so it always needs one."""
     if settings.tool_catalog is None:
-        launched = domain.engine_profile().tool_servers
-        if launched:
-            raise ConfigurationError(
-                f"the domain launches {list(launched)}: set GOVERNOR_TOOL_CATALOG to the "
-                "pinned tool catalog (mrg catalog approve)"
-            )
-        return StaticPinnedCatalog()
-    source = FilePinnedCatalog(Path(settings.tool_catalog))
-    source.read()
-    return source
+        raise ConfigurationError(
+            "a domain is configured: set GOVERNOR_TOOL_CATALOG to the pinned tool catalog "
+            "(mrg catalog approve)"
+        )
+    return FilePinnedCatalog(Path(settings.tool_catalog))
 
 
 def access_log_receiver(key_file: str, call_log: CallLog) -> AccessLogReceiver:
@@ -216,6 +210,7 @@ def wire(
     client = httpx2.AsyncClient(
         base_url=str(settings.worker_url).rstrip("/"), verify=_ssl_context(settings)
     )
+    catalog = _tool_catalog(settings)
     engine = WorkflowEngine(
         domain=domain,
         dispatcher=HttpPhaseDispatcher(client),
@@ -227,7 +222,7 @@ def wire(
         pricing=_model_catalog(settings),
         monitor=monitor,
         bus=bus,
-        catalog=_tool_catalog(settings, domain),
+        catalog=catalog,
         default_models=settings.models,
         gateway_mcp_url=settings.gateway_mcp_url,
         refresh_url=refresh_url,
@@ -235,6 +230,9 @@ def wire(
         token_ttl=timedelta(seconds=settings.token_ttl_seconds),
         engine_token_ttl=timedelta(seconds=settings.engine_token_ttl_seconds),
     )
+    # Read and checked once now, so a bad catalog, or one for another
+    # domain, stops the engine at start rather than failing every run.
+    engine.check_catalog(catalog.read())
     manager = RunManager(engine, bus, recorder, run_store)
 
     async def shutdown() -> None:

@@ -10,16 +10,26 @@ import pytest
 
 from governor_core.composition import Resolver
 from governor_core.errors import ConfigurationError
-from governor_core.policy.pinned import ToolListing
+from governor_core.policy.pinned import (
+    PinnedCatalog,
+    PinnedTarget,
+    TargetSource,
+    ToolListing,
+    Trust,
+    UnapprovedImageError,
+)
 from governor_core.ports.launcher import ImageRef
 from governor_core.types.tools import ToolSpec
 from governor_engine.api import build_app
 from governor_engine.catalog import FilePinnedCatalog
 from governor_engine.settings import EngineSettings
 from governor_engine.wiring import Registries, wire
-from governor_testkit.catalog import images_only, write_catalog
+from governor_example.tools import listing_server
+from governor_testkit.catalog import approve_kits, images_only, write_catalog
 
 NOTES = ImageRef(repository="mr-governor/example", digest="sha256:" + "0" * 64)
+NOTES_CATALOG = approve_kits({"notes": (listing_server(), NOTES)}).catalog
+"""The example domain's catalog, approved from its server's offline listing."""
 
 
 def settings(**extra: object) -> EngineSettings:
@@ -28,7 +38,16 @@ def settings(**extra: object) -> EngineSettings:
     )
 
 
-def test_a_domain_that_launches_tool_servers_needs_a_catalog() -> None:
+def test_a_catalog_for_another_domain_stops_the_engine_at_start(tmp_path: Path) -> None:
+    path = write_catalog(tmp_path / "catalog.json", images_only({"notes": NOTES}))
+    with pytest.raises(ConfigurationError, match="does not approve"):
+        wire(settings(tool_catalog=path), Resolver(), Registries())
+    path = write_catalog(tmp_path / "other.json", NOTES_CATALOG.without(["notes"]))
+    with pytest.raises(ConfigurationError, match="does not approve"):
+        wire(settings(tool_catalog=path), Resolver(), Registries())
+
+
+def test_a_domain_needs_a_catalog() -> None:
     with pytest.raises(ConfigurationError, match="GOVERNOR_TOOL_CATALOG"):
         wire(settings(), Resolver(), Registries())
 
@@ -83,8 +102,23 @@ def test_catalog_tools_without_a_domain_or_a_gateway() -> None:
 
 
 def test_the_wired_engine_serves_catalog_tools(tmp_path: Path) -> None:
-    path = write_catalog(tmp_path / "catalog.json", images_only({"notes": NOTES}))
+    path = write_catalog(tmp_path / "catalog.json", NOTES_CATALOG)
     service = wire(settings(tool_catalog=path), Resolver(), Registries())
     reply = get(service.app, "/catalog/tools")
-    # No shared endpoint configured: nothing beyond the launched targets to approve.
-    assert reply.status_code == 200 and reply.json() == {"tools": []}
+    # No shared endpoint configured: a refusal, never an empty listing that
+    # approval would read as "no live targets".
+    assert reply.status_code == 503 and "GOVERNOR_GATEWAY_MCP_URL" in reply.json()["error"]
+
+
+def test_a_catalog_with_no_image_for_a_tool_server_stops_the_engine(tmp_path: Path) -> None:
+    notes = NOTES_CATALOG.targets["notes"]
+    live = PinnedTarget.pin(
+        {t.name: ToolSpec(name=t.name, description=t.description, input_schema=t.input_schema)
+         for t in notes.tools},
+        source=TargetSource.LIVE,
+        trust=Trust.FIRST_PARTY,
+        approved_at=notes.approved_at,
+    )  # fmt: skip
+    path = write_catalog(tmp_path / "catalog.json", PinnedCatalog(targets={"notes": live}))
+    with pytest.raises(UnapprovedImageError, match="notes"):
+        wire(settings(tool_catalog=path), Resolver(), Registries())

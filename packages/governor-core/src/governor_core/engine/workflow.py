@@ -372,10 +372,14 @@ class WorkflowEngine:
         ``mrg catalog approve`` asks for this to pin the targets the engine
         does not launch. It lists with a catalog token for a fresh run id that
         names no run, so the token reaches no run's endpoint. Without a
-        shared endpoint (``gateway_mcp_url``) there is nothing to list.
+        shared endpoint (``gateway_mcp_url``) it raises
+        :class:`ConfigurationError`: an empty answer would read as "no live
+        targets" and make approval drop every approved one.
         """
         if self._gateway_mcp_url is None:
-            return ()
+            raise ConfigurationError(
+                "the engine has no shared gateway endpoint (GOVERNOR_GATEWAY_MCP_URL) to list"
+            )
         token = await self._tokens.catalog_token(run_id=f"mrg-catalog-{secrets.token_hex(16)}")
         async with self._sessions.open(self._gateway_mcp_url, token.token) as session:
             return await session.list_tools()
@@ -498,18 +502,27 @@ class WorkflowEngine:
                         ),
                     )
 
-    async def _pinned_catalog(self) -> PinnedCatalog:
-        """The pinned catalog, which must approve every tool a role names (plan 6.6).
+    def check_catalog(self, catalog: PinnedCatalog) -> None:
+        """Raise :class:`ConfigurationError` unless ``catalog`` can serve this domain's runs:
+        it approves every tool a role names and an image for every tool server.
 
-        Read again for every run, so a re-approval needs no engine restart.
+        Every run checks the catalog it reads; the composition root checks it
+        once at start too, so a catalog for another domain stops the engine.
         """
-        catalog = await self._catalog.load()
         unapproved = self._all_role_tools - catalog.names()
         if unapproved:
             raise ConfigurationError(
                 "roles name tools the pinned catalog does not approve: "
                 + ", ".join(sorted(str(t) for t in unapproved))
             )
+        for target in self._profile.tool_servers:
+            catalog.image(target)
+
+    async def _pinned_catalog(self) -> PinnedCatalog:
+        """The pinned catalog (plan 6.6), read again for every run, so a re-approval
+        needs no engine restart."""
+        catalog = await self._catalog.load()
+        self.check_catalog(catalog)
         return catalog
 
     async def _verify_catalog(self, run_id: str, endpoint: HttpUrl, pinned: PinnedCatalog) -> None:
@@ -543,8 +556,11 @@ class WorkflowEngine:
     async def _recheck_third_party(self, state: _RunState, endpoint: HttpUrl, visit: int) -> None:
         """Compare the third-party targets with the catalog again (architecture 7.2).
 
-        A third-party server may change a tool after preflight; the change
-        stops the run before the visit's worker is shown it.
+        A third-party server that changes a tool after preflight stops the
+        run at the next visit. The check reads the engine's own listing, not
+        the worker's: a server that answers the two differently is not caught
+        here, only by a comparison at the gateway (the guard-service MCP
+        hook, review queue 6.6 item 16).
         """
         pinned = state.catalog
         if pinned is None or not pinned.third_party():

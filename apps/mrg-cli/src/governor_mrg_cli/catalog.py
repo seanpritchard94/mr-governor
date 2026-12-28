@@ -203,7 +203,10 @@ def _live_targets(
     grouped: dict[str, dict[str, ToolSpec]] = {}
     for spec in listing:
         name = QualifiedTool.parse(spec.name)
-        grouped.setdefault(name.target, {})[name.tool] = spec
+        tools = grouped.setdefault(name.target, {})
+        if name.tool in tools:
+            raise ApprovalError(f"the gateway lists {name} twice")
+        tools[name.tool] = spec
     return {
         target: PinnedTarget.pin(
             tools,

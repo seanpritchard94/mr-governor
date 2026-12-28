@@ -209,6 +209,8 @@ class DriftKind(StrEnum):
     """In the snapshot, but not listed."""
     CHANGED = "changed"
     """Listed with a description or schema other than the approved one."""
+    REPEATED = "repeated"
+    """Listed more than once."""
 
 
 class ToolDrift(BaseModel):
@@ -288,14 +290,24 @@ class PinnedCatalog(BaseModel):
 
         With ``targets``, only those targets are compared. Without, every
         approved target is, and every listed tool of a target the catalog does
-        not approve is an addition.
+        not approve is an addition. A name listed twice is drift whatever
+        either copy says: the model would be shown both, and only one could
+        be compared.
         """
         live: dict[str, dict[str, ToolSpec]] = {}
+        repeated: set[QualifiedTool] = set()
         for spec in listing:
             name = QualifiedTool.parse(spec.name)
-            live.setdefault(name.target, {})[name.tool] = spec
+            served = live.setdefault(name.target, {})
+            if name.tool in served:
+                repeated.add(name)
+            served[name.tool] = spec
         names = sorted(set(targets) if targets is not None else set(self.targets) | set(live))
-        found: list[ToolDrift] = []
+        found: list[ToolDrift] = [
+            ToolDrift(tool=t, kind=DriftKind.REPEATED)
+            for t in sorted(repeated, key=str)
+            if t.target in names
+        ]
         for target in names:
             served = live.get(target, {})
             entry = self.targets.get(target)

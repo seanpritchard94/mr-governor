@@ -47,8 +47,10 @@ approve` writes (plan 6.6): the launcher starts each tool server only from
 the image digest it approves, preflight fails a run whose listed tools differ
 from it in any target, and the third-party targets are compared again at the
 start of every phase visit. The engine reads it at start and at every run's
-start; a domain that launches tool servers needs it. `GET /catalog/tools`
-lists the shared endpoint with a catalog token, for approval. `GOVERNOR_MODELS` binds tiers to model
+start; a configured domain needs it, and the engine refuses to start on one
+that does not approve the domain's role tools and tool-server images.
+`GET /catalog/tools` lists the shared endpoint with a catalog token, for
+approval (503 without `GOVERNOR_GATEWAY_MCP_URL`). `GOVERNOR_MODELS` binds tiers to model
 ids (a run's request may rebind them). The model catalog
 (`governor_core.model_catalog`) is the only price list: the core's default,
 or the file `GOVERNOR_MODEL_CATALOG` names. Before any paid call the engine

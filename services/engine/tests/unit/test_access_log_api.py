@@ -25,7 +25,8 @@ from governor_core.ports.launcher import ImageRef
 from governor_engine.api import MAX_EXPORT_BYTES
 from governor_engine.settings import EngineSettings
 from governor_engine.wiring import Registries, access_log_receiver, wire
-from governor_testkit.catalog import images_only, write_catalog
+from governor_example.tools import listing_server
+from governor_testkit.catalog import approve_kits, write_catalog
 from governor_testkit.stores import FakeCallLog
 
 KEY = "0123abcd" * 8
@@ -33,6 +34,8 @@ SUB = "run-1/phase-2"
 PROTOBUF = {"content-type": "application/x-protobuf"}
 
 NOTES = ImageRef(repository="mr-governor/example", digest="sha256:" + "0" * 64)
+NOTES_CATALOG = approve_kits({"notes": (listing_server(), NOTES)}).catalog
+"""The example domain's catalog, approved from its server's offline listing."""
 
 
 def _export(*calls: tuple[str, str, str]) -> bytes:
@@ -73,7 +76,7 @@ def _service(tmp_path: Path, log: InMemoryCallLog) -> httpx2.AsyncClient:
         {
             "domain": {"adapter": "example"},
             "worker_url": "https://worker.invalid",
-            "tool_catalog": write_catalog(tmp_path / "catalog.json", images_only({"notes": NOTES})),
+            "tool_catalog": write_catalog(tmp_path / "catalog.json", NOTES_CATALOG),
             "call_log": {"adapter": "test"},
             "access_log_key_file": str(key_file),
         }
@@ -164,7 +167,7 @@ def test_without_a_key_file_the_endpoint_is_not_served(tmp_path: Path) -> None:
         {
             "domain": {"adapter": "example"},
             "worker_url": "https://worker.invalid",
-            "tool_catalog": write_catalog(tmp_path / "catalog.json", images_only({"notes": NOTES})),
+            "tool_catalog": write_catalog(tmp_path / "catalog.json", NOTES_CATALOG),
         }
     )
     service = wire(settings, Resolver(), registries)

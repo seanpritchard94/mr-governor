@@ -50,8 +50,8 @@ class EngineSettings(GovernorSettings):
     """The pinned tool catalog file that ``mrg catalog approve`` writes (plan 6.6).
 
     It approves the image digest each launched tool server starts from and
-    every target's tools. Required when the domain launches tool servers;
-    without it a domain that launches none approves no tool at all.
+    every target's tools. Required whenever a domain is configured, and it
+    must approve the domain's role tools and tool-server images.
     """
     models: dict[str, str] = Field(default_factory=dict)
     """Model tier to model id, the default binding for every run."""

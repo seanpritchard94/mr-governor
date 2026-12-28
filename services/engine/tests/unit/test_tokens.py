@@ -35,8 +35,9 @@ from governor_core.ports.launcher import ImageRef
 from governor_engine.api import build_app
 from governor_engine.settings import EngineSettings
 from governor_engine.wiring import Registries, wire
+from governor_example.tools import listing_server
 from governor_identity_local import LocalCredentialIssuer, RotationPolicy
-from governor_testkit.catalog import images_only, write_catalog
+from governor_testkit.catalog import approve_kits, write_catalog
 from governor_testkit.credentials import FakeCredentialIssuer
 from governor_testkit.stores import FakeCallLog
 
@@ -45,6 +46,8 @@ SUB = "run-1/phase-3"
 RESAMPLE = QualifiedTool.parse("ds-tools/resample")
 
 NOTES = ImageRef(repository="mr-governor/example", digest="sha256:" + "0" * 64)
+NOTES_CATALOG = approve_kits({"notes": (listing_server(), NOTES)}).catalog
+"""The example domain's catalog, approved from its server's offline listing."""
 
 
 class Clock:
@@ -318,9 +321,7 @@ def test_the_engine_finds_the_local_issuer_and_serves_its_jwks(tmp_path: Path) -
             "domain": {"adapter": "example"},
             "worker_url": "https://worker.invalid",
             "public_url": "https://engine.invalid:8443/",
-            "tool_catalog": write_catalog(
-                tmp_path / "catalog" / "catalog.json", images_only({"notes": NOTES})
-            ),
+            "tool_catalog": write_catalog(tmp_path / "catalog" / "catalog.json", NOTES_CATALOG),
             "credential_issuer": {
                 "adapter": "local",
                 "options": {"key_dir": str(tmp_path), "issuer": ISS},

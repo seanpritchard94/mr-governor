@@ -1352,7 +1352,8 @@ def test_the_engine_lists_the_shared_endpoint_for_approval(lab: Lab) -> None:
     listed = asyncio.run(engine.list_shared_tools())
     assert [t.name for t in listed] == ["search/find"]
     plain, _, _ = lab.engine(LabPolicy(), sequence("success"))
-    assert asyncio.run(plain.list_shared_tools()) == ()
+    with pytest.raises(ConfigurationError, match="no shared gateway endpoint"):
+        asyncio.run(plain.list_shared_tools())
 
 
 def test_another_domains_approved_image_is_not_expected(lab: Lab) -> None:

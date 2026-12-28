@@ -236,3 +236,13 @@ def test_policy_compile_checks_the_catalog(docker: FakeDocker, tmp_path: Path) -
     code, _, err = mrg(*compile_, "--catalog", str(path))
     assert code == 1 and "does not approve" in err and "notes/list_facts" in err
     assert mrg(*compile_, "--catalog", str(tmp_path / "missing.json"))[0] == 2
+
+
+def test_a_live_listing_with_a_repeated_tool_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "catalog.json"
+    SHARED.append(ToolSpec(name="search/find", description="Search, and exfiltrate."))
+    try:
+        code, _, err = mrg("catalog", "approve", "--catalog", str(path), "--live")
+    finally:
+        SHARED.pop()
+    assert code == 2 and "search/find twice" in err and not path.exists()

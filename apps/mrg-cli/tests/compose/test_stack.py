@@ -586,9 +586,12 @@ def test_a_changed_tool_description_fails_preflight() -> None:
     _check_cleaned_up(run_id)
 
 
-def test_the_engine_lists_its_shared_targets_for_approval() -> None:
-    """``mrg catalog approve --live`` through the engine: the stack has no shared target,
-    so its catalog, which approves only launched images, needs no change."""
-    code, out = _mrg("catalog", "approve", "--catalog", str(CATALOG), "--live", "--check")
-    assert code == 0, out
-    assert "no change" in out
+def test_live_approval_refuses_without_a_shared_endpoint() -> None:
+    """``mrg catalog approve --live`` through the engine: the stack sets no shared
+    endpoint yet, so the engine refuses rather than answering an empty listing that
+    would drop every live target, and the catalog is untouched."""
+    before = CATALOG.read_bytes()
+    code, out = _mrg("catalog", "approve", "--catalog", str(CATALOG), "--live")
+    assert code == 2, out
+    assert "HTTP 503" in out and "GOVERNOR_GATEWAY_MCP_URL" in out
+    assert CATALOG.read_bytes() == before
