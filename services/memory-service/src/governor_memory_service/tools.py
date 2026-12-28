@@ -38,7 +38,7 @@ from typing import Any
 import mcp_types as types
 from pydantic import Field, ValidationError
 
-from governor_core.engine.tokens import engine_subject
+from governor_core.engine.tokens import engine_sub
 from governor_core.memory import (
     MAX_EVIDENCE_BYTES,
     MAX_MEMORY_CONTENT,
@@ -227,7 +227,7 @@ class MemoryTools:
     async def _remember(
         self, claims: MemoryClaims, scope: str, params: RememberParams
     ) -> ToolOutput:
-        if claims.sub != engine_subject(claims.run_id):
+        if claims.sub != engine_sub(claims.run_id):
             raise _Refused("Only the engine may write memories.", MemoryRefusal.FORBIDDEN)
         if not params.idempotency_key.startswith(f"{claims.run_id}/"):
             raise _Refused(

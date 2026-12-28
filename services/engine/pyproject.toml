@@ -26,7 +26,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["governor-testkit"]
+dev = ["governor-testkit", "types-protobuf>=6.30"]
 
 [tool.uv.sources]
 governor-gateway-agentgateway = { workspace = true }

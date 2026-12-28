@@ -20,14 +20,31 @@ the gateway does with what the domain's resolved policy model says:
 - the tool-call budget: a visit's ``sub`` gets its budget of calls and no
   more, and job-status calls are not counted.
 
+From 2.6 it is also the security suite's real-gateway half (plan 2.6):
+
+- token checks: an expired token, one not yet valid, the wrong audience or
+  issuer, a bad signature, a tampered payload and an unsigned token each get
+  HTTP 401, while the same hand-signed token with good claims is served;
+- the fake gateway agrees with the real one: the case table of
+  :mod:`governor_testkit.gateway.agreement` (every role against every
+  catalog tool, engine-only tools included, the ``deny`` overlay, and a tool
+  no ``tools/list`` advertised) runs through both, and they see the same;
+- token refresh against the gateway's own record: the engine's real run API
+  (``build_app`` with ``VisitTokens`` and the access-log receiver) runs in
+  process, the gateway exports its access log to it as in the compose stack,
+  and a visit's token is refused renewal once the gateway has recorded its
+  tool-call budget, once its deadline has passed (and the gateway refuses
+  the expired token too), and once the visit has finished.
+
 Tokens come from the engine's own issuer (``identity-local``, plan 2.1:
 RS256 with a ``kid``, architecture 7.1's claims and 2.1's subject shapes),
 with a key store made for the test, and the gateway verifies them against a
-JWKS file holding that issuer's keys. A token with no ``run_id``, which the
-issuer never mints, is signed by hand with a second published key. What this
-does not prove: the deployed configuration (2.3: TLS, the remote JWKS,
-routing to launched containers), token expiry and signature checks (2.6),
-and network isolation (2.5).
+JWKS file holding that issuer's keys. Tokens with claim shapes the issuer
+never mints (no ``run_id``, a past ``exp``, another audience) are signed by
+hand with a second published key. What this does not prove: the deployed
+configuration (TLS, the remote JWKS, routing to launched containers, the
+tool server's visit fence) and network isolation, which the compose layer's
+security tests cover (``apps/mrg-cli/tests/compose/test_security.py``).
 
 Run with ``make policy-test`` (needs Docker); skipped unless ``MRG_POLICY=1``.
 """
@@ -58,31 +75,37 @@ import yaml
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from jwt.algorithms import RSAAlgorithm
-from mcp.server import Server
-from mcp.server.context import ServerRequestContext
-from mcp_types import (
-    CallToolRequestParams,
-    CallToolResult,
-    ListToolsResult,
-    PaginatedRequestParams,
-    TextContent,
-    Tool,
-)
 
 from governor_core.engine import resolve_domain
-from governor_core.engine.tokens import ENGINE_AUDIENCE, PHASE_AUDIENCE
+from governor_core.engine.tokens import ENGINE_AUDIENCE, PHASE_AUDIENCE, VisitTokens
 from governor_core.lifecycle.loader import ResolvedLifecycle
+from governor_core.lifecycle.schema import Budgets
 from governor_core.policy.model import CATALOG_ROLE, PolicyModel, RoleKind
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.credentials import TokenRequest
 from governor_core.ports.domain import DOMAIN_PORT
 from governor_core.registry import Registry
+from governor_engine.api import build_app
+from governor_engine.wiring import access_log_receiver
 from governor_gateway_agentgateway import POLICIES_FILE, AgentgatewayPolicyCompiler
+from governor_gateway_agentgateway.call_log import AccessLogCallLog
 from governor_identity_local.issuer import LocalCredentialIssuer
 from governor_identity_local.rotation import RotationPolicy
 from governor_launcher_docker.gateway import run_endpoint_path
 from governor_mcp_kit.protocol import JOB_STATUS_TOOL
 from governor_mrg_cli.policy import DEFAULT_OUT, compile_domain
+from governor_testkit.gateway.agreement import (
+    UNKNOWN_ROLE,
+    AuthorizationCase,
+    Grant,
+    Observation,
+    Verdict,
+    authorization_cases,
+    catalog_stub,
+    expected_observation,
+    observe_fake,
+    served_answer,
+)
 from governor_testkit.gateway.http import serve_asgi
 
 pytestmark = [
@@ -99,7 +122,6 @@ RUNS = ("run-a", "run-b")
 ISSUER = "https://engine:8443"
 """The engine's issuer in the compose stack (plan 2.1)."""
 RAW_KID = "policy-suite-raw"
-UNKNOWN_ROLE = "nobody.at-all"
 SHARED_TARGET = "shared"
 SHARED_TOOL = QualifiedTool(target=SHARED_TARGET, tool="ping")
 PROTOCOL_VERSION = "2025-06-18"
@@ -175,44 +197,47 @@ class Signer:
 
     def _raw(self, role: str) -> str:
         """A token with no ``run_id`` claim, which the issuer never mints."""
+        return self.forge(role, sub="no-run/phase-1", run_id=None)
+
+    def forge(
+        self,
+        role: str,
+        *,
+        run_id: str | None = "run-a",
+        sub: str | None = None,
+        key: rsa.RSAPrivateKey | None = None,
+        kid: str = RAW_KID,
+        algorithm: str = "RS256",
+        **claims: Json,
+    ) -> str:
+        """A hand-signed token: good claims for ``role`` on ``run_id``, less ``claims``.
+
+        Signed with the second published key unless ``key`` names another;
+        a claim given as ``None`` is left out.
+        """
         now = int(time.time())
-        claims: dict[str, Json] = {
+        body: dict[str, Json] = {
             "iss": ISSUER,
             "aud": list(PHASE_AUDIENCE),
-            "sub": "no-run/phase-1",
+            "sub": sub or f"{run_id}/phase-{next(self._visits)}",
+            "run_id": run_id,
             "role": role,
             "deny": [],
             "iat": now,
+            "nbf": now,
             "exp": now + 600,
             "jti": uuid.uuid4().hex,
         }
-        pem = self.raw_key.private_bytes(
+        body.update(claims)
+        body = {name: value for name, value in body.items() if value is not None}
+        if algorithm == "none":
+            return jwt.encode(body, "", algorithm="none", headers={"kid": kid})
+        pem = (key or self.raw_key).private_bytes(
             serialization.Encoding.PEM,
             serialization.PrivateFormat.PKCS8,
             serialization.NoEncryption(),
         )
-        return jwt.encode(claims, pem, algorithm="RS256", headers={"kid": RAW_KID})
-
-
-# ----- stub targets --------------------------------------------------------------
-
-
-def stub_server(run_id: str, target: str, tools: list[str]) -> Server[Any]:
-    """An MCP server that serves ``tools`` and answers each call with its run and name."""
-
-    async def list_tools(
-        ctx: ServerRequestContext[Any, Any], params: PaginatedRequestParams | None
-    ) -> ListToolsResult:
-        schema = {"type": "object", "additionalProperties": True}
-        return ListToolsResult(tools=[Tool(name=t, input_schema=schema) for t in sorted(tools)])
-
-    async def call_tool(
-        ctx: ServerRequestContext[Any, Any], params: CallToolRequestParams
-    ) -> CallToolResult:
-        answer = json.dumps({"run": run_id, "target": target, "tool": params.name})
-        return CallToolResult(content=[TextContent(type="text", text=answer)])
-
-    return Server(f"{target}-{run_id}", on_list_tools=list_tools, on_call_tool=call_tool)
+        return jwt.encode(body, pem, algorithm=algorithm, headers={"kid": kid})
 
 
 # ----- a raw MCP client --------------------------------------------------------------
@@ -393,78 +418,102 @@ def gateway_image() -> str:
     return GATEWAY_IMAGE
 
 
+def _checked_in_policy(domain_name: str) -> tuple[Json, ResolvedLifecycle]:
+    """The domain's checked-in compiled policy, required current, and its resolved lifecycle."""
+    domain = Registry(DOMAIN_PORT).create(domain_name)
+    checked_in = POLICY_DIR / domain.name / POLICIES_FILE
+    compiled = compile_domain(domain, AgentgatewayPolicyCompiler()).files[POLICIES_FILE]
+    assert checked_in.read_text("utf-8") == compiled, "stale: run `make policy` first"
+    return yaml.safe_load(checked_in.read_text("utf-8")), resolve_domain(domain)
+
+
+def _signer(resolved: ResolvedLifecycle, key_dir: Path) -> Signer:
+    engine_roles = frozenset(
+        name for name, role in resolved.policy.roles.items() if role.kind is RoleKind.ENGINE
+    )
+    return Signer(key_dir, engine_roles)
+
+
+def _serve_stubs(stack: ExitStack, resolved: ResolvedLifecycle) -> dict[str, dict[str, str]]:
+    """A stub per catalog target for each of ``RUNS``: run -> target -> URL the gateway dials."""
+    targets = sorted({tool.target for tool in resolved.policy.catalog})
+    endpoints: dict[str, dict[str, str]] = {}
+    for run in RUNS:
+        endpoints[run] = {}
+        for target in targets:
+            tools = [t.tool for t in resolved.policy.catalog if t.target == target]
+            url = stack.enter_context(
+                serve_asgi(
+                    catalog_stub(run, target, tools).streamable_http_app(
+                        streamable_http_path="/mcp", host="0.0.0.0"
+                    ),
+                    name=f"{target} stub for {run}",
+                    host="0.0.0.0",  # the gateway container dials in
+                )
+            )
+            endpoints[run][target] = _container_url(url)
+    return endpoints
+
+
+def _serve_shared(stack: ExitStack) -> str:
+    url = stack.enter_context(
+        serve_asgi(
+            catalog_stub("shared", SHARED_TARGET, [SHARED_TOOL.tool]).streamable_http_app(
+                streamable_http_path="/mcp", host="0.0.0.0"
+            ),
+            name="shared stub",
+            host="0.0.0.0",
+        )
+    )
+    return _container_url(url)
+
+
+def _start_gateway(
+    stack: ExitStack, image: str, work: Path, config: Json, files: dict[str, str]
+) -> tuple[str, httpx2.Client]:
+    """Run agentgateway on ``config`` with ``files`` beside it; its MCP base URL and a client."""
+    (work / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
+    for name, text in files.items():
+        (work / name).write_text(text)
+    # The gateway runs as its own user (65532): on a Linux host it must be
+    # able to enter the directory, which pytest creates as 0700.
+    work.chmod(0o755)
+    for name in ("config.yaml", *files):
+        (work / name).chmod(0o644)
+    container = _docker(
+        "run",
+        "--detach",
+        "--add-host",
+        f"{HOST_ALIAS}:host-gateway",
+        "--volume",
+        f"{work}:/gateway:ro",
+        "--publish",
+        "127.0.0.1::3000",
+        "--publish",
+        "127.0.0.1::15021",
+        image,
+    )
+    stack.callback(_docker, "rm", "--force", container)
+    http = stack.enter_context(httpx2.Client(timeout=20))
+    _wait_ready(http, container)
+    return f"http://127.0.0.1:{_published(container, 3000)}", http
+
+
 @pytest.fixture(scope="module", params=DOMAINS)
 def gw(
     request: pytest.FixtureRequest, gateway_image: str, tmp_path_factory: pytest.TempPathFactory
 ) -> Iterator[Gateway]:
     domain_name: str = request.param
-    domain = Registry(DOMAIN_PORT).create(domain_name)
-    checked_in = POLICY_DIR / domain.name / POLICIES_FILE
-    compiled = compile_domain(domain, AgentgatewayPolicyCompiler()).files[POLICIES_FILE]
-    assert checked_in.read_text("utf-8") == compiled, "stale: run `make policy` first"
-    resolved = resolve_domain(domain)
-    targets = sorted({tool.target for tool in resolved.policy.catalog})
-
-    work = tmp_path_factory.mktemp(f"policy-{domain.name}")
-    engine_roles = frozenset(
-        name for name, role in resolved.policy.roles.items() if role.kind is RoleKind.ENGINE
-    )
-    signer = Signer(tmp_path_factory.mktemp(f"keys-{domain.name}"), engine_roles)
+    policies, resolved = _checked_in_policy(domain_name)
+    signer = _signer(resolved, tmp_path_factory.mktemp(f"keys-{domain_name}"))
     with ExitStack() as stack:
-        endpoints: dict[str, dict[str, str]] = {}
-        for run in RUNS:
-            endpoints[run] = {}
-            for target in targets:
-                tools = [t.tool for t in resolved.policy.catalog if t.target == target]
-                url = stack.enter_context(
-                    serve_asgi(
-                        stub_server(run, target, tools).streamable_http_app(
-                            streamable_http_path="/mcp", host="0.0.0.0"
-                        ),
-                        name=f"{target} stub for {run}",
-                        host="0.0.0.0",  # the gateway container dials in
-                    )
-                )
-                endpoints[run][target] = _container_url(url)
-        shared = stack.enter_context(
-            serve_asgi(
-                stub_server("shared", SHARED_TARGET, [SHARED_TOOL.tool]).streamable_http_app(
-                    streamable_http_path="/mcp", host="0.0.0.0"
-                ),
-                name="shared stub",
-                host="0.0.0.0",
-            )
+        endpoints = _serve_stubs(stack, resolved)
+        config = gateway_config(policies, endpoints, _serve_shared(stack))
+        work = tmp_path_factory.mktemp(f"policy-{domain_name}")
+        base, http = _start_gateway(
+            stack, gateway_image, work, config, {"jwks.json": signer.jwks()}
         )
-        config = gateway_config(
-            yaml.safe_load(checked_in.read_text("utf-8")), endpoints, _container_url(shared)
-        )
-        (work / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
-        (work / "jwks.json").write_text(signer.jwks())
-        # The gateway runs as its own user (65532): on a Linux host it must be
-        # able to enter the directory, which pytest creates as 0700.
-        work.chmod(0o755)
-        for name in ("config.yaml", "jwks.json"):
-            (work / name).chmod(0o644)
-
-        container = _docker(
-            "run",
-            "--detach",
-            "--add-host",
-            f"{HOST_ALIAS}:host-gateway",
-            "--volume",
-            f"{work}:/gateway:ro",
-            "--publish",
-            "127.0.0.1::3000",
-            "--publish",
-            "127.0.0.1::15021",
-            gateway_image,
-        )
-        stack.callback(_docker, "rm", "--force", container)
-        http = stack.enter_context(httpx2.Client(timeout=20))
-        _wait_ready(http, container)
-        yield Gateway(
-            domain.name, resolved, signer, f"http://127.0.0.1:{_published(container, 3000)}", http
-        )
+        yield Gateway(domain_name, resolved, signer, base, http)
 
 
 def _container_url(host_url: str) -> str:
@@ -498,7 +547,7 @@ def _served(reply: Reply, gw: Gateway, tool: QualifiedTool, run_id: str = "run-a
     if reply.status != 200 or reply.result is None or reply.result.get("isError"):
         return False
     answer = json.loads(reply.result["content"][0]["text"])
-    return bool(answer == {"run": run_id, "target": tool.target, "tool": tool.tool})
+    return bool(answer == served_answer(run_id, tool))
 
 
 def _refused_by_role(reply: Reply) -> bool:
@@ -634,3 +683,265 @@ def test_a_visit_gets_its_tool_call_budget_and_no_more(gw: Gateway) -> None:
         assert _served(gw.open(name).call(wire(tool)), gw, tool)
         checked += 1
     assert checked, "some role has a tool-call budget"
+
+
+# ----- the security suite's token checks (plan 2.6) -------------------------------------
+
+
+def _initialize_status(gw: Gateway, token: str, run_id: str = "run-a") -> int:
+    return Session(gw.http, f"{gw.base}/runs/{run_id}/mcp", token).initialize().status
+
+
+def test_a_bad_token_gets_401_before_any_mcp_handling(gw: Gateway) -> None:
+    role = next(r for r in gw.policy.roles.values() if r.kind is RoleKind.AGENT and r.tools)
+    stranger = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    now = int(time.time())
+    good = gw.signer.forge(role.name)
+    header, payload, signature = good.split(".")
+    claims = json.loads(jwt.utils.base64url_decode(payload))
+    claims["role"] = next(r for r in gw.policy.roles.values() if r.kind is RoleKind.ENGINE).name
+    tampered = ".".join(
+        [header, jwt.utils.base64url_encode(json.dumps(claims).encode()).decode(), signature]
+    )
+    bad = {
+        "expired": gw.signer.forge(role.name, iat=now - 1200, nbf=now - 1200, exp=now - 600),
+        "not yet valid": gw.signer.forge(role.name, nbf=now + 600, exp=now + 1200),
+        "no expiry": gw.signer.forge(role.name, exp=None),
+        "wrong audience": gw.signer.forge(role.name, aud=["llm-gateway"]),
+        "no audience": gw.signer.forge(role.name, aud=None),
+        "wrong issuer": gw.signer.forge(role.name, iss="https://elsewhere:8443"),
+        "bad signature": gw.signer.forge(role.name, key=stranger),
+        "unpublished kid": gw.signer.forge(role.name, key=stranger, kid="not-published"),
+        "tampered payload": tampered,
+        "unsigned": gw.signer.forge(role.name, algorithm="none"),
+    }
+    # The same hand-signed token with good claims is served, so each 401 is the
+    # one claim's doing.
+    assert _initialize_status(gw, good) == 200
+    assert {name: _initialize_status(gw, token) for name, token in bad.items()} == dict.fromkeys(
+        bad, 401
+    )
+
+
+def test_the_gateway_allows_60_seconds_of_clock_skew(gw: Gateway) -> None:
+    """Measured on v1.8.1: ``exp`` and ``nbf`` are checked with the ``jsonwebtoken``
+    crate's default 60 s leeway, which ``jwtAuth`` cannot change. A token is taken
+    until a minute after it expires (decision record 0020). Pinned here so a
+    gateway upgrade that changes it is noticed."""
+    role = next(r for r in gw.policy.roles.values() if r.kind is RoleKind.AGENT and r.tools)
+    now = int(time.time())
+    statuses = {
+        "50 s past exp": _initialize_status(gw, gw.signer.forge(role.name, exp=now - 50)),
+        "70 s past exp": _initialize_status(gw, gw.signer.forge(role.name, exp=now - 70)),
+        "nbf in 50 s": _initialize_status(gw, gw.signer.forge(role.name, nbf=now + 50)),
+        "nbf in 70 s": _initialize_status(gw, gw.signer.forge(role.name, nbf=now + 70)),
+    }
+    assert statuses == {
+        "50 s past exp": 200,
+        "70 s past exp": 401,
+        "nbf in 50 s": 200,
+        "nbf in 70 s": 401,
+    }
+
+
+def test_a_tool_tools_list_did_not_advertise_is_refused(gw: Gateway) -> None:
+    for role in sorted(gw.policy.roles.values(), key=lambda r: r.name):
+        session = gw.open(role.name)
+        listed = session.list_tools()
+        targets = sorted({t.target for t in gw.policy.catalog})
+        unlisted = [f"{target}_not_a_tool" for target in targets]
+        unlisted += sorted(wire(t) for t in gw.policy.catalog if wire(t) not in listed)[:5]
+        for name in unlisted:
+            assert name not in listed
+            assert _refused_by_role(gw.open(role.name).call(name)), (role.name, name)
+
+
+def _observe_real(gw: Gateway, cases: list[AuthorizationCase]) -> Observation:
+    """The case table through the real gateway: a fresh visit for every call, so no
+    tool-call budget runs out mid-table."""
+    grants = sorted({case.grant for case in cases}, key=str)
+
+    def listing(grant: Grant) -> frozenset[QualifiedTool]:
+        names = gw.open(grant.role, deny=grant.deny_claim()).list_tools()
+        return frozenset(
+            QualifiedTool(target=n.split("_", 1)[0], tool=n.split("_", 1)[1]) for n in names
+        )
+
+    def verdict(case: AuthorizationCase) -> Verdict:
+        reply = gw.open(case.grant.role, deny=case.grant.deny_claim()).call(wire(case.tool))
+        if _served(reply, gw, case.tool):
+            return Verdict.SERVED
+        assert _refused_by_role(reply), f"{case}: HTTP {reply.status} {reply.text[:200]}"
+        return Verdict.REFUSED
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        listed = dict(zip(grants, pool.map(listing, grants), strict=True))
+        verdicts = dict(zip(cases, pool.map(verdict, cases), strict=True))
+    return Observation(listed, verdicts)
+
+
+def test_the_fake_gateway_agrees_with_the_real_one(gw: Gateway) -> None:
+    """Plan 2.6: on the cases the fake models (roles, deny, engine-only tools, an
+    unadvertised tool), the fake gateway and agentgateway see the same."""
+    assert all("_" not in t.target for t in gw.policy.catalog), "target names split on '_'"
+    cases = authorization_cases(gw.policy)
+    real = _observe_real(gw, cases)
+    fake = asyncio.run(observe_fake(gw.policy, cases))
+    assert real.differences(fake) == []
+    assert expected_observation(gw.policy, cases).differences(real) == []
+
+
+# ----- token refresh against the gateway's record (plan 2.6) -----------------------------
+
+REFRESH_DOMAIN = "example"
+ACCESS_LOG_KEY = secrets.token_hex(32)
+
+
+@dataclass
+class EngineGateway:
+    """The real gateway exporting its access log to the engine's real run API, in process."""
+
+    gateway: Gateway
+    tokens: VisitTokens
+    call_log: AccessLogCallLog
+    engine: str
+
+    def open_visit(
+        self, role: str, *, budgets: Budgets, deadline_in: float | None = None
+    ) -> tuple[str, str]:
+        """Open a visit as the engine does; its ``sub`` and first token."""
+        sub = f"run-a/phase-{uuid.uuid4().hex[:8]}"
+        deadline = None
+        if deadline_in is not None:
+            deadline = self.tokens.clock() + timedelta(seconds=deadline_in)
+        issued = asyncio.run(
+            self.tokens.open(
+                run_id="run-a",
+                sub=sub,
+                role=role,
+                deny=frozenset(),
+                mem_scope=None,
+                deadline=deadline,
+                budgets=budgets,
+            )
+        )
+        return sub, issued.token.get_secret_value()
+
+    def refresh(self, token: str) -> httpx2.Response:
+        return self.gateway.http.post(
+            f"{self.engine}/tokens/refresh", headers={"authorization": f"Bearer {token}"}
+        )
+
+    def wait_for_records(self, sub: str, count: int, timeout: float = 30.0) -> None:
+        """Until the gateway's export has brought ``count`` records of ``sub`` to the engine."""
+        deadline = time.monotonic() + timeout
+        while len(asyncio.run(self.call_log.records(sub))) < count:
+            assert time.monotonic() < deadline, f"the gateway exported no {count} records of {sub}"
+            time.sleep(0.2)
+
+
+def _access_log_policy(engine_port: int) -> Json:
+    """The stack's access-log block (infra/agentgateway/config.yaml), exporting to the
+    in-process engine over plain HTTP with the same key check."""
+    deployed = yaml.safe_load((GATEWAY_BUILD / "config.yaml").read_text("utf-8"))
+    access_log = deployed["frontendPolicies"]["accessLog"]
+    access_log["otlp"] = {
+        "host": f"{HOST_ALIAS}:{engine_port}",
+        "protocol": "http",
+        "path": "/v1/logs",
+        "policies": {"backendAuth": {"key": {"value": {"file": "/gateway/access-log.key"}}}},
+    }
+    return {"accessLog": access_log}
+
+
+@pytest.fixture(scope="module")
+def engine_gw(
+    gateway_image: str, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[EngineGateway]:
+    policies, resolved = _checked_in_policy(REFRESH_DOMAIN)
+    signer = _signer(resolved, tmp_path_factory.mktemp("keys-refresh"))
+    work = tmp_path_factory.mktemp("refresh")
+    key_file = tmp_path_factory.mktemp("engine") / "access-log.key"
+    key_file.write_text(ACCESS_LOG_KEY)
+    call_log = AccessLogCallLog(tmp_path_factory.mktemp("call-log") / "calls.jsonl")
+    tokens = VisitTokens(signer.issuer, call_log)
+    app = build_app(
+        None,
+        issuer=signer.issuer,
+        tokens=tokens,
+        access_log=access_log_receiver(str(key_file), call_log),
+    )
+    with ExitStack() as stack:
+        stack.callback(call_log.close)
+        engine = stack.enter_context(serve_asgi(app, name="engine run API", host="0.0.0.0"))
+        config = gateway_config(policies, _serve_stubs(stack, resolved), _serve_shared(stack))
+        config["frontendPolicies"] = _access_log_policy(int(engine.rsplit(":", 1)[1]))
+        base, http = _start_gateway(
+            stack,
+            gateway_image,
+            work,
+            config,
+            {"jwks.json": signer.jwks(), "access-log.key": ACCESS_LOG_KEY},
+        )
+        gateway = Gateway(REFRESH_DOMAIN, resolved, signer, base, http)
+        yield EngineGateway(gateway, tokens, call_log, engine)
+
+
+def _collect_tool(eg: EngineGateway) -> tuple[str, QualifiedTool]:
+    role = next(r for r in eg.gateway.policy.roles.values() if r.kind is RoleKind.AGENT and r.tools)
+    return role.name, min(role.tools, key=str)
+
+
+def test_a_refresh_within_budget_renews_a_token_the_gateway_takes(engine_gw: EngineGateway) -> None:
+    role, tool = _collect_tool(engine_gw)
+    sub, token = engine_gw.open_visit(role, budgets=Budgets(tool_calls=3))
+    assert _served(engine_gw.gateway.session(token).call(wire(tool)), engine_gw.gateway, tool)
+    engine_gw.wait_for_records(sub, 1)
+    renewed = engine_gw.refresh(token)
+    assert renewed.status_code == 200, renewed.text
+    fresh = renewed.json()["token"]
+    assert fresh != token
+    assert _served(engine_gw.gateway.session(fresh).call(wire(tool)), engine_gw.gateway, tool)
+
+
+def test_a_refresh_after_the_gateway_recorded_the_budget_is_refused(
+    engine_gw: EngineGateway,
+) -> None:
+    role, tool = _collect_tool(engine_gw)
+    sub, token = engine_gw.open_visit(role, budgets=Budgets(tool_calls=2))
+    session = engine_gw.gateway.session(token)
+    for _ in range(2):
+        assert _served(session.call(wire(tool)), engine_gw.gateway, tool)
+    # The engine learns of the calls only from the gateway's access log.
+    engine_gw.wait_for_records(sub, 2)
+    refused = engine_gw.refresh(token)
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["reason"] == "budget_spent"
+    assert refused.json()["dimension"] == "tool_calls"
+
+
+def test_a_refresh_after_the_deadline_is_refused(engine_gw: EngineGateway) -> None:
+    role, tool = _collect_tool(engine_gw)
+    _, token = engine_gw.open_visit(role, budgets=Budgets(), deadline_in=3)
+    session = engine_gw.gateway.session(token)
+    assert _served(session.call(wire(tool)), engine_gw.gateway, tool)
+    time.sleep(4)
+    # The token never outlives the deadline (record 0011), so the engine
+    # refuses it as expired. The gateway takes it for its 60 s leeway more
+    # (test_the_gateway_allows_60_seconds_of_clock_skew); the visit fence
+    # refuses it once the engine has closed the visit.
+    refused = engine_gw.refresh(token)
+    assert refused.status_code == 401, refused.text
+
+
+def test_a_finished_visits_token_is_never_renewed(engine_gw: EngineGateway) -> None:
+    role, tool = _collect_tool(engine_gw)
+    sub, token = engine_gw.open_visit(role, budgets=Budgets(tool_calls=5))
+    engine_gw.tokens.close(sub)
+    refused = engine_gw.refresh(token)
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["reason"] == "visit_closed"
+    # Until it expires the gateway still takes it: a JWT carries no visit
+    # state. The tool server's visit fence is what refuses it (the compose
+    # layer's security tests show that through the deployed stack).
+    assert _served(engine_gw.gateway.session(token).call(wire(tool)), engine_gw.gateway, tool)

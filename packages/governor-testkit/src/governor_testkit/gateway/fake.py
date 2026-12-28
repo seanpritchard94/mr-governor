@@ -274,7 +274,12 @@ class FakeToolSession:
     async def call_tool(self, call: ToolCall) -> ToolResult:
         tool = qualified_name(call.name)
         self.calls.append(call)
-        result = await self._call(tool, call.arguments, job_status=False)
+        # Marked by name, as the real gateway's access log is
+        # (governor_gateway_agentgateway.call_record): a client polling over
+        # HTTP sends each poll as a call of its own.
+        result = await self._call(
+            tool, call.arguments, job_status=tool.tool == self._gateway._jobs.status_tool
+        )
         handle = self._gateway._jobs.handle(result)
         if handle is None:
             return result

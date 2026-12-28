@@ -167,4 +167,5 @@ markers = [
     "contract: a port contract suite (set automatically for tests under tests/contract/)",
     "compose: runs against the compose stack (make stack-up, then make stack-test)",
     "policy: the compiled gateway policy in a real agentgateway container (make policy-test)",
+    "live: one run on a live model through the compose stack (make live-smoke)",
 ]

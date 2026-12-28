@@ -1,0 +1,23 @@
+# The LLM listener's models for the compose stack's default upstream: the
+# mock provider (plan 3.6), inserted under llm: by render-config.sh. Comment
+# lines are dropped when it is inserted.
+models:
+  # Every catalog model the worker may ask for (llm-anthropic's catalog),
+  # sent to the mock provider.
+  - name: "claude-*"
+    provider: anthropic
+    params:
+      baseUrl: https://mock-llm:8443/v1
+      apiKey: $ANTHROPIC_API_KEY
+    backendTLS:
+      root: /certs/ca/ca.crt
+  # OpenAI's Chat Completions protocol (plan 3.6): the mock answers it from
+  # the same script. The gateway sends this key as a bearer token, so it is
+  # a separate variable from the Anthropic key.
+  - name: "gpt-*"
+    provider: openai
+    params:
+      baseUrl: https://mock-llm:8443/v1
+      apiKey: $OPENAI_API_KEY
+    backendTLS:
+      root: /certs/ca/ca.crt

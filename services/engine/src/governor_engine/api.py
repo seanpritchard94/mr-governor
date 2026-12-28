@@ -21,14 +21,23 @@
   token (plan 2.1). ``200`` with ``{"token", "expires_at"}``; ``401`` for a
   missing, unknown or expired token; ``403`` with a ``reason`` when the
   visit has ended, its deadline has passed or its budget is spent.
+- ``POST /v1/logs``: the gateway's access log, as an OTLP/HTTP protobuf
+  logs export (plan 2.3), served only with an :class:`AccessLogReceiver`.
+  The export must carry the receiver's key as its bearer token (``401``
+  otherwise), be ``application/x-protobuf`` (``415``) and fit in
+  ``MAX_EXPORT_BYTES`` (``413``); ``400`` when it does not decode; ``200``
+  with an empty export response once its calls are recorded.
 
 Served over HTTPS when the settings name a certificate (architecture 9).
 """
 
 from __future__ import annotations
 
+import hmac
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 
 from pydantic import SecretStr, TypeAdapter, ValidationError
 from sse_starlette import EventSourceResponse, ServerSentEvent
@@ -54,7 +63,26 @@ from governor_engine.runs import (
     UnknownRunError,
 )
 
-__all__ = ["build_app"]
+__all__ = ["MAX_EXPORT_BYTES", "AccessLogReceiver", "build_app"]
+
+MAX_EXPORT_BYTES = 8 * 1024 * 1024
+"""The largest access-log export the engine takes (the gateway batches its records)."""
+_PROTOBUF = "application/x-protobuf"
+
+
+@dataclass(frozen=True, slots=True)
+class AccessLogReceiver:
+    """Where ``POST /v1/logs`` sends the gateway's exports, and the key they must carry.
+
+    ``ingest`` records one export's calls and returns how many it recorded;
+    it raises ``ValueError`` for a body that is not an export.
+    """
+
+    key: SecretStr
+    ingest: Callable[[bytes], int]
+
+
+_log = logging.getLogger(__name__)
 
 _RUN_ID: TypeAdapter[str] = TypeAdapter(RunId)
 _UNAUTHENTICATED = frozenset({RefreshRefusal.UNKNOWN_TOKEN, RefreshRefusal.EXPIRED})
@@ -76,11 +104,13 @@ def build_app(
     on_shutdown: Callable[[], Awaitable[None]] | None = None,
     issuer: CredentialIssuer | None = None,
     tokens: VisitTokens | None = None,
+    access_log: AccessLogReceiver | None = None,
 ) -> Starlette:
     """The API over ``manager``; ``None`` serves only health and answers 503 elsewhere.
 
     ``issuer`` serves the JWKS and ``tokens`` the refresh endpoint; each
-    answers 503 without one.
+    answers 503 without one. ``access_log`` serves ``POST /v1/logs``, which
+    is not routed without one.
     """
 
     async def healthz(request: Request) -> Response:
@@ -220,6 +250,52 @@ def build_app(
             headers={"Cache-Control": "no-store"},
         )
 
+    async def access_logs(request: Request) -> Response:
+        assert access_log is not None  # routed only with one
+        header = request.headers.get("authorization", "")
+        presented = header[len(_BEARER) :].strip() if header.lower().startswith(_BEARER) else ""
+        expected = access_log.key.get_secret_value()
+        # Every refusal is logged: a refused export is gateway record the call
+        # log never sees, so it must not pass silently.
+        if not presented or not hmac.compare_digest(presented.encode(), expected.encode()):
+            _log.warning("Refused an access-log export: no valid key")
+            return _unauthenticated("the access-log key is required")
+        media = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if media != _PROTOBUF:
+            _log.warning("Refused an access-log export: content type %r", media)
+            return _error(415, f"an OTLP export must be {_PROTOBUF}")
+        declared = request.headers.get("content-length")
+        if declared is not None and declared.isdigit() and int(declared) > MAX_EXPORT_BYTES:
+            _log.warning("Refused an access-log export of %s bytes", declared)
+            return _error(413, "the export is too large")
+        body = bytearray()
+        async for chunk in request.stream():
+            body.extend(chunk)
+            if len(body) > MAX_EXPORT_BYTES:
+                _log.warning("Refused an access-log export over %d bytes", MAX_EXPORT_BYTES)
+                return _error(413, "the export is too large")
+        try:
+            access_log.ingest(bytes(body))
+        except ValueError as exc:
+            _log.warning("Refused an access-log export that does not decode: %s", exc)
+            return _error(400, str(exc))
+        # An empty ExportLogsServiceResponse: every record was accepted.
+        return Response(b"", media_type=_PROTOBUF)
+
+    routes = [
+        Route("/healthz", healthz, methods=["GET"]),
+        Route("/.well-known/jwks.json", jwks, methods=["GET"]),
+        Route("/tokens/refresh", refresh, methods=["POST"]),
+        Route("/runs", submit, methods=["POST"]),
+        Route("/runs/{run_id}", status, methods=["GET"]),
+        Route("/runs/{run_id}", cancel, methods=["DELETE"]),
+        Route("/runs/{run_id}/events", events, methods=["GET"]),
+        Route("/runs/{run_id}/files/{tree}", list_files, methods=["GET"]),
+        Route("/runs/{run_id}/files/{tree}/{name:path}", read_file, methods=["GET"]),
+    ]
+    if access_log is not None:
+        routes.append(Route("/v1/logs", access_logs, methods=["POST"]))
+
     @asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncIterator[None]:
         try:
@@ -228,20 +304,7 @@ def build_app(
             if on_shutdown is not None:
                 await on_shutdown()
 
-    return Starlette(
-        lifespan=lifespan,
-        routes=[
-            Route("/healthz", healthz, methods=["GET"]),
-            Route("/.well-known/jwks.json", jwks, methods=["GET"]),
-            Route("/tokens/refresh", refresh, methods=["POST"]),
-            Route("/runs", submit, methods=["POST"]),
-            Route("/runs/{run_id}", status, methods=["GET"]),
-            Route("/runs/{run_id}", cancel, methods=["DELETE"]),
-            Route("/runs/{run_id}/events", events, methods=["GET"]),
-            Route("/runs/{run_id}/files/{tree}", list_files, methods=["GET"]),
-            Route("/runs/{run_id}/files/{tree}/{name:path}", read_file, methods=["GET"]),
-        ],
-    )
+    return Starlette(lifespan=lifespan, routes=routes)
 
 
 def _unauthenticated(message: str) -> JSONResponse:
