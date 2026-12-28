@@ -18,8 +18,9 @@ facade (:mod:`governor_core.engine_tools`) records it and fails the run.
 
 How a denial looks on the wire is gateway-specific, so it stays out of the
 error type. An adapter classifies a JSON-RPC error reply with
-:func:`is_denial` against a table of :class:`DenialSignature`, such as
-:data:`AGENTGATEWAY_DENIALS`.
+:func:`is_denial` against the gateway's table of :class:`DenialSignature`
+(agentgateway's is ``governor_gateway_agentgateway.AGENTGATEWAY_DENIALS``),
+which the composition root hands to the session.
 
 **Jobs.** A session polls job-status tools itself, so polling costs no model
 turn and never counts against the tool-call budget (architecture 7.1).
@@ -40,7 +41,6 @@ from governor_core.registry import Port
 from governor_core.types.tools import ToolCall, ToolResult, ToolSpec
 
 __all__ = [
-    "AGENTGATEWAY_DENIALS",
     "TOOL_SESSION_PORT",
     "DenialSignature",
     "RpcErrorReply",
@@ -130,22 +130,6 @@ class DenialSignature:
         if self.message is not None:
             return reply.message.strip().casefold() == self.message.strip().casefold()
         return True
-
-
-AGENTGATEWAY_DENIALS: tuple[DenialSignature, ...] = (
-    DenialSignature(code=-32602, message="unknown resource"),
-    DenialSignature(http_status=403),
-)
-"""agentgateway v1.8.1's denials (decision record 0001).
-
-A role or ``deny`` overlay denial is JSON-RPC ``-32602 "unknown resource"``
-(sent with HTTP 400). ``-32602`` alone is not a denial: it also means invalid
-parameters, from the gateway or a tool server. HTTP 403 means the run binding
-refused the token (another run's endpoint), which is an authorization failure
-too. This table is wire knowledge for the gateway's ``ToolSession`` adapter
-(1.5), kept here only until that adapter exists; the core's error type does
-not depend on it.
-"""
 
 
 def is_denial(reply: RpcErrorReply, signatures: Iterable[DenialSignature]) -> bool:

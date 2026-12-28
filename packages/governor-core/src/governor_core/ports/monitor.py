@@ -15,7 +15,7 @@ phase span context in a ``PhaseSpec`` (architecture 7.4), and
 
 Plan 3.4 adds :meth:`Monitor.attach`, the receiving end of ``inject``: spans
 opened inside its ``with`` body are children of the carrier's context, so a
-worker's spans nest under the engine's phase span (decision record 0014).
+worker's spans nest under the engine's phase span (decision record 0015).
 A monitor that can trace HTTP servers also satisfies :class:`AsgiTracing`,
 which a composition root uses to wrap its ASGI app; HTTP clients are traced
 by the adapter itself, so callers need nothing for them.
