@@ -590,6 +590,22 @@ def test_shared_targets_join_each_runs_endpoint_with_their_own_policies(tmp_path
         assert launched["policies"] == {"backendTLS": {"root": "/certs/ca/ca.crt"}}
 
 
+def test_ready_needs_the_launched_targets_tools_listed_not_only_initialize(
+    tmp_path: Path,
+) -> None:
+    """Plan 4.4: the gateway fails open, so with shared targets on the endpoint
+    initialize answers 200 while the launched target is unreachable. The probe
+    waits until its tools are listed, and fails the launch if they never are."""
+    world = shared_world(tmp_path, ready_timeout_seconds=2)
+    world.gateway.unreachable = {"ds-tools"}
+    with pytest.raises(LaunchError, match="no tool of ds-tools listed"):
+        world.launch()
+    assert world.gateway.targets == {}, "the targets were deregistered again"
+    # Unreachable shared targets do not hold a launch back.
+    world.gateway.unreachable = {"memory", "fetch"}
+    world.launch()
+
+
 def test_shared_targets_are_registered_in_the_same_admin_write(tmp_path: Path) -> None:
     world = shared_world(tmp_path)
     world.gateway.refuse_puts = True
