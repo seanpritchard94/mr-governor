@@ -16,7 +16,26 @@ from pydantic import BaseModel, ConfigDict, HttpUrl, SecretStr
 from starlette.applications import Starlette
 
 from governor_core.composition import Resolver, StartupReport, close_if_closable, compose
-from governor_core.engine import ToolSessionFactory, WorkflowEngine
+from governor_core.config import AdapterSelection
+from governor_core.decisions import (
+    AdverseReading,
+    CalibrationCatalog,
+    CalibrationError,
+    DecisionSource,
+    DecisionUse,
+    core_calibration_records,
+    load_calibration_records,
+)
+from governor_core.decorators import Monitoring, decorate
+from governor_core.engine import (
+    DIRECTIVE_USE,
+    JUSTIFIED_USE,
+    DecisionTransitionCheck,
+    ToolSessionFactory,
+    TransitionCheck,
+    WorkflowEngine,
+    advisory_policy,
+)
 from governor_core.engine.outbox import OutboxError
 from governor_core.errors import ConfigurationError
 from governor_core.events import EventBus
@@ -36,6 +55,7 @@ from governor_core.ports.credentials import (
     CredentialIssuer,
     StubCredentialIssuer,
 )
+from governor_core.ports.decisions import DECISIONS_PORT, DecisionClient
 from governor_core.ports.domain import DOMAIN_PORT, DomainPack
 from governor_core.ports.guard import GUARD_PORT, Guard
 from governor_core.ports.launcher import (
@@ -43,9 +63,10 @@ from governor_core.ports.launcher import (
     StubToolServerLauncher,
     ToolServerLauncher,
 )
-from governor_core.ports.monitor import MONITOR_PORT, Monitor
+from governor_core.ports.monitor import MONITOR_PORT, Monitor, SpanKind
 from governor_core.ports.run_store import RUN_STORE_PORT, InMemoryRunStore, RunStore
 from governor_core.ports.tools import ToolSession
+from governor_core.questions import QuestionCatalog, core_question_catalog
 from governor_core.registry import AdapterOptions, Port, Registry, parse_options
 from governor_engine.api import AccessLogReceiver, build_app
 from governor_engine.catalog import FilePinnedCatalog
@@ -55,7 +76,12 @@ from governor_engine.outbox import SqliteOutbox
 from governor_engine.provenance import HttpProvenanceRegistrar
 from governor_engine.records import AuditRecorder
 from governor_engine.runs import RunManager
-from governor_engine.settings import EngineSettings
+from governor_engine.settings import (
+    DecisionSourceSettings,
+    EngineSettings,
+    TransitionCheckSettings,
+    TransitionQuestionSettings,
+)
 from governor_gateway_agentgateway import (
     AGENTGATEWAY_DENIALS,
     AccessLogEntry,
@@ -71,6 +97,7 @@ __all__ = [
     "Registries",
     "access_log_receiver",
     "build",
+    "build_transition_check",
 ]
 
 _log = logging.getLogger(__name__)
@@ -124,6 +151,7 @@ class Registries:
     )
     monitor: Registry[Monitor] = field(default_factory=lambda: Registry(MONITOR_PORT))
     guard: Registry[Guard] = field(default_factory=lambda: Registry(GUARD_PORT))
+    decisions: Registry[DecisionClient] = field(default_factory=lambda: Registry(DECISIONS_PORT))
 
     def __post_init__(self) -> None:
         self.run_store.register("memory", lambda options: InMemoryRunStore())
@@ -160,6 +188,101 @@ def _model_catalog(settings: EngineSettings) -> ModelCatalog:
         raise ConfigurationError(
             f"cannot read the model catalog {settings.model_catalog!r}: {exc}"
         ) from exc
+
+
+def _calibration(settings: TransitionCheckSettings) -> CalibrationCatalog:
+    core = core_calibration_records()
+    if settings.calibration_dir is None:
+        return core
+    try:
+        return core.merge(load_calibration_records(Path(settings.calibration_dir)))
+    except (OSError, CalibrationError) as exc:
+        raise ConfigurationError(
+            f"cannot read the calibration records in {settings.calibration_dir!r}: {exc}"
+        ) from exc
+
+
+def _decision_source(
+    source: DecisionSourceSettings,
+    adapters: Resolver,
+    registry: Registry[DecisionClient],
+    monitor: Monitor,
+) -> DecisionSource:
+    """One source, built once: its adapter asks ``source.model``, under a ``DECISION`` span."""
+    options = source.client.options
+    if options.get("model", source.model) != source.model:
+        raise ConfigurationError(
+            f"decision source {source.name!r} names model {source.model!r} "
+            f"but its client options name {options['model']!r}"
+        )
+    selection = AdapterSelection(
+        adapter=source.client.adapter, options={**options, "model": source.model}
+    )
+    client = adapters.resolve(registry, selection)
+    # The loader already wraps it in its circuit breaker; the span goes outside.
+    monitored = decorate(client, Monitoring(monitor, SpanKind.DECISION), port=DECISIONS_PORT.name)
+    return DecisionSource(name=source.name, model=source.model, client=monitored)
+
+
+def build_transition_check(
+    settings: TransitionCheckSettings,
+    domain: DomainPack,
+    adapters: Resolver,
+    registry: Registry[DecisionClient],
+    monitor: Monitor,
+) -> TransitionCheck:
+    """The advisory transition check (plan 5.5): one ``DecisionUse`` per question.
+
+    Each source is built once and shared by both uses. The escalation source
+    is a plain client: when it is also one of ``sources`` (the judge as the
+    chain's last link), the same client serves both. The calibration gate
+    runs here, so a source without a record for its question stops start-up.
+    """
+    built: dict[str, DecisionSource] = {}
+    configured: dict[str, DecisionSourceSettings] = {}
+    wanted = [*settings.sources, *([settings.escalation] if settings.escalation else [])]
+    for source in wanted:
+        known = configured.get(source.name)
+        if known is None:
+            configured[source.name] = source
+            built[source.name] = _decision_source(source, adapters, registry, monitor)
+        elif known != source:
+            # One name is one client: a second, different configuration would
+            # be dropped without a word, so it stops start-up instead.
+            raise ConfigurationError(
+                f"decision source {source.name!r} is configured twice, differently"
+            )
+    sources = [built[s.name] for s in settings.sources]
+    if len({s.name for s in sources}) != len(sources):
+        raise ConfigurationError("the transition check lists a decision source twice")
+    escalation = built[settings.escalation.name] if settings.escalation is not None else None
+    questions: QuestionCatalog = core_question_catalog().merge(domain.questions())
+    calibration = _calibration(settings)
+
+    def use(name: str, question: TransitionQuestionSettings) -> DecisionUse:
+        try:
+            adverse = AdverseReading.from_label(question.adverse)
+        except ValueError as exc:
+            raise ConfigurationError(f"{name}: {exc}") from exc
+        return DecisionUse(
+            advisory_policy(
+                name,
+                question.question,
+                adverse,
+                escalate_to=escalation.name if escalation is not None else None,
+            ),
+            sources=sources,
+            fail_mode=FailMode.OPEN,
+            questions=questions,
+            calibration=calibration,
+            escalation=escalation,
+            monitor=monitor,
+        )
+
+    return DecisionTransitionCheck(
+        use(JUSTIFIED_USE, settings.justified),
+        use(DIRECTIVE_USE, settings.directive) if settings.directive is not None else None,
+    )
 
 
 def unpriced(entry: AccessLogEntry, record: CallRecord) -> bool:
@@ -276,6 +399,13 @@ def wire(
             "the run API answers only the operator's key"
         )
     operator_key = read_key(settings.operator_key_file, "the operator key")
+    transition_check = (
+        build_transition_check(
+            settings.transition_check, domain, adapters, registries.decisions, monitor
+        )
+        if settings.transition_check is not None
+        else None
+    )
     client = httpx2.AsyncClient(
         base_url=str(settings.worker_url).rstrip("/"), verify=_ssl_context(settings)
     )
@@ -309,6 +439,7 @@ def wire(
         token_ttl=timedelta(seconds=settings.token_ttl_seconds),
         engine_token_ttl=timedelta(seconds=settings.engine_token_ttl_seconds),
         outbox=outbox,
+        transition_check=transition_check,
         provenance=HttpProvenanceRegistrar(guard_client) if guard_client is not None else None,
         output_guard=output_guard,
     )

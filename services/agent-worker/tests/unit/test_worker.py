@@ -14,7 +14,13 @@ from pydantic import HttpUrl, SecretStr
 
 from governor_agent_worker.app import PhaseRunService, create_app
 from governor_agent_worker.settings import AgentWorkerSettings, ModelResilience
-from governor_agent_worker.wiring import VisitWiring, build_app, resilient_model, wire
+from governor_agent_worker.wiring import (
+    VisitWiring,
+    build_app,
+    reference_runtime,
+    resilient_model,
+    wire,
+)
 from governor_core.composition import compose
 from governor_core.events import ToolCalled
 from governor_core.hooks import BaseGate, Exit, GateDecision, RuntimeCapability
@@ -38,6 +44,7 @@ from governor_core.ports.model import ModelClient, ModelRequest, ModelResponse
 from governor_core.ports.monitor import SpanKind
 from governor_core.ports.runtime import PhaseSpec
 from governor_core.ports.tools import ToolSession
+from governor_core.types.directives import BacktrackDirective
 from governor_core.types.messages import Message, Section, Source
 from governor_core.types.messages import Role as MessageRole
 from governor_gateway_agentgateway import AGENTGATEWAY_DENIALS
@@ -103,7 +110,7 @@ def _open(spec: PhaseSpec) -> AbstractAsyncContextManager[ToolSession]:
 
 
 def _wiring(model: ModelClient, domain: StubDomainPack | None = None) -> VisitWiring:
-    return VisitWiring(model, domain, open_session=_open)
+    return VisitWiring(reference_runtime(model), domain, open_session=_open)
 
 
 def _events(body: str) -> list[PhaseRunEvent]:
@@ -148,7 +155,9 @@ def test_a_visit_streams_tool_calls_then_its_outcome(
 def test_every_tool_call_gets_a_tool_span(served: tuple[str, FakeCredentialIssuer]) -> None:
     model = ScriptedModelClient([call(str(ECHO), {"text": "hi"}), finish("success")])
     monitor = InMemoryMonitor()
-    app = build_app(VisitWiring(model, None, open_session=_open, monitor=monitor))
+    app = build_app(
+        VisitWiring(reference_runtime(model), None, open_session=_open, monitor=monitor)
+    )
     asyncio.run(_visit(app, _spec(served)))
 
     # Named by the span contract: the bare tool, its target as an attribute.
@@ -167,7 +176,11 @@ def test_every_tool_call_gets_a_tool_span(served: tuple[str, FakeCredentialIssue
 
 def test_the_worker_flushes_its_monitor_on_shutdown() -> None:
     monitor = InMemoryMonitor()
-    app = build_app(VisitWiring(ScriptedModelClient([]), None, open_session=_open, monitor=monitor))
+    app = build_app(
+        VisitWiring(
+            reference_runtime(ScriptedModelClient([])), None, open_session=_open, monitor=monitor
+        )
+    )
 
     async def cycle() -> None:
         async with app.router.lifespan_context(app):
@@ -233,6 +246,56 @@ def test_domain_gates_run_after_the_core_gates(served: tuple[str, FakeCredential
     ended = events[-1]
     assert isinstance(ended, PhaseRunEnded) and ended.outcome.trigger == "data_issue"
     assert ended.outcome.exited_by == "_StopOnEcho"
+
+
+def _rejected_finish_spec(served: tuple[str, FakeCredentialIssuer]) -> PhaseSpec:
+    triggers = ("success", "data_issue", "another_pass")
+    unreachable = QualifiedTool.parse("cleaning/replace_values")
+    return _spec(served).model_copy(
+        update={
+            "triggers": triggers,
+            "finish_tool": finish_tool_spec(triggers),
+            "directive": BacktrackDirective(required_tools=frozenset({unreachable})),
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("chosen", "trigger"),
+    [("", "data_issue"), ("rejected_finish_triggers: [another_pass]\n", "another_pass")],
+)
+def test_rejected_finishes_end_the_visit_with_the_domains_trigger(
+    served: tuple[str, FakeCredentialIssuer], chosen: str, trigger: str
+) -> None:
+    # Record 0027: the worker's core gates end a visit whose finish calls keep
+    # being rejected, with the trigger the domain chose, else the stuck one.
+    lifecycle = parse_lifecycle(
+        f"""
+domain: test
+initial_phase: Work
+model_tiers: [standard]
+default_model_tier: standard
+budget_exhausted_triggers: [data_issue]
+{chosen}roles:
+  test.agent: {{ tools: [contract/echo] }}
+phases:
+  - id: Work
+    role: test.agent
+    prompt: p
+    transitions:
+      - {{ "on": success }}
+      - {{ "on": data_issue, target: Work }}
+      - {{ "on": another_pass, target: Work }}
+"""
+    )
+    model = ScriptedModelClient([finish("success")] * 4)
+    app = build_app(_wiring(model, StubDomainPack(lifecycle)))
+    _, events, _ = asyncio.run(_visit(app, _rejected_finish_spec(served)))
+    ended = events[-1]
+    assert isinstance(ended, PhaseRunEnded)
+    assert ended.outcome.trigger == trigger
+    assert ended.outcome.exited_by == "RejectedFinishGate"
+    assert model.remaining == 1
 
 
 def test_an_unknown_phase_is_refused(served: tuple[str, FakeCredentialIssuer]) -> None:
@@ -521,12 +584,14 @@ def test_each_visits_model_calls_carry_that_visits_own_token(
         with serve_provider(mock) as url:
             async with _gateway_http(seen) as http:
                 wiring = VisitWiring(
-                    AnthropicMessagesClient(url, http),
+                    reference_runtime(
+                        AnthropicMessagesClient(url, http),
+                        resilience=ResilientModels(ModelResilience()),
+                    ),
                     None,
                     caller_session=lambda spec, caller: phase_session(
                         spec, caller=caller, verify=False
                     ),
-                    resilience=ResilientModels(ModelResilience()),
                 )
                 app = build_app(wiring)
                 return [(await _visit(app, spec))[1][-1] for spec in (first, second)]
@@ -545,7 +610,10 @@ def test_a_spec_priced_from_another_catalog_is_refused(
 ) -> None:
     """The engine's and the worker's model catalogs must be the same (plan 3.3)."""
     wiring = VisitWiring(
-        ScriptedModelClient([finish("success")]), None, open_session=_open, catalog_digest="a" * 64
+        reference_runtime(ScriptedModelClient([finish("success")])),
+        None,
+        open_session=_open,
+        catalog_digest="a" * 64,
     )
     app = build_app(wiring)
     other = _spec(served).model_copy(update={"model_catalog_digest": "b" * 64})

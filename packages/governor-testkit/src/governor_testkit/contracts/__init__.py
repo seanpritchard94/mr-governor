@@ -30,11 +30,12 @@ from governor_testkit.contracts.model import ModelClientContract
 from governor_testkit.contracts.monitor import MonitorContract
 from governor_testkit.contracts.policy_compiler import PolicyCompilerContract
 from governor_testkit.contracts.run_store import RunStoreContract
-from governor_testkit.contracts.runtime import AgentRuntimeContract
+from governor_testkit.contracts.runtime import AgentLoopContract, AgentRuntimeContract
 from governor_testkit.contracts.tools import ToolSessionContract
 
 __all__ = [
     "CONTRACTS",
+    "AgentLoopContract",
     "AgentRuntimeContract",
     "CallLogContract",
     "CredentialIssuerContract",
@@ -52,7 +53,7 @@ __all__ = [
 ]
 
 CONTRACTS: dict[str, type] = {
-    "agent_runtime": AgentRuntimeContract,
+    "agent_runtime": AgentRuntimeContract,  # a runtime with a model loop runs AgentLoopContract
     "model": ModelClientContract,
     "tool_session": ToolSessionContract,
     "tool_server_launcher": ToolServerLauncherContract,
