@@ -71,6 +71,8 @@ services:
       - engine-keys:/engine-keys
     environment:
       MRG_GATEWAY_CONTROL_IP: *gateway-control-ip
+      # Picks the compiled policy the gateway enforces (plan 2.3).
+      MRG_DOMAIN: ${MRG_DOMAIN:-example}
     restart: "no"
 
   # The default model provider (plan 3.6): Anthropic's Messages API and
@@ -102,21 +104,30 @@ services:
       # a live run (2.6) sets a real one.
       ANTHROPIC_API_KEY: ${MRG_PROVIDER_KEY:-mock-provider-key}
       OPENAI_API_KEY: ${MRG_OPENAI_PROVIDER_KEY:-mock-openai-provider-key}
+      # The system CAs and the stack's CA (init.sh), for the engine's JWKS.
+      SSL_CERT_FILE: /certs/trust/bundle.pem
     volumes:
       # Writable: run registrations are admin API writes to this file.
       - gateway-config:/gateway
-      # The admin API's Unix socket, shared with the engine alone.
+      # The admin API's Unix socket, shared with the engine alone, and the
+      # access-log key the OTLP export presents to the engine.
       - gateway-admin:/gateway-admin
       - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: agentgateway}}
+      - {type: volume, source: certs, target: /certs/trust, read_only: true, volume: {subpath: gateway-trust}}
       - *ca-cert
     # The launcher also attaches it to each run's tool-server network.
     networks:
       control:
         ipv4_address: *gateway-control-ip
       provider: {}
+    # After the engine: it verifies tokens against the engine's JWKS and
+    # exports its access log to the engine, and a gateway that started first
+    # would cache an empty key set (review queue, Phase 2.1 item 4).
     depends_on:
       <<: *after-init
       mock-llm:
+        condition: service_healthy
+      engine:
         condition: service_healthy
 
   agent-worker:
@@ -165,9 +176,12 @@ services:
       GOVERNOR_PUBLIC_URL: https://engine:8443
       # Phase tokens signed with the engine's own key (identity-local), whose
       # JWKS the engine serves at /.well-known/jwks.json. The gateway verifies
-      # them from 2.3; the call log is the in-memory stub until 2.4.
+      # them from 2.3.
       GOVERNOR_CREDENTIAL_ISSUER: '{"adapter": "local", "options": {"key_dir": "/keys", "issuer": "https://engine:8443"}}'
       GOVERNOR_DOMAIN: '{"adapter": "${MRG_DOMAIN:-example}"}'
+      # The gateway's access log arrives at POST /v1/logs with this key (plan
+      # 2.3); its tool calls feed the call log that token refresh reads.
+      GOVERNOR_ACCESS_LOG_KEY_FILE: /gateway-admin/access-log.key
       GOVERNOR_RUN_STORE: '{"adapter": "fs", "options": {"root": "/runstore"}}'
       GOVERNOR_TOOL_SESSIONS: '{"adapter": "mcp", "options": {"ca_file": "/certs/ca/ca.crt"}}'
       GOVERNOR_MONITOR: '{"adapter": "phoenix", "options": {"endpoint": "https://phoenix:6006/v1/traces", "ca_file": "/certs/ca/ca.crt"}}'
@@ -204,12 +218,10 @@ services:
     ports:
       - "127.0.0.1:${MRG_ENGINE_PORT:-8443}:8443"
     networks: [control, telemetry, engine-edge]
+    # First of the three: the gateway needs its JWKS, and the worker the
+    # gateway. The engine reaches neither until a run starts.
     depends_on:
       <<: *after-init
-      agent-worker:
-        condition: service_healthy
-      agentgateway:
-        condition: service_healthy
       phoenix:
         condition: service_healthy
 

@@ -403,6 +403,15 @@ class WorkflowEngine:
         models = bind_models(
             self._schema, {**self._default_models, **request.models}, self._pricing
         )
+        # Minted before preflight, which finds the dataset's fingerprint, so it
+        # carries no memory scope yet (review queue, Phase 2.1). Minted before
+        # the launches too: it is the run's own token in their readiness probe.
+        token = await self._tokens.engine_token(
+            run_id=request.run_id,
+            role=self._engine_role,
+            mem_scope=None,
+            ttl=self._engine_token_ttl,
+        )
         for target in self._profile.tool_servers:
             self._check_cancel(cancel)
             state.launched.append(
@@ -412,19 +421,12 @@ class WorkflowEngine:
                         target=target,
                         image=self._images[target],
                         options=request.launch_options,
+                        probe=await self._tokens.probe(token),
                     )
                 )
             )
         endpoint = state.launched[0].endpoint if state.launched else self._gateway_mcp_url
         assert endpoint is not None  # checked in __init__
-        # Minted before preflight, which finds the dataset's fingerprint, so it
-        # carries no memory scope yet (review queue, Phase 2.1).
-        token = await self._tokens.engine_token(
-            run_id=request.run_id,
-            role=self._engine_role,
-            mem_scope=None,
-            ttl=self._engine_token_ttl,
-        )
         async with AsyncExitStack() as stack:
             session = await stack.enter_async_context(self._sessions.open(endpoint, token.token))
             tools = EngineTools(session, state.ledger, clock=self._clock)

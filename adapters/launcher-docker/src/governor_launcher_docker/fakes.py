@@ -5,7 +5,8 @@ They model only what the launcher relies on: images by id and repo digest,
 containers that start, turn healthy (or not) after a number of inspections
 and stop; bridge networks that containers join, which refuse removal while
 anything is attached; and a gateway whose run endpoints become routable a number of
-probes after their target is registered, as a file-watched reload does.
+probes after their target is registered, as a file-watched reload does, and
+which, given tokens, binds each to its run as the compiled policy does.
 """
 
 from __future__ import annotations
@@ -248,6 +249,13 @@ class FakeAgentgateway:
     refuse_deletes: bool = False
     """Answer every DELETE with 500, as when the admin API is down."""
     deleted: list[str] = field(default_factory=list)
+    tokens: dict[str, str] = field(default_factory=dict)
+    """Bearer token to run id. When set, a request needs one of them (401
+    otherwise), and a token for another run gets 403 on a run's endpoint."""
+    enforce_binding: bool = True
+    """``False`` models a gateway that checks tokens but lost its run binding."""
+    authorizations: list[str | None] = field(default_factory=list)
+    """The bearer token of every MCP request, in order (``None`` for none)."""
 
     def admin_transport(self) -> httpx2.MockTransport:
         return httpx2.MockTransport(self._admin)
@@ -278,6 +286,15 @@ class FakeAgentgateway:
 
     def _mcp(self, request: httpx2.Request) -> httpx2.Response:
         endpoint = request.url.path
+        header = request.headers.get("authorization")
+        token = header.removeprefix("Bearer ") if header else None
+        self.authorizations.append(token)
+        if self.tokens:
+            run_id = self.tokens.get(token or "")
+            if run_id is None:
+                return httpx2.Response(401, text="authentication failed")
+            if self.enforce_binding and endpoint != f"/runs/{run_id}/mcp":
+                return httpx2.Response(403, text="authorization failed")
         if request.method == "DELETE":
             return httpx2.Response(200)
         if not any(t["endpoint"] == endpoint for t in self.targets.values()):

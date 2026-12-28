@@ -1,0 +1,118 @@
+"""infra/agentgateway/render-config.sh: the configuration the compose stack's gateway loads (plan 2.3).
+
+The rendered file is what init writes into the gateway's volume, so each
+check here is on what the gateway enforces: a token the engine signed on the
+MCP listener, the domain's compiled policy beside it, both listeners bound to
+the control address only (plan 2.5), the access log streamed to the engine,
+and no provider cookie passed to the worker.
+"""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+AGENTGATEWAY = Path(__file__).parents[1] / "agentgateway"
+SCRIPT = AGENTGATEWAY / "render-config.sh"
+TEMPLATE = AGENTGATEWAY / "config.yaml"
+DOMAINS = ("example", "data-science")
+IP = "10.231.0.10"
+KEY = "ab" * 32
+
+# Any: YAML documents, read key by key.
+type Doc = dict[str, object]
+
+
+def _render(policies: Path, ip: str = IP, key: str = KEY) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["sh", str(SCRIPT), str(TEMPLATE), str(policies), ip, key],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+
+
+def _policies(domain: str) -> Path:
+    return AGENTGATEWAY / "policy" / domain / "mcp-policies.yaml"
+
+
+def _doc(domain: str) -> Doc:
+    done = _render(_policies(domain))
+    assert done.returncode == 0, done.stderr
+    assert "@" not in "".join(
+        line for line in done.stdout.splitlines() if not line.lstrip().startswith("#")
+    ), "a placeholder was left"
+    loaded: Doc = yaml.safe_load(done.stdout)
+    return loaded
+
+
+@pytest.mark.parametrize("domain", DOMAINS)
+def test_the_mcp_listener_checks_tokens_and_enforces_the_compiled_policy(domain: str) -> None:
+    doc = _doc(domain)
+    mcp = doc["mcp"]
+    assert isinstance(mcp, dict)
+    policies = mcp["policies"]
+    compiled = yaml.safe_load(_policies(domain).read_text("utf-8"))
+    assert policies == {
+        "jwtAuth": {
+            "mode": "strict",
+            "issuer": "https://engine:8443",
+            "audiences": ["mcp-gateway"],
+            "jwks": {"url": "https://engine:8443/.well-known/jwks.json"},
+        },
+        **compiled,
+    }
+    assert set(compiled) == {"authorization", "mcpAuthorization", "localRateLimit"}
+    assert mcp["prefixMode"] == "always"
+
+
+@pytest.mark.parametrize("domain", DOMAINS)
+def test_every_listener_binds_to_the_control_address_only(domain: str) -> None:
+    doc = _doc(domain)
+    gateways = doc["gateways"]
+    assert isinstance(gateways, dict) and gateways
+    for name, listener in gateways.items():
+        assert listener["bindAddress"] == IP, name
+        assert listener["tls"]["cert"] == "/certs/self/tls.crt", name
+    config = doc["config"]
+    assert isinstance(config, dict)
+    assert config["session"] == {"key": KEY}
+    assert config["adminAddr"].startswith("unix:")
+    for local in ("statsAddr", "readinessAddr"):
+        assert config[local].startswith("127.0.0.1:"), local
+
+
+def test_the_access_log_streams_to_the_engine_with_its_key() -> None:
+    access = _doc("example")["frontendPolicies"]
+    assert isinstance(access, dict)
+    otlp = access["accessLog"]["otlp"]
+    assert (otlp["host"], otlp["protocol"], otlp["path"]) == ("engine:8443", "http", "/v1/logs")
+    assert otlp["policies"]["backendTLS"] == {"root": "/certs/ca/ca.crt"}
+    assert otlp["policies"]["backendAuth"] == {
+        "key": {"value": {"file": "/gateway-admin/access-log.key"}}
+    }
+
+
+def test_the_llm_listener_drops_provider_cookies() -> None:
+    llm = _doc("example")["llm"]
+    assert isinstance(llm, dict)
+    assert llm["policies"] == {"transformations": {"response": {"remove": ["set-cookie"]}}}
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        ({"ip": "10.0.0.1; rm -rf /"}, "not an IPv4 address"),
+        ({"key": "not hex"}, "must be hex"),
+        ({"policies": "missing"}, "no compiled policy"),
+    ],
+)
+def test_bad_inputs_are_refused(args: dict[str, str], message: str, tmp_path: Path) -> None:
+    policies = tmp_path / "nope.yaml" if args.get("policies") else _policies("example")
+    done = _render(policies, ip=args.get("ip", IP), key=args.get("key", KEY))
+    assert done.returncode != 0
+    assert message in done.stderr

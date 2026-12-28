@@ -1,7 +1,7 @@
 [project]
 name = "governor-gateway-agentgateway"
 version = "0.1.0"
-description = "mr-governor's agentgateway adapter: compiles lifecycle roles into the gateway's CEL policy, and knows its denial shapes."
+description = "mr-governor's agentgateway adapter: compiles lifecycle roles into the gateway's CEL policy, and knows its denial shapes and its access log."
 readme = "README.md"
 requires-python = ">=3.14"
 # Workspace dependencies also need an entry under [tool.uv.sources].
@@ -9,6 +9,9 @@ requires-python = ">=3.14"
 dependencies = [
     "governor-core",
     "governor-mcp-kit",
+    # The access log arrives as an OTLP/HTTP logs export (plan 2.3).
+    "opentelemetry-proto>=1.46.2",
+    "protobuf>=7.37.1",
     "pydantic>=2.14.4,<3",
     "pyyaml>=6.0.2",
 ]

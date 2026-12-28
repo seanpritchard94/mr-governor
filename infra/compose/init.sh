@@ -13,15 +13,21 @@
 #    into each run's ds-tools container;
 # 4. writes agentgateway's configuration into its volume, in place (never by
 #    rename, decision record 0001), with a fresh session key, so the gateway
-#    never writes a generated one into it, and the address its listeners bind
-#    to (MRG_GATEWAY_CONTROL_IP, plan 2.5). Registrations of an earlier stack
-#    are dropped with it;
+#    never writes a generated one into it, the address its listeners bind
+#    to (MRG_GATEWAY_CONTROL_IP, plan 2.5) and the compiled policy of the
+#    stack's domain (MRG_DOMAIN, plan 2.3; infra/agentgateway/render-config.sh).
+#    Registrations of an earlier stack are dropped with it;
 # 5. prepares the admin API's socket directory: the gateway's (65532), with
 #    the engine's group (10001) inherited by the socket (setgid), and nothing
-#    for anyone else;
+#    for anyone else. A fresh access-log key goes there too, which the
+#    gateway sends with its OTLP export and the engine checks (plan 2.3);
+#    both can read it, nobody else can;
 # 6. prepares the engine's signing-key volume (identity-local, plan 2.1),
 #    owned by the engine's user and closed to everyone else. Keys persist
-#    across `up`s, so tokens and the JWKS survive an engine restart.
+#    across `up`s, so tokens and the JWKS survive an engine restart;
+# 7. writes the gateway's trust bundle (the system CAs and the stack's CA),
+#    which it uses for the engine's JWKS (SSL_CERT_FILE, plan 2.3), so a
+#    live provider's public certificate still verifies.
 set -eu
 
 /seed/certs/generate.sh /certs /host-ca
@@ -43,17 +49,28 @@ ip=${MRG_GATEWAY_CONTROL_IP:?set it to the address of the gateway on the control
 case $ip in
   *[!0-9.]* | "") echo "init: MRG_GATEWAY_CONTROL_IP is not an IPv4 address: $ip" >&2; exit 1 ;;
 esac
+domain=${MRG_DOMAIN:?set it to the domain the stack serves}
+case $domain in
+  *[!a-z0-9-]* | "") echo "init: MRG_DOMAIN is not a domain name: $domain" >&2; exit 1 ;;
+esac
 mkdir -p /gateway
 # In place: truncate and rewrite the file the gateway watches.
-sed -e "s/@SESSION_KEY@/$key/" -e "s/@CONTROL_IP@/$ip/g" \
-  /seed/agentgateway/config.yaml >/gateway/config.yaml
+/seed/agentgateway/render-config.sh /seed/agentgateway/config.yaml \
+  "/seed/agentgateway/policy/$domain/mcp-policies.yaml" "$ip" "$key" >/gateway/config.yaml
 chown 65532:65532 /gateway /gateway/config.yaml
 chmod 600 /gateway/config.yaml
 
 mkdir -p /gateway-admin
 chown 65532:10001 /gateway-admin
 chmod 2770 /gateway-admin
+# In place too: the gateway watches the file it reads the key from.
+openssl rand -hex 32 >/gateway-admin/access-log.key
+chown 65532:10001 /gateway-admin/access-log.key
+chmod 440 /gateway-admin/access-log.key
 mkdir -p /engine-keys
 chown 10001:10001 /engine-keys
 chmod 700 /engine-keys
+mkdir -p /certs/gateway-trust
+cat /etc/ssl/certs/ca-certificates.crt /certs/ca/ca.crt >/certs/gateway-trust/bundle.pem
+chmod 644 /certs/gateway-trust/bundle.pem
 echo "init: ready"

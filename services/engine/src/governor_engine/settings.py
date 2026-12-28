@@ -30,8 +30,9 @@ class EngineSettings(GovernorSettings):
     Docker daemon or volume. The compose stack (1.7) selects ``fs`` for the
     run store and ``docker`` for the launcher (both installed with the engine,
     from 1.9) and ``local`` for the credential issuer
-    (``governor-identity-local``, from 2.1). The call log stays the in-memory
-    stub until the gateway's access-log adapter (2.4). Tool sessions default
+    (``governor-identity-local``, from 2.1). The call log is the in-memory
+    one, fed from 2.3 by the gateway's streamed access log
+    (``access_log_key_file``). Tool sessions default
     to MCP streamable HTTP (``governor-runtime``).
 
     ``public_url`` is the engine's address as the worker reaches it; phase
@@ -60,6 +61,14 @@ class EngineSettings(GovernorSettings):
     max_iterations: PositiveInt = DEFAULT_MAX_ITERATIONS
     token_ttl_seconds: PositiveInt = 300
     engine_token_ttl_seconds: PositiveInt = 12 * 3600
+    access_log_key_file: str | None = Field(default=None, min_length=1)
+    """The key the gateway's access-log export presents (plan 2.3).
+
+    With it the engine serves ``POST /v1/logs``, takes the gateway's OTLP
+    export of its access log and appends each tool call to the call log,
+    which must then accept appends (``CallLogWriter``). Without it the
+    endpoint is not served.
+    """
 
     domain: AdapterSelection | None = None
     run_store: AdapterSelection = AdapterSelection(adapter="memory")

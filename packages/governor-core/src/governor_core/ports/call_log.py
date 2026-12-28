@@ -23,6 +23,7 @@ __all__ = [
     "CALL_LOG_PORT",
     "CallKind",
     "CallLog",
+    "CallLogWriter",
     "CallRecord",
     "CallStatus",
     "InMemoryCallLog",
@@ -75,6 +76,17 @@ class CallLog(Protocol):
     async def records(self, sub: str) -> tuple[CallRecord, ...]:
         """Every call made with tokens of subject ``sub``, oldest first."""
         ...
+
+
+@runtime_checkable
+class CallLogWriter(Protocol):
+    """A call log the gateway's records are appended to as they arrive.
+
+    The engine's access-log receiver (plan 2.3) appends each tool call the
+    gateway streams to it; the reader side is :class:`CallLog`.
+    """
+
+    def append(self, record: CallRecord) -> None: ...
 
 
 def spend_of(records: Iterable[CallRecord]) -> Spend:

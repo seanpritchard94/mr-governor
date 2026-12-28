@@ -1007,21 +1007,30 @@ def test_scenario_over_http(name: str, world: World, monkeypatch: pytest.MonkeyP
 
 # ----- The compose layer (plan 1.8, on merge and nightly) --------------------------------------
 
-# The scenarios that can run through the compose stack as they are: no call
-# the gateway must refuse (in Phase 1 the gateway lets the agent call every
-# tool, so a refused call would run: review queue 1.7 item 8), no injected
-# fault or reported capability (the tool server is a launched container),
-# and one run each (the restart shares a store across runs).
+# The scenarios that can run through the compose stack as they are: no
+# injected fault or reported capability (the tool server is a launched
+# container), and one run each (the restart shares a store across runs).
+# Calls outside a phase's role are refused by the real gateway from 2.3
+# (review queue 1.8 item 9), so the scenarios that check refusals run here
+# too; the others need injection or two runs and stay in process.
 COMPOSE = [
     "backtrack_fe_modeling",
     "directive_carry",
+    "global_stagnation",
     "group_column",
+    "happy_classification",
+    "happy_regression",
     "last_chance_blend",
     "metric_unsupported",
+    "multi_file_merge",
     "open_finding_discharge",
     "resample_undo_before_tuning",
     "target_metric_na_early_backtrack",
 ]
+REFUSED_ON_COMPOSE = frozenset(
+    {"global_stagnation", "happy_classification", "happy_regression", "multi_file_merge"}
+)
+"""The compose scenarios with a call the gateway must refuse (2.3 enforces roles)."""
 COMPOSE_DATASETS = "/datasets/parity"
 """Where the stack's init service copies ``datasets/`` (infra/compose/init.sh)."""
 
@@ -1030,7 +1039,8 @@ def test_compose_scenarios_are_runnable_there() -> None:
     for name in COMPOSE:
         scenario = load_scenario(name)
         assert not scenario.capabilities, name
-        assert all(not c.denied for v in scenario.visits for c in v.calls), name
+        refused = any(c.denied for v in scenario.visits for c in v.calls)
+        assert refused == (name in REFUSED_ON_COMPOSE), name
 
 
 @pytest.mark.compose

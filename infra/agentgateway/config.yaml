@@ -1,18 +1,28 @@
 # yaml-language-server: $schema=https://agentgateway.dev/schema/config
 #
-# agentgateway for the compose stack, Phase 1 (plan 1.7): a pass-through
-# with no authentication or authorization yet (plan, Phase 1 refinements;
-# 2.3 adds jwtAuth and the compiled rules). Two HTTPS listeners:
+# agentgateway for the compose stack (plan 1.7), enforcing from 2.3 (decision
+# record 0017). Two HTTPS listeners:
 #
 # - mcp (3443): one endpoint per run, /runs/<run_id>/mcp, which the engine's
 #   launcher adds and removes through the admin API (decision record 0001).
-#   Nothing is routed until a run registers its tool server.
+#   Nothing is routed until a run registers its tool server. Every request
+#   needs a token the engine signed (jwtAuth against the engine's JWKS), and
+#   the domain's compiled policy (decision record 0014) binds the token to its
+#   run's endpoint, allows each role its tools (tools/list shows only those)
+#   and applies the deny overlay and the tool-call limits.
 # - llm (4443): Anthropic's Messages API and OpenAI's Chat Completions API
 #   for the agent-worker. The gateway holds the provider keys, so the worker
 #   holds none. The keys are in the gateway's environment (ANTHROPIC_API_KEY,
 #   OPENAI_API_KEY); this file names the variables,
 #   which the gateway expands when it loads the file, and admin API writes
-#   keep the reference, never the value.
+#   keep the reference, never the value. Token checks on this listener come
+#   in 3.3.
+#
+# The access log of both listeners carries each token's sub, jti, role and
+# run_id, and is exported over OTLP/HTTP to the engine (POST /v1/logs), which
+# is how the gateway's record of every tool call reaches the control plane
+# (governor_gateway_agentgateway.access_log). The export authenticates with a
+# key that init makes and only the gateway and the engine can read.
 #
 # Where each listens (plan 2.5): the MCP and LLM listeners bind to the
 # gateway's fixed address on the compose stack's control network, so nothing
@@ -20,11 +30,13 @@
 # tool-server network) finds a listener. The admin API is a Unix socket in a
 # volume that only the engine shares; metrics and readiness are on loopback.
 #
-# The init service copies this file into the gateway's config volume on
-# every `up`, in place, fills in that address (MRG_GATEWAY_CONTROL_IP) and
-# adds config.session.key (a fresh random key), so the gateway never writes
-# a generated key into it (review queue, spikes S1 and S2, item 9). The file stays writable: every run registration is an
-# admin API write to it, and nothing replaces it by rename.
+# The init service renders this file into the gateway's config volume on
+# every `up`, in place (render-config.sh): it fills in that address
+# (@CONTROL_IP@), a fresh config.session.key, so the gateway never writes a
+# generated key into it (review queue, spikes S1 and S2, item 9), and the
+# stack's domain's compiled policy at the @MCP_POLICIES@ line. The file stays
+# writable: every run registration is an admin API write to it, and nothing
+# replaces it by rename.
 config:
   # The admin API has no authentication, so no network reaches it: only the
   # engine mounts the socket's volume, and the socket is open to its group.
@@ -54,12 +66,35 @@ gateways:
 
 frontendPolicies:
   accessLog:
+    # The fields governor_gateway_agentgateway.access_log reads
+    # (ACCESS_LOG_FIELDS; a unit test keeps the two equal).
     add:
+      jwt_sub: jwt.sub
+      jwt_jti: jwt.jti
+      jwt_role: jwt.role
+      jwt_run_id: jwt.run_id
       mcp_method: mcp.methodName
       mcp_tool: mcp.tool.target + "/" + mcp.tool.name
+    otlp:
+      host: engine:8443
+      protocol: http
+      path: /v1/logs
+      policies:
+        backendTLS:
+          root: /certs/ca/ca.crt
+        backendAuth:
+          key:
+            value:
+              file: /gateway-admin/access-log.key
 
 llm:
   gateways: llm
+  policies:
+    # A provider's cookies (TypeSafe's Cloudflare set-cookie, record 0004)
+    # are for the gateway's connection, never for the worker.
+    transformations:
+      response:
+        remove: [set-cookie]
   models:
     # Every catalog model the worker may ask for (llm-anthropic's catalog).
     # The compose stack sends them to the mock provider; a live run (2.6)
@@ -87,3 +122,17 @@ mcp:
   # Tool names are <target>_<tool> even with one target, so adding a target
   # never renames tools (decision record 0001).
   prefixMode: always
+  policies:
+    # Every request needs a token the engine signed. The engine serves its
+    # JWKS with a short max-age, and publishes a new key before it signs with
+    # it (decision record 0011); the gateway fetches it over HTTPS, trusting
+    # the stack's CA through SSL_CERT_FILE (compose.yaml).
+    jwtAuth:
+      mode: strict
+      issuer: https://engine:8443
+      audiences: [mcp-gateway]
+      jwks:
+        url: https://engine:8443/.well-known/jwks.json
+    # The domain's compiled policy (infra/agentgateway/policy/<domain>/
+    # mcp-policies.yaml), inserted here by render-config.sh.
+    # @MCP_POLICIES@

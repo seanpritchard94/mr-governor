@@ -56,6 +56,7 @@ from governor_core.errors import ConfigurationError
 from governor_core.events import EventBus, PhaseFinished, PhaseStarted, RunFinished, ToolCalled
 from governor_core.lifecycle import parse_lifecycle
 from governor_core.policy import QualifiedTool, ToolCatalog
+from governor_core.policy.model import CATALOG_ROLE
 from governor_core.ports.credentials import IssuedToken
 from governor_core.ports.domain import StubDomainPack
 from governor_core.ports.launcher import ImageRef, LaunchRequest
@@ -367,6 +368,26 @@ async def index_of(lab: Lab, run_id: str) -> CheckpointIndex:
 
 def system_text(spec: PhaseSpec) -> str:
     return "\n".join(section.text for section in spec.system)
+
+
+def test_each_launch_gets_probe_tokens_for_its_run_and_for_no_run(lab: Lab) -> None:
+    """The launcher's readiness probe (plan 2.3): the run's engine token, which its
+    endpoint must serve, and a catalog token for a run id that names no run."""
+    engine, _, launcher = lab.engine(LabPolicy(), sequence("success", "success", "success"))
+    asyncio.run(engine.run(RunRequest(run_id="run-1")))
+    (launch,) = launcher.launched
+    assert launch.probe is not None
+    own = lab.issuer.claims(launch.probe.own)
+    foreign = lab.issuer.claims(launch.probe.foreign)
+    assert own is not None and foreign is not None
+    assert (own.run_id, own.sub) == ("run-1", "run-1/engine")
+    assert foreign.role == CATALOG_ROLE
+    assert foreign.run_id != "run-1" and foreign.run_id.startswith("mrg-probe-")
+    assert foreign.sub == f"{foreign.run_id}/catalog"
+    # The tokens never show in a dump or a log line of the request.
+    for token in (launch.probe.own, launch.probe.foreign):
+        assert token.get_secret_value() not in launch.model_dump_json()
+        assert token.get_secret_value() not in repr(launch)
 
 
 def test_a_run_goes_forward_to_the_end(lab: Lab) -> None:
