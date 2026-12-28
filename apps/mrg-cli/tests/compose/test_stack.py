@@ -71,6 +71,8 @@ STACK = os.environ.get("MRG_STACK", "mrg")
 # The worker's wire protocol (Makefile MRG_WIRE, plan 3.1) and what the mock records for it.
 WIRE = os.environ.get("MRG_WIRE", "anthropic")
 WIRE_PROTOCOL = {"anthropic": "anthropic-messages", "openai": "openai-chat"}[WIRE]
+# The gateway's span for a model call: its LLM listener names it by the route (plan 3.4).
+GATEWAY_LLM_SPAN = {"anthropic": "POST /v1/messages", "openai": "POST /v1/chat/completions"}[WIRE]
 SERVICES = ("agentgateway", "agent-worker", "engine", "memory-service", "mock-llm", "phoenix")
 
 # Any: JSON read back from the mock, Phoenix and docker inspect, checked field by field.
@@ -680,7 +682,7 @@ def test_an_example_run_passes_through_compose(tmp_path: Path) -> None:
 
     spans = _spans(
         run_id,
-        {"governor.workflow", "phase.Collect", "phase.Write", "add_note", "POST /v1/messages"},
+        {"governor.workflow", "phase.Collect", "phase.Write", "add_note", GATEWAY_LLM_SPAN},
     )
     names = {s["name"] for s in spans}
     assert {"governor.workflow", "phase.Collect", "phase.Write"} <= names  # engine spans
@@ -704,7 +706,7 @@ def _check_nesting(spans: list[Json], *, phases: set[str]) -> None:
     ]
     worker_llm = [s for s in spans if s["name"] == "model.complete"]
     gateway_tools = [s for s in spans if s["name"].startswith("tools/call ")]
-    gateway_llm = [s for s in spans if s["name"] == "POST /v1/messages"]
+    gateway_llm = [s for s in spans if s["name"] == GATEWAY_LLM_SPAN]
     for group in (worker_tools, worker_llm, gateway_llm):
         assert group, "every kind of span arrived"
         assert all(phase_of(s) is not None for s in group), [s["name"] for s in group]
@@ -757,7 +759,7 @@ def test_a_data_science_run_passes_through_compose(tmp_path: Path) -> None:
     _check_audit(tmp_path / run_id / "records" / "audit.jsonl")
 
     spans = _spans(
-        run_id, {"governor.workflow", "grid_search", "phase.Evaluation", "POST /v1/messages"}
+        run_id, {"governor.workflow", "grid_search", "phase.Evaluation", GATEWAY_LLM_SPAN}
     )
     by_name = {s["name"]: s for s in spans}
     assert {"governor.workflow", "phase.EDA", "phase.Tuning", "get_stats"} <= set(by_name)
