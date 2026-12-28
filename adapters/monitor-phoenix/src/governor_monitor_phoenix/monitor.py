@@ -21,7 +21,7 @@ Changes from GOVERNOR (review queue, 1.6):
 - :meth:`PhoenixMonitor.inject` writes the W3C ``traceparent`` of the current
   span (architecture 7.4).
 
-Trace propagation (plan 3.4, decision record 0012): :meth:`PhoenixMonitor.attach`
+Trace propagation (plan 3.4, decision record 0014): :meth:`PhoenixMonitor.attach`
 continues a carrier's trace, :meth:`PhoenixMonitor.trace_asgi` wraps an ASGI
 app in OpenTelemetry's server middleware, and :meth:`PhoenixMonitor.from_options`
 instruments every ``httpx2`` client in the process, so each outgoing request

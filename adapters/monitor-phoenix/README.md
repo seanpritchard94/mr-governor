@@ -12,7 +12,7 @@ Options (`PhoenixOptions`): `endpoint`, `ca_file` (the CA that signed Phoenix's 
 
 Modules:
 
-- `monitor`: `PhoenixMonitor`, mapping span kinds to OpenInference (`run` is `CHAIN`, `phase` is `AGENT`, `llm`, `tool` and `decision` keep their names), model calls to `llm.*` attributes and the run id to `session.id`. `inject` writes the current span's W3C `traceparent`, and `attach` continues one. Trace propagation (plan 3.4, decision record 0012): `trace_asgi` wraps an ASGI app in OpenTelemetry's server middleware, and `from_options` instruments every `httpx2` client in the process against the monitor's own provider (`trace_http`, on by default), so each request carries `traceparent`.
+- `monitor`: `PhoenixMonitor`, mapping span kinds to OpenInference (`run` is `CHAIN`, `phase` is `AGENT`, `llm`, `tool` and `decision` keep their names), model calls to `llm.*` attributes and the run id to `session.id`. `inject` writes the current span's W3C `traceparent`, and `attach` continues one. Trace propagation (plan 3.4, decision record 0014): `trace_asgi` wraps an ASGI app in OpenTelemetry's server middleware, and `from_options` instruments every `httpx2` client in the process against the monitor's own provider (`trace_http`, on by default), so each request carries `traceparent`.
 - `content`: the content policy every payload goes through.
 - `evals`: the schema of a domain pack's Phoenix eval definitions, and a model of what Phoenix shows an evaluator (span view, filter language, code-evaluator call), so a pack can test its definitions against the spans this adapter exports.
 
