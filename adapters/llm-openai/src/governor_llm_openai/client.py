@@ -207,9 +207,7 @@ def _assistant_message(blocks: tuple[Block, ...], names: ToolNames) -> ChatAssis
 
 def _result_text(block: ToolResultBlock) -> str:
     result = block.result
-    text = result.text
-    if not text and result.structured_content is not None:
-        text = json.dumps(result.structured_content, sort_keys=True)
+    text = result.model_text
     return f"{TOOL_ERROR_PREFIX}{text}" if result.is_error else text
 
 

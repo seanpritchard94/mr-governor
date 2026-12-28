@@ -27,7 +27,6 @@ port and nothing retries behind our back (decision record 0003).
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Iterable, Mapping
 
@@ -56,7 +55,7 @@ from governor_core.types.messages import (
     ToolUseBlock,
     render_section,
 )
-from governor_core.types.tools import TOOL_NAME_PATTERN, ToolCall, ToolResult
+from governor_core.types.tools import TOOL_NAME_PATTERN, ToolCall
 from governor_llm_anthropic.transport import Httpx2Post
 
 __all__ = [
@@ -242,11 +241,12 @@ def _block(block: Block, names: ToolNames) -> JsonObject:
 
 
 def _tool_result(block: ToolResultBlock) -> JsonObject:
-    result: ToolResult = block.result
-    text = result.text
-    if not text and result.structured_content is not None:
-        text = json.dumps(result.structured_content, sort_keys=True)
-    wire: JsonObject = {"type": "tool_result", "tool_use_id": block.call_id, "content": text}
+    result = block.result
+    wire: JsonObject = {
+        "type": "tool_result",
+        "tool_use_id": block.call_id,
+        "content": result.model_text,
+    }
     if result.is_error:
         wire["is_error"] = True
     return wire

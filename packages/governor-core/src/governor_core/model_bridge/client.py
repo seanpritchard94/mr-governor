@@ -55,10 +55,6 @@ class BridgeModelClient:
         self._url = endpoint.url(protocol.path)
 
     @property
-    def protocol(self) -> WireProtocol:
-        return self._protocol
-
-    @property
     def url(self) -> str:
         return self._url
 

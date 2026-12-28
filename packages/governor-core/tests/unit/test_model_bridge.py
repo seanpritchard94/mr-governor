@@ -170,3 +170,11 @@ def test_names_that_collide_or_are_long_stay_distinct(max_length: int) -> None:
 def test_a_tiny_name_limit_is_refused() -> None:
     with pytest.raises(ValueError):
         ToolNames([], max_length=9)
+
+
+def test_a_tool_results_model_text_falls_back_to_its_structured_content() -> None:
+    from governor_core.types.tools import ToolResult
+
+    assert ToolResult(text="t", structured_content={"a": 1}).model_text == "t"
+    assert ToolResult(structured_content={"b": 2, "a": 1}).model_text == '{"a": 1, "b": 2}'
+    assert ToolResult().model_text == ""
