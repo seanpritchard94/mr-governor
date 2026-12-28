@@ -12,10 +12,19 @@ named by the span contract (plan 1.6), and so does every model call, as an
 ``LLM`` span. Each visit runs inside the engine's phase span context
 (``PhaseSpec.span_context``, plan 3.4), so those spans, and the gateway's
 spans for the same requests, nest under the phase span.
+
+The model is wrapped once, for the worker's lifetime (:func:`resilient_model`,
+plan 3.5): a per-call timeout inside a circuit breaker, so a timeout counts as
+a failure and the breaker's state is shared by every visit, since they all
+reach the same gateway. The runtime adds a budget breaker per visit, over the
+visit's ledger. There is no retry decorator: retries belong to the gateway.
+Each visit's monitoring decorator wraps that, outermost, so a refused or
+timed-out call is recorded on its LLM span.
 """
 
 from __future__ import annotations
 
+import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
@@ -23,9 +32,9 @@ import httpx2
 from starlette.applications import Starlette
 
 from governor_agent_worker.app import PhaseRunService, UnknownPhaseError, create_app
-from governor_agent_worker.settings import AgentWorkerSettings
+from governor_agent_worker.settings import AgentWorkerSettings, ModelResilience
 from governor_core.composition import Resolver
-from governor_core.decorators import Monitoring, decorate
+from governor_core.decorators import CircuitBreaker, Monitoring, Timeout, decorate
 from governor_core.events import EventBus
 from governor_core.gates import generic_gates
 from governor_core.hooks import PhaseHooks, check_runtime_supports
@@ -55,6 +64,7 @@ __all__ = [
     "build_app",
     "monitored_sessions",
     "phase_session",
+    "resilient_model",
     "visit_attributes",
     "wire",
 ]
@@ -66,6 +76,31 @@ def visit_attributes(spec: PhaseSpec) -> dict[str, JsonValue]:
     """The run, phase and visit every worker span of ``spec``'s visit carries, so
     its spans can be filtered by them (and Phoenix groups them by session)."""
     return {RUN_ID: spec.run_id, PHASE: spec.phase, PhaseAttr.VISIT: spec.visit}
+
+
+def resilient_model(
+    model: ModelClient,
+    settings: ModelResilience,
+    *,
+    clock: Callable[[], float] = time.monotonic,
+) -> ModelClient:
+    """``model`` behind a per-call timeout, inside a circuit breaker.
+
+    The timeout is innermost, so a call it cancels is a ``PortTimeoutError``
+    the breaker counts as a failure. An open breaker refuses at once with
+    ``CircuitOpenError``, which fails the visit, instead of letting every
+    visit wait out the timeout on a gateway that is down. ``clock`` is the
+    breaker's (monotonic seconds); inject one in tests.
+    """
+    timed = decorate(
+        model, Timeout(settings.timeout_seconds), port=MODEL_PORT.name, methods=("complete",)
+    )
+    breaker = CircuitBreaker(
+        failure_threshold=settings.breaker_failures,
+        reset_after=settings.breaker_reset_seconds,
+        clock=clock,
+    )
+    return decorate(timed, breaker, port=MODEL_PORT.name, methods=("complete",))
 
 
 def monitored_sessions(open_session: SessionOpener, monitor: Monitor) -> SessionOpener:
@@ -200,7 +235,9 @@ def wire(settings: AgentWorkerSettings, adapters: Resolver) -> tuple[AsgiApp, Ag
     serves with the same, once-read configuration. The app is wrapped in the
     monitor's server tracing when it has one (plan 3.4).
     """
-    model = adapters.resolve(Registry(MODEL_PORT), settings.model)
+    model = resilient_model(
+        adapters.resolve(Registry(MODEL_PORT), settings.model), settings.model_resilience
+    )
     monitor = adapters.resolve(Registry(MONITOR_PORT), settings.monitor)
     domain = adapters.resolve(Registry(DOMAIN_PORT), settings.domain) if settings.domain else None
     verify: str | bool = settings.gateway_ca_bundle or True

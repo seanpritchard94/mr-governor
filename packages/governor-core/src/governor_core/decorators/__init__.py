@@ -3,9 +3,14 @@
 Wrap with :func:`decorate`, innermost first::
 
     client = decorate(client, Monitoring(monitor, SpanKind.LLM), port="model")
-    client = decorate(client, BudgetBreaker(ledger, MODEL_METER), port="model")
-    client = decorate(client, CircuitBreaker(failure_threshold=5, reset_after=30), port="model")
     client = decorate(client, Timeout(120), port="model")
+    client = decorate(client, CircuitBreaker(failure_threshold=5, reset_after=30), port="model")
+    client = decorate(client, BudgetBreaker(ledger, MODEL_METER), port="model")
+
+The timeout sits inside the circuit breaker, so a call it cancels counts as a
+failure (outside it, the breaker would see only a cancellation). The budget
+breaker is outermost, so a call the budget refuses never reaches the breaker.
+The agent worker wires them in this order (plan 3.5).
 
 No retry decorator, on purpose: see :mod:`governor_core.decorators.base`.
 """
