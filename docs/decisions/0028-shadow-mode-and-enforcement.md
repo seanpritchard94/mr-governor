@@ -55,13 +55,19 @@ LLM-listener caller hold an engine-minted token naming its model.
    a tool added, changed or listed twice is drift, and the listing is
    refused (`blocked by guard-service (g7)`); a tool left out is not, because
    the gateway filters each listing by role. The catalog is the file the
-   engine reads (mounted read-only), read afresh for each listing, so a
-   re-approval needs no restart; an unreadable catalog refuses every
-   listing. The engine's own listings (`<run>/engine`, `<run>/catalog`) are
-   not compared: no model sees them, preflight compares them itself, and
-   `mrg catalog approve --live` must list a changed target to re-pin it,
-   which a refusal would make impossible. Every token a worker holds is a
-   phase token.
+   engine reads (mounted read-only), parsed again whenever the file
+   changes, so a re-approval needs no restart; an unreadable catalog, or
+   none configured, refuses every listing. The engine's own listings
+   (`<run>/engine`, `<run>/catalog`) are not compared: preflight compares
+   them itself, and `mrg catalog approve --live` must list a changed target
+   to re-pin it, which a refusal would make impossible. Every token a worker
+   holds is a phase token. One way round remains: the engine's
+   `GET /catalog/tools` (the listing `approve --live` pins) lists with a
+   catalog token and has no authentication, and the worker reaches the
+   engine's API, so a worker that asked for it would get a listing G7 did
+   not compare. The reference runtime never asks, and its model is shown
+   only its own visit's listing, which is compared; closing the route is a
+   follow-up (review queue, Phase 6.4).
 6. **guard-service reaches Jev through a decisions listener on the guard
    network.** The gateway gains a third listener, `decisions` (5443), bound
    only to its fixed address on the guard network

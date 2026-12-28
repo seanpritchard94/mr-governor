@@ -30,14 +30,18 @@ A run's **engine token** (``<run_id>/engine``) is not screened: the engine's
 own calls (seeding, checkpoints, reports) never reach a model, and the
 gateway sets ``sub`` from the verified token, so a worker cannot claim it.
 
-``tools/list`` responses (**G7**, plan 6.4): with a pinned catalog
-configured, every listing the gateway returns, to any token, is compared with
-it (:meth:`~governor_core.policy.pinned.PinnedCatalog.shown_drift`), and one
-that adds, changes or repeats a tool is refused. This closes what the
+``tools/list`` responses (**G7**, plan 6.4): every listing the gateway
+returns to a token other than the engine's own (``<run_id>/engine`` and
+``<run_id>/catalog``, whose listings the engine compares itself at preflight
+and at each visit) is compared with the pinned catalog
+(:meth:`~governor_core.policy.pinned.PinnedCatalog.shown_drift`), and one
+that adds, changes or repeats a tool is refused. With no catalog configured,
+every such listing is refused: G7 has no off mode. This closes what the
 engine's own comparison cannot: a third-party server that answers the
 engine's catalog token with the approved listing and a worker's token with
 another (record 0022). The catalog is read for every listing, so a
-re-approval needs no restart. Names arrive as ``<target>_<tool>``
+re-approval needs no restart (it is parsed again only when the file
+changes). Names arrive as ``<target>_<tool>``
 (``prefixMode: always``; target names hold no underscore).
 
 Other methods pass. Any failure refuses (fail closed); the gateway also fails
@@ -205,11 +209,14 @@ class McpHook:
     async def _response(self, request: pb.McpResponse) -> bytes | None:
         if request.method == TOOLS_LIST:
             sub, _ = _metadata(request.metadata_context)
-            # The engine's own listings are shown to no model: its preflight
-            # compares them with the catalog itself (plan 6.6), and ``mrg
-            # catalog approve`` lists a changed target through them to pin it,
-            # which a refusal here would make impossible. Every token a worker
-            # holds is a phase token, so this never skips a listing a model sees.
+            # The engine's own listings: its preflight and each visit's
+            # third-party recheck compare them with the catalog itself (plan
+            # 6.6), and ``mrg catalog approve --live`` lists a changed target
+            # through them to pin it, which a refusal here would make
+            # impossible. Every token a worker holds is a phase token, so a
+            # listing the reference runtime shows its model is never skipped
+            # (the engine's unauthenticated ``GET /catalog/tools`` is the one
+            # way round: record 0028, item 5).
             if sub is None or not (is_engine_sub(sub) or is_catalog_sub(sub)):
                 await self._compare_listing(_parse(request.mcp_response))
             return None
@@ -231,13 +238,16 @@ class McpHook:
         # next request, whose webhook does not see it on the Anthropic wire
         # (decision record 0018), so this is G2's only look at it too. In
         # turn, not together, so G2 screens G1's redaction and the two never
-        # rewrite one string in different ways. One budget covers both.
-        deadline = self._screener.deadline()
+        # rewrite one string in different ways. Each point has a budget of
+        # its own, as at the webhook: with one shared budget a slow G1 link
+        # (the shadow classifier) would spend G2's, and G2's enforcing links
+        # would then refuse the result for want of time, so a link that may
+        # not act would decide the call.
         changed = False
         for point in (GuardPoint.INBOUND_CONTEXT, GuardPoint.LLM_REQUEST):
             items = [Item(point, leaf.text) for leaf in leaves]
             results = await self._screener.screen(
-                items, sub=sub, deadline=deadline, hook="mcp.response"
+                items, sub=sub, deadline=self._screener.deadline(), hook="mcp.response"
             )
             _refuse_blocks(results)
             changed = _apply(leaves, results) or changed
@@ -246,7 +256,8 @@ class McpHook:
     async def _compare_listing(self, result: Json) -> None:
         """Refuse a listing that differs from the pinned catalog (G7); pass it otherwise."""
         if self._catalog is None:
-            return
+            # G7 has no off mode: a listing nothing can compare is refused.
+            raise _Refused("guard-service: no pinned tool catalog to compare the listing with")
         try:
             pinned = await self._catalog.load()
         except ConfigurationError as exc:

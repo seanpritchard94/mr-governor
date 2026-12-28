@@ -144,9 +144,35 @@ def test_other_methods_pass(guard: Guarded, make_service: Factory) -> None:
     hook = make_service(guard).hook
     request = pb.McpRequest(method="tools/list", metadata_context=metadata())
     assert outcome(run(hook.check_request(request))) == "pass"
-    response = run(hook.check_response(call_response({"tools": []}, method="tools/list")))
+    response = run(hook.check_response(call_response({}, method="initialize")))
     assert outcome(response) == "pass"
     assert guard.seen == []
+
+
+def test_a_slow_g1_link_does_not_spend_g2s_budget(make_service: Factory) -> None:
+    """A tool result is screened at G1 and then G2, each with its own budget: a G1
+    link that uses all of its time (the shadow classifier, record 0028) must not
+    leave G2's enforcing links none, which would refuse the result for want of time."""
+    now = [0.0]
+
+    class Slow:
+        def __init__(self) -> None:
+            self.seen: list[GuardInput] = []
+
+        async def check(self, input: GuardInput) -> Verdict:
+            self.seen.append(input)
+            if input.point is GuardPoint.INBOUND_CONTEXT:
+                now[0] += 5.0  # past the whole 2 s budget
+            return Allow()
+
+    slow = Slow()
+    hook = make_service(
+        slow, points=(GuardPoint.INBOUND_CONTEXT, GuardPoint.LLM_REQUEST), clock=lambda: now[0]
+    ).hook
+    result = {"content": [{"type": "text", "text": "rows: 891"}]}
+    response = run(hook.check_response(call_response(result)))
+    assert outcome(response) == "pass", response
+    assert [i.point for i in slow.seen] == [GuardPoint.INBOUND_CONTEXT, GuardPoint.LLM_REQUEST]
 
 
 def test_unparseable_params_are_refused(guard: Guarded, make_service: Factory) -> None:

@@ -250,9 +250,16 @@ def test_a_missing_catalog_stops_start_up(tmp_path: Path) -> None:
         wired(WordGuard(), catalog=tmp_path / "missing.json")
 
 
-def test_without_a_catalog_listings_pass() -> None:
+def test_without_a_catalog_listings_are_refused() -> None:
+    """G7 has no off mode: a listing nothing can compare is refused, except the
+    engine's own, which the engine compares itself."""
     hook = wired(WordGuard()).hook
-    assert run(hook.check_response(listing(wire_tool(DELETE)))).WhichOneof("result") == "pass"
+    for sub in (None, "run-1/phase-0"):
+        result = run(hook.check_response(listing(wire_tool(DELETE), sub=sub)))
+        assert result.WhichOneof("result") == "error"
+        assert "no pinned tool catalog" in result.error.reason
+    engine = listing(wire_tool(DELETE), sub="run-1/engine")
+    assert run(hook.check_response(engine)).WhichOneof("result") == "pass"
 
 
 # ----- the engine's own calls ---------------------------------------------------

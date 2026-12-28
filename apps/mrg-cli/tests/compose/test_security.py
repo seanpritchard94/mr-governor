@@ -102,7 +102,8 @@ def _run(*args: str, stdin: str | None = None, timeout: float = 120) -> str:
 
 # Run inside the agent-worker's container: each probe opens the worker's own
 # MCP session on the run's endpoint with one token, lists, and makes its calls.
-# Reads {"url", "probes": {name: {"token", "tool", "arguments", "times"}}} on stdin.
+# Reads {"url", "probes": {name: {"token", "tool", "arguments", "times", "list"}}}
+# on stdin; "list": false calls without listing first.
 _PROBE = """
 import asyncio, json, sys, uuid
 from pydantic import SecretStr
@@ -116,7 +117,8 @@ async def probe(spec):
     try:
         async with open_mcp_session(job["url"], SecretStr(spec["token"]),
                 denials=AGENTGATEWAY_DENIALS, verify="/certs/ca/ca.crt") as session:
-            listed = sorted(t.name for t in await session.list_tools())
+            listed = (sorted(t.name for t in await session.list_tools())
+                      if spec.get("list", True) else [])
             for _ in range(spec.get("times", 1)):
                 call = ToolCall(id=uuid.uuid4().hex, name=spec["tool"],
                                 arguments=spec.get("arguments", {}))
@@ -148,9 +150,9 @@ def _probe(run_id: str, probes: dict[str, Json]) -> dict[str, Json]:
     return results
 
 
-def _hold_in_write_visit() -> None:
+def _hold_in_write_visit(seconds: float = HOLD_SECONDS) -> None:
     script = json.loads((SCENARIOS / "example.json").read_text())
-    script["turns"][WRITE_TURN]["delay_seconds"] = HOLD_SECONDS
+    script["turns"][WRITE_TURN]["delay_seconds"] = seconds
     _http(f"{MOCK}/_mock/script", method="PUT", body=json.dumps(script).encode())
 
 
@@ -361,5 +363,96 @@ def test_a_rug_pull_on_tools_list_is_refused_at_the_gateway(mint: Mint) -> None:
     )
     assert "notes/list_notes (changed)" in logs.stdout + logs.stderr
     # The held run listed before the change and finished after it was undone.
+    assert outcome and outcome[0][0] == 0, outcome
+    assert f"run {run_id}: terminal_success" in outcome[0][1]
+
+
+# ----- both hooks fail closed (plan 6.4) ----------------------------------------
+
+# Run inside the agent-worker's container: one model call through the
+# gateway's LLM listener with the token in argv[1] for model argv[2]. Prints
+# the HTTP status and the start of the body, or the transport error.
+_MODEL_CALL = """
+import json, ssl, sys, urllib.error, urllib.request
+ctx = ssl.create_default_context(cafile="/certs/ca/ca.crt")
+body = {"model": sys.argv[2], "max_tokens": 16,
+        "messages": [{"role": "user", "content": "Summarise the notes."}]}
+request = urllib.request.Request(
+    "https://agentgateway:4443/v1/messages", data=json.dumps(body).encode(), method="POST",
+    headers={"content-type": "application/json", "anthropic-version": "2023-06-01",
+             "authorization": "Bearer " + sys.argv[1]})
+try:
+    with urllib.request.urlopen(request, context=ctx, timeout=60) as response:
+        print(json.dumps([response.status, response.read().decode()[:400]]))
+except urllib.error.HTTPError as exc:
+    print(json.dumps([exc.code, exc.read().decode()[:400]]))
+"""
+MODEL = os.environ.get("MRG_MODEL", "claude-haiku-5-5")
+GUARD_HOLD_SECONDS = 240.0
+"""Long enough to stop guard-service, probe, and start it again inside the Write visit."""
+
+
+def _model_call(token: str) -> tuple[int, str]:
+    out = _run(
+        "docker", "exec", f"{STACK}-agent-worker-1", "python", "-c", _MODEL_CALL, token, MODEL
+    )
+    status, body = json.loads(out)
+    return int(status), str(body)
+
+
+def _wait_healthy(container: str, timeout: float = 180.0) -> None:
+    deadline = time.monotonic() + timeout
+    while True:
+        state = _run("docker", "inspect", "--format", "{{.State.Health.Status}}", container).strip()
+        if state == "healthy":
+            return
+        assert time.monotonic() < deadline, f"{container} is {state}"
+        time.sleep(1)
+
+
+def test_both_hooks_fail_closed_without_guard_service(mint: Mint) -> None:
+    """The gateway's hooks fail closed (plan 6.4, record 0028): with guard-service
+    stopped, a run's own token can neither list nor call tools, and a model call
+    with it never reaches the provider; once guard-service is back, the same
+    token works and the held run finishes."""
+    run_id = f"fc-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+    guard = f"{STACK}-guard-service-1"
+    _hold_in_write_visit(GUARD_HOLD_SECONDS)
+    launch = {"topic": "Tides", "facts": ["The moon pulls the sea."]}
+    argv = ["submit", "--run-id", run_id, "--launch", json.dumps(launch), "--no-resume", "--follow"]
+    outcome: list[tuple[int, str]] = []
+    thread = threading.Thread(target=lambda: outcome.append(_mrg(*argv)))
+    thread.start()
+    try:
+        _wait_for_write_visit()
+        claims = _claims(run_id, 1, "example.write", models=[MODEL])
+        token = mint({"t": {"claims": claims}})["t"]
+        probe = {"p": {"token": token, "tool": "notes/list_notes"}}
+        before = _probe(run_id, probe)["p"]
+        calls = len(_http(f"{MOCK}/_mock/state")["calls"])
+        _run("docker", "stop", "--time", "2", guard)
+        try:
+            listing = _probe(run_id, probe)["p"]
+            call = _probe(run_id, {"p": {**probe["p"], "list": False}})["p"]
+            model = _model_call(token)
+            reached = len(_http(f"{MOCK}/_mock/state")["calls"]) - calls
+        finally:
+            _run("docker", "start", guard)
+            _wait_healthy(guard)
+        after = _probe(run_id, probe)["p"]
+    finally:
+        thread.join(timeout=GUARD_HOLD_SECONDS + 300)
+
+    assert "notes/list_notes" in before["listed"], before
+    # The MCP hook: the listing (and so the session) is refused.
+    assert "session_error" in listing, listing
+    # ... and so is a call made without listing first.
+    assert "session_error" in call or (
+        call["calls"] and all("result" not in c or c["is_error"] for c in call["calls"])
+    ), call
+    # The webhook: the call is refused, and the provider never saw it.
+    assert model[0] != 200, model
+    assert reached == 0, reached
+    assert "notes/list_notes" in after["listed"], after
     assert outcome and outcome[0][0] == 0, outcome
     assert f"run {run_id}: terminal_success" in outcome[0][1]
