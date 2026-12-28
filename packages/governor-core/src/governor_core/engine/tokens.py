@@ -142,6 +142,7 @@ class VisitTokens:
         budgets: Budgets,
     ) -> IssuedToken:
         """Open a phase visit's refresh window and mint its first token."""
+        self._forget_expired(self.clock())
         if sub in self._visits:
             raise ValueError(f"visit {sub} is already open")
         visit = _Visit(
@@ -197,6 +198,11 @@ class VisitTokens:
         visit = self._visits.pop(sub, None)
         if visit is not None:
             visit.open = False
+
+    def close_run(self, run_id: str) -> None:
+        """Close every visit of run ``run_id`` that is still open, however the run ended."""
+        for sub in [s for s, v in self._visits.items() if v.request.run_id == run_id]:
+            self.close(sub)
 
     def is_open(self, sub: str) -> bool:
         visit = self._visits.get(sub)

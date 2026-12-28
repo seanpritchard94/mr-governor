@@ -370,6 +370,8 @@ class WorkflowEngine:
                 state.error = f"{type(exc).__name__}: {exc}"
                 span.record_error(exc)
             finally:
+                # However the run ended, none of its visits' tokens renews again.
+                self._tokens.close_run(request.run_id)
                 await self._remove_targets(state)
             result = self._result(state)
             self._record_run_end(span, result)

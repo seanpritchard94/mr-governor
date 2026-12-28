@@ -79,7 +79,7 @@ class World:
     def open(self, sub: str = SUB) -> SecretStr:
         token = asyncio.run(
             self.tokens.open(
-                run_id="run-1",
+                run_id=sub.split("/")[0],
                 sub=sub,
                 role="ds.cleaning",
                 deny=frozenset({RESAMPLE}),
@@ -335,3 +335,25 @@ def test_the_engine_finds_the_local_issuer_and_serves_its_jwks(tmp_path: Path) -
             assert refused.status_code == 401
 
     asyncio.run(scenario())
+
+
+def test_closing_a_run_closes_every_open_visit_of_that_run_only() -> None:
+    world = World()
+    mine = world.open("run-1/phase-0")
+    world.open("run-1/phase-1")
+    other = world.open("run-2/phase-0")
+    world.tokens.close_run("run-1")
+    assert not world.tokens.is_open("run-1/phase-0")
+    assert not world.tokens.is_open("run-1/phase-1")
+    assert world.refused(mine).reason is RefreshRefusal.VISIT_CLOSED
+    assert world.tokens.is_open("run-2/phase-0")
+    world.refresh(other)
+
+
+def test_expired_tokens_are_forgotten_without_any_refresh() -> None:
+    world = World()
+    world.open("run-1/phase-0")
+    world.tokens.close("run-1/phase-0")
+    world.clock.now += timedelta(minutes=11)
+    world.open("run-1/phase-1")
+    assert len(world.tokens._minted) == 1  # the first visit's token is gone

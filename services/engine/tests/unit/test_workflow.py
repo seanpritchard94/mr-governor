@@ -1123,3 +1123,21 @@ def test_finalize_sees_every_visits_events_including_pruned_ones(lab: Lab) -> No
         ("Build", 1, {"score": 0.3}),
         ("Build", 3, {"score": 0.6}),
     ]
+
+
+def test_a_visit_that_fails_before_dispatch_leaves_no_renewable_token(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The token is minted, then the visit fails before the worker gets it."""
+
+    def broken_inject(carrier: dict[str, str]) -> None:
+        raise RuntimeError("no span context")
+
+    engine, dispatcher, _ = lab.engine(LabPolicy(), sequence("success"))
+    monkeypatch.setattr(lab.monitor, "inject", broken_inject)
+    result = asyncio.run(engine.run(RunRequest(run_id="run-1")))
+    assert result.termination_reason == FAILED
+    assert dispatcher.specs == []
+    minted = [c for c in lab.issuer.issued if c.sub == "run-1/phase-0"]
+    assert minted
+    assert not engine.tokens.is_open("run-1/phase-0")
