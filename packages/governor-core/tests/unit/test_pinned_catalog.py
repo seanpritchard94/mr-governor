@@ -199,8 +199,17 @@ def q(name: str) -> QualifiedTool:
 
 
 def test_every_agent_tool_must_be_approved() -> None:
-    missing = catalog().unapproved([q("lab/get"), q("lab/drop"), q("memory/recall")], [])
-    assert missing == {q("lab/drop"), q("memory/recall")}
+    missing = catalog().unapproved([q("lab/get"), q("lab/drop"), q("search/look")], [])
+    assert missing == {q("lab/drop"), q("search/look")}
+
+
+def test_an_agents_memory_tool_waits_for_memory_service_to_be_approved() -> None:
+    """Plan 4.4: memory-service is approved live, once the stack is up, so an agent's
+    memory tool is required as an engine tool is: once its target is approved."""
+    agent = [q("lab/get"), q("memory/recall_memory")]
+    assert catalog().unapproved(agent, []) == frozenset()
+    with_memory = catalog().updated({"memory": catalog().targets["lab"]})
+    assert with_memory.unapproved(agent, []) == {q("memory/recall_memory")}
 
 
 def test_an_engine_tool_must_be_approved_only_on_an_approved_or_launched_target() -> None:

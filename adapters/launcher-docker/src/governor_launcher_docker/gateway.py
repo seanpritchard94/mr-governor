@@ -17,6 +17,13 @@ serve any run. A 401 for the run's own token (the gateway does not have the
 engine's key yet) is not ready, and polling goes on. Without probe tokens
 (a gateway with no token checks) the probe sends none and waits for 200.
 
+The own-token probe also lists tools in its session and needs one of the
+launched target's (``<target>_...``). The gateway fails open on a target it
+cannot reach (``failureMode: failOpen``, plan 4.4, decision record 0029), so
+with a shared target on the endpoint ``initialize`` answers 200 even while
+the launched target is not yet routable; only its tools in the listing show
+it is.
+
 Shared targets (:class:`~governor_launcher_docker.options.SharedTarget`,
 decision record 0019) join a run's endpoint in the same admin write as the
 run's launched target, so the reload that makes the endpoint routable loads
@@ -26,6 +33,7 @@ deregistered.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Protocol, runtime_checkable
 from urllib.parse import quote
@@ -47,6 +55,9 @@ __all__ = [
 
 type Clock = Callable[[], float]
 type Sleep = Callable[[float], Awaitable[None]]
+
+LIST_TOOLS: JsonObject = {"jsonrpc": "2.0", "id": "mrg-launcher-tools", "method": "tools/list"}
+INITIALIZED: JsonObject = {"jsonrpc": "2.0", "method": "notifications/initialized"}
 
 INITIALIZE: JsonObject = {
     "jsonrpc": "2.0",
@@ -171,7 +182,7 @@ class AgentgatewayRegistrar:
                 f"HTTP {response.status_code} {response.text[:300]}"
             )
         self._members.setdefault(run_id, set()).add(target)
-        await self._wait_until_routable(run_id, probe)
+        await self._wait_until_routable(run_id, target, probe)
         return self.endpoint(run_id)
 
     @staticmethod
@@ -185,16 +196,20 @@ class AgentgatewayRegistrar:
             value["policies"] = dict(shared.policies)
         return value
 
-    async def _wait_until_routable(self, run_id: str, probe: ProbeTokens | None) -> None:
+    async def _wait_until_routable(
+        self, run_id: str, target: str, probe: ProbeTokens | None
+    ) -> None:
         deadline = self._clock() + self._ready_timeout
         last = "no answer"
         own = probe.own if probe is not None else None
         while True:
-            status = await self._probe(run_id, own)
-            if status == 200:
+            status, listed = await self._probe(run_id, own, target)
+            if status == 200 and not listed:
+                last = f"HTTP 200, but no tool of {target} listed"
+            elif status == 200:
                 if probe is None:
                     return
-                foreign = await self._probe(run_id, probe.foreign)
+                foreign, _ = await self._probe(run_id, probe.foreign)
                 if foreign == 403:
                     return
                 if foreign == 200:
@@ -212,7 +227,10 @@ class AgentgatewayRegistrar:
                 )
             await self._sleep(self._poll)
 
-    async def _probe(self, run_id: str, token: SecretStr | None) -> int | None:
+    async def _probe(
+        self, run_id: str, token: SecretStr | None, target: str | None = None
+    ) -> tuple[int | None, bool]:
+        """``initialize``'s status, and with ``target`` whether its tools are listed."""
         path = run_endpoint_path(run_id)
         headers = {"accept": "application/json, text/event-stream"}
         if token is not None:
@@ -220,14 +238,30 @@ class AgentgatewayRegistrar:
         try:
             response = await self._mcp.post(path, json=INITIALIZE, headers=headers)
         except httpx2.HTTPError:
-            return None
+            return None, False
         session = response.headers.get("mcp-session-id")
+        in_session = {**headers, "mcp-session-id": session} if session else headers
+        listed = False
+        if response.status_code == 200 and target is not None:
+            listed = await self._lists(path, in_session, target)
         if session:
             try:
-                await self._mcp.delete(path, headers={**headers, "mcp-session-id": session})
+                await self._mcp.delete(path, headers=in_session)
             except httpx2.HTTPError:
                 pass  # the probe's session expires on its own
-        return response.status_code
+        return response.status_code, listed
+
+    async def _lists(self, path: str, headers: dict[str, str], target: str) -> bool:
+        """Whether ``tools/list`` in the probe's session names a tool of ``target``."""
+        try:
+            await self._mcp.post(path, json=INITIALIZED, headers=headers)
+            response = await self._mcp.post(path, json=LIST_TOOLS, headers=headers)
+        except httpx2.HTTPError:
+            return False
+        if response.status_code != 200:
+            return False
+        prefix = f"{target}_"
+        return any(name.startswith(prefix) for name in _tool_names(response))
 
     async def deregister(self, run_id: str, target: str) -> None:
         members = self._members.get(run_id, set())
@@ -258,3 +292,20 @@ class AgentgatewayRegistrar:
                 f"the gateway refused to remove {target} for run {run_id}: "
                 f"HTTP {response.status_code} {response.text[:300]}"
             )
+
+
+def _tool_names(response: httpx2.Response) -> list[str]:
+    """The tool names in a ``tools/list`` reply, as JSON or as an SSE stream."""
+    text = response.text
+    if "text/event-stream" in response.headers.get("content-type", ""):
+        data = [line[5:].strip() for line in text.splitlines() if line.startswith("data:")]
+        text = data[-1] if data else ""
+    try:
+        body = json.loads(text)
+    except ValueError:
+        return []
+    result = body.get("result") if isinstance(body, dict) else None
+    tools = result.get("tools") if isinstance(result, dict) else None
+    if not isinstance(tools, list):
+        return []
+    return [t["name"] for t in tools if isinstance(t, dict) and isinstance(t.get("name"), str)]

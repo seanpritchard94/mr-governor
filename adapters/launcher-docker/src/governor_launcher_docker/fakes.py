@@ -256,6 +256,9 @@ class FakeAgentgateway:
     """``False`` models a gateway that checks tokens but lost its run binding."""
     authorizations: list[str | None] = field(default_factory=list)
     """The bearer token of every MCP request, in order (``None`` for none)."""
+    unreachable: set[str] = field(default_factory=set)
+    """Target names the gateway cannot reach: a fail-open gateway still
+    answers ``initialize`` but lists none of their tools."""
 
     def admin_transport(self) -> httpx2.MockTransport:
         return httpx2.MockTransport(self._admin)
@@ -303,6 +306,18 @@ class FakeAgentgateway:
         if self.probes[endpoint] <= self.routable_after:
             return httpx2.Response(404, text="route not found")
         body = json.loads(request.content)
+        if body.get("method") == "notifications/initialized":
+            return httpx2.Response(202)
+        if body.get("method") == "tools/list":
+            # What a fail-open gateway lists: every routable target's tool.
+            tools = [
+                {"name": f"{t['name']}_ping"}
+                for t in self.targets.values()
+                if t["endpoint"] == endpoint and t["name"] not in self.unreachable
+            ]
+            return httpx2.Response(
+                200, json={"jsonrpc": "2.0", "id": body["id"], "result": {"tools": tools}}
+            )
         if body.get("method") != "initialize":
             return httpx2.Response(400)
         return httpx2.Response(

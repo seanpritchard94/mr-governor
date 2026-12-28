@@ -129,8 +129,19 @@ stack-catalog:
 	  --image ds-tools=mr-governor/ds-tools:$(MRG_TAG) --image notes=mr-governor/example:$(MRG_TAG)
 	$(UV) run mrg policy compile --check --domain $(MRG_DOMAIN) --catalog $(STACK_CATALOG)
 
+# memory-service is a live target (plans 4.4 and 6.6): approved, first-party,
+# from the engine's listing of the gateway's shared endpoint once the stack is
+# up, with the operator's key, as an operator approves one. Until then the
+# engine starts, but preflight fails every run whose endpoint lists memory's
+# tools. The approval is kept across stack-catalog's image approvals.
+STACK_LIVE_APPROVE = MRG_ENGINE_URL=https://localhost:$${MRG_ENGINE_PORT:-8443} \
+	MRG_CA_FILE=infra/certs/out/ca.crt \
+	MRG_OPERATOR_KEY_FILE=infra/compose/operator/$(MRG_STACK)/operator.key \
+	$(UV) run mrg catalog approve --catalog $(STACK_CATALOG) --live --first-party memory
+
 stack-up: stack-build stack-catalog
 	$(STACK_ENV) $(COMPOSE) up --detach --wait
+	$(STACK_LIVE_APPROVE)
 
 stack-down:
 	$(COMPOSE) down
@@ -155,6 +166,7 @@ LIVE_DOMAINS ?= example data-science
 live-up: stack-build stack-catalog
 	@[ -n "$$ANTHROPIC_API_KEY" ] || { echo "live-up: set ANTHROPIC_API_KEY" >&2; exit 1; }
 	$(STACK_ENV) $(LIVE_COMPOSE) up --detach --wait
+	$(STACK_LIVE_APPROVE)
 
 live-test:
 	env -u ANTHROPIC_API_KEY -u OPENROUTER_API_KEY -u TYPESAFE_API_KEY MRG_LIVE=1 MRG_DOMAIN=$(MRG_DOMAIN) \

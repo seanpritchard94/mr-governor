@@ -1,0 +1,89 @@
+{
+ "turns": [
+  {
+   "calls": [
+    {
+     "name": "memory/recall_memory",
+     "arguments": {
+      "query": "what earlier runs noted about the tides"
+     }
+    }
+   ]
+  },
+  {
+   "calls": [
+    {
+     "name": "memory/recall_memory",
+     "arguments": {
+      "query": "what earlier runs noted about the tides"
+     }
+    }
+   ],
+   "delay_seconds": 25
+  },
+  {
+   "calls": [
+    {
+     "name": "notes/list_facts"
+    }
+   ]
+  },
+  {
+   "calls": [
+    {
+     "name": "notes/add_note",
+     "arguments": {
+      "fact": 0,
+      "text": "The moon pulls the sea."
+     }
+    },
+    {
+     "name": "notes/add_note",
+     "arguments": {
+      "fact": 1,
+      "text": "Tides come twice a day."
+     }
+    }
+   ]
+  },
+  {
+   "calls": [
+    {
+     "name": "signal_transition",
+     "arguments": {
+      "trigger": "success",
+      "reasoning": "Both facts noted."
+     }
+    }
+   ]
+  },
+  {
+   "calls": [
+    {
+     "name": "notes/write_draft",
+     "arguments": {
+      "text": "The moon pulls the sea. Tides come twice a day."
+     }
+    }
+   ]
+  },
+  {
+   "calls": [
+    {
+     "name": "notes/score_draft"
+    }
+   ]
+  },
+  {
+   "calls": [
+    {
+     "name": "signal_transition",
+     "arguments": {
+      "trigger": "success",
+      "reasoning": "The draft states every fact."
+     }
+    }
+   ]
+  }
+ ]
+}

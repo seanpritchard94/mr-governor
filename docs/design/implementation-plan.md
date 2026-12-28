@@ -397,6 +397,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 
 **4.4 Agent recall** (S)
 - Add `memory/recall_memory` to the DS roles that should have it, and add prompt guidance on when to call it. Then recompile the policy.
+- memory-service joins each run's endpoint as a shared target, with the gateway set to fail open on a target that is down, so a memory outage fails only the memory call (decision record 0029).
 
 **4.5 Mem0** (M)
 - A `memory-mem0` adapter that passes the `MemoryStore` contract suite, and an `infra/mem0` project.
