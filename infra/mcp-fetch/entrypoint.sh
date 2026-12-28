@@ -4,13 +4,15 @@
 set -euo pipefail
 
 key_file=${MRG_FETCH_KEY_FILE:?}
-if [ ! -s "$key_file" ]; then
-  echo "mcp-fetch: no key at $key_file" >&2
+key=$(tr -d '\r\n' <"$key_file" 2>/dev/null || true)
+# A blank or short key would let a near-empty bearer token through: refuse it.
+if [ "${#key}" -lt 32 ]; then
+  echo "mcp-fetch: no usable key at $key_file (32 characters at least)" >&2
   exit 1
 fi
 
 # The key reaches Caddy's environment only, never the server's.
-MRG_FETCH_KEY=$(tr -d '\r\n' <"$key_file") \
+MRG_FETCH_KEY=$key \
   caddy run --config /etc/mcp-fetch/Caddyfile --adapter caddyfile &
 caddy_pid=$!
 

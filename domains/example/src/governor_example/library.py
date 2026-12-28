@@ -197,6 +197,10 @@ def build_library(
         instructions=f"A library of {len(corpus.documents)} documents, for one research question.",
     )
     key_points = options.key_points
+    unknown = sorted({s for p in key_points for s in p.sources if corpus.by_id(s) is None})
+    if unknown:
+        # A point no evidence can cover would hold every run's score down unseen.
+        raise ValueError(f"key points name documents the corpus does not hold: {unknown}")
 
     @kit.tool(
         params=SearchParams,

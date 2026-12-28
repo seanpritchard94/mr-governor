@@ -586,3 +586,17 @@ def test_shared_target_names_must_be_unique(tmp_path: Path) -> None:
                 },
             }
         )
+
+
+def test_a_refused_delete_still_removes_the_runs_shared_targets(tmp_path: Path) -> None:
+    world = shared_world(tmp_path)
+    launched = world.launch()
+    # The admin API refuses every delete: each name is still tried.
+    world.gateway.refuse_deletes = True
+    with pytest.raises(LaunchError):
+        asyncio.run(world.launcher.remove(launched))
+    assert world.gateway.deleted == [
+        "/runs/run-1/mcp:ds-tools",
+        "/runs/run-1/mcp:fetch",
+        "/runs/run-1/mcp:memory",
+    ]

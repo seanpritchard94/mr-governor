@@ -288,3 +288,9 @@ def test_a_checkpoint_round_trip_keeps_the_evidence_and_skips_the_target() -> No
     target, evidence = run(body())
     assert target == 0.9
     assert evidence["count"] == 1 and evidence["evidence"][0]["url"] == MINUTES
+
+
+def test_key_points_must_name_documents_the_corpus_holds() -> None:
+    bad = KeyPoint(id="kp9", phrasings=("x",), sources=("no-such-document",))
+    with pytest.raises(ValueError, match="no-such-document"):
+        build_library(OPTIONS.model_copy(update={"key_points": (bad,)}), CORPUS)

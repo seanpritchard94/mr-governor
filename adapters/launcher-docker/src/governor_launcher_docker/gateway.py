@@ -206,14 +206,22 @@ class AgentgatewayRegistrar:
         return response.status_code
 
     async def deregister(self, run_id: str, target: str) -> None:
-        await self._delete(run_id, target)
         members = self._members.get(run_id, set())
         members.discard(target)
-        if members:
-            return
-        self._members.pop(run_id, None)
-        for shared in self._shared:
-            await self._delete(run_id, shared.name)
+        last = not members
+        if last:
+            self._members.pop(run_id, None)
+        names = [target, *(s.name for s in self._shared)] if last else [target]
+        # Every name is tried even when one delete fails, so a refused delete of
+        # the launched target never leaves the run's shared targets routed.
+        failures: list[GatewayError] = []
+        for name in names:
+            try:
+                await self._delete(run_id, name)
+            except GatewayError as exc:
+                failures.append(exc)
+        if failures:
+            raise failures[0]
 
     async def _delete(self, run_id: str, target: str) -> None:
         resource = quote(f"{run_endpoint_path(run_id)}:{target}", safe="")
