@@ -37,6 +37,7 @@ import subprocess
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -141,7 +142,7 @@ def _spans(run_id: str, wanted: set[str], timeout: float = 60.0) -> list[Json]:
     settled = -1
     while True:
         try:
-            data = _http(f"{PHOENIX}/v1/projects/governor/spans?limit=1000")["data"]
+            data = _all_spans()
         except urllib.error.HTTPError as exc:
             # A fresh Phoenix makes the project when its first span arrives.
             if exc.code != 404:
@@ -160,6 +161,22 @@ def _spans(run_id: str, wanted: set[str], timeout: float = 60.0) -> list[Json]:
             return mine
         settled = len(mine) if complete else -1
         time.sleep(2)
+
+
+def _all_spans(pages: int = 50) -> list[Json]:
+    """Every span of the project, a page of 1,000 at a time: one data-science run
+    alone sends more than a page (Phoenix's REST API caps ``limit`` at 1,000 and
+    returns ``next_cursor`` for the next page)."""
+    spans: list[Json] = []
+    url = f"{PHOENIX}/v1/projects/governor/spans?limit=1000"
+    for _ in range(pages):
+        body = _http(url)
+        spans.extend(body["data"])
+        cursor = body.get("next_cursor")
+        if not cursor:
+            break
+        url = f"{PHOENIX}/v1/projects/governor/spans?limit=1000&cursor={urllib.parse.quote(cursor)}"
+    return spans
 
 
 def _run_id(prefix: str) -> str:
