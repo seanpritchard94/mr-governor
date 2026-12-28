@@ -8,8 +8,9 @@
 # 2. prepares the run-store volume: the three trees of runstore-fs, owned by
 #    the services' user (10001), which the engine and the launched tool
 #    servers run as;
-# 3. copies the datasets directory into the datasets volume, which the
-#    launcher mounts read-only into each run's ds-tools container;
+# 3. copies the datasets directory, and the parity suite's datasets under
+#    parity/, into the datasets volume, which the launcher mounts read-only
+#    into each run's ds-tools container;
 # 4. writes agentgateway's configuration into its volume, in place (never by
 #    rename, decision record 0001), with a fresh session key, so the gateway
 #    never writes a generated one into it. Registrations of an earlier stack
@@ -26,6 +27,8 @@ chmod 750 /runstore/runs
 
 mkdir -p /datasets
 cp -R /seed/datasets/. /datasets/
+mkdir -p /datasets/parity
+cp -R /seed/parity-datasets/. /datasets/parity/
 chmod -R a+rX /datasets
 
 key=$(openssl rand -hex 32)

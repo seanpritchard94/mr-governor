@@ -8,6 +8,9 @@ Test support for mr-governor (plan 0.6). Only tests import it: a service or adap
 | `governor_testkit.gateway` | `FakeGateway`: an in-process MCP gateway that enforces the policy model (roles, the `deny` overlay, the `catalog` role, run binding) with agentgateway's denial shapes, serves real MCP servers through the MCP SDK with every message put through JSON, polls job handles, and logs every call to a `FakeCallLog`. |
 | `governor_testkit.sample_server` | A tiny MCP server (`echo`, `fail`, `secret`, a job tool and its status tool) for the `ToolSession` contract. |
 | `governor_testkit.scripted_llm` | `ScriptedModelClient`: canned completions in the canonical format (`say`, `call`, `finish`), checked against the tools each request offers. |
+| `governor_testkit.scripted_runtime` | `ScriptedRuntime`: an `AgentRuntime` that replays each phase's scripted visits, in order, on a real runtime around a `ScriptedModelClient`, with a log of what each visit was sent (the parity suite's harness, plan 1.8). |
+| `governor_testkit.engine` | The engine's ports wired to the fake gateway: `GatewayLauncher` (mounts a run's servers, from a sync or async factory), `GatewaySessions`, `GatewayDispatcher` and the stand-in `ledger_server`. |
+| `governor_testkit.gateway.http` | `HttpGateway`, the fake gateway served over HTTP in agentgateway's shape, and `serve_asgi` for any ASGI app on an ephemeral port. |
 | `governor_testkit.decisions` | `ScriptedDecisionClient`: answers by question name, checked against each question's kind and options. |
 | `governor_testkit.monitor` | `InMemoryMonitor`, ported from GOVERNOR, with `inject` writing a `traceparent`. |
 | `governor_testkit.events` | `EventSink`: records every event published on an `EventBus`. |

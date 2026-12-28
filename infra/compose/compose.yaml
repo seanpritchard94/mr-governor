@@ -45,6 +45,8 @@ services:
       - ../certs:/seed/certs:ro
       - ../agentgateway:/seed/agentgateway:ro
       - ./datasets:/seed/datasets:ro
+      # The parity suite's datasets (plan 1.8), for its compose layer.
+      - ../../domains/ds-tools/tests/parity/datasets:/seed/parity-datasets:ro
       - ../certs/out:/host-ca
       - certs:/certs
       - runstore:/runstore

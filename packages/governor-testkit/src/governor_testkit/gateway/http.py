@@ -54,7 +54,7 @@ from governor_testkit.gateway.fake import FakeGateway, McpServer
 from governor_testkit.gateway.jobs import JobHandle, JobProtocol
 from governor_testkit.stores import FakeCallLog
 
-__all__ = ["HttpGateway", "serve_http_gateway"]
+__all__ = ["HttpGateway", "serve_asgi", "serve_http_gateway"]
 
 _ENDPOINT = re.compile(r"^/runs/(?P<run>[^/]+)/mcp/?$")
 _INNER_PATH = "/mcp"
@@ -199,11 +199,21 @@ async def _plain(send: Send, status: int, text: str) -> None:
 @contextmanager
 def serve_http_gateway(gateway: HttpGateway) -> Iterator[str]:
     """Serve ``gateway`` on an ephemeral localhost port; yields its base URL."""
+    with serve_asgi(gateway.asgi_app(), name="fake HTTP gateway") as url:
+        yield url
+
+
+@contextmanager
+def serve_asgi(app: ASGIApp, *, name: str = "ASGI app") -> Iterator[str]:
+    """Serve ``app`` with uvicorn on an ephemeral localhost port, in a thread; yields its base URL.
+
+    The app runs on the thread's own event loop, as a separate service would.
+    """
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
-    config = uvicorn.Config(gateway.asgi_app(), log_level="warning", lifespan="on")
+    config = uvicorn.Config(app, log_level="warning", lifespan="on")
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
     thread.start()
@@ -211,7 +221,7 @@ def serve_http_gateway(gateway: HttpGateway) -> Iterator[str]:
         deadline = time.monotonic() + 10
         while not server.started:
             if time.monotonic() > deadline or not thread.is_alive():
-                raise RuntimeError("the fake HTTP gateway did not start")
+                raise RuntimeError(f"the {name} did not start")
             time.sleep(0.01)
         yield f"http://127.0.0.1:{port}"
     finally:

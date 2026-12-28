@@ -1,0 +1,31 @@
+# New (plan 1.8): the resample undo before Tuning. FeatureEngineering
+# resamples the training split; Modeling fits two models on it; the forward
+# entry into Tuning makes the engine policy call restore_unresampled_split
+# (GOVERNOR's engine did it between the phases), so stack_models then runs
+# on a fresh split instead of refusing a resampled one.
+id: resample_undo_before_tuning
+dataset: clf_imbalanced_small.csv
+parameters: {target_col: y, goal: classification, metric: balanced_accuracy, target_score: 0.6}
+visits:
+  - phase: EDA
+    calls: [list_datasets]
+  - phase: Cleaning
+    calls:
+      - get_stats: {dataset: dataset}
+  - phase: FeatureEngineering
+    calls:
+      - resample: {dataset: dataset, target_col: y, method: random_oversample}
+  - phase: Modeling
+    calls:
+      - fit_lightgbm: {dataset: dataset, target_col: y, params: {n_estimators: 30}}
+      - fit_xgboost: {dataset: dataset, target_col: y, params: {n_estimators: 30}}
+  - phase: Tuning
+    calls:
+      - stack_models: {models: [model_lightgbm, model_xgboost], dataset: dataset, target_col: y}
+  - phase: Evaluation
+    calls:
+      - calc_metrics: {model: best_model, target_col: y}
+expect:
+  termination_reason: terminal_success
+  phases_visited: [EDA, Cleaning, FeatureEngineering, Modeling, Tuning, Evaluation]
+  target_metric_ever_computed: true

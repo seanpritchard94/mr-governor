@@ -1,0 +1,34 @@
+# Ported from GOVERNOR tests/e2e/scenarios/happy_regression.py.
+# goal=regression uses the regression tool set (fit_lightgbm gives a
+# regressor on a continuous target) and reports rmse, lower is better.
+id: happy_regression
+dataset: reg_small.csv
+parameters: {target_col: y, goal: regression, metric: rmse}
+visits:
+  - phase: EDA
+    calls:
+      - list_datasets
+      - get_stats: {dataset: dataset}
+  - phase: Cleaning
+    calls:
+      # A no-op cast: the dataset is already clean.
+      - cast_dtype: {dataset: dataset, column: x1, dtype: float}
+  - phase: FeatureEngineering
+    calls:
+      - create_interaction_term: {dataset: dataset, col_a: x1, col_b: x2, operation: multiply}
+  - phase: Modeling
+    calls:
+      - fit_lightgbm: {dataset: dataset, target_col: y, params: {n_estimators: 50, learning_rate: 0.1}}
+      - calc_metrics: {model: model, target_col: y}
+  - phase: Tuning
+    calls:
+      - fit_lightgbm: {dataset: dataset, target_col: y, params: {n_estimators: 100, learning_rate: 0.05, num_leaves: 15}}
+      - {tool: calc_metrics, args: {model: model, target_col: y}, denied: true}
+  - phase: Evaluation
+    calls:
+      - calc_metrics: {model: best_model, target_col: y}
+expect:
+  termination_reason: terminal_success
+  phases_visited: [EDA, Cleaning, FeatureEngineering, Modeling, Tuning, Evaluation]
+  best_model_class_contains: LGBM
+  target_metric_ever_computed: true

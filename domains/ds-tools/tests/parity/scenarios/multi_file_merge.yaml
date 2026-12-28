@@ -1,0 +1,36 @@
+# Ported from GOVERNOR tests/e2e/scenarios/multi_file_merge.py.
+# Directory mode on a Kaggle-shaped fixture: train.csv loads as `dataset`,
+# lookup.csv as `lookup`; aggregating lookup to one row per region before the
+# join keeps the merge from fanning out; the rest of the lifecycle succeeds.
+id: multi_file_merge
+dataset: multi_file_clf
+parameters: {target_col: y, goal: classification, metric: balanced_accuracy, target_score: 0.70}
+visits:
+  - phase: EDA
+    calls:
+      - list_datasets
+      - get_stats: {dataset: dataset}
+      - get_stats: {dataset: lookup}
+  - phase: Cleaning
+    calls:
+      - aggregate_dataset: {dataset: lookup, groupby: [region_id], aggregations: {risk_score: mean}, result_name: lookup}
+      - merge_datasets: {left: dataset, right: lookup, "on": [region_id], how: left, result_name: dataset}
+  - phase: FeatureEngineering
+    calls:
+      - drop_columns: {dataset: dataset, columns: [id]}
+  - phase: Modeling
+    calls:
+      - fit_lightgbm: {dataset: dataset, target_col: y, params: {n_estimators: 30, learning_rate: 0.1}}
+      - calc_metrics: {model: model, target_col: y}
+  - phase: Tuning
+    calls:
+      - fit_lightgbm: {dataset: dataset, target_col: y, params: {n_estimators: 60, learning_rate: 0.05}}
+      - {tool: calc_metrics, args: {model: model, target_col: y}, denied: true}
+  - phase: Evaluation
+    calls:
+      - calc_metrics: {model: best_model, target_col: y}
+expect:
+  termination_reason: terminal_success
+  phases_visited: [EDA, Cleaning, FeatureEngineering, Modeling, Tuning, Evaluation]
+  target_metric_ever_computed: true
+  best_model_class_contains: LGBM

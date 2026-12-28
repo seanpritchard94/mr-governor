@@ -1,0 +1,48 @@
+# New (plan 1.8): a visit that spends its budget after stack_models refuses
+# a resampled split. It must exit with the lifecycle's preferred non-success
+# trigger (data_issue, then below_threshold) and a directive that forbids
+# resample, from the engine policy's resample rule.
+#
+# The forward entry into Tuning normally undoes the resample first
+# (resample_undo_before_tuning), so stack_models never sees a resampled
+# split. Here the undo fails once (an injected fault, which the engine
+# policy logs and steps over, as GOVERNOR's best-effort actions did): the
+# first Tuning visit stacks on the resampled split and is refused, then
+# spends the rest of its 60 tool calls on diversity_report. The budget
+# breaker refuses the model's 61st call, so the last diversity_report is never
+# sent and the finish call is never reached.
+# The run backtracks to Modeling, whose visit is told not to call resample,
+# and the second Tuning entry undoes the resample, so the run succeeds.
+id: resample_refusal_budget
+dataset: clf_imbalanced_small.csv
+parameters: {target_col: y, goal: classification, metric: balanced_accuracy, target_score: 0.6}
+visits:
+  - phase: EDA
+    calls: [list_datasets]
+  - phase: Cleaning
+    calls:
+      - get_stats: {dataset: dataset}
+  - phase: FeatureEngineering
+    calls:
+      - resample: {dataset: dataset, target_col: y, method: random_oversample}
+  - phase: Modeling
+    calls:
+      - fit_lightgbm: {dataset: dataset, target_col: y, params: {n_estimators: 30}}
+      - fit_xgboost: {dataset: dataset, target_col: y, params: {n_estimators: 30}}
+  - phase: Tuning
+    calls:
+      - stack_models: &stack {models: [model_lightgbm, model_xgboost], dataset: dataset, target_col: y}
+      - {tool: diversity_report, repeat: 60}
+  - phase: Modeling
+    calls:
+      - fit_lightgbm: {dataset: dataset, target_col: y, params: {n_estimators: 40}}
+  - phase: Tuning
+    calls:
+      - stack_models: *stack
+  - phase: Evaluation
+    calls:
+      - calc_metrics: {model: best_model, target_col: y}
+expect:
+  termination_reason: terminal_success
+  phases_visited: [EDA, Cleaning, FeatureEngineering, Modeling, Tuning, Modeling, Tuning, Evaluation]
+  target_metric_ever_computed: true

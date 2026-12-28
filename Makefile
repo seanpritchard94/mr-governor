@@ -103,7 +103,9 @@ stack-up: stack-build
 stack-down:
 	$(NO_IMAGES) $(COMPOSE) down
 
-# The compose-layer tests (apps/mrg-cli/tests/compose), against the stack
+# The compose-layer tests (apps/mrg-cli/tests/compose and the parity
+# suite's compose layer), against the stack
 # that stack-up brought up for MRG_DOMAIN.
 stack-test:
-	MRG_COMPOSE=1 MRG_DOMAIN=$(MRG_DOMAIN) $(UV) run pytest -m compose apps/mrg-cli/tests/compose
+	MRG_COMPOSE=1 MRG_DOMAIN=$(MRG_DOMAIN) $(UV) run pytest -m compose apps/mrg-cli/tests/compose \
+	  domains/ds-tools/tests/parity
