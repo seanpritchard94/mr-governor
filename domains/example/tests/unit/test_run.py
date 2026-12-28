@@ -183,9 +183,7 @@ class World:
             issuer=self.issuer,
             call_log=gateway.call_log,
             run_store=self.store,
-            pricing=stub_model_catalog(
-                {model_id: ModelPrice(input=Decimal(1), output=Decimal(2))}
-            ),
+            pricing=stub_model_catalog({model_id: ModelPrice(input=Decimal(1), output=Decimal(2))}),
             monitor=InMemoryMonitor(),
             bus=self.bus,
             images={TARGET: IMAGE},
