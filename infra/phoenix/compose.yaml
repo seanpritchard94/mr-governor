@@ -11,7 +11,7 @@ services:
   phoenix:
     build:
       context: .
-    image: mr-governor/phoenix:dev
+    image: mr-governor/phoenix:${MRG_TAG:-dev}
     environment:
       # Phoenix turns authentication on for any non-loopback host. It is off
       # here because the agent worker exports spans too, and a Phoenix API

@@ -4,6 +4,12 @@
 # containers is HTTPS, verified against the development CA that the init
 # service makes (infra/certs).
 #
+# The networks (plan 2.5, README.md) give each container only the routes it
+# needs: the worker reaches the engine, the gateway's MCP and LLM listeners
+# and Phoenix; each tool server is on a network of its own with the gateway,
+# which serves no listener there; the admin API is on a Unix socket that only
+# the engine mounts. infra/tests/compose checks every denied path.
+#
 # Bring it up with `make stack-up` (README.md): it builds the images, then
 # passes the tool-server images' ids to the engine, which starts only those
 # images (review queue, 1.9 item 5). `docker compose up` on its own needs
@@ -11,7 +17,11 @@
 #
 # MRG_DOMAIN picks the domain pack the engine and worker serve: example (the
 # default) or data-science. One stack serves one domain.
-name: mrg
+#
+# MRG_STACK (default mrg) names the project and the volumes the launcher
+# mounts by name, so two stacks can share a Docker host when each has its
+# own MRG_STACK, MRG_TAG, MRG_NET_PREFIX and host ports.
+name: ${MRG_STACK:-mrg}
 
 include:
   # Phoenix as infra/phoenix defines it (1.6), with its certificate from the
@@ -27,6 +37,11 @@ x-certs: &ca-cert
   read_only: true
   volume:
     subpath: ca
+
+# The gateway's address on the control network. Its MCP and LLM listeners bind
+# to it alone, so the gateway serves nothing on its other networks: the
+# provider network, and the network of each run's tool server.
+x-gateway-control-ip: &gateway-control-ip ${MRG_NET_PREFIX:-10.231.0}.10
 
 x-after-init: &after-init
   init:
@@ -52,7 +67,10 @@ services:
       - runstore:/runstore
       - datasets:/datasets
       - gateway-config:/gateway
+      - gateway-admin:/gateway-admin
       - engine-keys:/engine-keys
+    environment:
+      MRG_GATEWAY_CONTROL_IP: *gateway-control-ip
     restart: "no"
 
   # Anthropic's Messages API, answered from a script (governor_testkit).
@@ -60,7 +78,7 @@ services:
     build:
       context: ../..
       dockerfile: infra/mock-llm/Dockerfile
-    image: mr-governor/mock-llm:dev
+    image: mr-governor/mock-llm:${MRG_TAG:-dev}
     environment:
       MRG_MOCK_LLM_API_KEY: ${MRG_PROVIDER_KEY:-mock-provider-key}
       MRG_MOCK_LLM_TLS_CERT_FILE: /certs/self/tls.crt
@@ -76,7 +94,7 @@ services:
   agentgateway:
     build:
       context: ../agentgateway
-    image: mr-governor/agentgateway:dev
+    image: mr-governor/agentgateway:${MRG_TAG:-dev}
     environment:
       # The provider key lives here and nowhere else. A dummy for the mock;
       # a live run (2.6) sets a real one.
@@ -84,9 +102,15 @@ services:
     volumes:
       # Writable: run registrations are admin API writes to this file.
       - gateway-config:/gateway
+      # The admin API's Unix socket, shared with the engine alone.
+      - gateway-admin:/gateway-admin
       - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: agentgateway}}
       - *ca-cert
-    networks: [control, tools, provider]
+    # The launcher also attaches it to each run's tool-server network.
+    networks:
+      control:
+        ipv4_address: *gateway-control-ip
+      provider: {}
     depends_on:
       <<: *after-init
       mock-llm:
@@ -96,7 +120,7 @@ services:
     build:
       context: ../..
       dockerfile: services/agent-worker/Dockerfile
-    image: mr-governor/agent-worker:dev
+    image: mr-governor/agent-worker:${MRG_TAG:-dev}
     environment:
       GOVERNOR_PORT: "8443"
       GOVERNOR_TLS__CERTFILE: /certs/self/tls.crt
@@ -110,7 +134,8 @@ services:
     volumes:
       - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: agent-worker}}
       - *ca-cert
-    # The worker reaches the gateway and Phoenix only (2.5 enforces the rest).
+    # The engine, the gateway's MCP and LLM listeners, and Phoenix: nothing
+    # else, and no route out (both networks are internal).
     networks: [control, telemetry]
     depends_on:
       <<: *after-init
@@ -123,7 +148,7 @@ services:
     build:
       context: ../..
       dockerfile: services/engine/Dockerfile
-    image: mr-governor/engine:dev
+    image: mr-governor/engine:${MRG_TAG:-dev}
     # The launcher's Docker Engine API socket belongs to this group (0 on
     # Docker Desktop; `make stack-up` reads it from the socket).
     group_add:
@@ -151,28 +176,31 @@ services:
       GOVERNOR_MODELS: '{"standard": "${MRG_MODEL:-claude-haiku-5-5}"}'
       GOVERNOR_LAUNCHER: >-
         {"adapter": "docker", "options": {
-          "network": "mrg-tools",
+          "network": {"gateway_container": "${MRG_STACK:-mrg}-agentgateway-1"},
           "env": {"MRG_MCP_TLS_CERT_FILE": "/certs/self/tls.crt", "MRG_MCP_TLS_KEY_FILE": "/certs/self/tls.key"},
           "mounts": [
-            {"source": "mrg-certs", "subpath": "tool-server", "target": "/certs/self"},
-            {"source": "mrg-datasets", "target": "/datasets"}],
-          "run_store": {"volume": "mrg-runstore", "local_root": "/runstore"},
+            {"source": "${MRG_STACK:-mrg}-certs", "subpath": "tool-server", "target": "/certs/self"},
+            {"source": "${MRG_STACK:-mrg}-datasets", "target": "/datasets"}],
+          "run_store": {"volume": "${MRG_STACK:-mrg}-runstore", "local_root": "/runstore"},
           "gateway": {
-            "admin_url": "http://agentgateway:15000",
+            "admin_url": "http://agentgateway-admin",
+            "admin_socket": "/gateway-admin/admin.sock",
             "mcp_url": "https://agentgateway:3443",
             "ca_file": "/certs/ca/ca.crt",
             "target_policies": {"backendTLS": {"root": "/certs/ca/ca.crt", "hostname": "tool-server.mrg.internal"}}}}}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - gateway-admin:/gateway-admin
       - runstore:/runstore
       # The signing keys: the engine's alone, mounted nowhere else.
       - engine-keys:/keys
       - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: engine}}
       - *ca-cert
-    # The run API, for mrg-cli: the host's loopback only.
+    # The run API, for mrg-cli: the host's loopback only. Docker publishes a
+    # port only through a network with a route out, hence engine-edge.
     ports:
       - "127.0.0.1:${MRG_ENGINE_PORT:-8443}:8443"
-    networks: [control, telemetry]
+    networks: [control, telemetry, engine-edge]
     depends_on:
       <<: *after-init
       agent-worker:
@@ -189,31 +217,40 @@ services:
     build:
       context: ../..
       dockerfile: domains/ds-tools/Dockerfile
-    image: mr-governor/ds-tools:dev
+    image: mr-governor/ds-tools:${MRG_TAG:-dev}
   notes-image:
     profiles: [tools]
     build:
       context: ../..
       dockerfile: domains/example/Dockerfile
-    image: mr-governor/example:dev
+    image: mr-governor/example:${MRG_TAG:-dev}
 
 networks:
-  # The engine, the worker and the gateway (and the gateway's admin API).
+  # The engine, the worker and the gateway's MCP and LLM listeners. The
+  # gateway has a fixed address here, which its listeners bind to.
   control:
-  # The gateway and the launched tool servers. Named, because the launcher
-  # attaches each run's container to it by name.
-  tools:
-    name: mrg-tools
-  # The gateway and the LLM provider.
+    internal: true
+    ipam:
+      config:
+        - subnet: ${MRG_NET_PREFIX:-10.231.0}.0/24
+  # The gateway and the LLM provider. Not internal: a live run (2.6) reaches
+  # the real provider from here.
   provider:
+  # The engine's alone, so Docker can publish its run API on the host.
+  engine-edge:
+  # Each run's tool server gets a network of its own, which the launcher
+  # makes and removes (mrg-<target>-<run_id>, internal): there is no shared
+  # tools network.
 
 volumes:
   # Named, because the launcher mounts them into launched containers by name.
   certs:
-    name: mrg-certs
+    name: ${MRG_STACK:-mrg}-certs
   runstore:
-    name: mrg-runstore
+    name: ${MRG_STACK:-mrg}-runstore
   datasets:
-    name: mrg-datasets
+    name: ${MRG_STACK:-mrg}-datasets
   gateway-config:
+  # The admin API's Unix socket (gateway and engine only).
+  gateway-admin:
   engine-keys:
