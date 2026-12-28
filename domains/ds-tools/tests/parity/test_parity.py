@@ -136,6 +136,8 @@ IMAGE = ImageRef(repository="mr-governor/ds-tools", digest="sha256:" + "d" * 64)
 # Child jobs spawn an interpreter that imports the ML stack: poll for up to two minutes.
 IN_PROCESS_JOBS = JobProtocol(max_polls=12_000, interval_seconds=0.01, sleep=asyncio.sleep)
 HTTP_JOBS = JobPolling(intervals=(0.05,), max_wait_seconds=120)
+SCENARIO_CATALOG = stub_model_catalog({MODEL: ModelPrice(input=Decimal(0), output=Decimal(0))})
+"""The one price list of a scenario's model: the engine's preflight and the Pydantic AI runtime read it."""
 DENIED_TEXT = "The gateway denied"
 """The reference runtime's text for a call the gateway refused."""
 
@@ -486,7 +488,7 @@ class World:
             issuer=self.issuer,
             call_log=call_log,
             run_store=self.store,
-            pricing=stub_model_catalog({MODEL: ModelPrice(input=Decimal(0), output=Decimal(0))}),
+            pricing=SCENARIO_CATALOG,
             monitor=InMemoryMonitor(),
             bus=bus,
             images={TARGET: IMAGE},
@@ -518,9 +520,6 @@ def _reference(open_session: SessionOpener, bus: EventBus) -> Callable[[ModelCli
     return build
 
 
-PYDANTIC_AI_CATALOG = stub_model_catalog({MODEL: ModelPrice(input=Decimal(0), output=Decimal(0))})
-
-
 def _pydantic_ai(
     open_session: SessionOpener, bus: EventBus
 ) -> Callable[[ModelClient], AgentRuntime]:
@@ -537,7 +536,7 @@ def _pydantic_ai(
             client_models(model),
             sessions,
             bus,
-            catalog=PYDANTIC_AI_CATALOG,
+            catalog=SCENARIO_CATALOG,
             success_trigger="success",
         )
 

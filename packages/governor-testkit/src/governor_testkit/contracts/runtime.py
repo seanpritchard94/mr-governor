@@ -113,7 +113,8 @@ def contract_spec(**changes: object) -> PhaseSpec:
             },
         ),
     )
-    return spec.model_copy(update=changes) if changes else spec
+    # Revalidated, so a change the port's validators refuse fails here too.
+    return PhaseSpec.model_validate({**dict(spec), **changes}) if changes else spec
 
 
 @dataclass
