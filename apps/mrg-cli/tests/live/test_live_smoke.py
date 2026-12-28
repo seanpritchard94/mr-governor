@@ -47,7 +47,7 @@ import pytest
 
 from governor_core.engine.run import CANCELLED, FAILED, TERMINAL_SUCCESS
 from governor_core.model_catalog import default_model_catalog
-from governor_core.telemetry import RUN_ID
+from governor_core.telemetry import PHASE, RUN_ID, PhaseAttr
 from governor_core.types.cost import Usage
 from governor_mrg_cli.cli import CliSettings, run
 
@@ -197,13 +197,20 @@ def _check_model_calls(meter: Meter) -> None:
     assert models == {MODEL}, models
 
 
-def _check_audit(path: Path) -> Json:
-    entries = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+def _audit_entries(path: Path) -> list[Json]:
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def _reconciliation(entries: list[Json]) -> Json:
+    (summary,) = [e for e in entries if e["kind"] == "audit_reconciliation"]
+    return summary
+
+
+def _check_audit(entries: list[Json]) -> None:
     gateway = [e for e in entries if e["kind"] == "gateway_call"]
     assert gateway and all(e["source"] == "gateway" for e in gateway)
-    (summary,) = [e for e in entries if e["kind"] == "audit_reconciliation"]
+    summary = _reconciliation(entries)
     assert (summary["omitted"], summary["invented"], summary["settled"]) == (0, 0, True), summary
-    return summary
 
 
 def _fetch_records(run_id: str, out: Path, timeout: float = 90.0) -> Path:
@@ -308,11 +315,20 @@ def _trace(run_id: str) -> Json:
     ids = {s["context"]["span_id"]: s for s in spans}
     tools = [s for s in spans if s.get("span_kind") == "TOOL"]
     llm = [s for s in spans if s.get("span_kind") == "LLM"]
-    nested = [
-        t
-        for t in tools
-        if ids.get(t.get("parent_id") or "", {}).get("name", "").startswith("phase.")
-    ]
+
+    def visit(span: Json) -> tuple[Any, Any]:
+        return span["attributes"].get(PHASE), span["attributes"].get(PhaseAttr.VISIT)
+
+    def under_its_phase(tool: Json) -> bool:
+        parent = ids.get(tool.get("parent_id") or "")
+        return (
+            parent is not None
+            and parent["name"].startswith("phase.")
+            and parent["context"]["trace_id"] == tool["context"]["trace_id"]
+            and visit(parent) == visit(tool)
+        )
+
+    nested = [t for t in tools if under_its_phase(t)]
     return {
         "run_span": any(s["name"] == "governor.workflow" for s in spans),
         "traces": len({s["context"]["trace_id"] for s in spans}),
@@ -323,7 +339,14 @@ def _trace(run_id: str) -> Json:
     }
 
 
-def _report(run_id: str, meter: Meter, summary: Json, seconds: float, audit: Json) -> Json:
+def _report(
+    run_id: str,
+    meter: Meter,
+    summary: Json,
+    seconds: float,
+    audit: Json,
+    cancelled_at: Decimal | None,
+) -> Json:
     usage = meter.usage()
     report = {
         "domain": DOMAIN,
@@ -331,6 +354,8 @@ def _report(run_id: str, meter: Meter, summary: Json, seconds: float, audit: Jso
         "run_id": run_id,
         "model": MODEL,
         "outcome": summary["termination_reason"],
+        # The watchdog's metered cost when it cancelled the run, if it did.
+        "cancelled_at_usd": None if cancelled_at is None else str(cancelled_at),
         "backtracks": summary.get("backtracks"),
         "tool_calls": summary.get("tool_calls"),
         "seconds": round(seconds),
@@ -376,14 +401,19 @@ def test_one_run_on_a_live_model(tmp_path: Path) -> None:
         stop.set()
         watchdog.join(timeout=60)
     seconds = time.monotonic() - started
-    assert not tripped, f"cancelled at a metered ${tripped[0]}, over MRG_LIVE_MAX_USD"
-    assert seconds < RUN_TIMEOUT, seconds
     records = _fetch_records(run_id, tmp_path)
     # The gateway may log the last call a moment after the run ends.
     meter.read()
     summary = json.loads((records / "summary.json").read_text())
-    audit = _check_audit(records / "audit.jsonl")
-    report = _report(run_id, meter, summary, seconds, audit)
+    entries = _audit_entries(records / "audit.jsonl")
+    # Reported before any check, so a run that fails one (a cancelled
+    # runaway, say) still leaves its report.
+    report = _report(
+        run_id, meter, summary, seconds, _reconciliation(entries), tripped[0] if tripped else None
+    )
+    assert not tripped, f"cancelled at a metered ${tripped[0]}, over MRG_LIVE_MAX_USD"
+    assert seconds < RUN_TIMEOUT, seconds
+    _check_audit(entries)
 
     # The run ended on its own (a smoke test: the model may stop at a
     # plateau or a stagnation guard short of the domain's target, but every
