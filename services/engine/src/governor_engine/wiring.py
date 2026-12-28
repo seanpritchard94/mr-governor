@@ -14,7 +14,7 @@ import httpx2
 from pydantic import BaseModel, ConfigDict, HttpUrl, SecretStr
 from starlette.applications import Starlette
 
-from governor_core.composition import Resolver, StartupReport, compose
+from governor_core.composition import Resolver, StartupReport, close_if_closable, compose
 from governor_core.config import AdapterSelection
 from governor_core.decisions import (
     AdverseReading,
@@ -55,6 +55,7 @@ from governor_core.ports.credentials import (
 )
 from governor_core.ports.decisions import DECISIONS_PORT, DecisionClient
 from governor_core.ports.domain import DOMAIN_PORT, DomainPack
+from governor_core.ports.guard import GUARD_PORT, Guard
 from governor_core.ports.launcher import (
     TOOL_SERVER_LAUNCHER_PORT,
     StubToolServerLauncher,
@@ -97,6 +98,7 @@ __all__ = [
 ]
 
 _log = logging.getLogger(__name__)
+
 
 TOOL_SESSIONS_PORT = Port[ToolSessionFactory](name="tool_sessions", fail_mode=FailMode.CLOSED)
 """How the engine opens its tool session to the gateway. Fails closed."""
@@ -145,6 +147,7 @@ class Registries:
         default_factory=lambda: Registry(TOOL_SESSIONS_PORT)
     )
     monitor: Registry[Monitor] = field(default_factory=lambda: Registry(MONITOR_PORT))
+    guard: Registry[Guard] = field(default_factory=lambda: Registry(GUARD_PORT))
     decisions: Registry[DecisionClient] = field(default_factory=lambda: Registry(DECISIONS_PORT))
 
     def __post_init__(self) -> None:
@@ -368,6 +371,12 @@ def wire(
         else None
     )
     # Settings that stop the engine are checked before any client is opened.
+    if settings.output_guard is None:
+        # G6 (plan 6.5): every domain declares an output guard, and a guard port has no off mode.
+        raise ConfigurationError(
+            "GOVERNOR_OUTPUT_GUARD is required when a domain is configured: "
+            "the domain's output guard (G6) screens every run's report and artifacts"
+        )
     catalog = _tool_catalog(settings)
     if settings.operator_key_file is None:
         # Every run route needs the operator's key (record 0030): an engine
@@ -396,6 +405,7 @@ def wire(
         if settings.guard_service_url is not None
         else None
     )
+    output_guard = adapters.resolve(registries.guard, settings.output_guard)
     engine = WorkflowEngine(
         domain=domain,
         dispatcher=HttpPhaseDispatcher(client),
@@ -416,6 +426,7 @@ def wire(
         engine_token_ttl=timedelta(seconds=settings.engine_token_ttl_seconds),
         transition_check=transition_check,
         provenance=HttpProvenanceRegistrar(guard_client) if guard_client is not None else None,
+        output_guard=output_guard,
     )
     # Read and checked once now, so a bad catalog, or one for another
     # domain, stops the engine at start rather than failing every run.
@@ -439,6 +450,7 @@ def wire(
             await client.aclose()
             if guard_client is not None:
                 await guard_client.aclose()
+            await close_if_closable(output_guard)
         finally:
             monitor.shutdown()
 

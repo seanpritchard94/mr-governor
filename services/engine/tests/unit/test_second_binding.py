@@ -182,6 +182,11 @@ def _engine(tmp_path: Path, transition_check: dict[str, Any]) -> EngineSettings:
                 approve_kits({"notes": (listing_server(), NOTES)}).catalog,
             ),
             "operator_key_file": str(tmp_path / "operator.key"),
+            # G6 (plan 6.5): a domain needs its output guard; never called here.
+            "output_guard": {
+                "adapter": "guard-service",
+                "options": {"url": "https://guard-service.invalid:8443"},
+            },
             "transition_check": transition_check,
         }
     )

@@ -203,6 +203,11 @@ def test_the_engine_wires_the_check_from_its_settings_with_the_real_adapters(
                 approve_kits({"notes": (listing_server(), NOTES)}).catalog,
             ),
             "operator_key_file": str(tmp_path / "operator.key"),
+            # G6 (plan 6.5): a domain needs its output guard; never called here.
+            "output_guard": {
+                "adapter": "guard-service",
+                "options": {"url": "https://guard-service.invalid:8443"},
+            },
             "transition_check": {
                 "sources": [
                     {

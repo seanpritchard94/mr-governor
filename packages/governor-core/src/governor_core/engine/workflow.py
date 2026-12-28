@@ -89,7 +89,7 @@ from governor_core.engine.run import (
     RunRequest,
     RunResult,
 )
-from governor_core.engine.tokens import VisitTokens, phase_sub
+from governor_core.engine.tokens import VisitTokens, engine_subject, phase_sub
 from governor_core.engine.transition_check import (
     TransitionCheck,
     TransitionVerdict,
@@ -127,6 +127,7 @@ from governor_core.events import (
 )
 from governor_core.lifecycle.loader import EngineGrants, ResolvedLifecycle, resolve_lifecycle
 from governor_core.model_catalog import ModelCatalog
+from governor_core.output_guard import OutputGuardReport, OutputScreen
 from governor_core.policy.model import RoleKind
 from governor_core.policy.names import QualifiedTool
 from governor_core.policy.pinned import (
@@ -137,6 +138,7 @@ from governor_core.policy.pinned import (
 )
 from governor_core.ports.call_log import CallLog
 from governor_core.ports.credentials import CredentialIssuer
+from governor_core.ports.guard import Guard
 from governor_core.ports.launcher import LaunchedTarget, LaunchRequest, ToolServerLauncher
 from governor_core.ports.monitor import Monitor, Span, SpanKind
 from governor_core.ports.run_store import (
@@ -302,6 +304,7 @@ class _RunState:
     detail: JsonObject = field(default_factory=dict)
     error: str | None = None
     domain_outcome: JsonObject = field(default_factory=dict)
+    outputs: OutputGuardReport | None = None
 
 
 class WorkflowEngine:
@@ -321,6 +324,8 @@ class WorkflowEngine:
         monitor: Monitor,
         bus: EventBus,
         catalog: PinnedCatalogSource,
+        # G6 (plan 6.5): required, as every guard port is; there is no off mode.
+        output_guard: Guard,
         default_models: Mapping[str, str] | None = None,
         gateway_mcp_url: HttpUrl | None = None,
         refresh_url: HttpUrl | None = None,
@@ -386,6 +391,8 @@ class WorkflowEngine:
         self._max_iterations = max_iterations
         self._engine_token_ttl = engine_token_ttl
         self._provenance: ProvenanceRegistrar = provenance or NoProvenance()
+        # G6 (plan 6.5): the domain says what to screen, the guard decides.
+        self._outputs = OutputScreen(output_guard, run_store, domain.output_guard())
         self._clock = clock
         self._sleep = sleep
         signal = self._profile.progress_signal
@@ -444,6 +451,8 @@ class WorkflowEngine:
                 # However the run ended, none of its visits' tokens renews again.
                 self._tokens.close_run(request.run_id)
                 await self._remove_targets(state)
+            # G6, before the result, the span and the records carry the outputs.
+            await self._guard_outputs(state)
             result = self._result(state)
             self._record_run_end(span, result)
         try:
@@ -471,6 +480,8 @@ class WorkflowEngine:
 
     async def _run(self, state: _RunState, cancel: asyncio.Event) -> None:
         request = state.request
+        # G6: a resumed run's earlier clearance does not cover what this run writes.
+        await self._outputs.reset(request.run_id)
         models = bind_models(
             self._schema, {**self._default_models, **request.models}, self._pricing
         )
@@ -1173,6 +1184,37 @@ class WorkflowEngine:
             return
         record_phase_end(span, telemetry)
 
+    async def _guard_outputs(self, state: _RunState) -> None:
+        """G6 (plan 6.5): screen the run's report and artifacts with the output guard.
+
+        However the run ended: a failed or cancelled run's artifacts are
+        screened too. The screen fails closed itself (a failed check withholds
+        its item), so this never raises.
+        """
+        run_id = state.request.run_id
+        sub = engine_subject(run_id)
+        try:
+            state.domain_outcome, report = await self._outputs.outcome(
+                run_id, sub, state.domain_outcome
+            )
+            report = report.merge(await self._outputs.artifacts(run_id, sub))
+        except Exception:
+            # A defect in the screen, not a guard verdict: withhold the report whole.
+            _log.exception("The output guard could not screen run %s", run_id)
+            state.domain_outcome = {}
+            report = OutputGuardReport(
+                withheld=("domain_outcome",), failed=1, artifacts_cleared=False
+            )
+        state.outputs = report
+        if report.withheld or report.redacted:
+            _log.info(
+                "Run %s: the output guard redacted %d and withheld %d of %d items",
+                run_id,
+                len(report.redacted),
+                len(report.withheld),
+                report.screened,
+            )
+
     def _record_run_end(self, span: Span, result: RunResult) -> None:
         """The run span's outcome: the domain's attributes and the generic ones,
         which win on a clash, so a domain cannot relabel the run's termination."""
@@ -1193,6 +1235,12 @@ class WorkflowEngine:
             ),
             RunAttr.RESUMED: result.start is not StartKind.FRESH,
         }
+        if result.outputs is not None:
+            attributes |= {
+                RunAttr.OUTPUTS_SCREENED: result.outputs.screened,
+                RunAttr.OUTPUTS_REDACTED: len(result.outputs.redacted),
+                RunAttr.OUTPUTS_WITHHELD: len(result.outputs.withheld),
+            }
         span.set_attributes(attributes)
 
     # ----- checkpoints and records ------------------------------------------------
@@ -1325,6 +1373,7 @@ class WorkflowEngine:
             tool_calls=state.tool_calls,
             cost=state.cost,
             domain_outcome=state.domain_outcome,
+            outputs=state.outputs,
             denials=state.ledger.denials,
             started_at=state.started_at,
             finished_at=self._clock(),

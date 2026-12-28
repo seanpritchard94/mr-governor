@@ -12,6 +12,7 @@ from governor_core.memory import MEMORY_CATALOG, MEMORY_TARGET, REMEMBER
 from governor_core.ports.guard import Allow, Block, GuardInput, Redact, StubGuard, Verdict
 from governor_core.ports.memory import MemoryItem
 from governor_memory_service.tools import MemoryTools
+from governor_testkit.guards import AllowingGuard
 from governor_testkit.memory import InMemoryMemoryStore
 
 if TYPE_CHECKING:
@@ -39,7 +40,12 @@ class BrokenGuard:
 
 
 def tools(tokens: Tokens, store: InMemoryMemoryStore, guard: Any = None) -> MemoryTools:
-    return MemoryTools(store=store, guard=guard or EmailGuard(), verifier=tokens.verifier())
+    return MemoryTools(
+        store=store,
+        guard=guard or EmailGuard(),
+        classifier=AllowingGuard(),  # G5's classifier is test_classifier.py's subject
+        verifier=tokens.verifier(),
+    )
 
 
 def call(

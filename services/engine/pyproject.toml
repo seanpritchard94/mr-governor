@@ -14,6 +14,7 @@ dependencies = [
     # agentgateway's denial shapes, handed to the tool session (plan 2.2).
     "governor-gateway-agentgateway",
     # Adapters are found through their entry points; the settings select them.
+    "governor-guard-remote",
     # The decision adapters serve the advisory transition check (plan 5.5);
     # the judge builds its chat model through llm-anthropic.
     "governor-decisions-api",
@@ -32,7 +33,8 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["governor-testkit", "types-protobuf>=6.30"]
+# guard-service and its rule guards: G6 is checked end to end, in process.
+dev = ["governor-guard-rules", "governor-guard-service", "governor-testkit", "types-protobuf>=6.30"]
 
 [tool.uv.sources]
 governor-gateway-agentgateway = { workspace = true }
@@ -42,6 +44,9 @@ governor-decisions-api = { workspace = true }
 governor-decisions-keys = { workspace = true }
 governor-decisions-llm-judge = { workspace = true }
 governor-example = { workspace = true }
+governor-guard-remote = { workspace = true }
+governor-guard-rules = { workspace = true }
+governor-guard-service = { workspace = true }
 governor-identity-local = { workspace = true }
 governor-launcher-docker = { workspace = true }
 governor-llm-anthropic = { workspace = true }

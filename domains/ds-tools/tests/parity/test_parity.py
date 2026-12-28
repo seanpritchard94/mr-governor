@@ -124,6 +124,7 @@ from governor_testkit.credentials import FakeCredentialIssuer
 from governor_testkit.engine import GatewayLauncher, GatewaySessions
 from governor_testkit.gateway import FakeGateway, JobProtocol
 from governor_testkit.gateway.http import HttpGateway, serve_asgi, serve_http_gateway
+from governor_testkit.guards import AllowingGuard
 from governor_testkit.mock_llm import MockCall, MockScript, MockTurn
 from governor_testkit.models import stub_model_catalog
 from governor_testkit.monitor import InMemoryMonitor
@@ -504,6 +505,7 @@ class World:
             # Approved from the image's offline listing, as mrg catalog approve does.
             catalog=approve_kits({TARGET: (listing_server(), IMAGE)}),
             default_models={"standard": MODEL},
+            output_guard=AllowingGuard(),  # these tests are not about G6
         )
         manager = RunManager(engine, bus, recorder, self.store)
         view = await manager.submit(submit)

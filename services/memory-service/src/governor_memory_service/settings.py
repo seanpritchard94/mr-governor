@@ -5,6 +5,7 @@ from __future__ import annotations
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 
 from governor_core.config import AdapterSelection, GovernorSettings
+from governor_memory_service.triage import TriageSettings
 
 __all__ = ["MemoryServiceSettings", "TlsSettings", "TokenSettings"]
 
@@ -37,10 +38,25 @@ class TokenSettings(BaseModel):
 class MemoryServiceSettings(GovernorSettings):
     """``store`` is the ``MemoryStore`` (``governor.memory``, the filesystem store in
     compose); ``guard`` redacts every write (``governor.guard``, Presidio). The
-    guard fails closed, so the service does not start without it."""
+    guard fails closed, so the service does not start without it.
+
+    ``triage`` turns on memory triage (plan 5.6): each redacted write is
+    asked whether it is durable and specific, and stored or dropped. Without
+    it every redacted write is stored. ``classifier`` is G5's second step
+    (plan 6.5): a ``governor.guard`` adapter, in the reference stack
+    guard-service's (``guard-service``, over HTTPS), that screens the redacted
+    content for poisoning before triage. It is required (a guard port has no
+    off mode), and it fails closed: a write it blocks is refused, and one it
+    cannot screen is refused too, so the outbox retries.
+    ``monitor`` (``governor.monitor``)
+    records each write's span and triage's ``DECISION`` spans, the data that
+    calibrates triage."""
 
     store: AdapterSelection
     guard: AdapterSelection = AdapterSelection(adapter="presidio")
+    classifier: AdapterSelection
+    triage: TriageSettings | None = None
+    monitor: AdapterSelection = AdapterSelection(adapter="none")
     tokens: TokenSettings
     host: str = "0.0.0.0"  # a container listens on all interfaces
     port: PositiveInt = 8443
