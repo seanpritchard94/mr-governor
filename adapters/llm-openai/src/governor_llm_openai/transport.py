@@ -22,4 +22,6 @@ class Httpx2Post:
             response = await self._http.post(url, content=body, headers=dict(headers))
         except httpx2.HTTPError as exc:
             raise TransportError(str(exc) or type(exc).__name__) from exc
-        return HttpReply(status=response.status_code, content=response.content)
+        return HttpReply(
+            status=response.status_code, content=response.content, headers=dict(response.headers)
+        )

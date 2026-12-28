@@ -12,6 +12,7 @@ from governor_core.model_bridge import (
     HttpReply,
     ModelCallError,
     ModelCallRefused,
+    ReplySignature,
     ToolNames,
     TransportError,
     WireFormatError,
@@ -141,9 +142,11 @@ def test_no_reply_is_a_model_error() -> None:
 
 
 @pytest.mark.parametrize(
-    ("status", "refused"), [(400, True), (404, True), (429, True), (408, False), (502, False)]
+    ("status", "refused"), [(400, True), (404, True), (429, False), (408, False), (502, False)]
 )
-def test_a_4xx_but_408_is_refused_for_the_requests_own_sake(status: int, refused: bool) -> None:
+def test_a_4xx_but_408_and_429_is_refused_for_the_requests_own_sake(
+    status: int, refused: bool
+) -> None:
     with pytest.raises(ModelCallError) as caught:
         asyncio.run(_client(_Post(HttpReply(status=status))).complete(REQUEST))
     assert isinstance(caught.value, ModelRequestRefused) is refused
@@ -202,3 +205,83 @@ def test_a_tool_results_model_text_falls_back_to_its_structured_content() -> Non
     assert ToolResult(text="t", structured_content={"a": 1}).model_text == "t"
     assert ToolResult(structured_content={"b": 2, "a": 1}).model_text == '{"a": 1, "b": 2}'
     assert ToolResult().model_text == ""
+
+
+LIMIT = ReplySignature(
+    status=429, body="rate limit exceeded", header="x-ratelimit-remaining", header_value="0"
+)
+
+
+@pytest.mark.parametrize(
+    ("reply", "refused"),
+    [
+        # The gateway's own refusal of the caller's next call: the caller's limit.
+        (
+            HttpReply(
+                status=429, content=b"rate limit exceeded", headers={"X-RateLimit-Remaining": "0"}
+            ),
+            True,
+        ),
+        # A provider's 429 passed through: a provider-wide limit, which counts.
+        (
+            HttpReply(
+                status=429,
+                content=b'{"type":"error","error":{"type":"rate_limit_error"}}',
+                headers={"x-ratelimit-remaining": "0"},
+            ),
+            False,
+        ),
+        (
+            HttpReply(
+                status=429, content=b"rate limit exceeded", headers={"x-ratelimit-remaining": "3"}
+            ),
+            False,
+        ),
+    ],
+)
+def test_a_429_is_refused_only_when_it_is_the_gateways_limit(
+    reply: HttpReply, refused: bool
+) -> None:
+    client = _client(_Post(reply)).with_limit_refusal(LIMIT)
+    with pytest.raises(ModelCallError) as caught:
+        asyncio.run(client.complete(REQUEST))
+    assert isinstance(caught.value, ModelRequestRefused) is refused
+    assert caught.value.status == 429
+
+
+class _Caller:
+    def __init__(self) -> None:
+        self.tokens = iter(["Bearer one", "Bearer two"])
+
+    async def authorization(self) -> str:
+        return next(self.tokens)
+
+
+def test_a_client_bound_to_a_caller_sends_its_current_credential_on_every_call() -> None:
+    post = _Post(HttpReply(status=200, content=b"{}"))
+    base = _client(post)
+    bound = base.for_caller(_Caller())
+    asyncio.run(bound.complete(REQUEST))
+    asyncio.run(bound.complete(REQUEST))
+    asyncio.run(base.complete(REQUEST))
+    sent = [headers.get("authorization") for _, _, headers in post.calls]
+    assert sent == ["Bearer one", "Bearer two", None]
+
+
+def test_a_caller_that_has_no_credential_refuses_before_any_request() -> None:
+    class _Empty:
+        async def authorization(self) -> str:
+            raise ModelCallRefused("no token", protocol="none")
+
+    post = _Post(HttpReply(status=200, content=b"{}"))
+    with pytest.raises(ModelRequestRefused):
+        asyncio.run(_client(post).for_caller(_Empty()).complete(REQUEST))
+    assert post.calls == []
+
+
+def test_the_catalog_digest_is_the_same_for_equal_catalogs_and_differs_otherwise() -> None:
+    same = ModelCatalog.model_validate(CATALOG.model_dump())
+    other = CATALOG.model_copy(update={"as_of": "another day"})
+    assert CATALOG.digest() == same.digest()
+    assert CATALOG.digest() != other.digest()
+    assert _client(_Post(None)).catalog is CATALOG

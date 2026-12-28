@@ -152,7 +152,7 @@ live-up: stack-build
 	$(STACK_ENV) $(LIVE_COMPOSE) up --detach --wait
 
 live-test:
-	env -u ANTHROPIC_API_KEY MRG_LIVE=1 MRG_DOMAIN=$(MRG_DOMAIN) \
+	env -u ANTHROPIC_API_KEY -u OPENROUTER_API_KEY -u TYPESAFE_API_KEY MRG_LIVE=1 MRG_DOMAIN=$(MRG_DOMAIN) \
 	  $(UV) run pytest -m live -s apps/mrg-cli/tests/live
 
 # The stack always comes down (its gateway holds the key), and a failed run

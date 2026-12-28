@@ -38,6 +38,7 @@ No vendor type leaves this module: the protobuf classes stay inside.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 
 from google.protobuf.message import DecodeError
 from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceRequest
@@ -46,6 +47,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.call_log import CallKind, CallRecord, CallStatus
+from governor_core.types.cost import Cost, Usage
 from governor_mcp_kit.protocol import JOB_STATUS_TOOL
 
 __all__ = [
@@ -55,6 +57,7 @@ __all__ = [
     "AccessLogEntry",
     "call_record",
     "decode_export",
+    "model_record",
 ]
 
 ACCESS_SCOPE = "agentgateway.access"
@@ -67,17 +70,29 @@ ACCESS_LOG_FIELDS: dict[str, str] = {
     "jwt_run_id": "jwt.run_id",
     "mcp_method": "mcp.methodName",
     "mcp_tool": 'mcp.tool.target + "/" + mcp.tool.name',
+    "llm_model": "llm.requestModel",
+    "llm_input_tokens": "llm.inputTokens",
+    "llm_cache_read_tokens": "llm.cachedInputTokens",
+    "llm_cache_write_tokens": "llm.cacheCreationInputTokens",
+    "llm_output_tokens": "llm.outputTokens",
+    "llm_cost_usd": "string(llm.cost.total)",
 }
 """The fields the deployed configuration adds to every record (``accessLog.add``).
 
-A field whose expression fails (no token, no MCP tool) is left out of the
-record, so each is optional here.
+A field whose expression fails (no token, no MCP tool, no model call) is
+left out of the record, so each is optional here. ``llm.inputTokens`` counts
+every prompt token, cache reads and writes included (agentgateway's CEL
+reference), so :func:`call_record` takes the cache tokens out of it to get
+the core's disjoint :class:`~governor_core.types.cost.Usage`. The cost is the
+gateway's own, priced from the compiled model catalog (plan 3.3), and is sent
+as a string so the export does not round it.
 """
 
 _TOOLS_CALL = "tools/call"
 _DENIED_REASONS = frozenset({"Authorization"})
 _LIMITED_REASON = "RateLimit"
 _MCP_LISTENER = "mcp"
+_LLM_LISTENER = "llm"
 
 
 class AccessLogDecodeError(ValueError):
@@ -102,6 +117,14 @@ class AccessLogEntry(BaseModel):
     reason: str | None = None
     """Why the gateway refused or failed the request (``Authorization``, ``RateLimit``, ``JwtAuth``)."""
     error: str | None = None
+    model: str | None = None
+    """The model the caller asked the LLM listener for."""
+    input_tokens: int | None = None
+    """Every prompt token, cache reads and writes included."""
+    cache_read_tokens: int | None = None
+    cache_write_tokens: int | None = None
+    output_tokens: int | None = None
+    cost_usd: Decimal | None = None
 
 
 def decode_export(body: bytes) -> tuple[AccessLogEntry, ...]:
@@ -133,6 +156,12 @@ def decode_export(body: bytes) -> tuple[AccessLogEntry, ...]:
                             tool=_text(attrs.get("mcp_tool")),
                             reason=_text(attrs.get("reason")),
                             error=_text(attrs.get("error")),
+                            model=_text(attrs.get("llm_model")),
+                            input_tokens=_int(attrs.get("llm_input_tokens")),
+                            cache_read_tokens=_int(attrs.get("llm_cache_read_tokens")),
+                            cache_write_tokens=_int(attrs.get("llm_cache_write_tokens")),
+                            output_tokens=_int(attrs.get("llm_output_tokens")),
+                            cost_usd=_decimal(attrs.get("llm_cost_usd")),
                         )
                     )
                 except ValidationError as exc:
@@ -142,7 +171,10 @@ def decode_export(body: bytes) -> tuple[AccessLogEntry, ...]:
 
 
 def call_record(entry: AccessLogEntry) -> CallRecord | None:
-    """The tool call ``entry`` records, or ``None`` when it records none.
+    """The tool or model call ``entry`` records, or ``None`` when it records none.
+
+    A request to the LLM listener with a token's ``sub`` and ``jti`` is a
+    model call (:func:`model_record`).
 
     Not a call: any method but ``tools/call`` (``initialize``, ``tools/list``)
     and a request without a token's ``sub`` and ``jti`` (refused before
@@ -153,6 +185,8 @@ def call_record(entry: AccessLogEntry) -> CallRecord | None:
     """
     if not entry.sub or not entry.jti:
         return None
+    if entry.listener == _LLM_LISTENER:
+        return model_record(entry)
     if (
         entry.reason == _LIMITED_REASON
         and entry.listener == _MCP_LISTENER
@@ -165,6 +199,7 @@ def call_record(entry: AccessLogEntry) -> CallRecord | None:
             kind=CallKind.TOOL,
             status=CallStatus.LIMITED,
             occurred_at=entry.occurred_at,
+            role=entry.role,
         )
     if entry.method != _TOOLS_CALL:
         return None
@@ -178,6 +213,7 @@ def call_record(entry: AccessLogEntry) -> CallRecord | None:
             kind=CallKind.TOOL,
             status=CallStatus.UNROUTED,
             occurred_at=entry.occurred_at,
+            role=entry.role,
         )
     try:
         tool = QualifiedTool.parse(entry.tool)
@@ -199,6 +235,56 @@ def call_record(entry: AccessLogEntry) -> CallRecord | None:
         occurred_at=entry.occurred_at,
         tool=tool,
         job_status=tool.tool == JOB_STATUS_TOOL,
+        role=entry.role,
+    )
+
+
+def model_record(entry: AccessLogEntry) -> CallRecord | None:
+    """The model call an LLM-listener ``entry`` records (plan 3.3).
+
+    A refusal by policy (``reason: Authorization``, the token's ``models``
+    claim) is ``denied`` and one by the per-``sub`` call limit
+    (``reason: RateLimit``) ``limited``; neither names a model, since the
+    gateway logs none before it routes. A reply outside 2xx (a provider's
+    error passed through, or the gateway's own failure to reach it) is
+    ``error``. A model call that succeeded carries its usage and the
+    gateway's metered cost.
+    """
+    if not entry.sub or not entry.jti:
+        return None
+    if entry.reason in _DENIED_REASONS:
+        status = CallStatus.DENIED
+    elif entry.reason == _LIMITED_REASON:
+        status = CallStatus.LIMITED
+    elif (
+        entry.reason is not None or entry.status_code is None or not 200 <= entry.status_code < 300
+    ):
+        status = CallStatus.ERROR
+    else:
+        status = CallStatus.OK
+    if status is CallStatus.OK and entry.model is None:
+        return None  # not a model call: no model was routed (a path the listener does not serve)
+    cost = Cost()
+    if status is CallStatus.OK:
+        prompt = entry.input_tokens or 0
+        cache_read = entry.cache_read_tokens or 0
+        cache_write = entry.cache_write_tokens or 0
+        usage = Usage(
+            input_tokens=max(prompt - cache_read - cache_write, 0),
+            cache_read_tokens=cache_read,
+            cache_write_tokens=cache_write,
+            output_tokens=entry.output_tokens or 0,
+        )
+        cost = Cost(usd=entry.cost_usd or Decimal(0), usage=usage)
+    return CallRecord(
+        sub=entry.sub,
+        jti=entry.jti,
+        kind=CallKind.MODEL,
+        status=status,
+        occurred_at=entry.occurred_at,
+        model=entry.model if status is not CallStatus.LIMITED else None,
+        cost=cost,
+        role=entry.role,
     )
 
 
@@ -223,6 +309,16 @@ def _text(value: _Scalar) -> str | None:
         return None
     text = str(value)
     return text or None
+
+
+def _decimal(value: _Scalar) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = Decimal(str(value))
+    except InvalidOperation:
+        return None
+    return number if number.is_finite() and number >= 0 else None
 
 
 def _int(value: _Scalar) -> int | None:

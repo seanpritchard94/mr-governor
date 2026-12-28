@@ -91,6 +91,11 @@ class PhaseSpec(BaseModel):
     refresh_url: HttpUrl | None = None
     model_tier: str = Field(pattern=r"^[a-z][a-z0-9_-]*$")
     model: str = Field(min_length=1)
+    model_catalog_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    """The engine's model catalog (:meth:`ModelCatalog.digest`), which priced
+    ``model`` at preflight. A worker whose client prices from another catalog
+    refuses the visit before any call (plan 3.3), so the two cannot differ
+    unnoticed."""
     budgets: Budgets = Budgets()
     deadline: AwareDatetime | None = None
     triggers: tuple[str, ...] = Field(min_length=1)

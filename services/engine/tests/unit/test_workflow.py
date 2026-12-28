@@ -420,6 +420,12 @@ def test_a_run_goes_forward_to_the_end(lab: Lab) -> None:
     roles = [c.role for c in lab.issuer.issued if c.sub.startswith("run-1/phase-")]
     assert roles == ["lab.explore", "lab.build", "lab.check"]
     assert [s.model for s in dispatcher.specs] == ["model-a"] * 3
+    # Plan 3.3: each visit's token names the bound model, the only one the LLM
+    # listener lets it call, and each spec names the catalog that priced it.
+    models = [c.models for c in lab.issuer.issued if c.sub.startswith("run-1/phase-")]
+    assert models == [frozenset({"model-a"})] * 3
+    pricing = stub_model_catalog({"model-a": ModelPrice(input=Decimal(1), output=Decimal(2))})
+    assert {s.model_catalog_digest for s in dispatcher.specs} == {pricing.digest()}
     assert dispatcher.specs[0].system[0].text == "Explore."
     # The tool server is removed when the run ends.
     assert launcher.running == {}

@@ -155,22 +155,28 @@ def _watch(meter: Meter, run_id: str, stop: threading.Event, tripped: list[Decim
 # ----- checks ----------------------------------------------------------------------------
 
 
+PROVIDER_KEYS = ("ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "TYPESAFE_API_KEY")
+"""The provider keys only the gateway may hold (plan 3.3 adds OpenRouter's and TypeSafe's)."""
+
+
 def _check_no_key_outside_the_gateway() -> None:
-    assert "ANTHROPIC_API_KEY" not in os.environ, "the test process must not hold the key"
+    held = [name for name in PROVIDER_KEYS if name in os.environ]
+    assert not held, f"the test process must not hold {held}"
     for service in ("agent-worker", "engine", "mock-llm"):
         env = json.loads(
             _docker("inspect", "--format", "{{json .Config.Env}}", f"{STACK}-{service}-1")
         )
         names = {item.partition("=")[0] for item in env}
-        assert "ANTHROPIC_API_KEY" not in names, service
+        assert not names & set(PROVIDER_KEYS), service
     gateway = json.loads(
         _docker("inspect", "--format", "{{json .Config.Env}}", f"{STACK}-agentgateway-1")
     )
     key = next(i.partition("=")[2] for i in gateway if i.startswith("ANTHROPIC_API_KEY="))
     assert key and key != "mock-provider-key", "the gateway holds no live key"
+    values = [i.partition("=")[2] for i in gateway if i.partition("=")[0] in PROVIDER_KEYS]
     for service in ("agent-worker", "engine", "mock-llm"):
         env = _docker("inspect", "--format", "{{json .Config.Env}}", f"{STACK}-{service}-1")
-        assert key not in env, service
+        assert not any(value and value in env for value in values), service
 
 
 def _check_model_calls(meter: Meter) -> None:
@@ -186,6 +192,11 @@ def _check_audit(path: Path) -> Json:
     assert gateway and all(e["source"] == "gateway" for e in gateway)
     (summary,) = [e for e in entries if e["kind"] == "audit_reconciliation"]
     assert (summary["omitted"], summary["invented"], summary["settled"]) == (0, 0, True), summary
+    # Plan 3.3: the model calls are in the audit from the gateway's record, priced there.
+    models = [e for e in gateway if e["call_kind"] == "model"]
+    assert models and all(e["model"] == MODEL for e in models if e["status"] == "ok")
+    assert summary["model_calls"] == len(models) > 0
+    assert Decimal(summary["model_cost_usd"]) > 0
     return summary
 
 

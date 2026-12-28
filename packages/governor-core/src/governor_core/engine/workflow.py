@@ -724,6 +724,7 @@ class WorkflowEngine:
             mem_scope=self._mem_scope(state),
             deadline=deadline,
             budgets=budgets,
+            models=frozenset({models[phase]}),
         )
         opening = phase_start_telemetry(
             self._schema,
@@ -758,6 +759,7 @@ class WorkflowEngine:
                 refresh_url=self._refresh_url,
                 model_tier=self._schema.phase_model_tier(phase),
                 model=models[phase],
+                model_catalog_digest=self._pricing.digest(),
                 budgets=budgets,
                 deadline=deadline,
                 triggers=phase_def.triggers,

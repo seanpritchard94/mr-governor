@@ -14,6 +14,12 @@ A model call has three parts that vary independently:
   fixed headers. It never holds a provider key: the gateway attaches that
   (architecture principle 1).
 
+Each call may carry its caller's credential (plan 3.3): the client asks the
+:class:`~governor_core.ports.model.CallerAuth` it was bound to
+(:meth:`BridgeModelClient.for_caller`) for the ``Authorization`` value of
+every request, so a visit's phase token, renewed as it ages, reaches the
+gateway, which checks it. The endpoint itself never holds a credential.
+
 The HTTP transport is injected as an :class:`HttpPost`, so the core needs no
 HTTP library and the client is tested with no network. An adapter pairs one
 protocol with an ``HttpPost`` over its HTTP library, and its loader is the
@@ -26,7 +32,13 @@ from governor_core.model_bridge.client import (
     ModelCallRefused,
     is_refusal_status,
 )
-from governor_core.model_bridge.endpoint import Endpoint, HttpPost, HttpReply, TransportError
+from governor_core.model_bridge.endpoint import (
+    Endpoint,
+    HttpPost,
+    HttpReply,
+    ReplySignature,
+    TransportError,
+)
 from governor_core.model_bridge.names import ToolNames
 from governor_core.model_bridge.protocol import (
     WireFormatError,
@@ -42,6 +54,7 @@ __all__ = [
     "HttpReply",
     "ModelCallError",
     "ModelCallRefused",
+    "ReplySignature",
     "ToolNames",
     "TransportError",
     "WireFormatError",

@@ -348,7 +348,7 @@ def test_a_transport_failure_is_a_model_error() -> None:
 
 @pytest.mark.parametrize(
     ("status", "refused"),
-    [(400, True), (401, True), (403, True), (429, True), (408, False), (500, False), (503, False)],
+    [(400, True), (401, True), (403, True), (429, False), (408, False), (500, False), (503, False)],
 )
 def test_a_4xx_reply_but_408_is_a_refused_request(status: int, refused: bool) -> None:
     # A refused request says nothing about the listener's health, so the

@@ -17,7 +17,9 @@
 #    to (MRG_GATEWAY_CONTROL_IP, plan 2.5) and the compiled policy of the
 #    stack's domain (MRG_DOMAIN, plan 2.3; infra/agentgateway/render-config.sh),
 #    and the LLM listener's upstream (MRG_LLM_UPSTREAM: mock, the default, or
-#    live for the live smoke test of plan 2.6).
+#    live for the live smoke test of plan 2.6), with the domain's compiled
+#    LLM policy and the cost catalog compiled from the core's model catalog
+#    (plan 3.3), which the gateway reloads when it changes.
 #    Registrations of an earlier stack are dropped with it;
 # 5. prepares the admin API's socket directory: the gateway's (65532), with
 #    the engine's group (10001) inherited by the socket (setgid), and nothing
@@ -67,9 +69,12 @@ case $upstream in
 esac
 /seed/agentgateway/render-config.sh /seed/agentgateway/config.yaml \
   "/seed/agentgateway/policy/$domain/mcp-policies.yaml" "$ip" "$key" \
-  "/seed/agentgateway/models/$upstream.yaml" >/gateway/config.yaml
-chown 65532:65532 /gateway /gateway/config.yaml
-chmod 600 /gateway/config.yaml
+  "/seed/agentgateway/models/$upstream.yaml" \
+  "/seed/agentgateway/policy/$domain/llm-policies.yaml" >/gateway/config.yaml
+# In place too: the gateway watches the cost catalog file.
+cat /seed/agentgateway/policy/model-catalog.json >/gateway/model-catalog.json
+chown 65532:65532 /gateway /gateway/config.yaml /gateway/model-catalog.json
+chmod 600 /gateway/config.yaml /gateway/model-catalog.json
 
 mkdir -p /gateway-admin
 chown 65532:10001 /gateway-admin

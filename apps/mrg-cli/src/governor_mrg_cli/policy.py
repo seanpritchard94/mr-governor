@@ -10,6 +10,9 @@ compiler produces under ``<out>/<domain>/``::
     mrg policy compile --domain example
     mrg policy compile --check             # exit 1 if a checked-in file is stale
 
+When every domain is compiled it also writes ``<out>/model-catalog.json``,
+the gateway's cost configuration, from the core's model catalog (plan 3.3).
+
 It reads no network and no settings: only the installed packages. ``--check``
 is what CI runs (``make policy-check``), so a lifecycle change that is not
 recompiled fails the build.
@@ -22,10 +25,15 @@ from pathlib import Path
 from typing import TextIO
 
 from governor_core.engine import resolve_domain
+from governor_core.model_catalog import ModelCatalog, default_model_catalog
 from governor_core.ports.domain import DOMAIN_PORT, DomainPack
 from governor_core.ports.policy_compiler import CompiledPolicy, PolicyCompiler
 from governor_core.registry import Registry
-from governor_gateway_agentgateway import AgentgatewayPolicyCompiler
+from governor_gateway_agentgateway import (
+    COST_CATALOG_FILE,
+    AgentgatewayPolicyCompiler,
+    compile_cost_catalog,
+)
 from governor_mrg_cli.paths import safe_join
 
 __all__ = ["DEFAULT_OUT", "compile_domain", "compile_policies"]
@@ -47,6 +55,7 @@ def compile_policies(
     check: bool = False,
     registry: Registry[DomainPack] | None = None,
     compiler: PolicyCompiler | None = None,
+    catalog: ModelCatalog | None = None,
     stdout: TextIO,
 ) -> list[Path]:
     """Compile each domain (every installed one when ``domains`` is empty) into ``out``.
@@ -61,22 +70,28 @@ def compile_policies(
     stale: list[Path] = []
     produced: set[Path] = set()
     names: set[Path] = set()
+
+    def emit(path: Path, text: str) -> None:
+        current = path.read_text("utf-8") if path.is_file() else None
+        if current == text:
+            return
+        stale.append(path)
+        if check:
+            print(f"stale: {path}", file=stdout)
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, "utf-8")
+        print(f"wrote {path}", file=stdout)
+
     for name in domains or registry.names():
         domain = registry.create(name)
         for file_name, text in sorted(compile_domain(domain, compiler).files.items()):
             path = safe_join(out / domain.name, file_name)
             produced.add(path)
             names.add(path.relative_to(out / domain.name))
-            current = path.read_text("utf-8") if path.is_file() else None
-            if current == text:
-                continue
-            stale.append(path)
-            if check:
-                print(f"stale: {path}", file=stdout)
-                continue
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, "utf-8")
-            print(f"wrote {path}", file=stdout)
+            emit(path, text)
+    if not domains:
+        emit(out / COST_CATALOG_FILE, compile_cost_catalog(catalog or default_model_catalog()))
     if not domains and out.is_dir():
         # Only files the compiler names, one directory down: `--out` may be any
         # directory, and nothing else in it is ours to judge or remove.

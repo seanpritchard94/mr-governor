@@ -1,11 +1,25 @@
-# The LLM listener's models for the live smoke test (plan 2.6): Anthropic's
-# own API, with the key in the gateway's environment only (ANTHROPIC_API_KEY,
-# from infra/compose/live.override.yaml) and Anthropic's public certificate
-# verified against the system CAs in the gateway's trust bundle. Inserted
-# under llm: by render-config.sh when init runs with MRG_LLM_UPSTREAM=live.
-# Comment lines are dropped when it is inserted.
+# The LLM listener's models for the live smoke test (plan 2.6) and live
+# runs from 3.3: each provider's own API, with its key in the gateway's
+# environment only (from infra/compose/live.override.yaml), and each
+# provider's public certificate verified against the system CAs in the
+# gateway's trust bundle. Inserted under llm: by render-config.sh when init
+# runs with MRG_LLM_UPSTREAM=live. Comment lines are dropped when it is
+# inserted.
 models:
+  # Anthropic Messages, to Anthropic.
   - name: "claude-*"
     provider: anthropic
     params:
       apiKey: $ANTHROPIC_API_KEY
+  # OpenAI Chat Completions, to OpenRouter (OpenRouter's model ids, plan 3.1).
+  - name: "anthropic/*"
+    provider: openai
+    params:
+      baseUrl: https://openrouter.ai/api/v1
+      apiKey: $OPENROUTER_API_KEY
+  # The Decisions API (/v1/decisions) for Jev, which agentgateway's typesafe
+  # provider translates to TypeSafe's native API (records 0002 and 0004).
+  - name: "jev-1.16.0"
+    provider: typesafe
+    params:
+      apiKey: $TYPESAFE_API_KEY

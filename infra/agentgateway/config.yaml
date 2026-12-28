@@ -10,14 +10,18 @@
 #   the domain's compiled policy (decision record 0014) binds the token to its
 #   run's endpoint, allows each role its tools (tools/list shows only those)
 #   and applies the deny overlay and the tool-call limits.
-# - llm (4443): Anthropic's Messages API and OpenAI's Chat Completions API
-#   for the agent-worker, sent to the mock provider or, for the live smoke
-#   test, to Anthropic (models/<upstream>.yaml). The gateway holds the provider keys, so the worker
-#   holds none. The keys are in the gateway's environment (ANTHROPIC_API_KEY,
-#   OPENAI_API_KEY); this file names the variables,
-#   which the gateway expands when it loads the file, and admin API writes
-#   keep the reference, never the value. Token checks on this listener come
-#   in 3.3.
+# - llm (4443): Anthropic's Messages API, OpenAI's Chat Completions API and
+#   the Decisions API (/v1/decisions, decision models such as Jev), sent to
+#   the mock provider or, for the live smoke test, to the providers
+#   (models/<upstream>.yaml). The gateway holds the provider keys, so no
+#   caller holds one. The keys are in the gateway's environment
+#   (ANTHROPIC_API_KEY, OPENAI_API_KEY, TYPESAFE_API_KEY); this file names the
+#   variables, which the gateway expands when it loads the file, and admin
+#   API writes keep the reference, never the value. From 3.3 (decision
+#   record 0024) every request needs a token the engine signed for the
+#   llm-gateway audience, and the domain's compiled LLM policy lets it call
+#   only the models its `models` claim names, within its model-call limit;
+#   the cost catalog compiled from the core's model catalog prices each call.
 #
 # The access log of both listeners carries each token's sub, jti, role and
 # run_id, and is exported over OTLP/HTTP to the engine (POST /v1/logs), which
@@ -50,6 +54,10 @@ config:
   logging:
     format: json
     level: info
+  # The cost catalog, compiled from the core's model catalog (`mrg policy
+  # compile`, plan 3.3) and copied here by init; reloaded when it changes.
+  modelCatalog:
+    - file: /gateway/model-catalog.json
 
 gateways:
   mcp:
@@ -76,6 +84,12 @@ frontendPolicies:
       jwt_run_id: jwt.run_id
       mcp_method: mcp.methodName
       mcp_tool: mcp.tool.target + "/" + mcp.tool.name
+      llm_model: llm.requestModel
+      llm_input_tokens: llm.inputTokens
+      llm_cache_read_tokens: llm.cachedInputTokens
+      llm_cache_write_tokens: llm.cacheCreationInputTokens
+      llm_output_tokens: llm.outputTokens
+      llm_cost_usd: string(llm.cost.total)
     otlp:
       host: engine:8443
       protocol: http
@@ -91,11 +105,23 @@ frontendPolicies:
 llm:
   gateways: llm
   policies:
+    # Every request needs a token the engine signed for this listener (plan
+    # 3.3): a phase token, or a decision caller's. The provider never sees it:
+    # the gateway sends the provider key in its place.
+    jwtAuth:
+      mode: strict
+      issuer: https://engine:8443
+      audiences: [llm-gateway]
+      jwks:
+        url: https://engine:8443/.well-known/jwks.json
     # A provider's cookies (TypeSafe's Cloudflare set-cookie, record 0004)
-    # are for the gateway's connection, never for the worker.
+    # are for the gateway's connection, never for the caller.
     transformations:
       response:
         remove: [set-cookie]
+    # The domain's compiled LLM policy (infra/agentgateway/policy/<domain>/
+    # llm-policies.yaml), inserted here by render-config.sh.
+    # @LLM_POLICIES@
   # The models and where they go: infra/agentgateway/models/<upstream>.yaml,
   # inserted here by render-config.sh. The compose stack's default upstream
   # is the mock provider (mock.yaml); the live smoke test (plan 2.6) renders

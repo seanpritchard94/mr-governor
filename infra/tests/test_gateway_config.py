@@ -35,10 +35,24 @@ def _models(upstream: str) -> Path:
 
 
 def _render(
-    policies: Path, ip: str = IP, key: str = KEY, models: Path | None = None
+    policies: Path,
+    ip: str = IP,
+    key: str = KEY,
+    models: Path | None = None,
+    llm_policies: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    llm = llm_policies or policies.with_name("llm-policies.yaml")
     return subprocess.run(
-        ["sh", str(SCRIPT), str(TEMPLATE), str(policies), ip, key, str(models or _models("mock"))],
+        [
+            "sh",
+            str(SCRIPT),
+            str(TEMPLATE),
+            str(policies),
+            ip,
+            key,
+            str(models or _models("mock")),
+            str(llm),
+        ],
         capture_output=True,
         text=True,
         timeout=30,
@@ -111,7 +125,37 @@ def test_the_access_log_streams_to_the_engine_with_its_key() -> None:
 def test_the_llm_listener_drops_provider_cookies(upstream: str) -> None:
     llm = _doc("example", upstream)["llm"]
     assert isinstance(llm, dict)
-    assert llm["policies"] == {"transformations": {"response": {"remove": ["set-cookie"]}}}
+    assert llm["policies"]["transformations"] == {"response": {"remove": ["set-cookie"]}}
+
+
+@pytest.mark.parametrize("domain", DOMAINS)
+@pytest.mark.parametrize("upstream", UPSTREAMS)
+def test_the_llm_listener_checks_tokens_and_the_compiled_llm_policy(
+    domain: str, upstream: str
+) -> None:
+    """Plan 3.3: the engine's tokens for the llm-gateway audience, then the
+    domain's compiled LLM policy (the models claim, the per-visit limit)."""
+    llm = _doc(domain, upstream)["llm"]
+    assert isinstance(llm, dict)
+    policies = llm["policies"]
+    assert policies["jwtAuth"] == {
+        "mode": "strict",
+        "issuer": "https://engine:8443",
+        "audiences": ["llm-gateway"],
+        "jwks": {"url": "https://engine:8443/.well-known/jwks.json"},
+    }
+    compiled = yaml.safe_load(
+        (AGENTGATEWAY / "policy" / domain / "llm-policies.yaml").read_text("utf-8")
+    )
+    for name, value in compiled.items():
+        assert policies[name] == value
+    assert policies["authorization"]["rules"][0]["require"].startswith("has(jwt.models)")
+
+
+def test_the_gateway_prices_calls_from_the_compiled_cost_catalog() -> None:
+    config = _doc("example")["config"]
+    assert isinstance(config, dict)
+    assert config["modelCatalog"] == [{"file": "/gateway/model-catalog.json"}]
 
 
 def test_the_mock_upstream_sends_both_protocols_to_the_mock() -> None:
@@ -132,7 +176,13 @@ def test_the_live_upstream_sends_claude_models_to_anthropic_with_the_gateways_ke
     llm = _doc("example", "live")["llm"]
     assert isinstance(llm, dict)
     assert llm["models"] == [
-        {"name": "claude-*", "provider": "anthropic", "params": {"apiKey": "$ANTHROPIC_API_KEY"}}
+        {"name": "claude-*", "provider": "anthropic", "params": {"apiKey": "$ANTHROPIC_API_KEY"}},
+        {
+            "name": "anthropic/*",
+            "provider": "openai",
+            "params": {"baseUrl": "https://openrouter.ai/api/v1", "apiKey": "$OPENROUTER_API_KEY"},
+        },
+        {"name": "jev-1.16.0", "provider": "typesafe", "params": {"apiKey": "$TYPESAFE_API_KEY"}},
     ]
 
 
@@ -143,11 +193,15 @@ def test_the_live_upstream_sends_claude_models_to_anthropic_with_the_gateways_ke
         ({"key": "not hex"}, "must be hex"),
         ({"policies": "missing"}, "no compiled policy"),
         ({"models": "missing"}, "no models file"),
+        ({"llm_policies": "missing"}, "no compiled LLM policy"),
     ],
 )
 def test_bad_inputs_are_refused(args: dict[str, str], message: str, tmp_path: Path) -> None:
     policies = tmp_path / "nope.yaml" if args.get("policies") else _policies("example")
     models = tmp_path / "nope.yaml" if args.get("models") else None
-    done = _render(policies, ip=args.get("ip", IP), key=args.get("key", KEY), models=models)
+    llm = tmp_path / "nope-llm.yaml" if args.get("llm_policies") else None
+    done = _render(
+        policies, ip=args.get("ip", IP), key=args.get("key", KEY), models=models, llm_policies=llm
+    )
     assert done.returncode != 0
     assert message in done.stderr

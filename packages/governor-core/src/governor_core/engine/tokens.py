@@ -166,8 +166,13 @@ class VisitTokens:
         mem_scope: str | None,
         deadline: datetime | None,
         budgets: Budgets,
+        models: frozenset[str] = frozenset(),
     ) -> IssuedToken:
-        """Open a phase visit's refresh window and mint its first token."""
+        """Open a phase visit's refresh window and mint its first token.
+
+        ``models`` are the model ids the visit may call (its phase's bound
+        model), which the LLM listener checks (plan 3.3).
+        """
         self._forget_expired(self.clock())
         if sub in self._visits:
             raise ValueError(f"visit {sub} is already open")
@@ -180,6 +185,7 @@ class VisitTokens:
                 mem_scope=mem_scope,
                 audience=PHASE_AUDIENCE,
                 ttl=self.ttl,
+                models=models,
             ),
             deadline=deadline,
             budgets=budgets,

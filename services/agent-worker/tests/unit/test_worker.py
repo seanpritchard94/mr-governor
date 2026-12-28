@@ -469,9 +469,10 @@ def test_a_slow_provider_is_cut_off_by_the_timeout_on_the_real_adapter(
 def test_refused_requests_do_not_open_the_breaker_for_other_visits(
     served: tuple[str, FakeCredentialIssuer],
 ) -> None:
-    # One visit's requests are refused (a bad request, its own rate limit):
-    # the listener is healthy, so the next visit still reaches the model.
-    refused = MockTurn(error=MockError(status=429, kind="rate_limit_error"))
+    # One visit's requests are refused (a bad request): the listener is
+    # healthy, so the next visit still reaches the model. A provider's 429 is
+    # not a refusal any more (plan 3.3): it is a provider-wide limit.
+    refused = MockTurn(error=MockError(status=400, kind="invalid_request_error"))
     mock = MockLlm(api_key=MOCK_KEY)
     done = MockCall(name="signal_transition", arguments={"trigger": "success", "reasoning": "ok"})
     mock.load(MockScript(turns=(refused, refused, MockTurn(calls=(done,)))))
@@ -484,3 +485,77 @@ def test_refused_requests_do_not_open_the_breaker_for_other_visits(
     assert first.error.startswith("ModelCallRefused")
     assert second.error.startswith("ModelCallRefused")
     assert isinstance(third, PhaseRunEnded) and third.outcome.trigger == "success"
+
+
+# ----- the visit's token on its model calls (plan 3.3) --------------------------------
+
+
+def _gateway_http(seen: list[str | None]) -> httpx2.AsyncClient:
+    """The gateway's part on the LLM listener: note the caller's token, then send the
+    provider key in its place (the provider never sees the token)."""
+
+    async def swap(request: httpx2.Request) -> None:
+        seen.append(request.headers.get("authorization"))
+        request.headers.pop("authorization", None)
+        request.headers["x-api-key"] = MOCK_KEY
+
+    return httpx2.AsyncClient(event_hooks={"request": [swap]}, timeout=30)
+
+
+def test_each_visits_model_calls_carry_that_visits_own_token(
+    served: tuple[str, FakeCredentialIssuer],
+) -> None:
+    """The worker sends the visit's phase token to the LLM listener, the same one its
+    MCP session holds, and another visit's calls carry the other visit's token."""
+    from governor_agent_worker.wiring import ResilientModels, phase_session
+
+    done = MockCall(name="signal_transition", arguments={"trigger": "success", "reasoning": "ok"})
+    mock = MockLlm(api_key=MOCK_KEY)
+    mock.load(MockScript(turns=(MockTurn(calls=(done,)), MockTurn(calls=(done,)))))
+    first = _spec(served).model_copy(update={"model": "claude-haiku-4-5"})
+    second = _spec(served).model_copy(update={"model": "claude-haiku-4-5", "visit": 1})
+    assert first.token.get_secret_value() != second.token.get_secret_value()
+    seen: list[str | None] = []
+
+    async def visits() -> list[PhaseRunEvent]:
+        with serve_provider(mock) as url:
+            async with _gateway_http(seen) as http:
+                wiring = VisitWiring(
+                    AnthropicMessagesClient(url, http),
+                    None,
+                    caller_session=lambda spec, caller: phase_session(
+                        spec, caller=caller, verify=False
+                    ),
+                    resilience=ResilientModels(ModelResilience()),
+                )
+                app = build_app(wiring)
+                return [(await _visit(app, spec))[1][-1] for spec in (first, second)]
+
+    ended = asyncio.run(visits())
+    assert all(isinstance(e, PhaseRunEnded) for e in ended), ended
+    assert seen == [
+        f"Bearer {first.token.get_secret_value()}",
+        f"Bearer {second.token.get_secret_value()}",
+    ]
+    assert not any(call.had_caller_token for call in mock.state().calls)
+
+
+def test_a_spec_priced_from_another_catalog_is_refused(
+    served: tuple[str, FakeCredentialIssuer],
+) -> None:
+    """The engine's and the worker's model catalogs must be the same (plan 3.3)."""
+    wiring = VisitWiring(
+        ScriptedModelClient([finish("success")]), None, open_session=_open, catalog_digest="a" * 64
+    )
+    app = build_app(wiring)
+    other = _spec(served).model_copy(update={"model_catalog_digest": "b" * 64})
+    same = _spec(served).model_copy(update={"model_catalog_digest": "a" * 64})
+
+    async def start(spec: PhaseSpec) -> int:
+        transport = httpx2.ASGITransport(app=app)
+        async with httpx2.AsyncClient(transport=transport, base_url="http://worker") as client:
+            return (await client.post("/phase-runs", content=spec.to_wire())).status_code
+
+    assert asyncio.run(start(other)) == 422
+    _, events, _ = asyncio.run(_visit(app, same))
+    assert isinstance(events[-1], PhaseRunEnded)

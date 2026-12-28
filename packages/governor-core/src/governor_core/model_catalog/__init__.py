@@ -20,6 +20,7 @@ file instead. A model id appears once, whatever its provider.
 from __future__ import annotations
 
 import functools
+import hashlib
 from collections import Counter
 from decimal import Decimal
 from enum import StrEnum
@@ -191,6 +192,14 @@ class ModelCatalog(FrozenModel):
 
     def ids(self) -> list[str]:
         return [m.id for m in self.models]
+
+    def digest(self) -> str:
+        """A SHA-256 of the catalog's content, the same for equal catalogs.
+
+        The engine sends it with each visit, and the worker compares its own
+        catalog's (plan 3.3): the two must price from the same list.
+        """
+        return hashlib.sha256(self.model_dump_json().encode()).hexdigest()
 
     def get(self, model_id: str) -> ModelEntry | None:
         # A scan, not a cached index: ``model_copy`` would carry a stale one.

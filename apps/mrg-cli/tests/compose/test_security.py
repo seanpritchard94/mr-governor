@@ -43,6 +43,7 @@ import os
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -65,13 +66,14 @@ CA_FILE = ROOT / "infra" / "certs" / "out" / "ca.crt"
 ENGINE = f"https://localhost:{os.environ.get('MRG_ENGINE_PORT', '8443')}"
 MOCK = f"http://127.0.0.1:{os.environ.get('MRG_MOCK_LLM_CONTROL_PORT', '18080')}"
 STACK = os.environ.get("MRG_STACK", "mrg")
-TAG = os.environ.get("MRG_TAG", "dev")
 WRITE_TURN = 3
 """The index of the Write visit's first turn in ``example.json``."""
 HOLD_SECONDS = 60.0
 
 # Any: JSON from the probes and the mock, read field by field.
 type Json = Any
+# The compose conftest's ``mint`` fixture: named claims in, signed tokens out.
+type Mint = Callable[[dict[str, Json]], dict[str, str]]
 
 
 def _http(url: str, *, method: str = "GET", body: bytes | None = None) -> Json:
@@ -96,46 +98,6 @@ def _run(*args: str, stdin: str | None = None, timeout: float = 120) -> str:
     )
     assert done.returncode == 0, f"{args[:4]}: {done.stderr[-2000:]}"
     return done.stdout
-
-
-# Run in a one-off engine container with the engine's key volume mounted
-# read-only (so no rotation can be written). Signs each spec's claims with the
-# engine's current signing key, or with a key nobody published under the same
-# kid ("stranger").
-_MINT = """
-import json, sys, time, uuid
-from datetime import UTC, datetime
-from pathlib import Path
-import jwt
-from cryptography.hazmat.primitives.asymmetric import rsa
-from governor_identity_local.keystore import KeyStore
-from governor_identity_local.rotation import signing_key
-specs = json.load(sys.stdin)
-keys = {k.record.kid: k for k in KeyStore(Path("/keys")).load()}
-current = signing_key([k.record for k in keys.values()], datetime.now(UTC))
-stranger = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-out = {}
-for name, spec in specs.items():
-    now = int(time.time())
-    claims = {"iss": "https://engine:8443", "aud": ["mcp-gateway", "llm-gateway"], "iat": now,
-              "nbf": now, "exp": now + 300, "jti": uuid.uuid4().hex, "deny": []}
-    claims.update(spec["claims"])
-    claims = {k: v for k, v in claims.items() if v is not None}
-    key = stranger if spec.get("stranger") else keys[current.kid].private_key
-    out[name] = jwt.encode(claims, key, algorithm="RS256", headers={"kid": current.kid})
-print(json.dumps(out))
-"""
-
-
-def _mint(specs: dict[str, Json]) -> dict[str, str]:
-    out = _run(
-        "docker", "run", "--rm", "-i", "--network", "none", "--user", "10001:10001",
-        "--volume", f"{STACK}_engine-keys:/keys:ro", "--entrypoint", "python",
-        f"mr-governor/engine:{TAG}", "-c", _MINT,
-        stdin=json.dumps(specs),
-    )  # fmt: skip
-    tokens: dict[str, str] = json.loads(out)
-    return tokens
 
 
 # Run inside the agent-worker's container: each probe opens the worker's own
@@ -207,7 +169,7 @@ def _claims(run_id: str, visit: int, role: str, **extra: Json) -> Json:
     return {"sub": f"{run_id}/phase-{visit}", "run_id": run_id, "role": role, **extra}
 
 
-def test_calls_that_must_fail_fail_through_the_deployed_stack(tmp_path: Path) -> None:
+def test_calls_that_must_fail_fail_through_the_deployed_stack(tmp_path: Path, mint: Mint) -> None:
     run_id = f"sec-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
     _hold_in_write_visit()
     launch = {"topic": "Tides", "facts": ["The moon pulls the sea.", "Tides come twice a day."]}
@@ -219,7 +181,7 @@ def test_calls_that_must_fail_fail_through_the_deployed_stack(tmp_path: Path) ->
         _wait_for_write_visit()
         now = int(time.time())
         collect, write = "example.collect", "example.write"
-        tokens = _mint(
+        tokens = mint(
             {
                 # Visits count from 0: the open Write visit is phase-1, and
                 # the finished Collect visit was phase-0.
