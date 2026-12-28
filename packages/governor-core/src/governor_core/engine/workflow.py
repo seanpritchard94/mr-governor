@@ -52,7 +52,7 @@ from governor_core.engine.checkpoints import (
 )
 from governor_core.engine.dispatch import PhaseDispatcher
 from governor_core.engine.memory import EngineMemory, Priming
-from governor_core.engine.outbox import MemoryOutbox, MemoryPublisher
+from governor_core.engine.outbox import MemoryOutbox, MemoryPublisher, memory_seq_base
 from governor_core.engine.pricing import bind_models
 from governor_core.engine.profile import (
     CANCEL_JOBS,
@@ -238,7 +238,12 @@ class _RunState:
     fingerprint: str | None = None
     memory_scope: MemoryScope | None = None
     memory_seq: int = 0
-    """The ``seq`` of the run's next memory (its idempotency key's last part)."""
+    """The ``seq`` of the run's next memory (its idempotency key's last part).
+
+    It starts at the attempt's start time in microseconds, so a run id
+    submitted again (a resume) never reuses an earlier attempt's keys, which
+    the outbox and memory-service would both take as already written.
+    """
     start: StartPoint | None = None
     others: dict[str, CheckpointIndex] = field(default_factory=dict)
     """Other runs' checkpoint indexes, read at the start and kept current by pruning."""
@@ -396,7 +401,8 @@ class WorkflowEngine:
         is cancelled on the worker and closed first.
         """
         cancel = cancel or asyncio.Event()
-        state = _RunState(request=request, started_at=self._clock())
+        started = self._clock()
+        state = _RunState(request=request, started_at=started, memory_seq=memory_seq_base(started))
         with self._monitor.span(
             RUN_SPAN_NAME, SpanKind.RUN, attributes=run_start_attributes(request.run_id)
         ) as span:

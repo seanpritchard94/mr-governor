@@ -406,15 +406,15 @@ def test_an_example_run_passes_through_compose(tmp_path: Path) -> None:
     assert {"list_facts", "add_note", "write_draft", "score_draft"} <= names  # worker spans
 
 
-def _stored_memories(key: str, timeout: float = 60.0) -> list[Json]:
-    """memory-service's stored items whose idempotency key is ``key``, once there are any."""
+def _stored_memories(prefix: str, timeout: float = 60.0) -> list[Json]:
+    """memory-service's stored items whose idempotency key starts with ``prefix``, once there are any."""
     deadline = time.monotonic() + timeout
     while True:
         stored = _docker("exec", f"{STACK}-memory-service-1", "cat", "/memory/items.jsonl")
         mine = [
             json.loads(line)
             for line in stored.splitlines()
-            if line.strip() and json.loads(line)["item"]["idempotency_key"] == key
+            if line.strip() and json.loads(line)["item"]["idempotency_key"].startswith(prefix)
         ]
         if mine or time.monotonic() > deadline:
             return mine
@@ -461,7 +461,7 @@ def test_a_second_run_is_primed_with_the_first_runs_memory(tmp_path: Path) -> No
     recalls = [e for e in entries if e["kind"] == "gateway_call" and e.get("tool") == RECALL]
     assert recalls and {e["sub"] for e in recalls} == {f"{first}/engine"}
     assert all(e["status"] == "ok" for e in recalls), recalls
-    [stored] = _stored_memories(f"{first}/run/0")
+    [stored] = _stored_memories(f"{first}/run/")
     assert stored["item"]["scope"] == scope
     assert stored["item"]["kind"] == "example.outcome"
     assert first in stored["item"]["content"]
@@ -473,7 +473,7 @@ def test_a_second_run_is_primed_with_the_first_runs_memory(tmp_path: Path) -> No
         assert phase["attributes"]["governor.phase.recalled_memories"] >= 1, name
         assert first in str(phase["attributes"].get("input.value", "")), name
     # Run 2's own fact is delivered too, in its own key.
-    assert _stored_memories(f"{second}/run/0")
+    assert _stored_memories(f"{second}/run/")
 
 
 RECALL = "memory/recall_memory"
@@ -496,7 +496,7 @@ def test_a_run_survives_a_memory_outage_and_its_fact_is_delivered_later(tmp_path
         assert all(e["status"] != "ok" for e in recalls), recalls
     finally:
         _docker("start", service)
-    [stored] = _stored_memories(f"{run_id}/run/0", timeout=420)
+    [stored] = _stored_memories(f"{run_id}/run/", timeout=420)
     assert stored["item"]["scope"] == "example:" + memory_scope(topic, "unused").key
 
 

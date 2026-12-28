@@ -76,6 +76,7 @@ __all__ = [
     "OutboxItem",
     "OutboxState",
     "idempotency_key",
+    "memory_seq_base",
     "retry_delay",
 ]
 
@@ -99,6 +100,13 @@ def idempotency_key(run_id: str, phase: str, seq: int) -> str:
     ``phase`` is the visit's phase, or ``run`` for the facts of the whole run.
     """
     return f"{run_id}/{phase}/{seq}"
+
+
+def memory_seq_base(started_at: datetime) -> int:
+    """The first ``seq`` of a run attempt that started at ``started_at``: its microseconds
+    since the epoch. Attempts of one run id never overlap (one active run at a
+    time), and none writes a million facts a second, so their keys never collide."""
+    return int(started_at.timestamp() * 1_000_000)
 
 
 class OutboxError(Exception):
@@ -384,8 +392,9 @@ class MemoryPublisher:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                # The outbox itself failed (its volume); try again later.
-                _log.exception("The memory outbox could not be read")
+                # The outbox itself (its volume) or the token issuer failed;
+                # every item is still pending, so try again later.
+                _log.exception("A memory outbox pass failed")
                 wait = self._idle.total_seconds()
             await self._wait(wait)
 

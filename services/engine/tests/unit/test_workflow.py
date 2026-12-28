@@ -39,7 +39,13 @@ from governor_core.engine import (
     WorkflowEngine,
     resolve_domain,
 )
-from governor_core.engine.outbox import Delivery, InMemoryOutbox, OutboxState
+from governor_core.engine.outbox import (
+    Delivery,
+    InMemoryOutbox,
+    OutboxState,
+    idempotency_key,
+    memory_seq_base,
+)
 from governor_core.engine_policy import (
     FinalizeContext,
     Halt,
@@ -1327,25 +1333,29 @@ def memory_calls(lab: Lab, tool: str) -> list[CallRecord]:
     ]
 
 
+def seq_key(run_id: str, phase: str, offset: int, started: datetime) -> str:
+    """The key of the attempt's ``offset``-th fact, for an attempt that started at ``started``."""
+    return idempotency_key(run_id, phase, memory_seq_base(started) + offset)
+
+
 def test_a_second_run_is_primed_with_the_first_runs_facts(lab: Lab) -> None:
     """Phase 4's exit, in process: run 1's facts reach the outbox, are delivered, and prime run 2."""
     memory = LabMemory()
     first, _, engine = memory_run(lab, sequence("success", "success", "success"), memory=memory)
+    t1 = first.started_at
     assert first.termination_reason == TERMINAL_SUCCESS
     assert lab.memory_service.stored == {}, "nothing is sent before the publisher runs"
     assert deliver(engine) == {Delivery.DELIVERED: 4, Delivery.RETRY: 0, Delivery.REJECTED: 0}
-    assert sorted(lab.memory_service.stored) == [
-        "run-1/Build/1",
-        "run-1/Check/2",
-        "run-1/Explore/0",
-        "run-1/run/3",
-    ]
-    write = lab.memory_service.stored["run-1/Explore/0"].arguments
+    assert sorted(lab.memory_service.stored) == sorted(
+        seq_key("run-1", phase, n, t1)
+        for n, phase in enumerate(("Explore", "Build", "Check", "run"))
+    )
+    write = lab.memory_service.stored[seq_key("run-1", "Explore", 0, t1)].arguments
     assert write == {
         "content": "In run-1, Explore ended with success.",
         "kind": "lab.fact",
         "evidence": {"run": "run-1", "phase": "Explore", "visit": 0},
-        "idempotency_key": "run-1/Explore/0",
+        "idempotency_key": seq_key("run-1", "Explore", 0, t1),
         "source_hash": "fp-1",
     }
 
@@ -1446,9 +1456,10 @@ def test_an_unavailable_memory_service_is_retried_and_the_run_is_unaffected(lab:
     lab.memory_service.unavailable = 4
     outbox = InMemoryOutbox()
     result, _, engine = memory_run(lab, sequence("success", "success", "success"), outbox=outbox)
+    t1 = result.started_at
     assert result.termination_reason == TERMINAL_SUCCESS
     assert deliver(engine) == {Delivery.DELIVERED: 0, Delivery.RETRY: 4, Delivery.REJECTED: 0}
-    entry = asyncio.run(outbox.entry("run-1/Explore/0"))
+    entry = asyncio.run(outbox.entry(seq_key("run-1", "Explore", 0, t1)))
     assert entry is not None and entry.attempts == 1
     assert entry.last_error is not None and entry.last_error.startswith("memory_unavailable")
     lab.clock.now += timedelta(minutes=10)
@@ -1463,20 +1474,33 @@ def test_an_unavailable_memory_service_is_retried_and_the_run_is_unaffected(lab:
 def test_a_triage_drop_is_delivered_and_a_permanent_refusal_rejected(lab: Lab) -> None:
     outbox = InMemoryOutbox()
     lab.memory_service.drop = True
-    _, _, engine = memory_run(lab, sequence("success", "success", "success"), outbox=outbox)
+    first, _, engine = memory_run(lab, sequence("success", "success", "success"), outbox=outbox)
+    t1 = first.started_at
     assert deliver(engine)[Delivery.DELIVERED] == 4
-    entry = asyncio.run(outbox.entry("run-1/Explore/0"))
+    entry = asyncio.run(outbox.entry(seq_key("run-1", "Explore", 0, t1)))
     assert entry is not None and entry.state is OutboxState.DELIVERED
     assert entry.result is not None and entry.result["stored"] is False
 
     lab.memory_service.drop = False
     lab.memory_service.refuse_with = "blocked"
-    _, _, engine = memory_run(
+    second, _, engine = memory_run(
         lab, sequence("success", "success", "success"), run_id="run-2", outbox=outbox
     )
+    t2 = second.started_at
     assert deliver(engine)[Delivery.REJECTED] == 4
-    entry = asyncio.run(outbox.entry("run-2/Explore/0"))
+    entry = asyncio.run(outbox.entry(seq_key("run-2", "Explore", 0, t2)))
     assert entry is not None and entry.state is OutboxState.REJECTED
+
+
+def test_a_run_id_submitted_again_never_reuses_its_keys(lab: Lab) -> None:
+    """A resubmitted run id (a resume) writes new keys: reusing one would be taken as written."""
+    outbox = InMemoryOutbox()
+    _, _, engine = memory_run(lab, sequence("success", "success", "success"), outbox=outbox)
+    assert deliver(engine)[Delivery.DELIVERED] == 4
+    lab.clock.now += timedelta(seconds=1)
+    _, _, engine = memory_run(lab, sequence("success", "success", "success"), outbox=outbox)
+    assert deliver(engine)[Delivery.DELIVERED] == 4
+    assert len(lab.memory_service.stored) == 8
 
 
 def test_an_outbox_needs_the_gateways_shared_endpoint(lab: Lab) -> None:
