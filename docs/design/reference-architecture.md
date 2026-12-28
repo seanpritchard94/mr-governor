@@ -287,7 +287,7 @@ Jev and decision models from several other vendors serve this API. agentgateway 
 - **Calibration is a gate.** Probabilities differ between models, so each threshold is calibrated for a (question version, model) pair, using Phoenix datasets built from traces. Binding a model to a question that has no calibration record fails at startup, with one exception: a use in advisory or shadow mode may run on a provisional record (thresholds from the vendor's guidance or a small labelled set), so that its `DECISION` spans can supply the calibration data. A use cannot block or deny until it has a real record.
 - **Decisions never grant.** A decision can deny, escalate or advise. It runs only on actions the role policy already allows, and it cannot override a denial (principle 3).
 - **Observability.** Each call is a `DECISION` span that records the question, the model, the probabilities, the threshold and the resulting action. These spans are the raw material for calibration and for reviewing false positives in Phoenix.
-- **Resilience.** Calls get tight timeouts, because they sit on hot paths, plus a circuit breaker and a fallback chain: the decision model, then the LLM judge, then the use's fail mode.
+- **Resilience.** Calls get tight timeouts, because they sit on hot paths, plus a circuit breaker and a fallback chain: the decision model, then the LLM judge, then the use's fail mode. A link that is unavailable (or whose breaker is open) passes the question on; a `DecisionRequestError` does not, and a refusal is an answer. Failing closed raises; failing open answers `Refused` with a fail-open reason ([decision 0016](../decisions/0016-llm-judge-and-fallback-chain.md)).
 
 **Caveats**
 

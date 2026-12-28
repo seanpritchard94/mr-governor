@@ -25,7 +25,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from enum import StrEnum
-from typing import Annotated, Literal, Protocol, Self, runtime_checkable
+from typing import Annotated, Final, Literal, Protocol, Self, runtime_checkable
 
 from pydantic import Field, PositiveInt, model_validator
 
@@ -35,6 +35,8 @@ from governor_core.types.base import FrozenModel
 
 __all__ = [
     "DECISIONS_PORT",
+    "REQUEST_ERROR_STATUSES",
+    "SUM_TOLERANCE",
     "Answer",
     "DecisionClient",
     "DecisionError",
@@ -47,7 +49,17 @@ __all__ = [
     "QuestionKind",
     "Refused",
     "StubDecisionClient",
+    "distribution_over",
 ]
+
+REQUEST_ERROR_STATUSES: Final = frozenset({400, 404, 413, 415, 422})
+"""HTTP statuses that mean the request or the configuration is wrong (decision record 0004).
+
+An adapter raises :class:`DecisionRequestError` for these and
+:class:`DecisionUnavailableError` for any other failed status."""
+
+SUM_TOLERANCE: Final = 0.02
+"""How far a model's reported probabilities may sum from 1 before its answer is unreadable."""
 
 
 class QuestionKind(StrEnum):
@@ -101,6 +113,29 @@ class Distribution(FrozenModel):
         if not math.isclose(sum(self.probabilities.values()), 1.0, abs_tol=1e-6):
             raise ValueError("a distribution's probabilities must sum to 1")
         return self
+
+
+def distribution_over(
+    question: Question, reported: Mapping[str, float], *, tolerance: float = SUM_TOLERANCE
+) -> Distribution:
+    """A :class:`Distribution` over ``question``'s options from a model's reported probabilities.
+
+    An option left out gets 0. A sum off by rounding (up to ``tolerance``) is
+    renormalized. Raises :class:`ValueError` for an option not offered, a
+    probability outside [0, 1] or a larger gap: the answer is unreadable.
+    """
+    unknown = sorted(set(reported) - set(question.options))
+    if unknown:
+        raise ValueError(f"probabilities for options not offered: {unknown}")
+    if any(not 0.0 <= p <= 1.0 for p in reported.values()):
+        raise ValueError(f"{question.name!r} has a probability outside [0, 1]")
+    total = sum(reported.values())
+    if not math.isclose(total, 1.0, abs_tol=tolerance):
+        raise ValueError(f"the probabilities sum to {total:g}, not 1")
+    return Distribution(
+        question=question.name,
+        probabilities={option: reported.get(option, 0.0) / total for option in question.options},
+    )
 
 
 class Refused(FrozenModel):
