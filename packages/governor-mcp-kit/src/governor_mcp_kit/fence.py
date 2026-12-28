@@ -57,6 +57,7 @@ class VisitFence:
         self._visit: int | None = None
         self._sub: str | None = None
         self._in_flight: set[LedgerHandle] = set()
+        self._at_close: set[LedgerHandle] = set()
         self._idle = asyncio.Event()
         self._idle.set()
 
@@ -87,8 +88,14 @@ class VisitFence:
         self._visit, self._sub = visit, sub
 
     def close(self) -> int | None:
-        """Close the fence; return the visit that was open. New fenced calls are refused."""
+        """Close the fence; return the visit that was open. New fenced calls are refused.
+
+        The calls in flight at this moment are the ones the next :meth:`drain`
+        reports on, even if some finish before it starts (``cancel_jobs``
+        cancels the run's jobs in between, which can take a while).
+        """
         visit, self._visit, self._sub = self._visit, None, None
+        self._at_close = set(self._in_flight)
         return visit
 
     def check(self) -> None:
@@ -112,8 +119,13 @@ class VisitFence:
                 self._idle.set()
 
     async def drain(self, timeout: float) -> DrainReport:
-        """Wait for in-flight calls; close the handles of any still running at ``timeout``."""
-        started = len(self._in_flight)
+        """Wait for in-flight calls; close the handles of any still running at ``timeout``.
+
+        The report counts the calls that were in flight when the fence closed,
+        so a call that finished between :meth:`close` and this drain is counted
+        as finished. While the fence is closed no call can join the set.
+        """
+        started = len(self._at_close | self._in_flight)
         try:
             async with asyncio.timeout(timeout):
                 await self._idle.wait()
@@ -122,4 +134,5 @@ class VisitFence:
         stuck = list(self._in_flight)
         for handle in stuck:
             await handle.close()
+        self._at_close = set()
         return DrainReport(finished=started - len(stuck), abandoned=len(stuck))
