@@ -278,7 +278,7 @@ Jev and decision models from several other vendors serve this API. agentgateway 
 
 **Design**
 
-- **Port.** `DecisionClient.decide(input, questions) -> answers`, in mr-governor's own types: `Predicate`, `Choice` and `Score` questions; `Probability`, `Distribution` and `Refused` answers. Adapters:
+- **Port.** `DecisionClient.decide(input, questions) -> answers`, in mr-governor's own types: `Predicate`, `Choice` and `Score` questions; `Probability`, `Distribution` and `Refused` answers. A call that gets no answers raises `DecisionRequestError` (the request or configuration is wrong; it does not trip the breaker) or `DecisionUnavailableError` (the dependency could not answer; it trips the breaker and takes the fallback) ([decision 0015](../decisions/0015-decisions-api-adapter.md)). Adapters:
   - `DecisionsApiClient` calls the Decisions API through the LLM gateway. Which model answers (Jev, or another vendor's decision model) is a configuration binding, in the same way that chat models are bound to tiers.
   - `LlmJudgeDecisionClient` emulates a decision with any chat model and structured output. It is slower and more expensive, but it works with every gateway and provider, and it is the fallback when no decision model is available.
   - `StubDecisionClient` returns scripted answers for tests.
@@ -319,7 +319,7 @@ There are three kinds of state. Only the third one is new:
 **memory-service** is its own container. It is an MCP server behind the gateway, with a stable tool contract that mr-governor defines:
 
 - `recall_memory(query, kinds?, k?)` returns relevant items. Most agent roles get it.
-- `remember(content, kind, evidence, idempotency_key, source_hash?)` stores an item. Only the engine role holds it, because writes are riskier than reads, so every write goes through the engine's distillation and outbox. The idempotency key is the outbox's (`run_id/phase/seq`), and memory-service accepts only keys under the token's own run (decision record 0015).
+- `remember(content, kind, evidence, idempotency_key, source_hash?)` stores an item. Only the engine role holds it, because writes are riskier than reads, so every write goes through the engine's distillation and outbox. The idempotency key is the outbox's (`run_id/phase/seq`), and memory-service accepts only keys under the token's own run (decision record 0016).
 
 Inside the service, a `MemoryStore` strategy talks to the backing store: filesystem first, then Mem0, then Zep/Graphiti. A `CompositeMemoryStore` dual-writes during migration. The service validates the forwarded phase token itself and takes the scope from the token's `mem_scope` claim, ignoring any scope the agent tries to pass. An agent can therefore only read memories in its own scope. For data science, the scope is the dataset's schema hash, as in GOVERNOR's `designs/cross-run-memory.md`:
 

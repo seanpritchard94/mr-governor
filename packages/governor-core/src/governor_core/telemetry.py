@@ -59,6 +59,7 @@ from governor_core.types.tools import ToolCall, ToolResult
 
 __all__ = [
     "MODEL",
+    "DecisionAttr",
     "NoOutcomeTelemetry",
     "OpenFinding",
     "OutcomeTelemetry",
@@ -145,6 +146,32 @@ class PhaseAttr:
     OUTPUT_TOKENS: Final = "governor.phase.output_tokens"
     CACHE_READ_TOKENS: Final = "governor.phase.cache_read_tokens"
     CACHE_CREATION_TOKENS: Final = "governor.phase.cache_creation_tokens"
+
+
+class DecisionAttr:
+    """``governor.decision.*`` attribute keys on a ``DECISION`` span (architecture 7.3).
+
+    The ``Monitoring`` decorator opens the span and records the questions;
+    the ``DecisionClient`` adapter adds what only the reply tells it, through
+    :func:`~governor_core.decorators.monitoring.annotate_call_span`. A
+    ``DecisionPolicy`` (plan 5.4) adds the threshold and the action.
+    """
+
+    QUESTIONS: Final = "governor.decision.questions"
+    """Each question as ``name@v<version>``, in the order asked."""
+    MODEL: Final = "governor.decision.model"
+    """The model the request named (the configured binding)."""
+    ANSWERED_BY: Final = "governor.decision.answered_by"
+    """The model the reply says answered, which can differ from the one named."""
+    REQUEST_ID: Final = "governor.decision.request_id"
+    """The provider's request id (TypeSafe's ``x-typesafe-request-id``), when sent."""
+    HTTP_STATUS: Final = "governor.decision.http_status"
+    INPUT_TOKENS: Final = "governor.decision.input_tokens"
+    OUTPUT_TOKENS: Final = "governor.decision.output_tokens"
+    COST_USD: Final = "governor.decision.cost_usd"
+    """Metered inline from the model catalog, as a decimal string."""
+    REFUSED: Final = "governor.decision.refused"
+    """The names of the questions the model refused."""
 
 
 class RunAttr:

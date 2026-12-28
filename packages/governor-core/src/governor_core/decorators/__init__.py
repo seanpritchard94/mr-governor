@@ -22,6 +22,7 @@ from governor_core.decorators.circuit import (
     BreakerState,
     CircuitBreaker,
     CircuitOpenError,
+    counts_as_decision_failure,
     counts_as_failure,
 )
 from governor_core.decorators.monitoring import Monitoring
@@ -42,6 +43,7 @@ __all__ = [
     "PortTimeoutError",
     "CallNext",
     "Timeout",
+    "counts_as_decision_failure",
     "counts_as_failure",
     "decorate",
 ]
