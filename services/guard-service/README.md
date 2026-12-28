@@ -10,9 +10,10 @@ The guard chains, outside the worker (architecture 7.6, plan 6.1; [decision reco
 | HTTPS `POST /response` | agentgateway's LLM listener, after the model | G3 (LLM response) on every choice |
 | gRPC `agentgateway.dev.ext_mcp.ExtMcp` (`GOVERNOR_GRPC_PORT`, 9443) | agentgateway's MCP listener (`mcpGuardrails`, `kind: remote`) | `tools/call` requests: G2 on every string argument, G4 on risky calls. `tools/call` results: G1, then G2 on what G1 left, on every text block and structured string (on the Anthropic wire the request webhook never sees tool results, so this is G2's only look at them) |
 | HTTPS `PUT /v1/provenance`, `POST /v1/provenance/release` | the engine | each visit's trusted instruction sections, by `sub` |
+| HTTPS `POST /v1/screen` | memory-service (G5) and the engine's output guard (G6), through [`guard-remote`](../../adapters/guard-remote/README.md) | up to 64 items at `g5` or `g6` for one `sub`; one acted verdict per item (`allow`, `redact` with the content, or `block`); 422 for a bad body or another point, 503 on any failure (plan 6.5) |
 | HTTPS `GET /healthz` | the container's health probe | |
 
-Both listeners serve the certificate in `GOVERNOR_TLS`. In the compose stack only the gateway and the engine share its network (`guard`, internal), so the worker can neither register provenance nor ask for a verdict.
+Both listeners serve the certificate in `GOVERNOR_TLS`. In the compose stack only the gateway, the engine and memory-service share its network (`guard`, internal), so the worker can neither register provenance nor ask for a verdict. The provenance and screening APIs are authenticated by that network alone; memory-service is trusted with both (record 0028).
 
 ## How a request is screened
 
@@ -69,9 +70,11 @@ The guard adapters installed in the image: `size-limit` and `regex` ([`guard-rul
 | G2 | `size` (200,000, enforce), `secrets` (regex, enforce), `pii` (Presidio, 2 s timeout, shadow) | redact keys: in place in tool arguments and results (MCP hook), as a 403 on a model request (the webhook never masks) |
 | G3 | `size` (100,000, shadow), `secrets` (regex, shadow) | reject a model answer that holds a key (403) |
 | G4 | none yet: no domain marks a tool risky (plan 6.7) | a risky call is refused |
+| G5 | `size` (16,000, shadow), `injection-markers` (regex, shadow), `secrets` (regex, shadow) | refuse a memory write that carries an injection, redact a key (memory-service has already run Presidio) |
+| G6 | `size` (200,000, shadow), `secrets` (regex, shadow), `pii` (Presidio, 2 s, shadow) | redact keys and personal data in a run's report and screened artifacts |
 | G7 | the pinned catalog (`GOVERNOR_TOOL_CATALOG`) | refuse a `tools/list` the worker is shown that adds, changes or repeats a tool |
 
-`shadow.override.yaml` (in `infra/compose`) runs the same links with none enforcing, for the next measurement. G6 (final outputs) takes the same `secrets` and `pii` links; 6.5 gives it a caller. `tests/unit/test_reference_chains.py` wires the stack's own setting with the real adapters, checks the overrides agree with it, and shows what each point catches once its links enforce.
+`shadow.override.yaml` (in `infra/compose`) runs the same links with none enforcing, for the next measurement. G5 (memory writes, from memory-service) and G6 (final outputs, from the engine) have callers from 6.5 ([decision record 0028](../../docs/decisions/0028-memory-and-output-guards.md)), every link in shadow mode. The classifier guard on `guard.injection@v1` is G5's next link once memory-service has a decision route. `tests/unit/test_reference_chains.py` wires the stack's own setting with the real adapters, checks the overrides agree with it, and shows what each point catches once its links enforce.
 
 ### Verdicts in Phoenix
 

@@ -118,6 +118,11 @@ def test_the_wired_engine_writes_a_signed_token_while_it_serves(tmp_path: Path) 
             },
             "decision_tokens": {"path": str(path), "models": ["jev-1.16.0"]},
             "operator_key_file": str(tmp_path / "operator.key"),
+            # G6 (plan 6.5): a domain needs its output guard; never called here.
+            "output_guard": {
+                "adapter": "guard-service",
+                "options": {"url": "https://guard-service.invalid:8443"},
+            },
         }
     )
     service = wire(settings, Resolver(), Registries())

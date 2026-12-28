@@ -11,6 +11,9 @@ is **not** frozen yet.
 questions, as a catalog named ``<domain>.<question>``
 (``governor_core.questions``). A caller merges it with the core's catalog.
 
+6.5 adds :meth:`DomainPack.output_guard`: which of a run's final outputs the
+engine screens at G6 (``governor_core.output_guard``).
+
 ``phase_gates`` returns new gate instances on every call: domain gates may
 keep state across one visit (a scorecard, a baseline shape), so a worker calls
 it once per visit and never shares the gates between visits.
@@ -28,6 +31,7 @@ from governor_core.fail_mode import FailMode
 from governor_core.hooks import PhaseGate
 from governor_core.lifecycle.loader import GoalToolLists
 from governor_core.lifecycle.schema import LifecycleSchema
+from governor_core.output_guard import OutputGuard
 from governor_core.policy.catalog import ToolCatalog
 from governor_core.questions import QuestionCatalog
 from governor_core.registry import Port
@@ -69,6 +73,10 @@ class DomainPack(Protocol):
         """The domain's decision-model questions, each named ``<domain>.<question>`` (plan 5.3)."""
         ...
 
+    def output_guard(self) -> OutputGuard:
+        """Which of a run's final outputs the engine screens at G6 (plan 6.5)."""
+        ...
+
 
 class StubDomainPack:
     """A domain pack assembled from given parts. ``phase_gates`` returns copies of the given gates."""
@@ -83,6 +91,7 @@ class StubDomainPack:
         profile: EngineProfile | None = None,
         telemetry: OutcomeTelemetry | None = None,
         questions: QuestionCatalog | None = None,
+        output_guard: OutputGuard | None = None,
     ) -> None:
         self._schema = schema
         self._policy = policy or NullEnginePolicy()
@@ -91,6 +100,7 @@ class StubDomainPack:
         self._profile = profile or EngineProfile(tool_catalog=ToolCatalog(tools=()))
         self._telemetry = telemetry or NoOutcomeTelemetry()
         self._questions = questions or QuestionCatalog()
+        self._output_guard = output_guard or OutputGuard()
 
     @property
     def name(self) -> str:
@@ -116,6 +126,9 @@ class StubDomainPack:
 
     def questions(self) -> QuestionCatalog:
         return self._questions
+
+    def output_guard(self) -> OutputGuard:
+        return self._output_guard
 
 
 DOMAIN_PORT = Port[DomainPack](name="domain", fail_mode=FailMode.CLOSED)

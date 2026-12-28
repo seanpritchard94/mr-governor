@@ -9,7 +9,9 @@
 - :mod:`~governor_core.decisions.use`: ``DecisionUse``, which asks, reads,
   escalates and records the policy span;
 - :mod:`~governor_core.decisions.dataset`: what calibration reads back from
-  traces, and the ports that read and publish it.
+  traces, and the ports that read and publish it;
+- :mod:`~governor_core.decisions.sources`: a use's sources and calibration
+  catalog, built from settings by a composition root.
 """
 
 from governor_core.decisions.binding import (
@@ -62,6 +64,12 @@ from governor_core.decisions.policy import (
     read_answer,
     risk_of,
 )
+from governor_core.decisions.sources import (
+    DecisionSourceSettings,
+    build_decision_source,
+    build_decision_sources,
+    calibration_catalog,
+)
 from governor_core.decisions.use import (
     DecisionResult,
     DecisionSource,
@@ -94,6 +102,7 @@ __all__ = [
     "DecisionPolicy",
     "DecisionResult",
     "DecisionSource",
+    "DecisionSourceSettings",
     "DecisionUse",
     "Escalation",
     "FitTargets",
@@ -105,6 +114,9 @@ __all__ = [
     "Thresholds",
     "apply_mode",
     "bind_policy",
+    "build_decision_source",
+    "build_decision_sources",
+    "calibration_catalog",
     "core_calibration_records",
     "decision_span_name",
     "dump_record",

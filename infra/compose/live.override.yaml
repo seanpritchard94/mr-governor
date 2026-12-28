@@ -52,6 +52,16 @@ services:
         "g3": [
           {"name": "size", "guard": {"adapter": "size-limit", "options": {"max_chars": 100000}}},
           {"name": "secrets", "guard": {"adapter": "regex", "options": {"rule_sets": ["secrets"]}}}
+        ],
+        "g5": [
+          {"name": "size", "guard": {"adapter": "size-limit", "options": {"max_chars": 16000}}},
+          {"name": "injection-markers", "guard": {"adapter": "regex", "options": {"rule_sets": ["injection-markers"]}}},
+          {"name": "secrets", "guard": {"adapter": "regex", "options": {"rule_sets": ["secrets"]}}}
+        ],
+        "g6": [
+          {"name": "size", "guard": {"adapter": "size-limit", "options": {"max_chars": 200000}}},
+          {"name": "secrets", "guard": {"adapter": "regex", "options": {"rule_sets": ["secrets"]}}},
+          {"name": "pii", "guard": {"adapter": "presidio"}, "timeout_seconds": 2.0}
         ]}
     volumes:
       - {type: volume, source: decision-token, target: /decision-token, read_only: true}

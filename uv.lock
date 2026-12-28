@@ -24,6 +24,7 @@ members = [
     "governor-gateway-agentgateway",
     "governor-guard-presidio",
     "governor-guard-promptguard",
+    "governor-guard-remote",
     "governor-guard-rules",
     "governor-guard-service",
     "governor-identity-local",
@@ -1297,6 +1298,7 @@ dependencies = [
     { name = "governor-decisions-llm-judge" },
     { name = "governor-example" },
     { name = "governor-gateway-agentgateway" },
+    { name = "governor-guard-remote" },
     { name = "governor-identity-local" },
     { name = "governor-launcher-docker" },
     { name = "governor-llm-anthropic" },
@@ -1311,6 +1313,8 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "governor-guard-rules" },
+    { name = "governor-guard-service" },
     { name = "governor-testkit" },
     { name = "types-protobuf" },
 ]
@@ -1324,6 +1328,7 @@ requires-dist = [
     { name = "governor-decisions-llm-judge", editable = "adapters/decisions-llm-judge" },
     { name = "governor-example", editable = "domains/example" },
     { name = "governor-gateway-agentgateway", editable = "adapters/gateway-agentgateway" },
+    { name = "governor-guard-remote", editable = "adapters/guard-remote" },
     { name = "governor-identity-local", editable = "adapters/identity-local" },
     { name = "governor-launcher-docker", editable = "adapters/launcher-docker" },
     { name = "governor-llm-anthropic", editable = "adapters/llm-anthropic" },
@@ -1338,6 +1343,8 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "governor-guard-rules", editable = "adapters/guard-rules" },
+    { name = "governor-guard-service", editable = "services/guard-service" },
     { name = "governor-testkit", editable = "packages/governor-testkit" },
     { name = "types-protobuf", specifier = ">=6.30" },
 ]
@@ -1467,6 +1474,31 @@ requires-dist = [
     { name = "torch", marker = "sys_platform != 'linux'", specifier = ">=2.14,<2.15" },
     { name = "torch", marker = "sys_platform == 'linux'", specifier = ">=2.14,<2.15", index = "https://download.pytorch.org/whl/cpu" },
     { name = "transformers", specifier = ">=4.57" },
+]
+
+[package.metadata.requires-dev]
+dev = [{ name = "governor-testkit", editable = "packages/governor-testkit" }]
+
+[[package]]
+name = "governor-guard-remote"
+version = "0.1.0"
+source = { editable = "adapters/guard-remote" }
+dependencies = [
+    { name = "governor-core" },
+    { name = "httpx2" },
+    { name = "pydantic" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "governor-testkit" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "governor-core", editable = "packages/governor-core" },
+    { name = "httpx2", specifier = ">=2.18.2,<3" },
+    { name = "pydantic", specifier = ">=2.14.4,<3" },
 ]
 
 [package.metadata.requires-dev]
@@ -1726,9 +1758,14 @@ version = "0.1.0"
 source = { editable = "services/memory-service" }
 dependencies = [
     { name = "governor-core" },
+    { name = "governor-decisions-api" },
+    { name = "governor-decisions-llm-judge" },
     { name = "governor-guard-presidio" },
+    { name = "governor-guard-remote" },
+    { name = "governor-llm-anthropic" },
     { name = "governor-mcp-kit" },
     { name = "governor-memory-fs" },
+    { name = "governor-monitor-phoenix" },
     { name = "httpx2" },
     { name = "mcp" },
     { name = "pydantic" },
@@ -1739,6 +1776,8 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "governor-guard-rules" },
+    { name = "governor-guard-service" },
     { name = "governor-identity-local" },
     { name = "governor-testkit" },
     { name = "trustme" },
@@ -1747,9 +1786,14 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "governor-core", editable = "packages/governor-core" },
+    { name = "governor-decisions-api", editable = "adapters/decisions-api" },
+    { name = "governor-decisions-llm-judge", editable = "adapters/decisions-llm-judge" },
     { name = "governor-guard-presidio", editable = "adapters/guard-presidio" },
+    { name = "governor-guard-remote", editable = "adapters/guard-remote" },
+    { name = "governor-llm-anthropic", editable = "adapters/llm-anthropic" },
     { name = "governor-mcp-kit", editable = "packages/governor-mcp-kit" },
     { name = "governor-memory-fs", editable = "adapters/memory-fs" },
+    { name = "governor-monitor-phoenix", editable = "adapters/monitor-phoenix" },
     { name = "httpx2", specifier = ">=2.18.2" },
     { name = "mcp", specifier = ">=2.4.1,<3" },
     { name = "pydantic", specifier = ">=2.14.4,<3" },
@@ -1760,6 +1804,8 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "governor-guard-rules", editable = "adapters/guard-rules" },
+    { name = "governor-guard-service", editable = "services/guard-service" },
     { name = "governor-identity-local", editable = "adapters/identity-local" },
     { name = "governor-testkit", editable = "packages/governor-testkit" },
     { name = "trustme", specifier = ">=1.2" },

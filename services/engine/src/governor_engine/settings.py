@@ -137,6 +137,11 @@ class EngineSettings(GovernorSettings):
     Unset, nothing is registered and guard-service screens every section.
     Verified against ``tls.ca_file`` like the engine's other calls.
     """
+    output_guard: AdapterSelection | None = None
+    """G6 (plan 6.5): the ``governor.guard`` adapter that screens each run's report and
+    artifacts as the domain's output guard says, in the stack guard-service's G6 chain
+    (``guard-service``, over HTTPS). Required when ``domain`` is set: the engine refuses
+    to start without it (a guard port has no off mode)."""
     decision_tokens: DecisionTokenSettings | None = None
     """A decision caller's token file (guard-service's, plan 6.4), kept current.
 

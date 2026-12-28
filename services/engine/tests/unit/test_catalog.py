@@ -53,6 +53,11 @@ def settings(**extra: object) -> EngineSettings:
             "domain": {"adapter": "example"},
             "worker_url": "https://worker.invalid",
             "operator_key_file": _key_file,
+            # G6 (plan 6.5): a domain needs its output guard; never called here.
+            "output_guard": {
+                "adapter": "guard-service",
+                "options": {"url": "https://guard-service.invalid:8443"},
+            },
             **extra,
         }
     )
