@@ -8,6 +8,7 @@ from typing import Any
 import httpx2
 import pytest
 
+from governor_core.model_catalog import ModelCatalog, ModelEntry, ModelPrice
 from governor_core.ports.model import ModelError, ModelRequest, ModelResponse, StopReason
 from governor_core.types.messages import (
     Message,
@@ -18,7 +19,7 @@ from governor_core.types.messages import (
     ToolUseBlock,
 )
 from governor_core.types.tools import ToolCall, ToolResult, ToolSpec
-from governor_llm_anthropic.client import ANTHROPIC_VERSION, AnthropicMessagesClient, ToolNames
+from governor_llm_anthropic.client import ANTHROPIC_VERSION, AnthropicMessagesClient
 
 MODEL = "claude-sonnet-5-5"
 STATS = ToolSpec(name="ds-tools/get_stats", input_schema={"type": "object"})
@@ -51,9 +52,13 @@ def _reply(*content: dict[str, object], stop: str = "end_turn", **usage: int) ->
     }
 
 
-def _complete(endpoint: _Endpoint, request: ModelRequest) -> ModelResponse:
+def _complete(
+    endpoint: _Endpoint, request: ModelRequest, catalog: ModelCatalog | None = None
+) -> ModelResponse:
     client = AnthropicMessagesClient(
-        "https://gateway.invalid/", httpx2.AsyncClient(transport=httpx2.MockTransport(endpoint))
+        "https://gateway.invalid/",
+        httpx2.AsyncClient(transport=httpx2.MockTransport(endpoint)),
+        catalog=catalog,
     )
     return asyncio.run(client.complete(request))
 
@@ -164,14 +169,6 @@ def test_an_unoffered_name_comes_back_as_written() -> None:
     assert response.message.tool_calls[0].name == "made_up"
 
 
-def test_names_that_collide_or_are_long_stay_distinct() -> None:
-    names = ToolNames(["a.b/c", "a-b/c", "a_b/c", "x/" + "t" * 140])
-    wires = [names.to_wire(n) for n in ("a.b/c", "a-b/c", "x/" + "t" * 140)]
-    assert len(set(wires)) == 3
-    assert all(len(w) <= 128 for w in wires)
-    assert names.from_wire(names.to_wire("a.b/c")) == "a.b/c"
-
-
 def test_cost_is_metered_from_the_catalog() -> None:
     endpoint = _Endpoint(
         _reply(
@@ -187,9 +184,51 @@ def test_cost_is_metered_from_the_catalog() -> None:
     assert response.usage.cache_read_tokens == 1_000_000
 
 
+@pytest.mark.parametrize(
+    ("model", "thinking"),
+    [
+        ("claude-haiku-5-5", {"type": "disabled"}),
+        ("claude-sonnet-5-5", {"type": "between_tools"}),
+        ("claude-sonnet-5-6", None),
+        ("claude-opus-5-6", None),
+        ("claude-haiku-4-5", None),
+    ],
+)
+def test_thinking_follows_the_catalog(model: str, thinking: dict[str, str] | None) -> None:
+    endpoint = _Endpoint(_reply())
+    _complete(endpoint, _request(model=model))
+    assert endpoint.body().get("thinking") == thinking
+
+
+def test_a_model_without_prompt_caching_gets_no_cache_markers() -> None:
+    catalog = ModelCatalog(
+        as_of="test",
+        source="test",
+        models=(
+            ModelEntry(
+                id="plain-model",
+                provider="test",
+                price=ModelPrice(input=Decimal(1), output=Decimal(2)),
+            ),
+        ),
+    )
+    endpoint = _Endpoint(_reply(input_tokens=1_000_000, output_tokens=1_000_000))
+    response = _complete(endpoint, _request(model="plain-model"), catalog)
+    body = endpoint.body()
+    assert all("cache_control" not in block for block in body["system"])
+    assert all("cache_control" not in tool for tool in body["tools"])
+    assert "thinking" not in body
+    assert response.cost.usd == Decimal(3)
+    # The deployment's catalog replaces the default: a default model is now unpriced.
+    with pytest.raises(ModelError, match="not in the model catalog"):
+        _complete(endpoint, _request(), catalog)
+
+
 def test_an_unpriced_model_is_refused_before_any_call() -> None:
     endpoint = _Endpoint(_reply())
-    with pytest.raises(ModelError, match="Unsupported model"):
+    with pytest.raises(ModelError, match="chat model 'jev-1.16.0' is not in the model catalog"):
+        _complete(endpoint, _request(model="jev-1.16.0"))
+    with pytest.raises(ModelError, match="not in the model catalog"):
         _complete(endpoint, _request(model="gpt-unknown"))
     assert endpoint.requests == []
 

@@ -10,6 +10,7 @@ import json
 import httpx2
 import pytest
 
+from governor_core.model_catalog import ModelCatalog, ModelEntry, default_model_catalog
 from governor_core.ports.model import ModelClient
 from governor_llm_anthropic.client import AnthropicMessagesClient
 from governor_testkit.contracts.model import ModelClientContract
@@ -57,26 +58,26 @@ def _failing(request: httpx2.Request) -> httpx2.Response:
     )
 
 
+# The contract's requests name "contract-model": price it as the catalog's MODEL.
+_DEFAULT = default_model_catalog()
+CATALOG = ModelCatalog(
+    as_of=_DEFAULT.as_of,
+    source=_DEFAULT.source,
+    models=(
+        *_DEFAULT.models,
+        ModelEntry.model_validate({**_DEFAULT.require(MODEL).model_dump(), "id": "contract-model"}),
+    ),
+)
+
+
 def _client(handler: object) -> AnthropicMessagesClient:
     transport = httpx2.MockTransport(handler)  # type: ignore[arg-type]  # a request handler
     return AnthropicMessagesClient(
-        "https://gateway.invalid", httpx2.AsyncClient(transport=transport)
+        "https://gateway.invalid", httpx2.AsyncClient(transport=transport), catalog=CATALOG
     )
 
 
-class _Contract(ModelClientContract):
-    """The contract's model id, mapped onto a catalog model by the fixtures below."""
-
-
-@pytest.fixture(autouse=True)
-def _contract_model_is_priced(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The contract's requests name "contract-model"; price it as a real catalog entry.
-    from governor_llm_anthropic import catalog
-
-    monkeypatch.setitem(catalog.MODELS, "contract-model", catalog.MODELS[MODEL])
-
-
-class TestAnthropicMessagesClient(_Contract):
+class TestAnthropicMessagesClient(ModelClientContract):
     @pytest.fixture
     def text_client(self) -> ModelClient:
         return _client(_text_reply)
