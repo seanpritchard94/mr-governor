@@ -122,7 +122,8 @@ class EngineSettings(GovernorSettings):
     must approve the domain's role tools and tool-server images.
     """
     models: dict[str, str] = Field(default_factory=dict)
-    """Model tier to model id, the default binding for every run."""
+    """Model tier to model id, the default binding for every run. It may bind
+    tiers only other domains declare: a domain skips those (decision record 0026)."""
     model_catalog: str | None = Field(default=None, min_length=1)
     """A model catalog file (``governor_core.model_catalog``) in place of the core's default.
 

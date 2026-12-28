@@ -18,8 +18,9 @@
 # file in place.
 #
 # The research domain's third-party target (plan 8.2, decision record 0019):
-# the MCP project's fetch server in its own container, shared by every run
-# and joined to each run's gateway endpoint by the launcher (shared_targets),
+# the MCP project's fetch server in its own container, shared by the research
+# runs and joined to each one's gateway endpoint by the launcher (shared_targets,
+# only for runs whose domain calls it, decision record 0026),
 # with its key brokered by the gateway's backendAuth; and corpus-web, the
 # static server it reads the corpora from. fetch is on two internal networks
 # only (the gateway's and corpus-web's), so it has no route out. Like
@@ -324,11 +325,10 @@ services:
       # The pinned tool catalog (plan 6.6): the only images the launcher
       # starts, and every target's approved tools. Read at every run's start.
       GOVERNOR_TOOL_CATALOG: /catalog/catalog.json
+      # Every tier any domain declares, bound to one model: a domain uses the
+      # tiers its lifecycle declares and skips the rest (decision record 0026).
       # Prices come from the core's model catalog, the only price list (3.2).
-      # Each tier the domain's lifecycle declares, bound to a model (a tier the
-      # lifecycle does not declare is refused, so `make stack-up` adds the
-      # research domain's fast tier, MRG_EXTRA_TIERS).
-      GOVERNOR_MODELS: '{"standard": "${MRG_MODEL:-claude-haiku-5-5}"${MRG_EXTRA_TIERS:-}}'
+      GOVERNOR_MODELS: '{"fast": "${MRG_MODEL:-claude-haiku-5-5}", "standard": "${MRG_MODEL:-claude-haiku-5-5}"}'
       # Every registered target gets the backend TLS settings and the caller's
       # token subject (x-mrg-caller-sub, set from the verified token, so a
       # client cannot forge it), which the tool server's visit fence checks and,

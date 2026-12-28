@@ -395,6 +395,33 @@ def test_a_binding_for_an_undeclared_tier_is_refused(schema: LifecycleSchema) ->
         bind_models(schema, {"standard": "m1", "fast": "m1", "standrad": "m1"}, _catalog("m1"))
 
 
+def test_the_engine_defaults_may_bind_tiers_another_domain_declares(
+    schema: LifecycleSchema,
+) -> None:
+    # Leak 1 (decision record 0026): one deployment's defaults serve every
+    # domain, so a tier only another domain declares is skipped, not refused.
+    only_standard = schema.model_copy(
+        update={
+            "model_tiers": ("standard",),
+            "phases": tuple(p.model_copy(update={"model_tier": None}) for p in schema.phases),
+        }
+    )
+    defaults = {"standard": "m1", "fast": "m2", "reasoning": "m1"}
+    bound = bind_models(only_standard, {}, _catalog("m1", "m2"), defaults=defaults)
+    assert bound == {"A": "m1", "B": "m1", "C": "m1"}
+    # The request's own binding wins over the defaults, and stays strict.
+    assert bind_models(schema, {"fast": "m1"}, _catalog("m1", "m2"), defaults=defaults) == {
+        "A": "m1",
+        "B": "m1",
+        "C": "m1",
+    }
+    with pytest.raises(UnpricedModelError, match="'reasoning', which the lifecycle does not"):
+        bind_models(only_standard, {"reasoning": "m1"}, _catalog("m1"), defaults=defaults)
+    # A misspelt default leaves the declared tier unbound, which is refused.
+    with pytest.raises(UnpricedModelError, match="binds no model"):
+        bind_models(only_standard, {}, _catalog("m1"), defaults={"standrad": "m1"})
+
+
 def test_the_default_catalog_prices_preflight(schema: LifecycleSchema) -> None:
     catalog = default_model_catalog()
     bound = bind_models(

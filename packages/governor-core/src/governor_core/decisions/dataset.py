@@ -144,12 +144,12 @@ async def score_labelled(
     reading.check(question)
     risks: list[LabelledRisk] = []
     refused = 0
-    for example in examples:
-        [answer] = await client.decide(DecisionInput(text=example.text), (question,))
+    for item in examples:
+        [answer] = await client.decide(DecisionInput(text=item.text), (question,))
         if isinstance(answer, Refused):
             refused += 1
             continue
-        risks.append(LabelledRisk(risk=risk_of(answer, reading), adverse=example.adverse))
+        risks.append(LabelledRisk(risk=risk_of(answer, reading), adverse=item.adverse))
     return ScoredSet(risks=tuple(risks), refused=refused)
 
 

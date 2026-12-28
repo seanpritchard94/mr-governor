@@ -118,20 +118,17 @@ export MRG_STACK
 # directory. stack-catalog approves the tool-server images just built, and
 # only them (an image-only approval: any live target's entry is kept).
 STACK_CATALOG = infra/compose/catalog/$(MRG_STACK)/catalog.json
-# MRG_WIRE picks the worker's wire protocol, and with it the model the
-# standard tier binds (plan 3.1): anthropic (Messages, claude-haiku-5-5) or
-# openai (Chat Completions, OpenRouter's anthropic/claude-haiku-5.5).
+# MRG_WIRE picks the worker's wire protocol, and with it the model every tier
+# binds (plan 3.1): anthropic (Messages, claude-haiku-5-5) or openai (Chat
+# Completions, OpenRouter's anthropic/claude-haiku-5.5). The engine binds every
+# tier any domain declares to it, and a domain skips the tiers its lifecycle
+# does not declare (decision record 0026).
 MRG_WIRE ?= anthropic
 WIRE_MODEL_anthropic = claude-haiku-5-5
 WIRE_MODEL_openai = anthropic/claude-haiku-5.5
 MRG_MODEL ?= $(WIRE_MODEL_$(MRG_WIRE))
-# The tiers a domain's lifecycle declares beside standard, on the same model
-# (the engine refuses a tier the lifecycle does not declare): the research
-# domain's Gather and Review run on fast (plan 8.3).
-EXTRA_TIERS_example = , "fast": "$(MRG_MODEL)"
 STACK_ENV = MRG_DOMAIN=$(MRG_DOMAIN) MRG_DOCKER_GID=$(MRG_DOCKER_GID) \
-	MRG_MODEL_ADAPTER=$(MRG_WIRE) MRG_MODEL=$(MRG_MODEL) \
-	MRG_EXTRA_TIERS='$(EXTRA_TIERS_$(MRG_DOMAIN))'
+	MRG_MODEL_ADAPTER=$(MRG_WIRE) MRG_MODEL=$(MRG_MODEL)
 
 stack-build:
 	$(COMPOSE) --profile tools build

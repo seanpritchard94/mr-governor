@@ -161,7 +161,11 @@ class DockerLauncher:
             await self._wait_until_healthy(name)
             upstream = self._upstream(request.target, request.run_id)
             endpoint = await self._gateway.register(
-                request.run_id, request.target, upstream, request.probe
+                request.run_id,
+                request.target,
+                upstream,
+                request.probe,
+                shared=request.shared_targets,
             )
         except BaseException as exc:
             # Failed or cancelled while starting: never leave a container behind.

@@ -261,6 +261,17 @@ def resolve_domain(domain: DomainPack) -> ResolvedLifecycle:
     )
 
 
+def shared_targets(resolved: ResolvedLifecycle, profile: EngineProfile) -> frozenset[str]:
+    """The targets the domain's roles call that the engine does not launch.
+
+    The deployment runs them (a third-party server, memory-service); each
+    launch names them so the launcher joins only the shared targets this
+    domain uses to the run's endpoint (decision record 0026, leak 2).
+    """
+    named = {tool.target for role in resolved.policy.roles.values() for tool in role.tools}
+    return frozenset(named - set(profile.tool_servers))
+
+
 class _Cancelled(Exception):
     """The run API cancelled the run."""
 
@@ -362,6 +373,7 @@ class WorkflowEngine:
         self._schema = domain.lifecycle()
         self._control_plane = control_plane_tools(self._profile)
         self._resolved: ResolvedLifecycle = resolve_domain(domain)
+        self._shared_targets = shared_targets(self._resolved, self._profile)
         engine_roles = [
             r.name for r in self._resolved.policy.roles.values() if r.kind is RoleKind.ENGINE
         ]
@@ -540,7 +552,7 @@ class WorkflowEngine:
         # G6: a resumed run's earlier clearance does not cover what this run writes.
         await self._outputs.reset(request.run_id)
         models = bind_models(
-            self._schema, {**self._default_models, **request.models}, self._pricing
+            self._schema, request.models, self._pricing, defaults=self._default_models
         )
         # Minted before preflight, which finds the dataset's fingerprint, so it
         # carries no memory scope yet (review queue, Phase 2.1). Minted before
@@ -721,6 +733,7 @@ class WorkflowEngine:
                         image=catalog.image(target),
                         options=options,
                         probe=await self._tokens.probe(token),
+                        shared_targets=self._shared_targets,
                     )
                 )
             )
