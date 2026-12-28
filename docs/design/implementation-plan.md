@@ -474,7 +474,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 - A red-team set (seeded README injections, poisoned tool results, secret leaks, personal data in memory writes) plus real runs measure the false-positive rate.
 - Then G1 and G2 switch to enforcement, and G5's classifier does too once 6.5 lands. G5's redaction has enforced since 4.1.
 - LLM calls behind content-modifying response guards stay non-streaming.
-- Built (record 0028): the gateway calls guard-service for every model call and tool call, and every `tools/list` the worker is shown, failing closed; every verdict is a span event on a `GUARDRAIL` span. On the shadow measurement G1's and G2's deterministic links enforce. Presidio at G2 and all of G3 stay in shadow mode (Presidio flagged about 10% of G2 items on synthetic data), and so does the classifier, whose records are provisional. guard-service asks Jev through a decisions listener on the guard network, with a token the engine mints.
+- Built (record 0028): the gateway calls guard-service for every model call and tool call, and every `tools/list` the worker is shown, failing closed; every verdict is a span event on a `GUARDRAIL` span. On the shadow measurement G1's and G2's deterministic links enforce. Presidio at G2 and all of G3 stay in shadow mode (Presidio flagged about 10% of G2 items on synthetic data and 18% on a live Titanic run), and so does the classifier, whose records are provisional. guard-service asks Jev through a decisions listener on the guard network, with a token the engine mints.
 
 **6.5 Memory and output guards** (S, needs Phase 4)
 - G5's classifier runs in guard-service. memory-service calls it on every write, after its own Presidio redaction from 4.1.

@@ -42,8 +42,9 @@
 # Guardrails (plan 6.4): the LLM models the worker calls send every request
 # and answer to guard-service's webhook (models/<upstream>.yaml), and the MCP
 # listener sends every tools/call (both ways) and every tools/list answer to
-# its MCP guardrail hook (mcpGuardrails below). Both fail closed. The admin API is a Unix socket in a
-# volume that only the engine shares; metrics and readiness are on loopback.
+# its MCP guardrail hook (mcpGuardrails below). Both fail closed. The admin
+# API is a Unix socket in a volume that only the engine shares; metrics and
+# readiness are on loopback.
 #
 # The init service renders this file into the gateway's config volume on
 # every `up`, in place (render-config.sh): it fills in that address

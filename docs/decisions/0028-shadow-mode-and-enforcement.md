@@ -95,6 +95,15 @@ items, G2 157, G3 2), and Presidio flagged 16 G2 items, all false
 positives. Presidio took a median of 66 ms per item and 1.5 s at most (n 55),
 inside its 2 s budget but close to it on a cold model.
 
+Live runs after enforcement (Haiku 5.5 through the gateway, the classifier
+in shadow mode on Jev through the decisions listener): an example run
+(terminal success, 26 Jev calls) and a data-science run on Titanic (84 model
+calls, 228 Jev calls in all). On the Titanic run no enforced link flagged
+anything (G1 859 items, G2 989, G3 84); Presidio flagged 180 of 989 G2 items
+(18%) in shadow mode, median 64 ms and 1.06 s at most; Jev denied none of
+198 items and never failed, median 197 ms, p95 283 ms, 906 ms at most. The
+audit reconciled (nothing omitted or invented).
+
 The red-team set (`services/guard-service/tests/redteam`, 15 cases and a
 12-item clean corpus, through the stack's chains as configured):
 
