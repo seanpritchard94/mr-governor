@@ -94,7 +94,12 @@ class GuardServiceSettings(GovernorSettings):
     ``chains`` maps each guard point the service serves to its links, cheap to
     expensive. A request that needs a point with no chain is refused, so a
     deployment configures every point its gateway routes here. ``budget_seconds``
-    is one request's total latency budget, across every item and chain.
+    is the latency budget of one screening (one guard point's items, or at the
+    webhook every point's at once, across every item). The MCP hook screens a
+    tool result at G1 and then G2, one budget each, so its worst case is two
+    budgets, so a deployment keeps it under half the gateway's 10 s hook timeout
+    (agentgateway's default; record 0002), or the gateway refuses slow results
+    (failing closed). Tests may set more.
     """
 
     host: str = "0.0.0.0"
@@ -110,6 +115,7 @@ class GuardServiceSettings(GovernorSettings):
     monitor: AdapterSelection = AdapterSelection(adapter="none")
     """Where the ``GUARD`` spans and their verdict events go (Phoenix in compose, plan 6.4)."""
     tool_catalog: str | None = Field(default=None, min_length=1)
-    """The pinned tool catalog (``mrg catalog approve``'s file, plan 6.6). When set,
-    every ``tools/list`` the gateway's MCP hook sends is compared with it (G7,
-    plan 6.4), and one that differs is refused."""
+    """The pinned tool catalog (``mrg catalog approve``'s file, plan 6.6). Every
+    ``tools/list`` the gateway's MCP hook sends, but the engine's own, is compared
+    with it (G7, plan 6.4), and one that differs is refused. G7 has no off mode:
+    unset, every such listing is refused."""

@@ -386,6 +386,8 @@ try:
         print(json.dumps([response.status, response.read().decode()[:400]]))
 except urllib.error.HTTPError as exc:
     print(json.dumps([exc.code, exc.read().decode()[:400]]))
+except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+    print(json.dumps([0, type(exc).__name__ + ": " + str(exc)]))
 """
 MODEL = os.environ.get("MRG_MODEL", "claude-haiku-5-5")
 GUARD_HOLD_SECONDS = 240.0
@@ -439,7 +441,12 @@ def test_both_hooks_fail_closed_without_guard_service(mint: Mint) -> None:
         finally:
             _run("docker", "start", guard)
             _wait_healthy(guard)
-        after = _probe(run_id, probe)["p"]
+        # The gateway may still be reconnecting to guard-service for a moment.
+        deadline = time.monotonic() + 60
+        while "session_error" in (after := _probe(run_id, probe)["p"]):
+            if time.monotonic() > deadline:
+                break
+            time.sleep(2)
     finally:
         thread.join(timeout=GUARD_HOLD_SECONDS + 300)
 
@@ -450,9 +457,20 @@ def test_both_hooks_fail_closed_without_guard_service(mint: Mint) -> None:
     assert "session_error" in call or (
         call["calls"] and all("result" not in c or c["is_error"] for c in call["calls"])
     ), call
-    # The webhook: the call is refused, and the provider never saw it.
-    assert model[0] != 200, model
+    # The webhook: the call is refused for want of guard-service (measured on
+    # v1.8.1: HTTP 503 and "prompt guard failed" in the gateway's log), and the
+    # provider never saw it.
+    assert model[0] == 503 and "failed to process LLM request" in model[1], model
     assert reached == 0, reached
+    gateway = subprocess.run(
+        ["docker", "logs", f"{STACK}-agentgateway-1"], capture_output=True, text=True, check=True
+    )
+    refused = [
+        line
+        for line in (gateway.stdout + gateway.stderr).splitlines()
+        if f'"jwt.sub":"{run_id}/phase-1"' in line and "prompt guard failed" in line
+    ]
+    assert refused, "the gateway logged no guardrail failure for the call"
     assert "notes/list_notes" in after["listed"], after
     assert outcome and outcome[0][0] == 0, outcome
     assert f"run {run_id}: terminal_success" in outcome[0][1]

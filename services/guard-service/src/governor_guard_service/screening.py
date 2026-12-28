@@ -85,7 +85,7 @@ class Screener:
         return frozenset(self._chains)
 
     def deadline(self) -> float:
-        """The end of a new request's total latency budget, on the screener's clock."""
+        """The end of a new screening's latency budget, on the screener's clock."""
         return self._clock() + self._budget
 
     async def screen(
