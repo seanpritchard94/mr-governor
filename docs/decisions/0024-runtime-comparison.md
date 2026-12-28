@@ -84,7 +84,7 @@ About half of the adapter's loop code exists to make Pydantic AI behave like the
 ## Decision
 
 1. **The reference runtime stays the default** for the compose stack, the live smoke test and the nightly job. Pydantic AI stays a supported runtime behind the port: it passes the same contract and parity suites, and it proves the port carries a third-party harness (Phase 7's goal).
-2. **The Pydantic AI runtime is not recommended for live runs until the runaway is closed.** Two changes close it, and the first is the one this record recommends:
+2. **The Pydantic AI runtime is not recommended for live runs until the runaway is closed.** (Closed by record 0027, which makes all three changes below.) Two changes close it, and the first is the one this record recommends:
    - in the core, for both runtimes: count rejected finish calls (a gate that exits with the stuck trigger after a few in a row, or the runtimes reporting a rejection to `ConsecutiveErrorsGate`), and refuse or trim a directive whose required tools the receiving phase cannot call (or that are not tools), at the finish call that emits it. Either alone would have ended every runaway seen here; both change how ported scenarios run, so they need their own record;
    - in the adapter: let the model answer in text, with a text output that re-prompts as the reference runtime does, so Pydantic AI sends `tool_choice: auto` and `SilenceGate` works on both runtimes.
 3. **The comparison is to be repeated** once those land and 3.4 has given the reference runtime nested traces, on more runs than three per runtime: this sample is small and Haiku 5.5's paths vary run to run.
