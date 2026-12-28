@@ -70,6 +70,7 @@ from governor_core.policy.names import QualifiedTool
 from governor_core.ports.domain import DOMAIN_PORT
 from governor_core.registry import Registry
 from governor_gateway_agentgateway import POLICIES_FILE, AgentgatewayPolicyCompiler
+from governor_launcher_docker.gateway import run_endpoint_path
 from governor_mcp_kit.protocol import JOB_STATUS_TOOL
 from governor_mrg_cli.policy import DEFAULT_OUT, compile_domain
 from governor_testkit.gateway.http import serve_asgi
@@ -325,7 +326,7 @@ def gateway_config(policies: Json, endpoints: dict[str, dict[str, str]], shared:
             "targets": [{"name": SHARED_TARGET, "mcp": {"host": shared}}],
             "endpoints": [
                 {
-                    "path": f"/runs/{run}/mcp",
+                    "path": run_endpoint_path(run),
                     "targets": [
                         {"name": target, "mcp": {"host": url}}
                         for target, url in sorted(targets.items())

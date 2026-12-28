@@ -11,6 +11,8 @@ from governor_core.engine import resolve_domain
 from governor_core.ports.domain import DOMAIN_PORT
 from governor_core.registry import Registry
 from governor_gateway_agentgateway import POLICIES_FILE
+from governor_gateway_agentgateway.compiler import RUN_ENDPOINT_PREFIX, RUN_ENDPOINT_SUFFIX
+from governor_launcher_docker.gateway import run_endpoint_path
 from governor_mrg_cli.cli import run
 from governor_mrg_cli.policy import DEFAULT_OUT, compile_policies
 
@@ -96,3 +98,10 @@ def test_other_files_under_out_are_left_alone(tmp_path: Path) -> None:
         path.write_text("mine\n", "utf-8")
     assert _mrg("policy", "compile", "--out", str(tmp_path))[0] == 0
     assert all(path.read_text("utf-8") == "mine\n" for path in keep)
+
+
+def test_the_run_binding_names_the_endpoints_the_launcher_registers() -> None:
+    # The compiled binding requires this exact path; a launcher that registered
+    # another would have every token refused (403) once 2.3 deploys the policy.
+    for run_id in ("run-a", "r.1_x-y"):
+        assert run_endpoint_path(run_id) == RUN_ENDPOINT_PREFIX + run_id + RUN_ENDPOINT_SUFFIX

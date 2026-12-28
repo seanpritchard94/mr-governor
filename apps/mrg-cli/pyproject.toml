@@ -23,7 +23,14 @@ mrg = "governor_mrg_cli.cli:main"
 [dependency-groups]
 # The unit tests drive the CLI against the engine's real run API in process.
 # The policy suite signs test tokens (pyjwt, cryptography) for a real gateway.
-dev = ["cryptography>=46", "governor-engine", "governor-testkit", "pyjwt>=2.10"]
+# The launcher names the run endpoints the compiled run binding must match.
+dev = [
+    "cryptography>=46",
+    "governor-engine",
+    "governor-launcher-docker",
+    "governor-testkit",
+    "pyjwt>=2.10",
+]
 
 [tool.uv.sources]
 governor-core = { workspace = true }
@@ -31,6 +38,7 @@ governor-data-science = { workspace = true }
 governor-engine = { workspace = true }
 governor-example = { workspace = true }
 governor-gateway-agentgateway = { workspace = true }
+governor-launcher-docker = { workspace = true }
 governor-testkit = { workspace = true }
 
 [build-system]

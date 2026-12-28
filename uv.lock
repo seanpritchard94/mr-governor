@@ -1252,6 +1252,7 @@ dependencies = [
 dev = [
     { name = "cryptography" },
     { name = "governor-engine" },
+    { name = "governor-launcher-docker" },
     { name = "governor-testkit" },
     { name = "pyjwt" },
 ]
@@ -1271,6 +1272,7 @@ requires-dist = [
 dev = [
     { name = "cryptography", specifier = ">=46" },
     { name = "governor-engine", editable = "services/engine" },
+    { name = "governor-launcher-docker", editable = "adapters/launcher-docker" },
     { name = "governor-testkit", editable = "packages/governor-testkit" },
     { name = "pyjwt", specifier = ">=2.10" },
 ]
