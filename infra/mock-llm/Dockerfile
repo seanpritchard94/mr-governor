@@ -1,9 +1,10 @@
 # syntax=docker/dockerfile:1
 #
-# The compose stack's mock LLM provider (plan 1.7): Anthropic's Messages API,
-# answered from a script (governor_testkit.mock_anthropic). agentgateway's
-# LLM listener forwards to it with a dummy provider key, so no real key and
-# no network access are needed. Build it from the repository root:
+# The compose stack's mock LLM provider (plans 1.7 and 3.6): Anthropic's
+# Messages API and OpenAI's Chat Completions API, answered from a script
+# (governor_testkit.mock_llm). agentgateway's LLM listener forwards to it with
+# dummy provider keys, so no real key and no network access are needed. Build
+# it from the repository root:
 #
 #   docker build -f infra/mock-llm/Dockerfile -t mr-governor/mock-llm:dev .
 #
@@ -39,4 +40,4 @@ USER 10001:10001
 EXPOSE 8443 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --start-interval=1s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:8080/healthz', timeout=3)"]
-CMD ["python", "-m", "governor_testkit.mock_anthropic"]
+CMD ["python", "-m", "governor_testkit.mock_llm"]
