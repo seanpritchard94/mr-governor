@@ -160,7 +160,7 @@ from governor_runtime_pydantic_ai.model import (
     PydanticAIModelError,
     PydanticAIModelRefused,
 )
-from governor_runtime_pydantic_ai.names import ToolNames
+from governor_runtime_pydantic_ai.names import QUALIFIED_NAME, ToolNames
 
 __all__ = [
     "KICKOFF",
@@ -535,6 +535,7 @@ class _GatewayToolset(AbstractToolset[_Visit]):
                     description=spec.description,
                     parameters_json_schema=copy.deepcopy(spec.input_schema),
                     sequential=True,
+                    metadata={QUALIFIED_NAME: spec.name},
                 ),
                 max_retries=RETRY_HEADROOM,
                 args_validator=_ANY_ARGS,

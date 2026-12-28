@@ -9,6 +9,8 @@ from governor_runtime_pydantic_ai.model import (
     PydanticAIModelError,
     PydanticAIModelRefused,
 )
+from governor_runtime_pydantic_ai.names import QUALIFIED_NAME
+from governor_runtime_pydantic_ai.port_model import client_models
 from governor_runtime_pydantic_ai.runtime import (
     KICKOFF,
     PYDANTIC_AI_CAPABILITIES,
@@ -22,6 +24,7 @@ __version__ = version("governor-runtime-pydantic-ai")
 __all__ = [
     "KICKOFF",
     "PYDANTIC_AI_CAPABILITIES",
+    "QUALIFIED_NAME",
     "RETRY_HEADROOM",
     "AnthropicGateway",
     "GatewayModel",
@@ -31,4 +34,5 @@ __all__ = [
     "PydanticAIRuntime",
     "SessionOpener",
     "__version__",
+    "client_models",
 ]
