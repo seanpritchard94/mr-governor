@@ -8,7 +8,10 @@ renewed through the engine's refresh endpoint when the spec names one
 startup it refuses a runtime that cannot honour the gates
 (``check_runtime_supports``), before any paid call. Every tool call the
 visit makes runs through the ``Monitoring`` decorator, so it gets a tool span
-named by the span contract (plan 1.6).
+named by the span contract (plan 1.6), and so does every model call, as an
+``LLM`` span. Each visit runs inside the engine's phase span context
+(``PhaseSpec.span_context``, plan 3.4), so those spans, and the gateway's
+spans for the same requests, nest under the phase span.
 """
 
 from __future__ import annotations
@@ -29,7 +32,14 @@ from governor_core.hooks import PhaseHooks, check_runtime_supports
 from governor_core.lifecycle.triggers import choose_budget_exhausted_trigger
 from governor_core.ports.domain import DOMAIN_PORT, DomainPack
 from governor_core.ports.model import MODEL_PORT, ModelClient
-from governor_core.ports.monitor import MONITOR_PORT, Monitor, NoopMonitor, SpanKind
+from governor_core.ports.monitor import (
+    MONITOR_PORT,
+    AsgiApp,
+    Monitor,
+    NoopMonitor,
+    SpanKind,
+    traced_asgi,
+)
 from governor_core.ports.runtime import AgentRuntime, PhaseSpec
 from governor_core.ports.tools import TOOL_SESSION_PORT, ToolSession
 from governor_core.registry import Registry
@@ -111,9 +121,14 @@ class VisitWiring:
         success_trigger: str = "success",
         max_tokens: int = 4096,
     ) -> None:
-        self._model = model
-        self._domain = domain
         self.monitor: Monitor = monitor or NoopMonitor()
+        self._model: ModelClient = decorate(
+            model,
+            Monitoring(self.monitor, SpanKind.LLM),
+            port=MODEL_PORT.name,
+            methods=("complete",),
+        )
+        self._domain = domain
         self._open_session = monitored_sessions(open_session, self.monitor)
         self._lifecycle = domain.lifecycle() if domain is not None else None
         self._success = (
@@ -164,18 +179,17 @@ class VisitWiring:
 def build_app(wiring: VisitWiring, *, keep: int = 100) -> Starlette:
     wiring.check()
     return create_app(
-        PhaseRunService(wiring.runtime, wiring.hooks, keep=keep),
+        PhaseRunService(wiring.runtime, wiring.hooks, keep=keep, monitor=wiring.monitor),
         on_shutdown=wiring.monitor.shutdown,
     )
 
 
-def wire(
-    settings: AgentWorkerSettings, adapters: Resolver
-) -> tuple[Starlette, AgentWorkerSettings]:
+def wire(settings: AgentWorkerSettings, adapters: Resolver) -> tuple[AsgiApp, AgentWorkerSettings]:
     """The composition root's ``wire`` function (``governor_core.composition.compose``).
 
     Returns the app and the settings it was built from, so the entrypoint
-    serves with the same, once-read configuration.
+    serves with the same, once-read configuration. The app is wrapped in the
+    monitor's server tracing when it has one (plan 3.4).
     """
     model = adapters.resolve(Registry(MODEL_PORT), settings.model)
     monitor = adapters.resolve(Registry(MONITOR_PORT), settings.monitor)
@@ -194,4 +208,5 @@ def wire(
         success_trigger=settings.success_trigger,
         max_tokens=settings.max_tokens,
     )
-    return build_app(wiring, keep=settings.finished_runs_kept), settings
+    app = build_app(wiring, keep=settings.finished_runs_kept)
+    return traced_asgi(monitor, app), settings

@@ -86,10 +86,13 @@ services:
       - gateway-config:/gateway
       - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: agentgateway}}
       - *ca-cert
-    networks: [control, tools, provider]
+    # telemetry: the gateway exports its spans to Phoenix (plan 3.4).
+    networks: [control, tools, provider, telemetry]
     depends_on:
       <<: *after-init
       mock-llm:
+        condition: service_healthy
+      phoenix:
         condition: service_healthy
 
   agent-worker:

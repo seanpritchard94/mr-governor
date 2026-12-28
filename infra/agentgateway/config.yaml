@@ -47,6 +47,21 @@ frontendPolicies:
     add:
       mcp_method: mcp.methodName
       mcp_tool: mcp.tool.target + "/" + mcp.tool.name
+  # Gateway spans for Phoenix (plan 3.4). A request that carries a sampled
+  # W3C traceparent (the worker's and the engine's do) continues that trace,
+  # so the gateway's spans nest under the caller's span and its upstream
+  # calls carry the gateway span as parent. Requests without one are not
+  # sampled. OTLP over HTTPS to Phoenix, verified against the development
+  # CA, into the same Phoenix project as the engine's and the worker's spans.
+  tracing:
+    host: phoenix:6006
+    protocol: http
+    resources:
+      openinference.project.name: '"governor"'
+      service.name: '"agentgateway"'
+    policies:
+      backendTLS:
+        root: /certs/ca/ca.crt
 
 llm:
   gateways: llm

@@ -422,13 +422,24 @@ def test_loader_builds_a_private_provider_from_options(monkeypatch: pytest.Monke
         def force_flush(self, timeout_millis: int = 0) -> bool:
             return True
 
+    instrumented: list[object] = []
     monkeypatch.setattr(monitor_module, "OTLPSpanExporter", _Exporter)
+    # Instrumenting is process-wide; record it instead (test_propagation proves it).
+    monkeypatch.setattr(monitor_module, "instrument_http_clients", instrumented.append)
     mon = load({"endpoint": "https://phoenix:6006/v1/traces", "project_name": "p"})
     assert isinstance(mon, PhoenixMonitor)
+    assert instrumented == [mon._provider], "HTTP clients are traced against its own provider"
     assert seen["endpoint"] == "https://phoenix:6006/v1/traces"
     assert seen["certificate_file"] is None
     assert mon._provider.resource.attributes["openinference.project.name"] == "p"
     mon.shutdown()
+
+
+def test_http_tracing_can_be_turned_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    instrumented: list[object] = []
+    monkeypatch.setattr(monitor_module, "instrument_http_clients", instrumented.append)
+    load({"trace_http": False}).shutdown()
+    assert instrumented == []
 
 
 def test_default_options() -> None:

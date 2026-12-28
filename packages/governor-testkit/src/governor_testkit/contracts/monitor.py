@@ -87,6 +87,37 @@ class MonitorContract:
             values: list[object] = [*carrier.keys(), *carrier.values()]
             assert all(isinstance(v, str) for v in values)
 
+    def test_attach_accepts_any_carrier_and_never_raises(self, monitor: Monitor) -> None:
+        carriers: list[dict[str, str]] = [
+            {},
+            {"traceparent": "not a traceparent"},
+            {"traceparent": f"00-{'a' * 32}-{'b' * 16}-01", "unrelated": "x"},
+        ]
+        for carrier in carriers:
+            with monitor.attach(carrier), monitor.span("tool", SpanKind.TOOL):
+                pass
+
+    def test_attach_continues_the_carriers_trace(self, monitor: Monitor) -> None:
+        trace_id = "4bf92f3577b34da6a3ce929d0e0e4736"
+        remote = {"traceparent": f"00-{trace_id}-00f067aa0ba902b7-01"}
+        inside: dict[str, str] = {}
+        with monitor.attach(remote), monitor.span("tool", SpanKind.TOOL):
+            monitor.inject(inside)
+        # A monitor that writes no context (the null one) has nothing to check.
+        if "traceparent" in inside:
+            assert inside["traceparent"].split("-")[1] == trace_id
+            assert inside["traceparent"].split("-")[2] != "00f067aa0ba902b7"
+
+    def test_attach_is_scoped_to_its_body(self, monitor: Monitor) -> None:
+        remote = {"traceparent": f"00-{'c' * 32}-{'d' * 16}-01"}
+        with monitor.attach(remote):
+            pass
+        after: dict[str, str] = {}
+        with monitor.span("phase", SpanKind.PHASE):
+            monitor.inject(after)
+        if "traceparent" in after:
+            assert after["traceparent"].split("-")[1] != "c" * 32
+
     def test_shutdown_is_idempotent(self, monitor: Monitor) -> None:
         monitor.shutdown()
         monitor.shutdown()

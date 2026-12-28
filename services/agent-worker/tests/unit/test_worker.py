@@ -39,7 +39,7 @@ from governor_runtime.finish import finish_tool_spec
 from governor_runtime.mcp_session import open_mcp_session
 from governor_testkit.credentials import FakeCredentialIssuer
 from governor_testkit.gateway.http import HttpGateway, serve_http_gateway
-from governor_testkit.monitor import InMemoryMonitor
+from governor_testkit.monitor import InMemoryMonitor, RecordedSpan
 from governor_testkit.sample_server import SAMPLE_TARGET, sample_server
 from governor_testkit.scripted_llm import ScriptedModelClient, call, finish, say
 
@@ -143,11 +143,46 @@ def test_every_tool_call_gets_a_tool_span(served: tuple[str, FakeCredentialIssue
     assert span.attributes["governor.tool.qualified_name"] == str(ECHO)
     assert span.attributes["governor.tool.is_error"] is False
     assert span.input == {"text": "hi"}
-    # The visit it belongs to, while it is not yet nested under the phase span.
+    # The visit it belongs to, so it can be filtered by run and phase too.
     assert span.attributes["governor.workflow_id"] == RUN
     assert span.attributes["governor.phase"] == "Work"
     assert span.attributes["governor.phase.visit"] == 0
     assert span.ended
+
+
+def test_a_visits_spans_nest_under_the_engines_phase_span(
+    served: tuple[str, FakeCredentialIssuer],
+) -> None:
+    # The engine injects its phase span into the spec (plan 3.4); the worker
+    # attaches it around the visit, so every model and tool span continues it.
+    engine = InMemoryMonitor()
+    carrier: dict[str, str] = {}
+    with engine.span("phase.Work", SpanKind.PHASE) as phase:
+        engine.inject(carrier)
+    model = ScriptedModelClient([call(str(ECHO), {"text": "hi"}), finish("success")])
+    worker = InMemoryMonitor()
+    app = build_app(VisitWiring(model, None, open_session=_open, monitor=worker))
+    spec = _spec(served).model_copy(update={"span_context": carrier})
+    asyncio.run(_visit(app, spec))
+
+    [tool] = worker.by_kind(SpanKind.TOOL)
+    llm = worker.by_kind(SpanKind.LLM)
+    assert len(llm) == 2, "one LLM span per model call"
+    assert llm[0].model_calls, "the call is recorded for evaluators"
+    for span in (tool, *llm):
+        assert isinstance(phase, RecordedSpan)
+        assert span.trace_id == phase.trace_id
+        assert span.remote_parent_id == phase.span_id
+
+
+def test_a_visit_without_span_context_starts_its_own_trace(
+    served: tuple[str, FakeCredentialIssuer],
+) -> None:
+    model = ScriptedModelClient([call(str(ECHO), {"text": "hi"}), finish("success")])
+    worker = InMemoryMonitor()
+    app = build_app(VisitWiring(model, None, open_session=_open, monitor=worker))
+    asyncio.run(_visit(app, _spec(served)))
+    assert worker.spans and all(s.remote_parent_id is None for s in worker.spans)
 
 
 def test_the_worker_flushes_its_monitor_on_shutdown() -> None:

@@ -20,6 +20,13 @@ Changes from GOVERNOR (review queue, 1.6):
   talks to a gateway and does not know the provider.
 - :meth:`PhoenixMonitor.inject` writes the W3C ``traceparent`` of the current
   span (architecture 7.4).
+
+Trace propagation (plan 3.4, decision record 0012): :meth:`PhoenixMonitor.attach`
+continues a carrier's trace, :meth:`PhoenixMonitor.trace_asgi` wraps an ASGI
+app in OpenTelemetry's server middleware, and :meth:`PhoenixMonitor.from_options`
+instruments every ``httpx2`` client in the process, so each outgoing request
+carries ``traceparent``. All three use this monitor's own tracer provider and
+the W3C propagator; the provider is still never made the global one.
 """
 
 from __future__ import annotations
@@ -38,7 +45,11 @@ from openinference.semconv.trace import (
     SpanAttributes,
     ToolCallAttributes,
 )
+from opentelemetry import context as otel_context
+from opentelemetry import propagate
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.instrumentation.asgi import OpenTelemetryMiddleware
+from opentelemetry.instrumentation.httpx import HTTPX2ClientInstrumentor
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
@@ -47,7 +58,7 @@ from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapProp
 from opentelemetry.util.types import AttributeValue
 
 from governor_core.ports.model import ModelRequest, ModelResponse
-from governor_core.ports.monitor import NoopSpan, Span, SpanKind
+from governor_core.ports.monitor import AsgiApp, NoopSpan, Span, SpanKind
 from governor_core.telemetry import MODEL, RUN_ID
 from governor_core.types.json import JsonValue
 from governor_core.types.messages import Message, Section, ToolResultBlock, ToolUseBlock
@@ -58,7 +69,7 @@ if TYPE_CHECKING:
     from opentelemetry.trace import Span as OtelSpan
     from opentelemetry.trace import Tracer
 
-__all__ = ["KIND_MAP", "PhoenixMonitor"]
+__all__ = ["KIND_MAP", "PhoenixMonitor", "instrument_http_clients"]
 
 _log = logging.getLogger(__name__)
 
@@ -74,6 +85,8 @@ KIND_MAP: Mapping[SpanKind, OpenInferenceSpanKindValues] = {
 _INPUT = "llm.input_messages"
 _OUTPUT = "llm.output_messages"
 _PROPAGATOR = TraceContextTextMapPropagator()
+_UNTRACED_PATHS = "healthz"
+"""Health probes arrive every few seconds; they get no server span."""
 
 
 class _Swallow:
@@ -276,6 +289,8 @@ class PhoenixMonitor:
         # is not set as the global one, so other OpenTelemetry users in the
         # process (the MCP SDK, say) do not export into this project.
         provider.add_span_processor(BatchSpanProcessor(exporter))
+        if options.trace_http:
+            instrument_http_clients(provider)
         return cls(provider, options.content_policy())
 
     def span(
@@ -332,6 +347,33 @@ class PhoenixMonitor:
         except Exception:
             self._swallow("inject")
 
+    def attach(self, carrier: Mapping[str, str]) -> AbstractContextManager[None]:
+        return self._attach(carrier)
+
+    @contextmanager
+    def _attach(self, carrier: Mapping[str, str]) -> Iterator[None]:
+        token = None
+        try:
+            # A malformed traceparent extracts to an empty context, so spans
+            # opened below start their own trace, as without a carrier.
+            token = otel_context.attach(_PROPAGATOR.extract(dict(carrier)))
+        except Exception:
+            self._swallow("attach")
+        try:
+            yield
+        finally:
+            if token is not None:
+                try:
+                    otel_context.detach(token)
+                except Exception:
+                    self._swallow("detach")
+
+    def trace_asgi(self, app: AsgiApp) -> AsgiApp:
+        """``app`` with a server span per request, continuing the caller's ``traceparent``."""
+        return OpenTelemetryMiddleware(
+            app, excluded_urls=_UNTRACED_PATHS, tracer_provider=self._provider
+        )
+
     def shutdown(self) -> None:
         if self._closed:
             return
@@ -341,3 +383,19 @@ class PhoenixMonitor:
             self._provider.shutdown()
         except Exception:
             self._swallow("shutdown")
+
+
+def instrument_http_clients(provider: TracerProvider) -> None:
+    """Trace every ``httpx2`` client in the process against ``provider``.
+
+    Each request gets a client span and a W3C ``traceparent`` header naming
+    it, so the next hop (the gateway, the worker, the engine) continues the
+    trace. The global propagator is set to W3C trace context only, whatever
+    ``OTEL_PROPAGATORS`` says, so nothing else (baggage) leaves the process.
+    Instrumenting is process-wide and happens once: a second monitor in the
+    same process keeps the first one's provider.
+    """
+    propagate.set_global_textmap(_PROPAGATOR)
+    instrumentor = HTTPX2ClientInstrumentor()
+    if not instrumentor.is_instrumented_by_opentelemetry:
+        instrumentor.instrument(tracer_provider=provider)
