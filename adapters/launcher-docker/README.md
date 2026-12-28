@@ -11,7 +11,9 @@ The `ToolServerLauncher` port (architecture 7.1; plan 1.9; [decision record 0007
 
 `remove` deregisters, then stops and removes the container, and is idempotent. A failed launch undoes what it did.
 
-Options (`DockerLauncherOptions`): `network` (where the gateway reaches the container), `run_store` (`volume`, the engine's own mount of it as `local_root`, and `container_root`), `gateway` (`admin_url`, `mcp_url`, `ca_file`, `target_policies`), plus the socket, API version (1.45 or later, for volume subpaths), the container's `scheme`, `port`, `mcp_path` and DNS alias template, and the timeouts.
+Options (`DockerLauncherOptions`): `network` (where the gateway reaches the container), `run_store` (`volume`, the engine's own mount of it as `local_root`, and `container_root`), `gateway` (`admin_url`, `mcp_url`, `ca_file`, `target_policies`), plus the socket, API version (1.45 or later, for volume subpaths), the container's `scheme`, `port`, `mcp_path`, and the timeouts.
+
+The container's DNS alias on `network` is derived, not configured (`network_alias`): one DNS label of at most 63 characters, a readable prefix from `<target>-<run_id>` and 16 hex characters of SHA-256 over the exact target and run id. Every run id the core accepts (up to 128 characters, with `.`, `_` and capitals) gets its own resolvable alias, and the gateway is registered against that same alias. TLS does not depend on it: the gateway verifies tool servers against one fixed name (`backendTLS.hostname`, decision record 0009).
 
 Phase 1's gateway checks no tokens, so the run's endpoint has no binding policy yet; 2.3 adds it.
 

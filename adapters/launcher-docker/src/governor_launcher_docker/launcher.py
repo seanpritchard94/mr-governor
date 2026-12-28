@@ -24,8 +24,10 @@ is approved that way, and nothing else is.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import re
 import secrets
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -46,6 +48,7 @@ __all__ = [
     "LABEL_TARGET",
     "DockerLauncher",
     "container_name",
+    "network_alias",
 ]
 
 _log = logging.getLogger(__name__)
@@ -73,6 +76,32 @@ _SHARED_TREES = ("results", "checkpoints")
 
 def container_name(target: str, run_id: str) -> str:
     return f"mrg-{target}-{run_id}"
+
+
+_DNS_LABEL_MAX = 63
+_ALIAS_DIGEST_CHARS = 16
+"""64 bits of SHA-256: collisions between live runs are not a practical concern."""
+_NOT_IN_A_LABEL = re.compile(r"[^a-z0-9]+")
+
+
+def network_alias(target: str, run_id: str) -> str:
+    """The container's DNS name on the launcher's network: one valid DNS label.
+
+    A run id may be 128 characters and hold ``.``, ``_`` and capitals, none of
+    which a single DNS label can carry as they are (a label holds 63 characters,
+    a ``.`` starts a new label, and DNS ignores case). So the alias is a
+    readable prefix (``<target>-<run_id>``, lowercased, with every other
+    character run turned into ``-``, cut to fit) and a fixed-length hash of the
+    exact target and run id, which keeps it unique per run and target: ``Run-A``
+    and ``run-a``, or ``a.b`` and ``a-b``, get different aliases. The gateway
+    verifies the server's certificate against one fixed name (decision record
+    0009), so the alias never has to appear in a certificate.
+    """
+    digest = hashlib.sha256(f"{target}\n{run_id}".encode()).hexdigest()[:_ALIAS_DIGEST_CHARS]
+    room = _DNS_LABEL_MAX - len(digest) - 1
+    readable = _NOT_IN_A_LABEL.sub("-", f"{target}-{run_id}".lower()).strip("-")
+    readable = readable[:room].rstrip("-") or "mrg"
+    return f"{readable}-{digest}"
 
 
 class DockerLauncher:
@@ -184,7 +213,7 @@ class DockerLauncher:
             ENV_LAUNCH_OPTIONS: json.dumps(request.options, sort_keys=True),
             ENV_RUN_STORE_ROOT: store.container_root,
         }
-        alias = self._host(request.target, request.run_id)
+        alias = network_alias(request.target, request.run_id)
         return {
             "Image": image_id,
             "Env": list[JsonValue](f"{k}={v}" for k, v in sorted(env.items())),
@@ -201,12 +230,10 @@ class DockerLauncher:
             "NetworkingConfig": {"EndpointsConfig": {options.network: {"Aliases": [alias]}}},
         }
 
-    def _host(self, target: str, run_id: str) -> str:
-        return self._options.host_template.format(target=target, run_id=run_id)
-
     def _upstream(self, target: str, run_id: str) -> str:
+        """The gateway reaches the container at the alias its network config gave it."""
         o = self._options
-        return f"{o.scheme}://{self._host(target, run_id)}:{o.port}{o.mcp_path}"
+        return f"{o.scheme}://{network_alias(target, run_id)}:{o.port}{o.mcp_path}"
 
     async def _wait_until_healthy(self, name: str) -> None:
         deadline = self._clock() + self._options.health_timeout_seconds
