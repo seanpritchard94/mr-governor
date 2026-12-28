@@ -13,9 +13,10 @@ the next link. When every link has failed, the use's fail mode applies:
   ``DecisionUnavailableError`` that holds each link's error, so a guard that
   cannot get an answer blocks.
 - ``FailMode.OPEN`` answers every question with
-  :class:`~governor_core.ports.decisions.Refused` and the reason
-  :data:`FAIL_OPEN_REASON`, so an advisory use carries on and its policy sees
-  that nothing answered (:func:`is_fail_open`).
+  :class:`~governor_core.ports.decisions.Refused` marked ``fail_open`` (with
+  the reason :data:`FAIL_OPEN_REASON`), so an advisory use carries on and its
+  policy sees that nothing answered (:func:`is_fail_open`). The mark is a
+  field no adapter sets, so a model cannot forge it through its reason text.
 
 A :class:`~governor_core.ports.decisions.DecisionRequestError` does not fall
 back: it means the request or the configuration is wrong (an unknown model, a
@@ -66,7 +67,9 @@ __all__ = [
 ]
 
 FAIL_OPEN_REASON: Final = "fail-open: no decision source could answer"
-"""The reason on every :class:`Refused` a fail-open chain returns when all its links failed."""
+"""The reason on every :class:`Refused` a fail-open chain returns when all its links failed.
+
+For people reading spans; code tells a stand-in by ``Refused.fail_open``."""
 
 FAIL_MODE_SOURCE: Final = "fail_mode"
 """The :attr:`DecisionAttr.SOURCE` value when no link answered and the fail mode applied."""
@@ -79,7 +82,7 @@ def falls_back(error: BaseException) -> bool:
 
 def is_fail_open(answer: Answer) -> bool:
     """Whether ``answer`` is a fail-open chain's stand-in, not a model's answer."""
-    return isinstance(answer, Refused) and answer.reason == FAIL_OPEN_REASON
+    return isinstance(answer, Refused) and answer.fail_open
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,7 +153,9 @@ class DecisionFallback:
         self._annotate(FAIL_MODE_SOURCE, failed)
         if self._fail_mode is FailMode.CLOSED:
             raise DecisionFallbackExhaustedError(failed)
-        return tuple(Refused(question=q.name, reason=FAIL_OPEN_REASON) for q in questions)
+        return tuple(
+            Refused(question=q.name, reason=FAIL_OPEN_REASON, fail_open=True) for q in questions
+        )
 
     @staticmethod
     def _annotate(source: str, failed: Sequence[tuple[str, BaseException]]) -> None:

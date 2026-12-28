@@ -2,7 +2,7 @@
 
 A `DecisionClient` adapter (port `decisions`, entry point `llm-judge`) that emulates a decision with any chat model and structured output (architecture 7.3, plan 5.2). It is the fallback when no decision model can answer: slower and dearer than Jev, but it works through every gateway and provider. Its model calls go through a `ModelClient` bound to the gateway's LLM listener, so it holds no provider key.
 
-Options: `client` (the chat model adapter, a `governor.model` selection such as `{"adapter": "anthropic", "options": {"base_url": "https://agentgateway:4443"}}`, built through the model port's registry), `model` (default `claude-haiku-5-5`; it must be a priced `chat` model in the catalog, so an unpriced model stops start-up), `timeout_seconds` (default 15), `max_tokens` (default 1024), `breaker_failures` (default 5) and `breaker_reset_seconds` (default 30), and `model_catalog`. The loader wraps the judge in a circuit breaker that counts `DecisionUnavailableError` and not `DecisionRequestError`. It never retries; retries belong to the gateway.
+Options: `client` (the chat model adapter, a `governor.model` selection such as `{"adapter": "anthropic", "options": {"base_url": "https://agentgateway:4443"}}`, built through the model port's registry), `model` (default `claude-haiku-5-5`; it must be a priced `chat` model in the catalog, so an unpriced model stops start-up), `timeout_seconds` (default 15), `max_tokens` (default 1024), `breaker_failures` (default 5) and `breaker_reset_seconds` (default 30), and `model_catalog` (also passed to the `client` adapter unless its options name one). The loader wraps the judge in a circuit breaker that counts `DecisionUnavailableError` and not `DecisionRequestError`. It never retries; retries belong to the gateway.
 
 The judge sends a fixed system prompt, the questions as JSON and the input framed as data, and reads one JSON object back: per question, a `probability` (predicate), `probabilities` over the options (choice, score) or `refused` with a `reason`. The object is validated with unknown fields forbidden.
 
@@ -18,7 +18,7 @@ Under the core's `Monitoring` decorator with `SpanKind.DECISION`, the `decisions
 
 ## The fallback chain
 
-`governor_core.decorators.DecisionFallback` (Chain of Responsibility) asks its links in order and returns the first answers. A link that raises `DecisionUnavailableError`, `CircuitOpenError` or `PortTimeoutError` passes the question on; a `DecisionRequestError` propagates. When every link fails, the use's fail mode applies: `closed` raises `DecisionFallbackExhaustedError`, `open` answers every question with `Refused` and the reason `FAIL_OPEN_REASON` (`is_fail_open`). A composition root builds it per use:
+`governor_core.decorators.DecisionFallback` (Chain of Responsibility) asks its links in order and returns the first answers. A link that raises `DecisionUnavailableError`, `CircuitOpenError` or `PortTimeoutError` passes the question on; a `DecisionRequestError` propagates. When every link fails, the use's fail mode applies: `closed` raises `DecisionFallbackExhaustedError`, `open` answers every question with `Refused` marked `fail_open` (`is_fail_open`; no adapter sets the field, so a model's reason cannot forge it). A composition root builds it per use:
 
 ```python
 chain = DecisionFallback(

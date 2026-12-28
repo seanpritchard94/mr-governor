@@ -44,7 +44,6 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from collections.abc import Sequence
 from typing import Final, Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -65,6 +64,7 @@ from governor_core.ports.decisions import (
     QuestionKind,
     Refused,
     distribution_over,
+    in_question_order,
 )
 from governor_core.ports.model import (
     ModelClient,
@@ -281,7 +281,8 @@ def _answers(response: ModelResponse, questions: tuple[Question, ...]) -> tuple[
     text = "".join(block.text for block in response.message.content if isinstance(block, Section))
     try:
         reply = _JudgeReply.model_validate_json(_unfenced(text))
-        return _match(reply.answers, questions)
+        paired = in_question_order([(a.name, a) for a in reply.answers], questions)
+        return tuple(_answer(answer, question) for question, answer in paired)
     except (ValidationError, ValueError) as exc:
         raise DecisionUnavailableError(
             f"the judge's reply did not fit the questions: {exc}"
@@ -291,21 +292,6 @@ def _answers(response: ModelResponse, questions: tuple[Question, ...]) -> tuple[
 def _unfenced(text: str) -> str:
     match = _FENCE.match(text)
     return match.group("body") if match else text.strip()
-
-
-def _match(wire: Sequence[_JudgeAnswer], questions: tuple[Question, ...]) -> tuple[Answer, ...]:
-    by_name: dict[str, _JudgeAnswer] = {}
-    for answer in wire:
-        if answer.name in by_name:
-            raise ValueError(f"two answers for {answer.name!r}")
-        by_name[answer.name] = answer
-    unasked = sorted(set(by_name) - {q.name for q in questions})
-    if unasked:
-        raise ValueError(f"answers for questions not asked: {unasked}")
-    missing = [q.name for q in questions if q.name not in by_name]
-    if missing:
-        raise ValueError(f"no answer for {missing}")
-    return tuple(_answer(by_name[q.name], q) for q in questions)
 
 
 def _answer(answer: _JudgeAnswer, question: Question) -> Answer:

@@ -68,6 +68,7 @@ from governor_core.ports.decisions import (
     QuestionKind,
     Refused,
     distribution_over,
+    in_question_order,
 )
 from governor_core.telemetry import DecisionAttr
 from governor_core.types.cost import Usage
@@ -314,21 +315,14 @@ def _read(response: httpx2.Response, request_id: str | None) -> _WireDecision:
 
 
 def _answers(wire: Sequence[_WireAnswer], questions: tuple[Question, ...]) -> tuple[Answer, ...]:
-    by_name: dict[str, _WireAnswer] = {}
+    named: list[tuple[str, _WireAnswer]] = []
     for answer in wire:
         if answer.name is None:
             raise ValueError("an answer has no name")
-        if answer.name in by_name:
-            raise ValueError(f"two answers for {answer.name!r}")
-        by_name[answer.name] = answer
-    asked = {q.name for q in questions}
-    unasked = sorted(set(by_name) - asked)
-    if unasked:
-        raise ValueError(f"answers for questions not asked: {unasked}")
-    missing = [q.name for q in questions if q.name not in by_name]
-    if missing:
-        raise ValueError(f"no answer for {missing}")
-    return tuple(_answer(by_name[q.name], q) for q in questions)
+        named.append((answer.name, answer))
+    return tuple(
+        _answer(answer, question) for question, answer in in_question_order(named, questions)
+    )
 
 
 def _answer(answer: _WireAnswer, question: Question) -> Answer:

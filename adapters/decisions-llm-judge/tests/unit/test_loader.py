@@ -117,6 +117,41 @@ def test_the_loader_reads_a_deployment_catalog(tmp_path: Path) -> None:
         load({"client": GATEWAY, "model_catalog": str(tmp_path / "none")})
 
 
+def test_the_deployment_catalog_reaches_the_model_client(tmp_path: Path) -> None:
+    path = tmp_path / "catalog.yaml"
+    path.write_text(
+        'as_of: "2026-01-01"\nsource: test\nmodels:\n'
+        '  - {id: judge-1, provider: anthropic, price: {input: "1", output: "2"}}\n',
+        encoding="utf-8",
+    )
+    seen: list[AdapterOptions] = []
+
+    def recording(options: AdapterOptions) -> object:
+        seen.append(options)
+        return _Down()
+
+    def source(group: str) -> Iterable[EntryPointLike]:
+        return [_EntryPoint("rec", recording)]
+
+    build(
+        {"client": {"adapter": "rec"}, "model": "judge-1", "model_catalog": str(path)},
+        entry_points=source,
+    )
+    own = str(tmp_path / "own.yaml")
+    build(
+        {
+            "client": {"adapter": "rec", "options": {"model_catalog": own}},
+            "model": "judge-1",
+            "model_catalog": str(path),
+        },
+        entry_points=source,
+    )
+    assert [o.get("model_catalog") for o in seen] == [str(path), own]
+    # The real anthropic adapter takes the option, and prices the judge's model from it.
+    client = load({"client": GATEWAY, "model": "judge-1", "model_catalog": str(path)})
+    assert client.model == "judge-1"  # type: ignore[attr-defined]  # the adapter's own property
+
+
 def test_the_entry_point_is_reachable_through_the_registry() -> None:
     resolution = Registry(DECISIONS_PORT).resolve("llm-judge", {"client": GATEWAY})
     assert isinstance(resolution.instance, DecisionClient)

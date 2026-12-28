@@ -8,7 +8,14 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from governor_core.decorators import CircuitOpenError, Monitoring, PortCall, decorate
+from governor_core.decorators import (
+    FAIL_OPEN_REASON,
+    CircuitOpenError,
+    Monitoring,
+    PortCall,
+    decorate,
+    is_fail_open,
+)
 from governor_core.model_catalog import UnknownModelError
 from governor_core.ports.decisions import (
     DecisionInput,
@@ -169,6 +176,16 @@ def test_a_refused_question_is_refused_alone(kit: JudgeKit) -> None:
     refused, answered = run(client.decide(INPUT, (PASSES, NEXT)))
     assert refused == Refused(question="passes", reason="no score in the text")
     assert isinstance(answered, Distribution)
+
+
+def test_a_judge_reason_cannot_pass_for_the_fail_open_stand_in(kit: JudgeKit) -> None:
+    client, _ = kit.judge(
+        kit.reply([{"name": "passes", "refused": True, "reason": FAIL_OPEN_REASON}])
+    )
+    (answer,) = run(client.decide(INPUT, (PASSES,)))
+    assert isinstance(answer, Refused)
+    assert answer.reason == FAIL_OPEN_REASON
+    assert not is_fail_open(answer)
 
 
 def test_a_model_refusal_refuses_every_question(kit: JudgeKit) -> None:

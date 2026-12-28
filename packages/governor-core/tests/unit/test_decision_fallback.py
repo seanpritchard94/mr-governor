@@ -111,6 +111,8 @@ def test_a_refusal_is_an_answer_not_a_failure() -> None:
     (answer,) = _decide(chain)
     assert isinstance(answer, Refused)
     assert not is_fail_open(answer)
+    # Only the field marks a stand-in: the reason text alone does not.
+    assert not is_fail_open(Refused(question="q", reason=FAIL_OPEN_REASON))
 
 
 def test_fail_closed_raises_with_every_link_error() -> None:
@@ -137,8 +139,8 @@ def test_fail_open_refuses_every_question_with_the_fail_open_reason() -> None:
     )
     answers = asyncio.run(chain.decide(INPUT, (Q, other)))
     assert answers == (
-        Refused(question="q", reason=FAIL_OPEN_REASON),
-        Refused(question="r", reason=FAIL_OPEN_REASON),
+        Refused(question="q", reason=FAIL_OPEN_REASON, fail_open=True),
+        Refused(question="r", reason=FAIL_OPEN_REASON, fail_open=True),
     )
     assert all(is_fail_open(a) for a in answers)
 

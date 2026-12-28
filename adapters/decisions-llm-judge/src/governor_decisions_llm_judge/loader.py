@@ -67,7 +67,10 @@ class LlmJudgeOptions(BaseModel):
     breaker_reset_seconds: PositiveFloat = 30.0
     """How long the breaker stays open before it lets one trial call through."""
     model_catalog: str | None = Field(default=None, min_length=1)
-    """A model catalog file in place of the core's default: the one the engine reads."""
+    """A model catalog file in place of the core's default: the one the engine reads.
+
+    Also given to the ``client`` adapter as its ``model_catalog``, unless its
+    options name one, so the judge's model is priced from the same list."""
 
 
 def load(options: AdapterOptions) -> DecisionClient:
@@ -89,7 +92,12 @@ def build(
     except UnknownModelError as exc:
         raise ConfigurationError(str(exc)) from exc
     models = Registry(MODEL_PORT, entry_points=entry_points)
-    model_client: ModelClient = models.create(parsed.client.adapter, parsed.client.options)
+    client_options = dict(parsed.client.options)
+    if parsed.model_catalog is not None:
+        # The model client prices the judge's calls, so it must read the same
+        # catalog. A model adapter that takes no catalog option stops start-up.
+        client_options.setdefault("model_catalog", parsed.model_catalog)
+    model_client: ModelClient = models.create(parsed.client.adapter, client_options)
     judge = LlmJudgeDecisionClient(
         model_client,
         model=parsed.model,

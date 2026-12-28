@@ -23,7 +23,7 @@ reply.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from enum import StrEnum
 from typing import Annotated, Final, Literal, Protocol, Self, runtime_checkable
 
@@ -50,6 +50,7 @@ __all__ = [
     "Refused",
     "StubDecisionClient",
     "distribution_over",
+    "in_question_order",
 ]
 
 REQUEST_ERROR_STATUSES: Final = frozenset({400, 404, 413, 415, 422})
@@ -138,6 +139,29 @@ def distribution_over(
     )
 
 
+def in_question_order[T](
+    answers: Sequence[tuple[str, T]], questions: tuple[Question, ...]
+) -> tuple[tuple[Question, T], ...]:
+    """Pair each question with the one answer named for it, in the questions' order.
+
+    ``answers`` are (question name, answer) pairs as a reply gave them. Raises
+    :class:`ValueError` for two answers to one question, an answer to a
+    question not asked or a question left unanswered: the reply is unreadable.
+    """
+    by_name: dict[str, T] = {}
+    for name, answer in answers:
+        if name in by_name:
+            raise ValueError(f"two answers for {name!r}")
+        by_name[name] = answer
+    unasked = sorted(set(by_name) - {q.name for q in questions})
+    if unasked:
+        raise ValueError(f"answers for questions not asked: {unasked}")
+    missing = [q.name for q in questions if q.name not in by_name]
+    if missing:
+        raise ValueError(f"no answer for {missing}")
+    return tuple((q, by_name[q.name]) for q in questions)
+
+
 class Refused(FrozenModel):
     """The model declined to answer this question, inside a successful reply.
 
@@ -145,11 +169,16 @@ class Refused(FrozenModel):
     A gateway that cannot translate an upstream answer (agentgateway's
     ``text/plain`` 502) is a :class:`DecisionUnavailableError`, not a refusal
     (decision record 0004).
+
+    ``fail_open`` marks a stand-in, not a model's answer: a fail-open
+    fallback chain sets it when no source could answer (plan 5.2). Adapters
+    never set it, so text a model writes (a ``reason``) cannot pass for one.
     """
 
     kind: Literal["refused"] = "refused"
     question: str
     reason: str = ""
+    fail_open: bool = False
 
 
 type Answer = Annotated[Probability | Distribution | Refused, Field(discriminator="kind")]
