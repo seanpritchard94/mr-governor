@@ -23,9 +23,11 @@ parse (``target_score=0.9``), and kept as text otherwise.
 
 Settings (``MRG_*`` environment variables, overridden by the options):
 ``MRG_ENGINE_URL`` (default ``https://localhost:8443``, the compose stack's
-engine on the host's loopback) and ``MRG_CA_FILE`` (the CA that signed the
+engine on the host's loopback), ``MRG_CA_FILE`` (the CA that signed the
 engine's certificate: the compose stack's ``infra/certs/out/ca.crt``; the
-system store when unset).
+system store when unset) and ``MRG_OPERATOR_KEY_FILE`` (the operator's key,
+which ``catalog approve --live`` needs: the compose stack's
+``infra/compose/operator/<stack>/operator.key``).
 
 ``mrg policy compile`` needs no engine: it compiles each installed domain's
 gateway policy offline (:mod:`governor_mrg_cli.policy`, plan 2.2).
@@ -51,11 +53,11 @@ import argparse
 import asyncio
 import json
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import TextIO
 
-from pydantic import Field, ValidationError
+from pydantic import Field, SecretStr, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from governor_core.decisions import FitTargets
@@ -63,6 +65,7 @@ from governor_core.engine import TERMINAL_SUCCESS, RunResult
 from governor_core.errors import StartupError
 from governor_core.policy.pinned import PinnedCatalog
 from governor_core.types.json import JsonObject, JsonValue
+from governor_core.types.tools import ToolSpec
 from governor_mrg_cli import catalog, decisions, policy
 from governor_mrg_cli.client import (
     EngineClient,
@@ -88,6 +91,8 @@ class CliSettings(BaseSettings):
 
     engine_url: str = Field(default="https://localhost:8443", min_length=1)
     ca_file: str | None = Field(default=None, min_length=1)
+    operator_key_file: str | None = Field(default=None, min_length=1)
+    """The operator's key, which ``catalog approve --live`` presents to the engine."""
 
 
 class UsageError(Exception):
@@ -308,18 +313,30 @@ def _policy(args: argparse.Namespace, out: TextIO) -> int:
 
 
 def _approve(
-    args: argparse.Namespace, client: EngineClient, out: TextIO, docker: catalog.DockerCli | None
+    args: argparse.Namespace,
+    client: EngineClient,
+    out: TextIO,
+    docker: catalog.DockerCli | None,
+    operator_key_file: str | None,
 ) -> int:
     images = [catalog.parse_image(text) for text in args.image]
     if args.first_party and not args.live:
         raise catalog.ApprovalError("--first-party applies only with --live")
+    live: Callable[[], Awaitable[tuple[ToolSpec, ...]]] | None = None
+    if args.live:
+        key = _operator_key(operator_key_file)
+
+        async def shared() -> tuple[ToolSpec, ...]:
+            return await client.shared_tools(key)
+
+        live = shared
 
     async def go() -> bool:
         async with client:
             return await catalog.approve(
                 Path(args.catalog),
                 images=images,
-                live=client.shared_tools if args.live else None,
+                live=live,
                 first_party=args.first_party,
                 check=args.check,
                 docker=docker,
@@ -328,6 +345,19 @@ def _approve(
 
     changed = asyncio.run(go())
     return EXIT_RUN_FAILED if args.check and changed else EXIT_OK
+
+
+def _operator_key(path: str | None) -> SecretStr:
+    """The operator's key for the engine's catalog listing (record 0028)."""
+    if path is None:
+        raise UsageError("--live needs the operator's key: set MRG_OPERATOR_KEY_FILE")
+    try:
+        key = Path(path).read_text("utf-8").strip()
+    except OSError as exc:
+        raise UsageError(f"cannot read the operator key {path}: {exc}") from exc
+    if not key:
+        raise UsageError(f"the operator key {path} is empty")
+    return SecretStr(key)
 
 
 def _summary(result: RunResult) -> str:
@@ -473,8 +503,14 @@ def run(
     ca_file = args.ca_file or settings.ca_file
     if args.command == "catalog":
         try:
-            return _approve(args, client_factory(base_url, ca_file or True), out, docker)
-        except (catalog.ApprovalError, EngineError) as exc:
+            return _approve(
+                args,
+                client_factory(base_url, ca_file or True),
+                out,
+                docker,
+                settings.operator_key_file,
+            )
+        except (catalog.ApprovalError, EngineError, UsageError) as exc:
             print(f"mrg: {exc}", file=err)
             return EXIT_USAGE
     try:

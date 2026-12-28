@@ -180,12 +180,7 @@ def access_log_receiver(key_file: str, call_log: CallLog) -> AccessLogReceiver:
             "the gateway's access log needs a call log that accepts appends; "
             "select the agentgateway call log or unset GOVERNOR_ACCESS_LOG_KEY_FILE"
         )
-    try:
-        key = Path(key_file).read_text("utf-8").strip()
-    except OSError as exc:
-        raise ConfigurationError(f"cannot read the access-log key {key_file!r}: {exc}") from exc
-    if not key:
-        raise ConfigurationError(f"the access-log key {key_file!r} is empty")
+    key = read_key(key_file, "the access-log key")
     writer = call_log
 
     def ingest(body: bytes) -> int:
@@ -207,7 +202,18 @@ def access_log_receiver(key_file: str, call_log: CallLog) -> AccessLogReceiver:
             _log.info("Recorded %d tool calls from the gateway's access log", recorded)
         return recorded
 
-    return AccessLogReceiver(key=SecretStr(key), ingest=ingest)
+    return AccessLogReceiver(key=key, ingest=ingest)
+
+
+def read_key(path: str, what: str) -> SecretStr:
+    """A non-empty key from a file, at start-up (a missing or empty one stops it)."""
+    try:
+        key = Path(path).read_text("utf-8").strip()
+    except OSError as exc:
+        raise ConfigurationError(f"cannot read {what} {path!r}: {exc}") from exc
+    if not key:
+        raise ConfigurationError(f"{what} {path!r} is empty")
+    return SecretStr(key)
 
 
 def wire(
@@ -304,6 +310,11 @@ def wire(
         tokens=engine.tokens,
         access_log=access_log,
         shared_tools=engine.list_shared_tools,
+        operator_key=(
+            read_key(settings.operator_key_file, "the operator key")
+            if settings.operator_key_file is not None
+            else None
+        ),
     )
     return EngineService(settings, app, manager)
 

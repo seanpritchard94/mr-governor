@@ -3,7 +3,7 @@
 - **Status:** accepted (subphase 6.4; the review-queue section "Phase 6.4 (shadow mode and enforcement)" asks a human to confirm the judgment calls)
 - **Date:** 2026-12-28
 - **Builds on:** [0020](0020-deterministic-guards.md) (the reference chains), [0021](0021-classifier-and-judge-guards.md) (the classifier guard), [0022](0022-pinned-tool-catalog.md) (the pinned catalog), [0024](0024-llm-listener.md) (the LLM listener's tokens)
-- **Code:** `infra/agentgateway` (the hooks, the decisions listener), `infra/compose` (`compose.yaml`, `shadow.override.yaml`, `live.override.yaml`, `init.sh`), `services/guard-service` (span events, the `tools/list` comparison, the red-team set), `services/engine` (`GOVERNOR_DECISION_TOKENS`), `packages/governor-core` (`verdict_event`, `PinnedCatalog.shown_drift` and `unapproved`, token subjects), `adapters/monitor-phoenix` (`GUARDRAIL` spans and events)
+- **Code:** `infra/agentgateway` (the hooks, the decisions listener), `infra/compose` (`compose.yaml`, `shadow.override.yaml`, `live.override.yaml`, `init.sh`), `services/guard-service` (span events, the `tools/list` comparison, the red-team set), `services/engine` (`GOVERNOR_DECISION_TOKENS`, the operator key on `GET /catalog/tools`), `apps/mrg-cli` (`MRG_OPERATOR_KEY_FILE`), `packages/governor-core` (`verdict_event`, `PinnedCatalog.shown_drift` and `unapproved`, token subjects), `adapters/monitor-phoenix` (`GUARDRAIL` spans and events)
 
 ## Context
 
@@ -61,13 +61,16 @@ LLM-listener caller hold an engine-minted token naming its model.
    (`<run>/engine`, `<run>/catalog`) are not compared: preflight compares
    them itself, and `mrg catalog approve --live` must list a changed target
    to re-pin it, which a refusal would make impossible. Every token a worker
-   holds is a phase token. One way round remains: the engine's
-   `GET /catalog/tools` (the listing `approve --live` pins) lists with a
-   catalog token and has no authentication, and the worker reaches the
-   engine's API, so a worker that asked for it would get a listing G7 did
-   not compare. The reference runtime never asks, and its model is shown
-   only its own visit's listing, which is compared; closing the route is a
-   follow-up (review queue, Phase 6.4).
+   holds is a phase token. The engine's `GET /catalog/tools` (the listing
+   `approve --live` pins) lists with a catalog token too, and the worker
+   reaches the engine's API, so the route answers only the operator's key:
+   init makes it once per `operator-key` volume, only the engine mounts it
+   (`GOVERNOR_OPERATOR_KEY_FILE`), and init copies it to
+   `infra/compose/operator/<stack>/operator.key` for `mrg catalog approve
+   --live` (`MRG_OPERATOR_KEY_FILE`). Any other caller, a phase token
+   included, gets 401, and so does every caller when no key is configured.
+   Without it the worker could have fetched a listing G7 never compared,
+   and only its choice not to ask kept that from it.
 6. **guard-service reaches Jev through a decisions listener on the guard
    network.** The gateway gains a third listener, `decisions` (5443), bound
    only to its fixed address on the guard network

@@ -240,6 +240,8 @@ catboost_info/
 /infra/certs/out/
 # Each compose stack's pinned tool catalog (plan 6.6), approved from local builds.
 /infra/compose/catalog/
+# Each compose stack's operator key (record 0028), copied out for mrg-cli.
+/infra/compose/operator/
 /infra/compose/datasets/*
 !/infra/compose/datasets/README.md
 !/infra/compose/datasets/sample-classification/

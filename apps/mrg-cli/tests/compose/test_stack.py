@@ -95,9 +95,17 @@ def _docker(*args: str) -> str:
     ).stdout
 
 
-def _mrg(*argv: str) -> tuple[int, str]:
+OPERATOR_KEY = ROOT / "infra" / "compose" / "operator" / STACK / "operator.key"
+"""This stack's operator key, which init copies out (record 0028)."""
+
+
+def _mrg(*argv: str, operator_key: Path | None = OPERATOR_KEY) -> tuple[int, str]:
     out, err = io.StringIO(), io.StringIO()
-    settings = CliSettings(engine_url=ENGINE, ca_file=str(CA_FILE))
+    settings = CliSettings(
+        engine_url=ENGINE,
+        ca_file=str(CA_FILE),
+        operator_key_file=str(operator_key) if operator_key is not None else None,
+    )
     code = run(argv, out=out, err=err, settings=settings)
     return code, out.getvalue() + err.getvalue()
 
@@ -950,11 +958,54 @@ def test_a_changed_tool_description_fails_preflight() -> None:
 
 
 def test_live_approval_refuses_without_a_shared_endpoint() -> None:
-    """``mrg catalog approve --live`` through the engine: the stack sets no shared
-    endpoint yet, so the engine refuses rather than answering an empty listing that
-    would drop every live target, and the catalog is untouched."""
+    """``mrg catalog approve --live`` through the engine, with the operator's key: the
+    key is accepted, and the stack sets no shared endpoint yet, so the engine refuses
+    rather than answering an empty listing that would drop every live target, and the
+    catalog is untouched."""
     before = CATALOG.read_bytes()
     code, out = _mrg("catalog", "approve", "--catalog", str(CATALOG), "--live")
     assert code == 2, out
     assert "HTTP 503" in out and "GOVERNOR_GATEWAY_MCP_URL" in out
     assert CATALOG.read_bytes() == before
+
+
+def test_live_approval_needs_the_operator_key(tmp_path: Path) -> None:
+    """Without the operator's key, or with another, approval gets no listing."""
+    before = CATALOG.read_bytes()
+    code, out = _mrg("catalog", "approve", "--catalog", str(CATALOG), "--live", operator_key=None)
+    assert code == 2 and "MRG_OPERATOR_KEY_FILE" in out, out
+    wrong = tmp_path / "operator.key"
+    wrong.write_text("0" * 64)
+    code, out = _mrg("catalog", "approve", "--catalog", str(CATALOG), "--live", operator_key=wrong)
+    assert code == 2 and "HTTP 401" in out, out
+    assert CATALOG.read_bytes() == before
+
+
+# Run inside the agent-worker's container: GET the engine's catalog listing with
+# no token, with the bearer token in argv[1] (a phase token), and with the
+# operator key's path the worker would have to guess. Prints each status.
+_CATALOG_PROBE = """
+import json, os, ssl, sys, urllib.error, urllib.request
+ctx = ssl.create_default_context(cafile="/certs/ca/ca.crt")
+def get(token):
+    headers = {"authorization": "Bearer " + token} if token else {}
+    request = urllib.request.Request("https://engine:8443/catalog/tools", headers=headers)
+    try:
+        with urllib.request.urlopen(request, context=ctx, timeout=30) as response:
+            return response.status
+    except urllib.error.HTTPError as exc:
+        return exc.code
+print(json.dumps({"none": get(""), "phase": get(sys.argv[1]),
+                  "key_mounted": os.path.exists("/operator-key/operator.key")}))
+"""
+
+
+def test_the_worker_gets_no_catalog_listing_from_the_engine(mint: Mint) -> None:
+    """Record 0028: ``GET /catalog/tools`` lists with the engine's catalog token, whose
+    listings guard-service's G7 leaves to the engine, so the worker, which reaches the
+    engine's API, must get a refusal whatever it presents. It holds no operator key."""
+    token = _phase_token(mint, name="catalog")
+    out = json.loads(
+        _docker("exec", f"{STACK}-agent-worker-1", "python", "-c", _CATALOG_PROBE, token)
+    )
+    assert out == {"none": 401, "phase": 401, "key_mounted": False}, out

@@ -40,7 +40,11 @@
 # 10. prepares the decision-token volume (plan 6.4): the engine writes
 #    guard-service's token for the gateway's decisions listener there, and
 #    guard-service (the same user) reads it; closed to everyone else. Only
-#    the live stack (live.override.yaml) mounts it into either.
+#    the live stack (live.override.yaml) mounts it into either;
+# 11. makes the operator's key once per volume (record 0028), which the
+#    engine's GET /catalog/tools requires and the worker never holds, and
+#    copies it to infra/compose/operator/<stack>/ on the host for mrg-cli
+#    (MRG_OPERATOR_KEY_FILE). Remove the operator-key volume to rotate it.
 set -eu
 
 /seed/certs/generate.sh /certs /host-ca
@@ -109,6 +113,15 @@ chmod 700 /call-log
 mkdir -p /decision-token
 chown 10001:10001 /decision-token
 chmod 700 /decision-token
+# The operator's key (record 0028): once per volume, like the access-log
+# key, since the engine reads it at start.
+[ -s /operator-key/operator.key ] || openssl rand -hex 32 >/operator-key/operator.key
+chown 10001:10001 /operator-key /operator-key/operator.key
+chmod 700 /operator-key
+chmod 400 /operator-key/operator.key
+cp /operator-key/operator.key /host-operator/operator.key
+# Readable on the host, which no container but init reaches.
+chmod 644 /host-operator/operator.key
 mkdir -p /certs/gateway-trust
 cat /etc/ssl/certs/ca-certificates.crt /certs/ca/ca.crt >/certs/gateway-trust/bundle.pem
 chmod 644 /certs/gateway-trust/bundle.pem

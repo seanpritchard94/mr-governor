@@ -88,6 +88,12 @@ class EngineSettings(GovernorSettings):
     endpoint is not served.
     """
 
+    operator_key_file: str | None = Field(default=None, min_length=1)
+    """The operator's key, which ``GET /catalog/tools`` requires (``mrg catalog
+    approve --live``, record 0028). The worker reaches the engine's API but never
+    holds the key. Without it the route refuses every caller.
+    """
+
     audit_settle_seconds: NonNegativeFloat = 15.0
     """How long the audit waits at the end of a run for the gateway's last access-log export.
 

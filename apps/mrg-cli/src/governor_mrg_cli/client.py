@@ -18,7 +18,7 @@ from typing import Self
 from urllib.parse import quote
 
 import httpx2
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 
 from governor_core.engine import RunResult
 from governor_core.policy.pinned import ToolListing
@@ -147,10 +147,18 @@ class EngineClient:
         await self._http.aclose()
 
     async def _send(
-        self, method: str, path: str, *, json: JsonObject | None = None
+        self,
+        method: str,
+        path: str,
+        *,
+        json: JsonObject | None = None,
+        bearer: SecretStr | None = None,
     ) -> httpx2.Response:
+        headers = (
+            {"authorization": f"Bearer {bearer.get_secret_value()}"} if bearer is not None else None
+        )
         try:
-            response = await self._http.request(method, path, json=json)
+            response = await self._http.request(method, path, json=json, headers=headers)
         except httpx2.HTTPError as exc:
             raise EngineError(f"could not reach the engine: {exc}") from exc
         if response.status_code // 100 != 2:
@@ -221,9 +229,11 @@ class EngineClient:
         path = f"/runs/{quote(run_id, safe='')}/files/{tree.value}/{quote(name, safe='/')}"
         return (await self._send("GET", path)).content
 
-    async def shared_tools(self) -> tuple[ToolSpec, ...]:
-        """Every tool the gateway's shared endpoint lists, for catalog approval (plan 6.6)."""
-        response = await self._send("GET", "/catalog/tools")
+    async def shared_tools(self, operator_key: SecretStr) -> tuple[ToolSpec, ...]:
+        """Every tool the gateway's shared endpoint lists, for catalog approval (plan 6.6).
+
+        The engine answers only the operator's key (record 0028)."""
+        response = await self._send("GET", "/catalog/tools", bearer=operator_key)
         try:
             return ToolListing.model_validate_json(response.content).tools
         except ValidationError as exc:

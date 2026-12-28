@@ -213,10 +213,10 @@ class McpHook:
             # third-party recheck compare them with the catalog itself (plan
             # 6.6), and ``mrg catalog approve --live`` lists a changed target
             # through them to pin it, which a refusal here would make
-            # impossible. Every token a worker holds is a phase token, so a
-            # listing the reference runtime shows its model is never skipped
-            # (the engine's unauthenticated ``GET /catalog/tools`` is the one
-            # way round: record 0028, item 5).
+            # impossible. Every token a worker holds is a phase token, and the
+            # engine's ``GET /catalog/tools``, which relays a catalog-token
+            # listing, answers only the operator's key (record 0028, item 5),
+            # so no listing a worker can obtain is skipped.
             if sub is None or not (is_engine_sub(sub) or is_catalog_sub(sub)):
                 await self._compare_listing(_parse(request.mcp_response))
             return None

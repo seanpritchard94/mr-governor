@@ -9,6 +9,7 @@ from pathlib import Path
 
 import httpx2
 import pytest
+from pydantic import SecretStr
 
 from governor_core.policy.pinned import PinnedCatalog, TargetSource, Trust
 from governor_core.types.tools import ToolSpec
@@ -59,17 +60,41 @@ SHARED: list[ToolSpec] = [
 ]
 
 
+OPERATOR_KEY = "operator-test-key"
+
+
+@pytest.fixture(autouse=True)
+def operator_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The operator's key, which ``--live`` presents (record 0028)."""
+    path = tmp_path / "operator.key"
+    path.write_text(OPERATOR_KEY + "\n")
+    monkeypatch.setenv("MRG_OPERATOR_KEY_FILE", str(path))
+    return path
+
+
 def mrg(*argv: str, docker: FakeDocker | None = None) -> tuple[int, str, str]:
     async def shared() -> tuple[ToolSpec, ...]:
         return tuple(SHARED)
 
     def client(base_url: str, verify: str | bool) -> EngineClient:
-        transport = httpx2.ASGITransport(app=build_app(None, shared_tools=shared))
-        return EngineClient("https://engine.invalid", transport=transport)
+        app = build_app(None, shared_tools=shared, operator_key=SecretStr(OPERATOR_KEY))
+        return EngineClient("https://engine.invalid", transport=httpx2.ASGITransport(app=app))
 
     out, err = io.StringIO(), io.StringIO()
     code = run(list(argv), out=out, err=err, client_factory=client, docker=docker)
     return code, out.getvalue(), err.getvalue()
+
+
+def test_live_approval_presents_the_operator_key(
+    tmp_path: Path, operator_key: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "catalog.json"
+    operator_key.write_text("someone-else")
+    code, _, err = mrg("catalog", "approve", "--catalog", str(path), "--live")
+    assert code == 2 and "HTTP 401" in err and not path.exists()
+    monkeypatch.delenv("MRG_OPERATOR_KEY_FILE")
+    code, _, err = mrg("catalog", "approve", "--catalog", str(path), "--live")
+    assert code == 2 and "MRG_OPERATOR_KEY_FILE" in err and not path.exists()
 
 
 @pytest.fixture

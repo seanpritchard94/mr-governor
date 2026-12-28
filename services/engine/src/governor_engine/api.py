@@ -24,8 +24,12 @@
 - ``GET /catalog/tools``: every tool the gateway's shared endpoint lists,
   with qualified names (:class:`~governor_core.policy.pinned.ToolListing`),
   listed with a catalog token, for ``mrg catalog approve`` to pin the
-  targets the engine does not launch (plan 6.6). ``502`` when the gateway
-  cannot list; ``503`` without a domain or a shared gateway endpoint.
+  targets the engine does not launch (plan 6.6). The caller must present the
+  operator key as its bearer token (``401`` otherwise, and always without
+  one configured): the listing is one guard-service's G7 does not compare
+  (the engine's own token), and the worker reaches this API, so only the
+  operator may have it (record 0028). ``502`` when the gateway cannot list;
+  ``503`` without a domain or a shared gateway endpoint.
 - ``POST /v1/logs``: the gateway's access log, as an OTLP/HTTP protobuf
   logs export (plan 2.3), served only with an :class:`AccessLogReceiver`.
   The export must carry the receiver's key as its bearer token (``401``
@@ -115,11 +119,14 @@ def build_app(
     tokens: VisitTokens | None = None,
     access_log: AccessLogReceiver | None = None,
     shared_tools: Callable[[], Awaitable[tuple[ToolSpec, ...]]] | None = None,
+    operator_key: SecretStr | None = None,
 ) -> Starlette:
     """The API over ``manager``; ``None`` serves only health and answers 503 elsewhere.
 
     ``issuer`` serves the JWKS, ``tokens`` the refresh endpoint and
-    ``shared_tools`` the catalog listing; each answers 503 without one. ``access_log`` serves ``POST /v1/logs``, which
+    ``shared_tools`` the catalog listing; each answers 503 without one. The
+    catalog listing also needs ``operator_key`` as the caller's bearer token,
+    and refuses every caller without one. ``access_log`` serves ``POST /v1/logs``, which
     is not routed without one.
     """
 
@@ -240,8 +247,7 @@ def build_app(
     async def refresh(request: Request) -> Response:
         if tokens is None:
             return _error(503, "the engine issues no phase tokens")
-        header = request.headers.get("authorization", "")
-        presented = header[len(_BEARER) :].strip() if header.lower().startswith(_BEARER) else ""
+        presented = _bearer(request)
         if not presented:
             return _unauthenticated("a bearer token is required")
         try:
@@ -261,6 +267,9 @@ def build_app(
         )
 
     async def catalog_tools(request: Request) -> Response:
+        if operator_key is None or not _bearer_is(request, operator_key):
+            _log.warning("Refused a catalog listing: no valid operator key")
+            return _unauthenticated("the operator key is required")
         if shared_tools is None:
             return _error(503, "the engine has no domain configured")
         try:
@@ -276,12 +285,9 @@ def build_app(
 
     async def access_logs(request: Request) -> Response:
         assert access_log is not None  # routed only with one
-        header = request.headers.get("authorization", "")
-        presented = header[len(_BEARER) :].strip() if header.lower().startswith(_BEARER) else ""
-        expected = access_log.key.get_secret_value()
         # Every refusal is logged: a refused export is gateway record the call
         # log never sees, so it must not pass silently.
-        if not presented or not hmac.compare_digest(presented.encode(), expected.encode()):
+        if not _bearer_is(request, access_log.key):
             _log.warning("Refused an access-log export: no valid key")
             return _unauthenticated("the access-log key is required")
         media = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
@@ -332,6 +338,19 @@ def build_app(
                 await on_shutdown()
 
     return Starlette(lifespan=lifespan, routes=routes)
+
+
+def _bearer(request: Request) -> str:
+    """The request's bearer token, or ``""``."""
+    header = request.headers.get("authorization", "")
+    return header[len(_BEARER) :].strip() if header.lower().startswith(_BEARER) else ""
+
+
+def _bearer_is(request: Request, key: SecretStr) -> bool:
+    """Whether the request's bearer token is ``key`` (compared in constant time)."""
+    presented = _bearer(request)
+    expected = key.get_secret_value()
+    return bool(presented) and hmac.compare_digest(presented.encode(), expected.encode())
 
 
 def _unauthenticated(message: str) -> JSONResponse:

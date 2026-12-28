@@ -50,7 +50,10 @@ start of every phase visit. The engine reads it at start and at every run's
 start; a configured domain needs it, and the engine refuses to start on one
 that does not approve the domain's role tools and tool-server images.
 `GET /catalog/tools` lists the shared endpoint with a catalog token, for
-approval (503 without `GOVERNOR_GATEWAY_MCP_URL`). `GOVERNOR_MODELS` binds tiers to model
+approval (503 without `GOVERNOR_GATEWAY_MCP_URL`). It answers only the operator's key
+as the bearer token (`GOVERNOR_OPERATOR_KEY_FILE`; 401 otherwise, and for everyone
+without one), since the worker reaches this API and guard-service leaves catalog-token
+listings to the engine (record 0028). `GOVERNOR_MODELS` binds tiers to model
 ids (a run's request may rebind them). The model catalog
 (`governor_core.model_catalog`) is the only price list: the core's default,
 or the file `GOVERNOR_MODEL_CATALOG` names. Before any paid call the engine
