@@ -10,7 +10,11 @@ The runtime is the one ``GOVERNOR_RUNTIME`` selects: the reference runtime
 selected runtime once and refuses to serve if the capabilities it declares
 cannot honour the gates (``check_runtime_supports``), before any paid call.
 Every tool call the visit makes runs through the ``Monitoring`` decorator, so
-it gets a tool span named by the span contract (plan 1.6).
+it gets a tool span named by the span contract (plan 1.6), and on the
+reference runtime so does every model call, as an ``LLM`` span. Each visit
+runs inside the engine's phase span context (``PhaseSpec.span_context``, plan
+3.4), so those spans, and the gateway's spans for the same requests, nest
+under the phase span.
 
 The model client is bound to each visit's caller credential (plan 3.3): the
 LLM listener requires the visit's phase token, so the session and the model
@@ -28,6 +32,8 @@ as decorators on each visit's ``ModelClient`` (:class:`ResilientModels`); the
 Pydantic AI runtime runs the same two around each model request
 (``model_interceptors``). Each runtime adds a budget breaker per visit, over
 the visit's ledger. There is no retry decorator: retries belong to the gateway.
+Each visit's monitoring decorator wraps that, outermost, so a refused or
+timed-out call is recorded on its LLM span.
 """
 
 from __future__ import annotations
@@ -65,11 +71,19 @@ from governor_core.model_bridge import BridgeModelClient
 from governor_core.model_catalog import ModelCatalog, load_model_catalog
 from governor_core.ports.domain import DOMAIN_PORT, DomainPack
 from governor_core.ports.model import MODEL_PORT, CallerBoundModelClient, ModelClient
-from governor_core.ports.monitor import MONITOR_PORT, Monitor, NoopMonitor, SpanKind
+from governor_core.ports.monitor import (
+    MONITOR_PORT,
+    AsgiApp,
+    Monitor,
+    NoopMonitor,
+    SpanKind,
+    traced_asgi,
+)
 from governor_core.ports.runtime import AgentRuntime, PhaseSpec
 from governor_core.ports.tools import TOOL_SESSION_PORT, ToolSession
 from governor_core.registry import Registry
 from governor_core.telemetry import PHASE, RUN_ID, PhaseAttr
+from governor_core.types.json import JsonValue
 from governor_gateway_agentgateway import AGENTGATEWAY_DENIALS, AGENTGATEWAY_MODEL_LIMIT
 from governor_runtime.mcp_session import open_mcp_session
 from governor_runtime.runtime import ReferenceRuntime
@@ -86,6 +100,7 @@ __all__ = [
     "reference_runtime",
     "resilience_interceptors",
     "resilient_model",
+    "visit_attributes",
     "wire",
 ]
 
@@ -97,11 +112,19 @@ type CallerSessionOpener = Callable[
 ]
 """Opens a visit's session and sets the visit's caller credential."""
 
-type RuntimeBuilder = Callable[[SessionOpener, EventBus, str, VisitCaller | None], AgentRuntime]
+type RuntimeBuilder = Callable[
+    [SessionOpener, EventBus, str, VisitCaller | None, PhaseSpec | None], AgentRuntime
+]
 """Builds one visit's runtime from its session opener, its event bus, the
-success trigger and the visit's caller credential (``None`` when the session
-opener sets none). The worker also builds one at startup, to read the
-capabilities the runtime declares."""
+success trigger, the visit's caller credential (``None`` when the session
+opener sets none) and its spec. The worker also builds one at startup, with
+no spec, to read the capabilities the runtime declares."""
+
+
+def visit_attributes(spec: PhaseSpec) -> dict[str, JsonValue]:
+    """The run, phase and visit every worker span of ``spec``'s visit carries, so
+    its spans can be filtered by them (and Phoenix groups them by session)."""
+    return {RUN_ID: spec.run_id, PHASE: spec.phase, PhaseAttr.VISIT: spec.visit}
 
 
 def resilience_interceptors(
@@ -161,12 +184,15 @@ def reference_runtime(
     *,
     max_tokens: int = 4096,
     resilience: ResilientModels | None = None,
+    monitor: Monitor | None = None,
 ) -> RuntimeBuilder:
     """The reference runtime (plan 1.5) over ``model``.
 
     A ``CallerBoundModelClient`` is bound to each visit's caller, so its model
     calls carry the visit's token (plan 3.3); ``resilience`` then wraps each
-    visit's client, sharing one breaker across visits.
+    visit's client, sharing one breaker across visits; and ``monitor``, given
+    a spec, gives each model call an LLM span carrying the visit's run, phase
+    and visit (plan 3.4), outermost.
     """
 
     def build(
@@ -174,12 +200,20 @@ def reference_runtime(
         bus: EventBus,
         success_trigger: str,
         caller: VisitCaller | None,
+        spec: PhaseSpec | None,
     ) -> AgentRuntime:
         visit_model = model
         if caller is not None and isinstance(visit_model, CallerBoundModelClient):
             visit_model = visit_model.for_caller(caller)
         if resilience is not None:
             visit_model = resilience.wrap(visit_model)
+        if monitor is not None and spec is not None:
+            visit_model = decorate(
+                visit_model,
+                Monitoring(monitor, SpanKind.LLM, attributes=visit_attributes(spec)),
+                port=MODEL_PORT.name,
+                methods=("complete",),
+            )
         return ReferenceRuntime(
             visit_model, open_session, bus, success_trigger=success_trigger, max_tokens=max_tokens
         )
@@ -218,6 +252,7 @@ def pydantic_ai_runtime(
         bus: EventBus,
         success_trigger: str,
         caller: VisitCaller | None,
+        spec: PhaseSpec | None,
     ) -> AgentRuntime:
         # Its model sends the visit's phase token itself (record 0016).
         return PydanticAIRuntime(
@@ -240,26 +275,15 @@ def _catalog(path: str) -> ModelCatalog:
 
 
 def monitored_sessions(open_session: SessionOpener, monitor: Monitor) -> SessionOpener:
-    """``open_session`` with each session's tool calls wrapped in ``Monitoring``.
-
-    Each tool span carries the visit's run, phase and visit, so it can be
-    found by them while it is not yet nested under its phase span.
-    """
+    """``open_session`` with each session's tool calls wrapped in ``Monitoring``,
+    each tool span carrying :func:`visit_attributes`."""
 
     @asynccontextmanager
     async def opened(spec: PhaseSpec) -> AsyncIterator[ToolSession]:
         async with open_session(spec) as session:
             yield decorate(
                 session,
-                Monitoring(
-                    monitor,
-                    SpanKind.TOOL,
-                    attributes={
-                        RUN_ID: spec.run_id,
-                        PHASE: spec.phase,
-                        PhaseAttr.VISIT: spec.visit,
-                    },
-                ),
+                Monitoring(monitor, SpanKind.TOOL, attributes=visit_attributes(spec)),
                 port=TOOL_SESSION_PORT.name,
                 methods=("call_tool",),
             )
@@ -380,19 +404,19 @@ class VisitWiring:
             )
         )
 
-    def runtime(self, bus: EventBus) -> AgentRuntime:
+    def runtime(self, bus: EventBus, spec: PhaseSpec | None = None) -> AgentRuntime:
         caller_session = self._caller_session
         if caller_session is None:
             if self._open_session is None:  # unreachable: __init__ requires one of the two
                 raise RuntimeError("no session opener")
-            return self._build_runtime(self._open_session, bus, self._success, None)
+            return self._build_runtime(self._open_session, bus, self._success, None, spec)
         caller = VisitCaller()
 
         def opener(spec: PhaseSpec) -> AbstractAsyncContextManager[ToolSession]:
             return caller_session(spec, caller)
 
         return self._build_runtime(
-            monitored_sessions(opener, self.monitor), bus, self._success, caller
+            monitored_sessions(opener, self.monitor), bus, self._success, caller, spec
         )
 
     def check(self) -> None:
@@ -412,19 +436,19 @@ class VisitWiring:
 def build_app(wiring: VisitWiring, *, keep: int = 100) -> Starlette:
     wiring.check()
     return create_app(
-        PhaseRunService(wiring.runtime, wiring.hooks, keep=keep),
+        PhaseRunService(wiring.runtime, wiring.hooks, keep=keep, monitor=wiring.monitor),
         on_shutdown=wiring.monitor.shutdown,
     )
 
 
-def wire(
-    settings: AgentWorkerSettings, adapters: Resolver
-) -> tuple[Starlette, AgentWorkerSettings]:
+def wire(settings: AgentWorkerSettings, adapters: Resolver) -> tuple[AsgiApp, AgentWorkerSettings]:
     """The composition root's ``wire`` function (``governor_core.composition.compose``).
 
     Returns the app and the settings it was built from, so the entrypoint
-    serves with the same, once-read configuration.
+    serves with the same, once-read configuration. The app is wrapped in the
+    monitor's server tracing when it has one (plan 3.4).
     """
+    monitor = adapters.resolve(Registry(MONITOR_PORT), settings.monitor)
     runtime: RuntimeBuilder
     catalog_digest: str | None = None
     if isinstance(settings.runtime, PydanticAIRuntimeSettings):
@@ -446,8 +470,8 @@ def wire(
             model,
             max_tokens=settings.max_tokens,
             resilience=ResilientModels(settings.model_resilience),
+            monitor=monitor,
         )
-    monitor = adapters.resolve(Registry(MONITOR_PORT), settings.monitor)
     domain = adapters.resolve(Registry(DOMAIN_PORT), settings.domain) if settings.domain else None
     verify: str | bool = settings.gateway_ca_bundle or True
     engine_verify: str | bool = settings.engine_ca_bundle or verify
@@ -465,4 +489,5 @@ def wire(
         success_trigger=settings.success_trigger,
         catalog_digest=catalog_digest,
     )
-    return build_app(wiring, keep=settings.finished_runs_kept), settings
+    app = build_app(wiring, keep=settings.finished_runs_kept)
+    return traced_asgi(monitor, app), settings

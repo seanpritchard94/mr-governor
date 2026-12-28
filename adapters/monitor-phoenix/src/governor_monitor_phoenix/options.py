@@ -29,6 +29,8 @@ class PhoenixOptions(BaseModel):
     capture_content: CaptureContent = CaptureContent.TRUNCATED
     max_content_chars: PositiveInt = 2000
     export_timeout_seconds: PositiveFloat = 10.0
+    trace_http: bool = True
+    """Instrument the process's ``httpx2`` clients so every request carries ``traceparent`` (plan 3.4)."""
 
     def content_policy(self) -> ContentPolicy:
         return ContentPolicy(self.capture_content, self.max_content_chars)
