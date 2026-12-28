@@ -1,6 +1,6 @@
 # governor-gateway-agentgateway
 
-mr-governor's adapter for agentgateway v1.8.1, the MCP gateway (architecture 7.1, plan 2.2, decision records [0001](../../docs/decisions/0001-spike-s1-agentgateway-mcp.md) and [0013](../../docs/decisions/0013-policy-compiler.md)).
+mr-governor's adapter for agentgateway v1.8.1, the MCP gateway (architecture 7.1, plan 2.2, decision records [0001](../../docs/decisions/0001-spike-s1-agentgateway-mcp.md) and [0014](../../docs/decisions/0014-policy-compiler.md)).
 
 - **`AgentgatewayPolicyCompiler`** (the `PolicyCompiler` port, entry point `governor.policy_compiler` `agentgateway`) compiles a resolved `PolicyModel` and each role's budgets into one file, `mcp-policies.yaml`: the authorization part of the MCP listener's `mcp.policies` block.
   - `authorization`: the run binding, a static rule that keeps a token on `/runs/<its run_id>/mcp` and lets only the `catalog` role use the shared `/mcp`.
