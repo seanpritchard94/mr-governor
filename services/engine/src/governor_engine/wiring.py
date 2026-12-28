@@ -244,6 +244,16 @@ def wire(
         if settings.public_url is not None
         else None
     )
+    # Settings that stop the engine are checked before any client is opened.
+    catalog = _tool_catalog(settings)
+    if settings.operator_key_file is None:
+        # Every run route needs the operator's key (record 0030): an engine
+        # without one would refuse every caller, so refuse to start instead.
+        raise ConfigurationError(
+            "GOVERNOR_OPERATOR_KEY_FILE is required when a domain is configured: "
+            "the run API answers only the operator's key"
+        )
+    operator_key = read_key(settings.operator_key_file, "the operator key")
     client = httpx2.AsyncClient(
         base_url=str(settings.worker_url).rstrip("/"), verify=_ssl_context(settings)
     )
@@ -256,7 +266,6 @@ def wire(
         if settings.guard_service_url is not None
         else None
     )
-    catalog = _tool_catalog(settings)
     engine = WorkflowEngine(
         domain=domain,
         dispatcher=HttpPhaseDispatcher(client),
@@ -281,14 +290,6 @@ def wire(
     # domain, stops the engine at start rather than failing every run.
     engine.check_catalog(catalog.read())
     manager = RunManager(engine, bus, recorder, run_store)
-    if settings.operator_key_file is None:
-        # Every run route needs the operator's key (record 0030): an engine
-        # without one would refuse every caller, so refuse to start instead.
-        raise ConfigurationError(
-            "GOVERNOR_OPERATOR_KEY_FILE is required when a domain is configured: "
-            "the run API answers only the operator's key"
-        )
-    operator_key = read_key(settings.operator_key_file, "the operator key")
     writer = (
         DecisionTokenWriter(issuer, settings.decision_tokens)
         if settings.decision_tokens is not None

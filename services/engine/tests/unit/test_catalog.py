@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -34,9 +35,26 @@ NOTES_CATALOG = approve_kits({"notes": (listing_server(), NOTES)}).catalog
 """The example domain's catalog, approved from its server's offline listing."""
 
 
+OPERATOR_KEY = "operator-test-key"
+_key_file = ""
+"""The operator key's file for this test, which a configured domain needs (record 0030)."""
+
+
+@pytest.fixture(autouse=True)
+def _operator_key_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "operator.key"
+    path.write_text(OPERATOR_KEY + "\n")
+    monkeypatch.setattr(sys.modules[__name__], "_key_file", str(path))
+
+
 def settings(**extra: object) -> EngineSettings:
     return EngineSettings.model_validate(
-        {"domain": {"adapter": "example"}, "worker_url": "https://worker.invalid", **extra}
+        {
+            "domain": {"adapter": "example"},
+            "worker_url": "https://worker.invalid",
+            "operator_key_file": _key_file,
+            **extra,
+        }
     )
 
 
@@ -71,9 +89,6 @@ def test_the_file_is_read_again_at_every_load(tmp_path: Path) -> None:
     other = NOTES.model_copy(update={"digest": "sha256:" + "1" * 64})
     write_catalog(path, images_only({"notes": other}))
     assert asyncio.run(source.load()).image("notes") == other
-
-
-OPERATOR_KEY = "operator-test-key"
 
 
 def get(app: object, path: str, key: str | None = OPERATOR_KEY) -> httpx2.Response:
