@@ -43,6 +43,15 @@ jobs:
       HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
       MRG_LIVE_REPORT_DIR: live-reports
     steps:
+      # The same images as compose.yml's job, which need more than the
+      # runner's free disk (see the step there).
+      - name: Free disk space for the stack's images
+        if: env.HAS_KEY == 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell
+          docker image prune --all --force
+          df -h /
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.HAS_KEY == 'true'
         with:

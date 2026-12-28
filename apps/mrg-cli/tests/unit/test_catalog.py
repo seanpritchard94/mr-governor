@@ -126,6 +126,8 @@ def test_an_image_is_listed_offline_and_pinned_by_its_id(
     assert str(pinned.image("notes")) == f"mr-governor/example@{NOTES_ID}"
     assert "notes/list_facts" in {str(t) for t in pinned.names()}
     assert "new target notes" in out and "notes/list_facts: added" in out
+    # Readable by the services that mount it as their own users, writable only by its owner.
+    assert path.stat().st_mode & 0o777 == 0o644
 
 
 def test_re_approving_an_unchanged_image_changes_nothing(
