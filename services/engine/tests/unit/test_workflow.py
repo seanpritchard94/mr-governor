@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 from mcp.server.mcpserver import MCPServer
-from pydantic import BaseModel
+from pydantic import BaseModel, HttpUrl
 
 from governor_core.budget import BudgetDimension
 from governor_core.engine import (
@@ -30,10 +30,12 @@ from governor_core.engine import (
     EngineProfile,
     ModelPrice,
     Progress,
+    RefreshRefusal,
     RunRequest,
     RunResult,
     StagnationRule,
     StartKind,
+    TokenRefreshError,
     WorkflowEngine,
     resolve_domain,
 )
@@ -54,6 +56,7 @@ from governor_core.errors import ConfigurationError
 from governor_core.events import EventBus, PhaseFinished, PhaseStarted, RunFinished, ToolCalled
 from governor_core.lifecycle import parse_lifecycle
 from governor_core.policy import QualifiedTool, ToolCatalog
+from governor_core.ports.credentials import IssuedToken
 from governor_core.ports.domain import StubDomainPack
 from governor_core.ports.launcher import ImageRef, LaunchRequest
 from governor_core.ports.monitor import SpanKind
@@ -270,13 +273,16 @@ class Lab:
     """One test's world: the shared store and gateway, and a way to build engines."""
 
     store: FakeRunStore = field(default_factory=FakeRunStore)
-    issuer: FakeCredentialIssuer = field(default_factory=FakeCredentialIssuer)
+    clock: Clock = field(default_factory=Clock)
+    """The engines' clock, which the issuer (and so the gateway) shares."""
+    issuer: FakeCredentialIssuer = field(init=False)
     monitor: InMemoryMonitor = field(default_factory=InMemoryMonitor)
     bus: EventBus = field(default_factory=EventBus)
     fingerprint: str = "fp-1"
     states: dict[str, ServerState] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        self.issuer = FakeCredentialIssuer(clock=self.clock)
         self.sink = EventSink.attached(self.bus)
 
     def server(self, request: LaunchRequest) -> MCPServer:
@@ -323,6 +329,7 @@ class Lab:
             launcher=launcher,
             sessions=GatewaySessions(gateway),
             issuer=self.issuer,
+            call_log=gateway.call_log,
             run_store=self.store,
             pricing=stub_model_catalog(
                 {"model-a": ModelPrice(input=Decimal(1), output=Decimal(2))}
@@ -331,7 +338,7 @@ class Lab:
             bus=self.bus,
             images={"lab": IMAGE},
             default_models={"standard": "model-a"},
-            clock=Clock(),
+            clock=self.clock,
             **extra,
             **kwargs,
         )
@@ -552,8 +559,9 @@ def test_a_passed_deadline_cancels_the_visit_and_exits_on_the_budget_trigger(
         assert spec.deadline is not None
         claims = lab.issuer.claims(spec.token)
         assert claims is not None
-        # The phase token outlives the visit's deadline.
-        lifetimes.append((claims.expires_at - spec.deadline).total_seconds())
+        assert spec.token_expires_at == claims.expires_at
+        # The phase token lives minutes, so it dies before the visit's deadline.
+        lifetimes.append((spec.deadline - claims.expires_at).total_seconds())
         started.set()
         await asyncio.Event().wait()
         raise AssertionError("unreachable")
@@ -583,8 +591,41 @@ def test_a_passed_deadline_cancels_the_visit_and_exits_on_the_budget_trigger(
     assert "end:Build:below_threshold" in policy.seen
     assert lab.states["run-1"].closed_visits[:2] == [0, 1]
     assert result.termination_reason == TERMINAL_SUCCESS
-    assert timers[0] == pytest.approx(600, abs=5)
+    # The shared clock ticks on every read (the issuer and the gateway read it too).
+    assert timers[0] == pytest.approx(600, abs=20)
     assert lifetimes and lifetimes[0] > 0
+
+
+def test_a_visits_token_is_renewed_only_while_the_visit_is_open(lab: Lab) -> None:
+    """The refresh endpoint's path: the engine's own ``VisitTokens``, during and after a visit."""
+    engines: list[WorkflowEngine] = []
+    renewed: list[tuple[PhaseSpec, IssuedToken]] = []
+
+    async def explore(spec: PhaseSpec, session: Any) -> PhaseOutcome:
+        renewed.append((spec, await engines[0].tokens.refresh(spec.token)))
+        return outcome("success")
+
+    refresh_url = HttpUrl("https://engine.mrg.local/tokens/refresh")
+    engine, _, _ = lab.engine(
+        LabPolicy(),
+        sequence(explore, "success", "success", "success", "success"),
+        refresh_url=refresh_url,
+    )
+    engines.append(engine)
+    result = asyncio.run(engine.run(RunRequest(run_id="run-1")))
+    assert result.termination_reason == TERMINAL_SUCCESS
+
+    spec, token = renewed[0]
+    assert spec.refresh_url == refresh_url
+    first, second = lab.issuer.claims(spec.token), lab.issuer.claims(token.token)
+    assert first is not None and second is not None
+    assert spec.token_expires_at == first.expires_at
+    assert (second.sub, second.role, second.run_id) == (first.sub, first.role, first.run_id)
+    assert second.jti != first.jti
+    assert second.mem_scope == first.mem_scope == "lab:fp-1"
+    with pytest.raises(TokenRefreshError) as closed:
+        asyncio.run(engine.tokens.refresh(token.token))
+    assert closed.value.reason is RefreshRefusal.VISIT_CLOSED
 
 
 def test_a_resumed_run_continues_and_keeps_its_own_configuration(lab: Lab) -> None:
@@ -1085,3 +1126,21 @@ def test_finalize_sees_every_visits_events_including_pruned_ones(lab: Lab) -> No
         ("Build", 1, {"score": 0.3}),
         ("Build", 3, {"score": 0.6}),
     ]
+
+
+def test_a_visit_that_fails_before_dispatch_leaves_no_renewable_token(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The token is minted, then the visit fails before the worker gets it."""
+
+    def broken_inject(carrier: dict[str, str]) -> None:
+        raise RuntimeError("no span context")
+
+    engine, dispatcher, _ = lab.engine(LabPolicy(), sequence("success"))
+    monkeypatch.setattr(lab.monitor, "inject", broken_inject)
+    result = asyncio.run(engine.run(RunRequest(run_id="run-1")))
+    assert result.termination_reason == FAILED
+    assert dispatcher.specs == []
+    minted = [c for c in lab.issuer.issued if c.sub == "run-1/phase-0"]
+    assert minted
+    assert not engine.tokens.is_open("run-1/phase-0")

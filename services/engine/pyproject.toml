@@ -12,6 +12,7 @@ dependencies = [
     "governor-data-science",
     "governor-example",
     # Adapters are found through their entry points; the settings select them.
+    "governor-identity-local",
     "governor-launcher-docker",
     "governor-monitor-phoenix",
     "governor-runstore-fs",
@@ -29,6 +30,7 @@ dev = ["governor-testkit"]
 governor-core = { workspace = true }
 governor-data-science = { workspace = true }
 governor-example = { workspace = true }
+governor-identity-local = { workspace = true }
 governor-launcher-docker = { workspace = true }
 governor-monitor-phoenix = { workspace = true }
 governor-runstore-fs = { workspace = true }

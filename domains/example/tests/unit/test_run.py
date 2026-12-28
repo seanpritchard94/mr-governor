@@ -118,6 +118,7 @@ class World:
             launcher=GatewayLauncher(gateway, self.server),
             sessions=sessions,
             issuer=self.issuer,
+            call_log=gateway.call_log,
             run_store=self.store,
             pricing=stub_model_catalog(
                 {"model-a": ModelPrice(input=Decimal(1), output=Decimal(2))}

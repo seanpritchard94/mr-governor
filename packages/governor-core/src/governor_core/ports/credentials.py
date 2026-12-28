@@ -34,9 +34,16 @@ __all__ = [
     "CREDENTIAL_ISSUER_PORT",
     "CredentialIssuer",
     "IssuedToken",
+    "JWKS_MAX_AGE_SECONDS",
     "StubCredentialIssuer",
     "TokenRequest",
 ]
+
+
+JWKS_MAX_AGE_SECONDS = 60
+"""The ``max-age`` the engine serves its JWKS with: the gateway's shortest
+cache lifetime (decision record 0001). An issuer publishes a new key well
+before this has passed twice, so every gateway has it before it signs."""
 
 
 class TokenRequest(BaseModel):
