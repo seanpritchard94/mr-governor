@@ -1,44 +1,66 @@
-# The example domain's lifecycle (plan 1.10): collect notes on a topic's
-# facts, then write a draft that covers them. It is the core's fitness
-# function (architecture 7.8), so it uses every part a domain pack has:
-# roles, prompts, a gate, a progress signal and an engine policy.
+# The document-research domain's lifecycle (plan 8.3, research-domain spec
+# section 2). The domain keeps the id `example`: it grew from plan 1.10's
+# notes-and-draft pack and is still the core's fitness function
+# (architecture 7.8). A run answers one question from one corpus: Gather
+# saves verbatim quotes, Draft writes claims that cite them, and a read-only
+# Review checks the answer.
 domain: example
-initial_phase: Collect
+initial_phase: Gather
 
-model_tiers: [standard]
+model_tiers: [fast, standard]
 default_model_tier: standard
 
 budgets:
-  phase: { tool_calls: 20, turns: 30, deadline_seconds: 300 }
+  phase: { tool_calls: 25, turns: 30, deadline_seconds: 300 }
   run: { deadline_seconds: 1800 }
-max_backtracks: 2
+max_backtracks: 3
 
-# A Write visit that runs out of budget goes back to collect more notes.
-budget_exhausted_triggers: [below_threshold]
+# A Draft or Review visit that runs out goes back to Gather (an exhausted
+# review is read as missing evidence, the conservative reading); Gather
+# declares only success, so an exhausted Gather visit moves on to Draft.
+budget_exhausted_triggers: [needs_evidence, revise]
 
 roles:
-  example.collect:
-    tools: [notes/list_facts, notes/add_note, notes/list_notes]
-  example.write:
-    tools: [notes/list_notes, notes/write_draft, notes/score_draft]
-  # The engine role holds the core's control-plane tools plus the tools the
-  # engine policy declares (inspect, seed, report).
+  example.gather:
+    tools:
+      - library/search_corpus
+      - library/list_documents
+      - library/save_evidence
+      - library/list_evidence
+      - fetch/fetch
+  example.draft:
+    tools: [library/list_evidence, library/write_answer, library/read_answer]
+  # Read-only by design: it cannot change the answer it judges.
+  example.review:
+    tools: [library/list_evidence, library/read_answer, library/check_answer]
+  # The core's control-plane tools plus the tools the engine policy
+  # declares (inspect, seed, report).
   example.engine:
     kind: engine
 
 phases:
-  - id: Collect
-    role: example.collect
-    prompt: collect
+  - id: Gather
+    role: example.gather
+    prompt: gather
+    model_tier: fast
     transitions:
-      - { "on": success, target: Write }
-  - id: Write
-    role: example.write
-    prompt: write
+      - { "on": success, target: Draft }
+  - id: Draft
+    role: example.draft
+    prompt: draft
+    model_tier: standard
+    transitions:
+      - { "on": success, target: Review }
+      - { "on": needs_evidence, target: Gather }
+  - id: Review
+    role: example.review
+    prompt: review
+    model_tier: fast
     transitions:
       - { "on": success, target: null }
-      - { "on": below_threshold, target: Collect }
+      - { "on": revise, target: Draft }
+      - { "on": needs_evidence, target: Gather }
 
 # Opaque to the core; validated by governor_example.config.ExampleConfig.
 domain_config:
-  target_score: 0.75
+  target_score: 0.8

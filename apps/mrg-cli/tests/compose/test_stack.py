@@ -52,6 +52,15 @@ ENGINE = f"https://localhost:{os.environ.get('MRG_ENGINE_PORT', '8443')}"
 MOCK = f"http://127.0.0.1:{os.environ.get('MRG_MOCK_LLM_CONTROL_PORT', '18080')}"
 PHOENIX = f"https://127.0.0.1:{os.environ.get('PHOENIX_HOST_PORT', '6006')}"
 STACK = os.environ.get("MRG_STACK", "mrg")
+EXAMPLE_LAUNCH = {
+    "corpus": "harbour-town",
+    "question": "Why did the town change its water source in 2019, and what did it cost?",
+    "key_points": [
+        {"id": "kp1", "phrasings": ["fertiliser runoff"], "sources": ["council-minutes-2019-03"]},
+        {"id": "kp2", "phrasings": ["4.2 million"], "sources": ["budget-2019"]},
+    ],
+}
+"""A research run (plan 8.3): the answer key reaches only the library's launch options."""
 SERVICES = ("agentgateway", "agent-worker", "engine", "mock-llm", "phoenix", "fetch", "corpus-web")
 
 # Any: JSON read back from the mock, Phoenix and docker inspect, checked field by field.
@@ -209,14 +218,21 @@ def _check_cleaned_up(run_id: str) -> None:
 def test_an_example_run_passes_through_compose(tmp_path: Path) -> None:
     _load_script("example.json")
     run_id = _run_id("example")
-    launch = {"topic": "Tides", "facts": ["The moon pulls the sea.", "Tides come twice a day."]}
     code, out = _mrg(
-        "submit", "--run-id", run_id, "--launch", json.dumps(launch), "--no-resume", "--follow"
-    )
+        "submit", "--run-id", run_id, "--launch", json.dumps(EXAMPLE_LAUNCH), "--no-resume",
+        "--follow",
+    )  # fmt: skip
     assert code == 0, out
     assert f"run {run_id}: terminal_success" in out
+    for phase in ("Gather", "Draft", "Review"):
+        assert f"{phase} -> success" in out
     assert '"reached_target": true' in out
-    _check_model_calls(turns=6)
+    # The library's score of the answer, and the sources fetch read through the gateway.
+    assert '"score": 1.0' in out
+    assert "council-minutes-2019-03.md" in out and "budget-2019.md" in out
+    # The answer key went to the library's launch options, never into the outcome.
+    assert "kp1" not in out
+    _check_model_calls(turns=8)
     _check_cleaned_up(run_id)
 
     code, out = _mrg("results", run_id, "--output", str(tmp_path))
@@ -225,10 +241,13 @@ def test_an_example_run_passes_through_compose(tmp_path: Path) -> None:
     assert summary["termination_reason"] == "terminal_success"
     assert (tmp_path / run_id / "records" / "audit.jsonl").exists()
 
-    spans = _spans(run_id, {"governor.workflow", "phase.Collect", "phase.Write", "add_note"})
+    spans = _spans(run_id, {"governor.workflow", "phase.Review", "check_answer"})
     names = {s["name"] for s in spans}
-    assert {"governor.workflow", "phase.Collect", "phase.Write"} <= names  # engine spans
-    assert {"list_facts", "add_note", "write_draft", "score_draft"} <= names  # worker spans
+    assert {"governor.workflow", "phase.Gather", "phase.Draft", "phase.Review"} <= names
+    # Worker spans, the third-party fetch among them.
+    assert {"search_corpus", "fetch", "save_evidence", "write_answer", "check_answer"} <= names
+    run = next(s for s in spans if s["name"] == "governor.workflow")
+    assert run["attributes"].get("governor.example.score") == 1.0
 
 
 @pytest.mark.skipif(DOMAIN != "data-science", reason="the stack serves another domain")
@@ -307,7 +326,7 @@ def _held_run() -> tuple[str, list[str]]:
     _load_script(name, delay_first=HOLD_SECONDS)
     run_id = _run_id("net")
     if DOMAIN == "example":
-        launch = {"topic": "Tides", "facts": ["The moon pulls the sea.", "Tides come twice a day."]}
+        launch: dict[str, Any] = EXAMPLE_LAUNCH
         extra: list[str] = []
     else:
         launch = {"data_path": "/datasets/sample-classification"}
@@ -516,7 +535,7 @@ def test_the_fetch_target_is_brokered_and_confined() -> None:
 
     # The shared target joined the run's endpoint beside the run's own server.
     assert "fetch_fetch" in seen["tools"]
-    assert any(name.startswith("notes_") for name in seen["tools"])
+    assert any(name.startswith("library_") for name in seen["tools"])
     # The gateway sent the brokered key, so fetch answered, and read corpus-web.
     corpus = seen["corpus"]
     assert corpus.get("isError") is not True, corpus

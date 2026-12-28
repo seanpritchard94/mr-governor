@@ -1,7 +1,7 @@
 """The research domain's own MCP server, ``library``, on the MCP kit (plan 8.2).
 
-It grows from ``notes`` (:mod:`governor_example.tools`) as the research-domain
-spec (section 4.1) describes. One instance serves one run: it reads the run's
+It grew from plan 1.10's ``notes`` server as the research-domain spec
+(section 4.1) describes. One instance serves one run: it reads the run's
 corpus (:class:`~governor_example.corpus.Corpus`) from the read-only datasets
 mount at start, and keeps the run's evidence and answer in its ledger, so the
 kit's checkpoint tools save and restore them.
@@ -19,7 +19,8 @@ Agent tools:
   ``invalid_claims``, ``uncovered``), and reveals no key point.
 
 Engine-only tools, for the engine policy (plan 8.3): ``inspect`` (the
-fingerprints, the document count and the question), ``seed`` and ``report``.
+fingerprints, the document count, the question and how many key points the
+answer key holds, never the points themselves), ``seed`` and ``report``.
 """
 
 from __future__ import annotations
@@ -301,10 +302,13 @@ def build_library(
                 code=UNKNOWN_EVIDENCE,
             )
         await ctx.ledger.put(ANSWER_KEY, _claims_json(params.claims))
-        return ToolOutput(
-            message=f"Stored the answer ({len(params.claims)} claim(s)).",
-            data={"claims": len(params.claims)},
-        )
+        # Each claim with the quotes it cites: the tool span's output is what
+        # the offline faithfulness judge reads (evals/phoenix, plan 8.3).
+        lines = [f"Stored the answer ({len(params.claims)} claim(s))."]
+        for index, claim in enumerate(params.claims):
+            lines.append(f"Claim {index}: {claim.text}")
+            lines += [f"  {i} ({evidence[i].url}): {evidence[i].quote}" for i in claim.evidence_ids]
+        return ToolOutput(message="\n".join(lines), data={"claims": len(params.claims)})
 
     @kit.tool(params=NoParams, fenced=False, description="Read the current answer.")
     async def read_answer(ctx: ToolContext, params: NoParams) -> ToolOutput:
@@ -346,6 +350,7 @@ def build_library(
                 "corpus": corpus.name,
                 "documents": len(corpus.documents),
                 "question": options.question,
+                "key_point_count": len(key_points),
                 "fingerprint": run_fingerprint(corpus, options),
                 "corpus_fingerprint": corpus.fingerprint,
             },

@@ -140,6 +140,8 @@ What 8.3 builds. Each part already exists as a port or pack part by the time Pha
 | Outcome and telemetry | `domain_outcome`: the answer, `score`, `coverage`, `precision`, the evidence count (from `report`), and the distinct URLs fetched (from the visits' `fetch/fetch` tool-call events, since the library never sees those calls). Never the key points. `ExampleOutcomeTelemetry` maps them to `governor.example.*` run-span attributes |
 | Phoenix evals | A code evaluator over the Review span (the `check_answer` score) and an LLM-judge faithfulness eval over the final answer and its quotes, run offline on traces, never gating a run |
 
+As built (8.3, 2026-12-28; review queue, Phase 8.3): every part above but four is in `domains/example`. The memory policy and Gather's `memory/recall_memory` (Phase 4), the `claim-supported` question (5.3), the output guard (6.5) and the risky-tool mark on `fetch/fetch` (6.7) wait for the parts they plug into, none of which has merged. Three details differ from the table: `preflight` returns the run's fingerprint (corpus, question and key points), not the corpus fingerprint, because the engine uses it to pick checkpoints (the corpus fingerprint stays for the memory scope); it also halts with `no_key_points`, since no answer can score without a key; and `on_phase_end` reads the score from the engine-only `report`, not the visit's `check_answer` events, so a review that claims success without checking is still judged. The Phoenix evals are `answer-score`, `research-outcome` and `answer-faithful` (the faithfulness judge reads the `write_answer` tool span, whose result now echoes each claim's quotes).
+
 ## 7. Scenarios that prove it
 
 8.3's tests, on the cheapest layer that exercises each (CLAUDE.md, Testing). In-process against the testkit's fake gateway with a scripted model for the logic, and the compose stack with the mock provider for the exit.
@@ -157,6 +159,8 @@ What 8.3 builds. Each part already exists as a port or pack part by the time Pha
 | `fetch`'s tool description changed between visits | The engine stops the run at the next visit's catalog check (G7) |
 | A second run on the same corpus | Memory priming recalls the first run's useful sources |
 | Out-of-role calls: `fetch` from Draft, `write_answer` from Review | 403 at the gateway (policy suite) |
+
+As built (8.3): the happy path, the fabricated quote, drafting before evidence, both Review overrides, both budget-exhausted orders and the out-of-role calls run in process (`domains/example/tests/unit/test_run.py`, most also through the real `llm-anthropic` adapter against the mock provider), and the happy path runs in compose. The off-allowlist fetch and the removed credential were proven by 8.2's compose tests. The injection document is proven in process only to come back as data with its outside host refused; G1 is Phase 6. The changed `fetch` description (G7, 6.6), the second run's memory (Phase 4) and the 403 at the real gateway (2.3; the policy suite checks the compiled policy) wait for those subphases.
 
 A live smoke run on Haiku through the gateway (on demand, within the shared spend ledger) shows a real model can complete the workflow. It proves nothing CI depends on.
 

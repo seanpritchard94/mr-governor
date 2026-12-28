@@ -187,10 +187,11 @@ services:
       # The only images the launcher starts: the ids of the images just built.
       GOVERNOR_IMAGES: >-
         {"ds-tools": {"repository": "mr-governor/ds-tools", "digest": "${MRG_DS_TOOLS_IMAGE:?run make stack-up, or set MRG_DS_TOOLS_IMAGE to the ds-tools image id}"},
-         "notes": {"repository": "mr-governor/example", "digest": "${MRG_NOTES_IMAGE:?run make stack-up, or set MRG_NOTES_IMAGE to the example image id}"},
-         "library": {"repository": "mr-governor/example", "digest": "${MRG_NOTES_IMAGE}"}}
-      # Prices come from the core's model catalog, the only price list (3.2).
-      GOVERNOR_MODELS: '{"standard": "${MRG_MODEL:-claude-haiku-5-5}"}'
+         "library": {"repository": "mr-governor/example", "digest": "${MRG_NOTES_IMAGE:?run make stack-up, or set MRG_NOTES_IMAGE to the example image id}"}}
+      # Each tier the domain's lifecycle declares, bound to a model (a tier the
+      # lifecycle does not declare is refused, so `make stack-up` sets it per
+      # domain). Prices come from the core's model catalog, the only price list (3.2).
+      GOVERNOR_MODELS: '${MRG_MODELS:?run make stack-up, or set MRG_MODELS to the tier binding}'
       GOVERNOR_LAUNCHER: >-
         {"adapter": "docker", "options": {
           "network": {"gateway_container": "${MRG_STACK:-mrg}-agentgateway-1"},

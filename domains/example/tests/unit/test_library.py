@@ -194,6 +194,19 @@ def test_a_claim_on_a_tampered_evidence_item_is_invalid() -> None:
     assert scored["precision"] == 0.0 and scored["invalid_claims"] == [0]
 
 
+def test_write_answer_echoes_each_claim_with_the_quotes_it_cites() -> None:
+    # The tool span's output is what the offline faithfulness judge reads.
+    async def body() -> types.CallToolResult:
+        kit = await opened(library())
+        await kit.call("save_evidence", {"url": MINUTES, "quote": NITRATE})
+        claims = [{"text": "Runoff caused it.", "evidence_ids": ["e1"]}]
+        return await kit.call("write_answer", {"claims": claims})
+
+    shown = text(run(body()))
+    assert "Claim 0: Runoff caused it." in shown
+    assert f"e1 ({MINUTES}): {NITRATE}" in shown
+
+
 def test_no_tool_reveals_the_answer_key() -> None:
     async def body() -> list[types.CallToolResult]:
         kit = await opened(library())
@@ -235,6 +248,7 @@ def test_inspect_seed_and_report_serve_the_engine() -> None:
     inspected, seeded, empty, reported = run(body())
     assert data(inspected)["documents"] == 8
     assert data(inspected)["question"] == OPTIONS.question
+    assert data(inspected)["key_point_count"] == 2
     assert data(inspected)["fingerprint"] == run_fingerprint(CORPUS, OPTIONS)
     assert data(inspected)["corpus_fingerprint"] == CORPUS.fingerprint
     assert not seeded.is_error

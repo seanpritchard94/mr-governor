@@ -8,13 +8,12 @@ when ``MRG_MCP_INSECURE_PLAINTEXT`` asks for it, for local tests). The health
 check is the kit's probe, ``python -m governor_mcp_kit.healthcheck``.
 
 - ``MRG_RUN_ID``: the run, checked as the core checks every run id.
-- ``MRG_TARGET``: which of the image's two servers to run: ``notes`` (plan
-  1.10) or ``library`` (the research domain's server, plan 8.2).
+- ``MRG_TARGET``: the server to run, ``library`` (the research domain's
+  server, plan 8.2; plan 1.10's ``notes`` server left the image in 8.3).
 - ``MRG_LAUNCH_OPTIONS``: the run's launch options as one JSON object,
-  :class:`~governor_example.config.LaunchOptions` (``topic`` and ``facts``)
-  for ``notes``, :class:`~governor_example.config.ResearchOptions`
-  (``corpus``, ``question``, ``key_points``) for ``library``.
-- ``MRG_CORPUS_ROOT`` and ``MRG_CORPUS_BASE_URL`` (``library`` only): where
+  :class:`~governor_example.config.ResearchOptions` (``corpus``,
+  ``question``, ``key_points``).
+- ``MRG_CORPUS_ROOT`` and ``MRG_CORPUS_BASE_URL``: where
   the corpora are mounted (``/datasets/research`` by default, the datasets
   volume the launcher mounts read-only) and where ``corpus-web`` serves them
   (``https://corpus-web:8443``), which makes each document's URL.
@@ -35,8 +34,8 @@ from governor_core.ports.run_store import RUN_STORE_PORT
 from governor_core.registry import Registry
 from governor_core.types.ids import RunId
 from governor_core.types.json import JsonObject
-from governor_example import library, tools
-from governor_example.config import LaunchOptions, ResearchOptions
+from governor_example import library
+from governor_example.config import ResearchOptions
 from governor_example.corpus import Corpus
 from governor_mcp_kit.http import ServeSettings, serve
 from governor_mcp_kit.run_files import RunFiles
@@ -55,7 +54,7 @@ class ContainerSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="MRG_", extra="ignore", frozen=True)
 
     run_id: RunId
-    target: Literal["notes", "library"]
+    target: Literal["library"]
     launch_options: JsonObject
     """Validated by the target's own model in :func:`build`."""
     run_store_root: Path
@@ -75,15 +74,11 @@ def run_files(container: ContainerSettings) -> RunFiles:
 
 
 def build(container: ContainerSettings, files: RunFiles | None = None) -> KitServer:
-    """The server ``MRG_TARGET`` names, over its own launch options.
+    """The ``library`` server over the run's launch options.
 
     Unknown launch options and a missing or malformed corpus stop the
     container at start (a ``ValidationError`` or ``CorpusError``).
     """
-    if container.target == tools.TARGET:
-        return tools.build_server(
-            LaunchOptions.model_validate(container.launch_options), files=files
-        )
     options = ResearchOptions.model_validate(container.launch_options)
     corpus = Corpus.load(container.corpus_root, options.corpus, container.corpus_base_url)
     return library.build_library(options, corpus, files=files)

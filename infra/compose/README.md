@@ -1,6 +1,6 @@
 # infra/compose
 
-The full mr-governor stack from one `compose.yaml` (plan 1.7, networks from 2.5, the research domain's `fetch` and `corpus-web` from 8.2), as of 2026-12-28. The gateway is still a pass-through: it checks no tokens and enforces no roles yet (2.3 adds both), so the stack runs scripted scenarios against a mock model only.
+The full mr-governor stack from one `compose.yaml` (plan 1.7, networks from 2.5, the research domain's `fetch` and `corpus-web` from 8.2, its `library` runs from 8.3), as of 2026-12-28. The gateway is still a pass-through: it checks no tokens and enforces no roles yet (2.3 adds both), so the stack runs scripted scenarios against a mock model only.
 
 ```sh
 make stack-up                          # the example domain
@@ -22,7 +22,7 @@ flowchart LR
   engine -->|"admin API, MCP (engine role)"| gw["agentgateway"]
   worker -->|"HTTPS MCP :3443"| gw
   worker -->|"HTTPS LLM :4443"| gw
-  gw -->|"HTTPS, per run"| tools["ds-tools or notes<br/>(one container per run)"]
+  gw -->|"HTTPS, per run"| tools["ds-tools or library<br/>(one container per run)"]
   gw -->|"HTTPS + provider key<br/>(Messages or Chat Completions)"| mock["mock-llm"]
   gw -->|"HTTPS + brokered key<br/>(shared, every run's endpoint)"| fetch["fetch"]
   fetch -->|"HTTPS"| web["corpus-web"]
@@ -94,7 +94,7 @@ Every hop between containers is HTTPS and verified against the development CA. T
 | Variable | Default | What it sets |
 |---|---|---|
 | `MRG_DOMAIN` | `example` | The domain pack the engine and the worker serve. |
-| `MRG_MODEL` | `claude-haiku-5-5` | The model bound to the `standard` tier. It must be in the model catalog (`governor_core.model_catalog`), which prices it. |
+| `MRG_MODEL` | `claude-haiku-5-5` | The model bound to every tier the domain declares (`standard`; the example domain also `fast`), passed to the engine as `MRG_MODELS`. It must be in the model catalog (`governor_core.model_catalog`), which prices it. |
 | `MRG_PROVIDER_KEY` | `mock-provider-key` | The provider key the gateway holds and the mock checks. A dummy: never put a real key in the stack before 2.6. |
 | `MRG_ENGINE_PORT` | `8443` | The engine's port on the host's loopback. |
 | `MRG_MOCK_LLM_CONTROL_PORT` | `18080` | The mock's control port on the host's loopback. |
@@ -108,7 +108,7 @@ Every hop between containers is HTTPS and verified against the development CA. T
 
 ```sh
 export MRG_CA_FILE=infra/certs/out/ca.crt
-uv run mrg submit --launch '{"topic": "Tides", "facts": ["The moon pulls the sea."]}' --follow
+uv run mrg submit --launch '{"corpus": "harbour-town", "question": "Why did the town change its water source in 2019?", "key_points": [{"id": "kp1", "phrasings": ["fertiliser runoff"], "sources": ["council-minutes-2019-03"]}]}' --follow
 uv run mrg submit --launch '{"data_path": "/datasets/sample-classification"}' --param target_col=churned --follow
 ```
 

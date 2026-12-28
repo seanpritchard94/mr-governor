@@ -1,9 +1,13 @@
 """The ``example`` domain pack, and its entry point ``governor.domain`` = ``example``.
 
-The reference :class:`~governor_core.ports.domain.DomainPack` for the
-contract suite (plan 1.10): a two-phase lifecycle, one MCP server of its own
-(``notes``), prompts, one gate, a progress signal, an engine policy and the
-run-span attributes of its outcome. It is also the core's fitness function (architecture 7.8): if the core must change
+The document-research domain (plan 8.3, research-domain spec): a
+three-phase lifecycle (Gather, Draft, Review) with a read-only reviewer, its
+own ``library`` server launched per run, the third-party ``fetch`` server
+shared by every run, prompts, two gates, a progress signal over the answer
+score, an engine policy and the run-span attributes of its outcome. It keeps
+the id ``example``: it grew from plan 1.10's pack, it is the reference
+:class:`~governor_core.ports.domain.DomainPack` for the contract suite, and
+it is the core's fitness function (architecture 7.8): if the core must change
 to support it, the core has a domain leak.
 """
 
@@ -18,19 +22,19 @@ from governor_core.engine.profile import EngineProfile
 from governor_core.hooks import PhaseGate
 from governor_core.lifecycle.loader import GoalToolLists, parse_lifecycle
 from governor_core.lifecycle.schema import LifecycleSchema
-from governor_core.policy.catalog import ToolCatalog
 from governor_core.registry import AdapterOptions, parse_options
-from governor_example.config import ExampleConfig, LaunchOptions
-from governor_example.gates import NoNotesGate
+from governor_example.catalog import tool_catalog
+from governor_example.config import ExampleConfig
+from governor_example.gates import NoEvidenceGate, QuoteFailureGate
+from governor_example.library import TARGET, TARGET_SCORE_KEY
 from governor_example.policy import ExampleEnginePolicy
-from governor_example.progress import DraftScoreSignal
+from governor_example.progress import AnswerScoreSignal
 from governor_example.telemetry import ExampleOutcomeTelemetry
-from governor_example.tools import TARGET, TARGET_SCORE_KEY, build_server
 
 __all__ = ["DOMAIN", "ExamplePack", "load", "tool_catalog"]
 
 DOMAIN = "example"
-_PROMPTS = ("collect", "write")
+_PROMPTS = ("gather", "draft", "review")
 
 
 def _resource(name: str) -> str:
@@ -40,16 +44,6 @@ def _resource(name: str) -> str:
 @cache
 def _lifecycle() -> LifecycleSchema:
     return parse_lifecycle(_resource("lifecycle.yaml"))
-
-
-@cache
-def tool_catalog() -> ToolCatalog:
-    """Every tool the ``notes`` server serves, with its engine-only marks.
-
-    Read from a server's own listing, so the catalog cannot drift from the
-    tools the server really registers.
-    """
-    return build_server(LaunchOptions(topic="catalog")).catalog(TARGET)
 
 
 class ExamplePack:
@@ -64,12 +58,15 @@ class ExamplePack:
             tool_catalog=tool_catalog(),
             tool_servers=(TARGET,),
             checkpoint_target=TARGET,
-            # The seeding tool sets it for the new run. The subject (topic
-            # and facts) is not in the ledger: the server holds it from its
-            # launch options, which the fingerprint pins on resume.
+            # Only the library is launched: fetch is a shared third-party
+            # target the deployment joins to each run's endpoint (record 0019).
+            # The seeding tool sets the target for the new run. The subject
+            # (corpus, question and answer key) is not in the ledger: the
+            # server holds it from its launch options, which the fingerprint
+            # pins on resume.
             restore_skip_keys=frozenset({TARGET_SCORE_KEY}),
             prompts={name: _resource(f"prompts/{name}.txt") for name in _PROMPTS},
-            progress_signal=DraftScoreSignal(),
+            progress_signal=AnswerScoreSignal(),
         )
 
     @property
@@ -92,7 +89,7 @@ class ExamplePack:
 
     def phase_gates(self) -> tuple[PhaseGate, ...]:
         # Fresh gates on every call: the worker asks once per visit.
-        return (NoNotesGate(),)
+        return (NoEvidenceGate(), QuoteFailureGate())
 
     def engine_profile(self) -> EngineProfile:
         return self._profile

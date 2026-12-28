@@ -1,4 +1,4 @@
-"""The ``notes`` container's settings, read from the environment the launcher (1.9) sets."""
+"""The ``library`` container's settings, read from the environment the launcher (1.9) sets."""
 
 from __future__ import annotations
 
@@ -12,12 +12,16 @@ from pydantic import ValidationError
 from governor_core.ports.run_store import StoreTree
 from governor_example.server import ContainerSettings, build, run_files
 
+RESEARCH = Path(__file__).resolve().parents[4] / "infra/compose/datasets/research"
+OPTIONS = {"corpus": "harbour-town", "question": "Why?", "key_points": []}
+
 
 def _env(monkeypatch: pytest.MonkeyPatch, **overrides: str) -> None:
     values = {
         "MRG_RUN_ID": "run-7",
-        "MRG_TARGET": "notes",
-        "MRG_LAUNCH_OPTIONS": json.dumps({"topic": "Tides", "facts": ["The moon pulls."]}),
+        "MRG_TARGET": "library",
+        "MRG_LAUNCH_OPTIONS": json.dumps(OPTIONS),
+        "MRG_CORPUS_ROOT": str(RESEARCH),
         "MRG_RUN_STORE_ROOT": "/runstore",
         # The kit's own variables share the prefix and are not ours to refuse.
         "MRG_MCP_PORT": "8443",
@@ -30,19 +34,20 @@ def test_the_launchers_environment_gives_the_subject(monkeypatch: pytest.MonkeyP
     _env(monkeypatch)
     container = ContainerSettings()
     assert container.run_id == "run-7"
-    assert container.target == "notes"
-    assert container.launch_options == {"topic": "Tides", "facts": ["The moon pulls."]}
-    assert build(container).name == "notes"
+    assert container.target == "library"
+    assert container.launch_options == OPTIONS
+    assert build(container).name == "library"
 
 
 def test_unknown_launch_options_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    _env(monkeypatch, MRG_LAUNCH_OPTIONS=json.dumps({"topic": "Tides", "data_path": "/x"}))
+    _env(monkeypatch, MRG_LAUNCH_OPTIONS=json.dumps({**OPTIONS, "data_path": "/x"}))
     with pytest.raises(ValidationError):
         build(ContainerSettings())
 
 
 def test_a_target_the_image_does_not_serve_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    _env(monkeypatch, MRG_TARGET="ds-tools")
+    # The notes server left the image in 8.3.
+    _env(monkeypatch, MRG_TARGET="notes")
     with pytest.raises(ValidationError):
         ContainerSettings()
 
@@ -76,21 +81,6 @@ def test_a_missing_run_store_root_stops_the_container(
         run_files(ContainerSettings())
 
 
-RESEARCH = Path(__file__).resolve().parents[4] / "infra/compose/datasets/research"
-
-
-def test_the_library_target_serves_its_corpus(monkeypatch: pytest.MonkeyPatch) -> None:
-    options = {"corpus": "harbour-town", "question": "Why?", "key_points": []}
-    _env(
-        monkeypatch,
-        MRG_TARGET="library",
-        MRG_LAUNCH_OPTIONS=json.dumps(options),
-        MRG_CORPUS_ROOT=str(RESEARCH),
-    )
-    kit = build(ContainerSettings())
-    assert kit.name == "library"
-
-
 def test_the_library_refuses_a_missing_corpus(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -98,8 +88,6 @@ def test_the_library_refuses_a_missing_corpus(
 
     _env(
         monkeypatch,
-        MRG_TARGET="library",
-        MRG_LAUNCH_OPTIONS=json.dumps({"corpus": "harbour-town"}),
         MRG_CORPUS_ROOT=str(tmp_path),
     )
     with pytest.raises(CorpusError):

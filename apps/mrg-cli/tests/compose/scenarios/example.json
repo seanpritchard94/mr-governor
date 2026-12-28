@@ -3,24 +3,43 @@
   {
    "calls": [
     {
-     "name": "notes/list_facts"
+     "name": "library/search_corpus",
+     "arguments": {
+      "query": "water source nitrate cost"
+     }
     }
    ]
   },
   {
    "calls": [
     {
-     "name": "notes/add_note",
+     "name": "fetch/fetch",
      "arguments": {
-      "fact": 0,
-      "text": "The moon pulls the sea."
+      "url": "https://corpus-web:8443/harbour-town/council-minutes-2019-03.md"
      }
     },
     {
-     "name": "notes/add_note",
+     "name": "fetch/fetch",
      "arguments": {
-      "fact": 1,
-      "text": "Tides come twice a day."
+      "url": "https://corpus-web:8443/harbour-town/budget-2019.md"
+     }
+    }
+   ]
+  },
+  {
+   "calls": [
+    {
+     "name": "library/save_evidence",
+     "arguments": {
+      "url": "https://corpus-web:8443/harbour-town/council-minutes-2019-03.md",
+      "quote": "the aquifer contamination comes mainly from fertiliser runoff"
+     }
+    },
+    {
+     "name": "library/save_evidence",
+     "arguments": {
+      "url": "https://corpus-web:8443/harbour-town/budget-2019.md",
+      "quote": "Lake Merrow connection (pipeline, pumping station and treatment works) | 4.2 million"
      }
     }
    ]
@@ -31,7 +50,7 @@
      "name": "signal_transition",
      "arguments": {
       "trigger": "success",
-      "reasoning": "Both facts noted."
+      "reasoning": "Saved the cause and the cost."
      }
     }
    ]
@@ -39,17 +58,23 @@
   {
    "calls": [
     {
-     "name": "notes/write_draft",
+     "name": "library/write_answer",
      "arguments": {
-      "text": "The moon pulls the sea. Tides come twice a day."
+      "claims": [
+       {
+        "text": "The aquifer was contaminated by fertiliser runoff.",
+        "evidence_ids": [
+         "e1"
+        ]
+       },
+       {
+        "text": "The lake connection cost 4.2 million.",
+        "evidence_ids": [
+         "e2"
+        ]
+       }
+      ]
      }
-    }
-   ]
-  },
-  {
-   "calls": [
-    {
-     "name": "notes/score_draft"
     }
    ]
   },
@@ -59,7 +84,28 @@
      "name": "signal_transition",
      "arguments": {
       "trigger": "success",
-      "reasoning": "The draft states every fact."
+      "reasoning": "Both claims cite evidence."
+     }
+    }
+   ]
+  },
+  {
+   "calls": [
+    {
+     "name": "library/read_answer"
+    },
+    {
+     "name": "library/check_answer"
+    }
+   ]
+  },
+  {
+   "calls": [
+    {
+     "name": "signal_transition",
+     "arguments": {
+      "trigger": "success",
+      "reasoning": "The answer scores 1.00."
      }
     }
    ]

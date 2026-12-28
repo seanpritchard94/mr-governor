@@ -535,6 +535,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 
 **8.3 Domain pack** (M)
 - Lifecycle, roles, prompts, gates, engine policy, progress signal, memory policy, output guard and Phoenix evals.
+- Built in `domains/example` (lifecycle, roles, prompts, gates, engine policy, progress signal, outcome telemetry and Phoenix evals); the memory policy, the output guard, the domain question and the risky-tool mark wait for 4.2, 6.5, 5.3 and 6.7 (review queue, Phase 8.3).
 
 **8.4 Leak review** (S)
 - Any change this domain needs in `governor-core` counts as a leak. For each one: fix it properly in the core, record it, and add a test that would have caught it.
