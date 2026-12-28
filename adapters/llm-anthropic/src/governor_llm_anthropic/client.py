@@ -27,6 +27,10 @@ Translation at the boundary:
   is refused before any request.
 - **Errors.** Transport errors, non-2xx replies and unreadable bodies raise
   :class:`AnthropicError`, a :class:`~governor_core.ports.model.ModelError`.
+  A 4xx reply other than 408, and a model the catalog cannot price, raise
+  :class:`AnthropicRequestRefused`, which is also a
+  :class:`~governor_core.ports.model.ModelRequestRefused`: the request was
+  refused for its own sake, so the worker's circuit breaker does not count it.
 """
 
 from __future__ import annotations
@@ -39,7 +43,13 @@ from collections.abc import Iterable
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
-from governor_core.ports.model import ModelError, ModelRequest, ModelResponse, StopReason
+from governor_core.ports.model import (
+    ModelError,
+    ModelRequest,
+    ModelRequestRefused,
+    ModelResponse,
+    StopReason,
+)
 from governor_core.types.cost import Cost, Usage
 from governor_core.types.json import JsonObject
 from governor_core.types.messages import (
@@ -55,7 +65,13 @@ from governor_core.types.messages import (
 from governor_core.types.tools import TOOL_NAME_PATTERN, ToolCall, ToolResult
 from governor_llm_anthropic.catalog import UnknownModelError, get_model_spec
 
-__all__ = ["ANTHROPIC_VERSION", "AnthropicError", "AnthropicMessagesClient", "ToolNames"]
+__all__ = [
+    "ANTHROPIC_VERSION",
+    "AnthropicError",
+    "AnthropicMessagesClient",
+    "AnthropicRequestRefused",
+    "ToolNames",
+]
 
 ANTHROPIC_VERSION = "2023-06-01"
 """The ``anthropic-version`` header the request shapes below follow."""
@@ -80,6 +96,15 @@ class AnthropicError(ModelError):
     def __init__(self, message: str, *, status: int | None = None) -> None:
         self.status = status
         super().__init__(message)
+
+
+class AnthropicRequestRefused(AnthropicError, ModelRequestRefused):
+    """The gateway or provider refused the request itself (4xx but 408), or the
+    model is not in the catalog: not a sign the listener is unhealthy."""
+
+
+def _refused(status: int) -> bool:
+    return 400 <= status < 500 and status != 408
 
 
 # ----- names ---------------------------------------------------------------------
@@ -178,7 +203,7 @@ class AnthropicMessagesClient:
         try:
             spec = get_model_spec(request.model)
         except UnknownModelError as exc:
-            raise AnthropicError(str(exc)) from None
+            raise AnthropicRequestRefused(str(exc)) from None
         names = ToolNames(tool.name for tool in request.tools)
         body: JsonObject = {
             "model": request.model,
@@ -228,7 +253,8 @@ class AnthropicMessagesClient:
         except httpx2.HTTPError as exc:
             raise AnthropicError(f"the Messages call to {self._url} failed: {exc}") from exc
         if response.status_code // 100 != 2:
-            raise AnthropicError(
+            error = AnthropicRequestRefused if _refused(response.status_code) else AnthropicError
+            raise error(
                 f"the Messages call returned HTTP {response.status_code}: {_error_text(response)}",
                 status=response.status_code,
             )

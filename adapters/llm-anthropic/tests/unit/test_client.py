@@ -8,7 +8,13 @@ from typing import Any
 import httpx2
 import pytest
 
-from governor_core.ports.model import ModelError, ModelRequest, ModelResponse, StopReason
+from governor_core.ports.model import (
+    ModelError,
+    ModelRequest,
+    ModelRequestRefused,
+    ModelResponse,
+    StopReason,
+)
 from governor_core.types.messages import (
     Message,
     Role,
@@ -202,6 +208,26 @@ def test_an_error_reply_is_a_model_error_and_is_not_retried(status: int) -> None
     with pytest.raises(ModelError, match="nope"):
         _complete(endpoint, _request())
     assert len(endpoint.requests) == 1
+
+
+@pytest.mark.parametrize(
+    ("status", "refused"),
+    [(400, True), (401, True), (429, True), (408, False), (500, False), (529, False)],
+)
+def test_a_4xx_reply_but_408_is_a_refused_request(status: int, refused: bool) -> None:
+    # A refused request says nothing about the listener's health, so the
+    # worker's circuit breaker does not count it (plan 3.5).
+    endpoint = _Endpoint(
+        {"type": "error", "error": {"type": "x", "message": "nope"}}, status=status
+    )
+    with pytest.raises(ModelError) as raised:
+        _complete(endpoint, _request())
+    assert isinstance(raised.value, ModelRequestRefused) is refused
+
+
+def test_an_unpriced_model_is_a_refused_request() -> None:
+    with pytest.raises(ModelRequestRefused):
+        _complete(_Endpoint(_reply()), _request(model="gpt-unknown"))
 
 
 def test_an_unreadable_reply_is_a_model_error() -> None:

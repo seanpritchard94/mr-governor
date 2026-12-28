@@ -29,6 +29,7 @@ from governor_core.ports.model import (
     ModelClient,
     ModelError,
     ModelRequest,
+    ModelRequestRefused,
     ModelResponse,
     StopReason,
     StubModelClient,
@@ -613,3 +614,16 @@ def test_a_timeout_inside_the_breaker_counts_as_a_failure() -> None:
     with pytest.raises(PortTimeoutError):
         run(client.complete(_request()))
     assert _state(breaker) is BreakerState.OPEN
+
+
+def test_a_refused_model_request_does_not_trip_the_breaker() -> None:
+    class _Refuses:
+        async def complete(self, request: ModelRequest) -> ModelResponse:
+            raise ModelRequestRefused("HTTP 400: prompt is too long")
+
+    breaker = CircuitBreaker(failure_threshold=1, reset_after=30)
+    client = decorate(_Refuses(), breaker, port="model")
+    for _ in range(3):
+        with pytest.raises(ModelRequestRefused):
+            run(client.complete(_request()))
+    assert _state(breaker) is BreakerState.CLOSED

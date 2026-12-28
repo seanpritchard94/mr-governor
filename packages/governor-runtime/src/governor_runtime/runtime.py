@@ -263,9 +263,9 @@ class ReferenceRuntime:
         try:
             response = await self._bounded(visit.ledger, visit.model.complete(request), visit)
         except BudgetExhaustedError as exc:
-            # Not reached while the visit is the ledger's only caller: the
-            # check above applies the same rule. Kept so a refusal always
-            # ends the visit cleanly rather than failing it.
+            # The check above applies the same rule, but the before_model
+            # gates run in between and the clock moves, so a deadline can
+            # pass before the breaker reserves: end the visit cleanly.
             raise _Ended(self._exhausted(visit, exc.dimension)) from None
         # The breaker charged the turn and the cost to the ledger.
         visit.turns += 1

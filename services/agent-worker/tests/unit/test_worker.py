@@ -45,7 +45,14 @@ from governor_runtime.finish import finish_tool_spec
 from governor_runtime.mcp_session import open_mcp_session
 from governor_testkit.credentials import FakeCredentialIssuer
 from governor_testkit.gateway.http import HttpGateway, serve_http_gateway
-from governor_testkit.mock_llm import MockError, MockLlm, MockScript, MockTurn, serve_provider
+from governor_testkit.mock_llm import (
+    MockCall,
+    MockError,
+    MockLlm,
+    MockScript,
+    MockTurn,
+    serve_provider,
+)
 from governor_testkit.monitor import InMemoryMonitor
 from governor_testkit.sample_server import SAMPLE_TARGET, sample_server
 from governor_testkit.scripted_llm import ScriptedModelClient, call, finish, say
@@ -456,3 +463,23 @@ def test_a_slow_provider_is_cut_off_by_the_timeout_on_the_real_adapter(
     )
     assert isinstance(ended, PhaseRunFailed)
     assert ended.error.startswith("PortTimeoutError")
+
+
+def test_refused_requests_do_not_open_the_breaker_for_other_visits(
+    served: tuple[str, FakeCredentialIssuer],
+) -> None:
+    # One visit's requests are refused (a bad request, its own rate limit):
+    # the listener is healthy, so the next visit still reaches the model.
+    refused = MockTurn(error=MockError(status=429, kind="rate_limit_error"))
+    mock = MockLlm(api_key=MOCK_KEY)
+    done = MockCall(name="signal_transition", arguments={"trigger": "success", "reasoning": "ok"})
+    mock.load(MockScript(turns=(refused, refused, MockTurn(calls=(done,)))))
+    spec = _spec(served).model_copy(update={"model": "claude-haiku-4-5"})
+    ended = asyncio.run(
+        _visits_through_mock_provider(mock, spec, ModelResilience(breaker_failures=1), 3)
+    )
+    first, second, third = ended
+    assert isinstance(first, PhaseRunFailed) and isinstance(second, PhaseRunFailed)
+    assert first.error.startswith("AnthropicRequestRefused")
+    assert second.error.startswith("AnthropicRequestRefused")
+    assert isinstance(third, PhaseRunEnded) and third.outcome.trigger == "success"
