@@ -23,7 +23,9 @@ the visit's token, tool by tool:
   is not looked for.
 
 Each mismatch is an ``audit_mismatch`` entry, and an ``audit_reconciliation``
-entry sums the run up. The gateway exports its log in batches, so a call made
+entry sums the run up (with ``call_log_error`` set, and nothing
+reconciled, when the call log could not be read: the events are written
+anyway). The gateway exports its log in batches, so a call made
 just before the run ended may not have arrived yet: while any worker event is
 unbacked the recorder reads the log again, for up to ``settle``.
 
@@ -35,6 +37,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
@@ -59,6 +62,8 @@ from governor_runtime.jobs import JOB_STATUS_TOOL
 
 __all__ = ["AUDIT_ENTRY", "DEFAULT_SETTLE", "AuditRecorder", "Reconciliation", "reconcile"]
 
+_log = logging.getLogger(__name__)
+
 AUDIT_ENTRY = "audit.jsonl"
 DEFAULT_SETTLE = timedelta(seconds=15)
 """How long a flush waits for the gateway's last export (agentgateway batches its log)."""
@@ -81,10 +86,11 @@ class Reconciliation:
     worker_calls: int = 0
     local_refusals: int = 0
 
-    def summary(self, run_id: str, *, settled: bool) -> JsonObject:
+    def summary(self, run_id: str, *, settled: bool, error: str | None = None) -> JsonObject:
         return {
             "kind": "audit_reconciliation",
             "run_id": run_id,
+            "call_log_error": error,
             "gateway_calls": self.gateway_calls,
             "job_status_calls": self.job_status_calls,
             "limit_refusals": self.limit_refusals,
@@ -230,7 +236,15 @@ class AuditRecorder:
             events = list(self._events[run_id])
             if self._written.get(run_id) == len(events):
                 return
-            records, result, settled = await self._settled(run_id, events)
+            error: str | None = None
+            try:
+                records, result, settled = await self._settled(run_id, events)
+            except Exception as exc:
+                # The events the engine holds are still written: a call log
+                # that cannot be read must not cost the run its audit log.
+                _log.exception("Could not read the call log for the audit of %s", run_id)
+                error = f"{type(exc).__name__}: {exc}"
+                records, result, settled = {}, Reconciliation(), False
             lines: list[JsonObject] = []
             for index, event in enumerate(events):
                 entry: JsonObject = json.loads(event.model_dump_json())
@@ -245,7 +259,7 @@ class AuditRecorder:
             lines.extend(_gateway_entry(run_id, r) for r in gateway)
             lines.extend(result.omitted)
             lines.extend(result.invented)
-            lines.append(result.summary(run_id, settled=settled))
+            lines.append(result.summary(run_id, settled=settled, error=error))
             data = "".join(json.dumps(line, sort_keys=True) + "\n" for line in lines).encode()
             await self._store.write(
                 StoredRef(run_id=run_id, tree=StoreTree.RECORDS, name=AUDIT_ENTRY), data

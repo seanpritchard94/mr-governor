@@ -248,3 +248,26 @@ def test_a_flush_gives_up_after_settle_and_records_the_invented_call() -> None:
     assert [e["problem"] for e in entries if e["kind"] == "audit_mismatch"] == ["invented"]
     assert entries[-1]["settled"] is False
     assert clock[0] >= 2
+
+
+def test_a_call_log_that_cannot_be_read_does_not_cost_the_events() -> None:
+    class Broken:
+        async def records(self, sub: str) -> tuple[CallRecord, ...]:
+            raise OSError("the call log's disk is gone")
+
+    store, bus = InMemoryRunStore(), EventBus()
+    recorder = AuditRecorder(store, Broken(), settle=timedelta(0))
+    recorder.attach(bus)
+    for event in (_started(0), _called(0, "t/a", "c1"), _finished()):
+        bus.publish(event)
+    asyncio.run(recorder.flush(RUN))
+    entries = _audit(store)
+    assert [e["kind"] for e in entries] == [
+        "phase_started",
+        "tool_called",
+        "run_finished",
+        "audit_reconciliation",
+    ]
+    summary = entries[-1]
+    assert summary["settled"] is False
+    assert "the call log's disk is gone" in str(summary["call_log_error"])
