@@ -16,10 +16,12 @@ so a use with a missing or unfitting record stops the service at startup.
    and reads its answer against the judge's own record;
 4. applies the mode, and returns a :class:`DecisionResult`.
 
-A fail-closed chain that no source could answer raises
-``DecisionFallbackExhaustedError``, as in 5.2, and so does a fail-closed use
-that can block when its escalation source is down (any other use takes
-``escalation.unresolved``). A ``DecisionRequestError`` propagates. All are the
+A fail-closed use raises ``DecisionFallbackExhaustedError`` when no source
+could answer, as in 5.2, but only if it can block (``can_block``); any other
+use takes ``on_unavailable``, so advisory and shadow uses never block. Likewise
+a fail-closed use whose escalation source is down raises only if the
+escalation could have denied (``escalation_can_deny``), and otherwise takes
+``escalation.unresolved``. A ``DecisionRequestError`` propagates. All are the
 caller's to handle, and a guard blocks on either. When the chain fell back to
 the escalation source itself, its answer counts as the escalation's: it is
 not asked twice.
@@ -135,8 +137,13 @@ class DecisionUse:
             sources=[s.binding for s in sources],
             escalation=escalation.binding if escalation is not None else None,
         )
+        # Fail closed only where the use can block: a use that cannot (advisory,
+        # shadow, flag-only) keeps its mode's promise when nothing answers and
+        # takes ``on_unavailable`` instead of raising.
+        blocks = fail_mode is FailMode.CLOSED and self._bound.policy.can_block
         self._chain = DecisionFallback(
-            [FallbackLink(s.name, s.client) for s in sources], fail_mode=fail_mode
+            [FallbackLink(s.name, s.client) for s in sources],
+            fail_mode=FailMode.CLOSED if blocks else FailMode.OPEN,
         )
         self._models = {s.name: s.model for s in sources}
         self._escalation = escalation
@@ -220,11 +227,11 @@ class DecisionUse:
         except Exception as exc:
             if not falls_back(exc):
                 raise  # a request error, or a bug: not the escalation being down
-            if self._fail_mode is FailMode.CLOSED and self._bound.policy.can_block:
-                # A fail-closed use that can block blocks when nothing can
-                # settle it, as the chain does when nothing answers at all. A
-                # use that cannot block (advisory, shadow, flag-only) keeps
-                # its mode's promise and takes ``escalation.unresolved``.
+            if self._fail_mode is FailMode.CLOSED and self._bound.policy.escalation_can_deny:
+                # A fail-closed use blocks when nothing can settle it, as the
+                # chain does when nothing answers, but only if the escalation
+                # itself could have denied; otherwise it takes
+                # ``escalation.unresolved``, which cannot be worse than a flag.
                 raise DecisionFallbackExhaustedError([(escalation.name, exc)]) from exc
             return Reading(outcome=Outcome.UNAVAILABLE), record
         return self._read(answer, record), record

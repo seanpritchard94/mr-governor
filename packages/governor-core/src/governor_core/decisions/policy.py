@@ -248,6 +248,13 @@ class DecisionPolicy(FrozenModel):
             actions.add(self.escalation.unresolved)
         return Action.DENY in actions
 
+    @property
+    def escalation_can_deny(self) -> bool:
+        """Whether an escalation's answer can end in a deny: enforcing, and adverse or unresolved denies."""
+        if self.mode is not DecisionMode.ENFORCE or self.escalation is None:
+            return False
+        return Action.DENY in (self.on_adverse, self.escalation.unresolved)
+
     def action_for(self, outcome: Outcome, *, escalated: bool = False) -> Action:
         """The action for ``outcome``, before the mode.
 

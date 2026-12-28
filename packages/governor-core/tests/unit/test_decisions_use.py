@@ -468,12 +468,21 @@ def test_refusal_and_fail_open_take_their_own_actions() -> None:
     assert stand_in.calibration is None
 
 
-def test_a_fail_closed_use_raises_when_nothing_answers() -> None:
+def test_a_fail_closed_use_that_can_block_raises_when_nothing_answers() -> None:
     monitor = _Monitor()
-    use = _use(
-        _Failing(DecisionUnavailableError("down")),
-        judge=_p(0.9),
+    calibrated = CalibrationCatalog(
+        records=(
+            _record("jev-1.16.0", 0.3, 0.6, **CALIBRATED),
+            _record("claude-haiku-5-5", 0.4, 0.8, **CALIBRATED),
+        )
+    )
+    use = DecisionUse(
+        _policy(mode=DecisionMode.ENFORCE),
+        sources=[DecisionSource(JEV.name, JEV.model, _Failing(DecisionUnavailableError("down")))],
         fail_mode=FailMode.CLOSED,
+        questions=QUESTIONS,
+        calibration=calibrated,
+        escalation=DecisionSource(JUDGE.name, JUDGE.model, _p(0.9)),
         monitor=monitor,
     )
     with pytest.raises(DecisionFallbackExhaustedError):
@@ -511,3 +520,44 @@ def test_the_policy_span_records_what_calibration_reads_back() -> None:
     assert a[DecisionAttr.ACTION] == "flag"
     assert a[DecisionAttr.WOULD_ACT] == "flag"
     assert isinstance(span.output, dict) and span.output["action"] == "flag"
+
+
+def test_a_fail_closed_use_that_cannot_block_does_not_raise_when_nothing_answers() -> None:
+    result = _decide(
+        _use(
+            _Failing(DecisionUnavailableError("down")),
+            judge=_p(0.9),
+            fail_mode=FailMode.CLOSED,
+            policy=_policy(mode=DecisionMode.SHADOW),
+        )
+    )
+    assert result.outcome is Outcome.UNAVAILABLE
+    assert result.action is Action.PROCEED
+
+
+def test_a_down_escalation_raises_only_if_the_escalation_could_deny() -> None:
+    calibrated = CalibrationCatalog(
+        records=(
+            _record("jev-1.16.0", 0.3, 0.6, **CALIBRATED),
+            _record("claude-haiku-5-5", 0.4, 0.8, **CALIBRATED),
+        )
+    )
+    policy = _policy(
+        mode=DecisionMode.ENFORCE,
+        on_adverse=Action.FLAG,
+        on_refusal=Action.DENY,
+        escalation={"to": "llm-judge", "unresolved": Action.FLAG},
+    )
+    assert policy.can_block and not policy.escalation_can_deny
+    use = DecisionUse(
+        policy,
+        sources=[DecisionSource(JEV.name, JEV.model, _p(0.5))],
+        fail_mode=FailMode.CLOSED,
+        questions=QUESTIONS,
+        calibration=calibrated,
+        escalation=DecisionSource(
+            JUDGE.name, JUDGE.model, _Failing(DecisionUnavailableError("down"))
+        ),
+    )
+    result = asyncio.run(use.decide(INPUT))
+    assert result.action is Action.FLAG
