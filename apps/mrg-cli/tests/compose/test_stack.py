@@ -378,9 +378,10 @@ def test_an_example_run_passes_through_compose(tmp_path: Path) -> None:
     summary = json.loads((tmp_path / run_id / "records" / "summary.json").read_text())
     assert summary["termination_reason"] == "terminal_success"
     assert (tmp_path / run_id / "records" / "audit.jsonl").exists()
-    # G6 (plan 6.5): guard-service screened the outcome's notes, in shadow mode.
-    assert summary["outputs"]["screened"] >= 1, summary["outputs"]
-    assert summary["outputs"]["withheld"] == [] and summary["outputs"]["failed"] == 0
+    # G6 (plan 6.5): the output guard ran, cleared the run, and withheld nothing.
+    # The example's outcome holds no text, so the probe test below shows the screening.
+    outputs = summary["outputs"]
+    assert outputs["withheld"] == [] and outputs["failed"] == 0 and outputs["artifacts_cleared"]
 
     spans = _spans(run_id, {"governor.workflow", "phase.Collect", "phase.Write", "add_note"})
     names = {s["name"] for s in spans}
@@ -414,8 +415,9 @@ def test_a_data_science_run_passes_through_compose(tmp_path: Path) -> None:
     assert code == 0, out
     summary = json.loads((tmp_path / run_id / "records" / "summary.json").read_text())
     assert summary["termination_reason"] == "terminal_success"
-    # G6 (plan 6.5): the output guard ran, in shadow mode, and failed on nothing.
-    assert summary["outputs"]["withheld"] == [] and summary["outputs"]["failed"] == 0
+    # G6 (plan 6.5): the output guard ran, in shadow mode, failed on nothing and cleared the run.
+    outputs = summary["outputs"]
+    assert outputs["withheld"] == [] and outputs["failed"] == 0 and outputs["artifacts_cleared"]
 
     spans = _spans(run_id, {"governor.workflow", "grid_search", "phase.Evaluation"})
     by_name = {s["name"]: s for s in spans}

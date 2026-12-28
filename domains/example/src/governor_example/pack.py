@@ -36,7 +36,12 @@ DOMAIN = "example"
 _PROMPTS = ("collect", "write")
 
 OUTPUT_GUARD = OutputGuard()
-"""G6 (plan 6.5): every string of the outcome (the model's notes among them), no artifacts."""
+"""G6 (plan 6.5): every string of the outcome, no artifacts.
+
+The outcome holds counts, scores and flags today (the draft stays in the
+notes server), so nothing in it is screened yet; the guard is declared so
+that a string added to it later is screened without a change here.
+"""
 
 
 def _resource(name: str) -> str:
@@ -118,7 +123,7 @@ class ExamplePack:
         return self._questions
 
     def output_guard(self) -> OutputGuard:
-        """G6 (plan 6.5): the outcome's notes are model-written text; no artifacts."""
+        """G6 (plan 6.5): every string of the outcome; the domain writes no artifacts."""
         return OUTPUT_GUARD
 
 
