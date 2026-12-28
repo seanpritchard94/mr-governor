@@ -59,7 +59,6 @@ from governor_gateway_agentgateway import AGENTGATEWAY_DENIALS
 from governor_runtime.mcp_session import open_mcp_session
 from governor_runtime.runtime import ReferenceRuntime
 from governor_runtime.token_refresh import RefreshingBearer
-from governor_runtime_pydantic_ai import AnthropicGateway, PydanticAIRuntime
 
 __all__ = [
     "RuntimeBuilder",
@@ -136,16 +135,18 @@ def pydantic_ai_runtime(
     resilience: ModelResilience,
     *,
     max_tokens: int = 4096,
-    interceptors: tuple[Interceptor, ...] | None = None,
 ) -> RuntimeBuilder:
     """The Pydantic AI runtime (plans 7.1 and 7.2) on the gateway's LLM listener.
 
     Its model is Pydantic AI's Anthropic model, built per visit with the
     visit's phase token as its only credential (decision record 0016). The
     worker's breaker and timeout run around each model request; they are
-    built here once, so every visit shares the breaker, unless
-    ``interceptors`` gives them (tests inject a clock that way).
+    built here once, so every visit shares the breaker. The adapter is
+    imported only when this runtime is selected, so a worker on the reference
+    runtime never loads Pydantic AI.
     """
+    from governor_runtime_pydantic_ai import AnthropicGateway, PydanticAIRuntime
+
     models = AnthropicGateway(
         str(settings.llm_url),
         verify=settings.llm_ca_bundle or True,
@@ -153,7 +154,7 @@ def pydantic_ai_runtime(
         timeout_seconds=resilience.timeout_seconds,
     )
     catalog = None if settings.model_catalog is None else _catalog(settings.model_catalog)
-    shared = interceptors if interceptors is not None else resilience_interceptors(resilience)
+    shared = resilience_interceptors(resilience)
 
     def build(open_session: SessionOpener, bus: EventBus, success_trigger: str) -> AgentRuntime:
         return PydanticAIRuntime(

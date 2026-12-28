@@ -573,8 +573,10 @@ class _GatewayToolset(AbstractToolset[_Visit]):
 
         Pydantic AI answers such a call itself, with a retry prompt, and runs no
         tool hook for it (review queue, 7.1 item 12). Here the tool gates see it,
-        it is refused as the reference runtime refuses it (an unknown name never
-        reaches the gateway), counted as a tool error and published as a
+        and it is handled as the reference runtime handles it: a name that is
+        not a qualified ``target/tool`` name (any wire name the visit did not
+        offer) is refused locally, and one that is goes to the gateway, which
+        denies it. Either way it is counted as a tool error and published as a
         ``ToolCalled`` event, so ``ConsecutiveErrorsGate`` and the engine see the
         same visit on both runtimes. Its result goes to the gates' view of the
         conversation; the model sees Pydantic AI's own retry text for it.
