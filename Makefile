@@ -147,8 +147,10 @@ live-test:
 	env -u ANTHROPIC_API_KEY MRG_LIVE=1 MRG_DOMAIN=$(MRG_DOMAIN) \
 	  $(UV) run pytest -m live -s apps/mrg-cli/tests/live
 
+# The stack always comes down (its gateway holds the key), and a failed run
+# still fails the target.
 live-smoke:
-	@set -e; for domain in $(LIVE_DOMAINS); do \
-	  $(MAKE) live-up MRG_DOMAIN=$$domain; \
-	  $(MAKE) live-test MRG_DOMAIN=$$domain; \
-	done; $(MAKE) stack-down
+	@status=0; for domain in $(LIVE_DOMAINS); do \
+	  $(MAKE) live-up MRG_DOMAIN=$$domain && $(MAKE) live-test MRG_DOMAIN=$$domain \
+	    || { status=1; break; }; \
+	done; $(MAKE) stack-down; exit $$status
