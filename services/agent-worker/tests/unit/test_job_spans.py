@@ -25,6 +25,7 @@ from governor_core.ports.runtime import PhaseSpec
 from governor_core.ports.tools import ToolSession
 from governor_core.types.messages import Section, Source
 from governor_core.types.tools import ToolCall
+from governor_gateway_agentgateway import AGENTGATEWAY_DENIALS
 from governor_mcp_kit.jobs import JobManager
 from governor_mcp_kit.schemas import ToolOutput, ToolParams
 from governor_mcp_kit.server import KitServer, ToolContext
@@ -86,7 +87,9 @@ def test_the_job_tools_span_records_the_polled_final_result() -> None:
 
     @asynccontextmanager
     async def open_session(spec: PhaseSpec) -> AsyncIterator[ToolSession]:
-        async with open_mcp_session(str(spec.mcp_url), spec.token, jobs=jobs) as session:
+        async with open_mcp_session(
+            str(spec.mcp_url), spec.token, denials=AGENTGATEWAY_DENIALS, jobs=jobs
+        ) as session:
             yield session
 
     monitor = InMemoryMonitor()
@@ -94,7 +97,9 @@ def test_the_job_tools_span_records_the_polled_final_result() -> None:
 
     async def go(base: str) -> str:
         url = f"{base}/runs/{RUN}/mcp"
-        async with open_mcp_session(url, engine_token) as engine_session:
+        async with open_mcp_session(
+            url, engine_token, denials=AGENTGATEWAY_DENIALS
+        ) as engine_session:
             await engine_session.call_tool(
                 ToolCall(
                     id="e1",
