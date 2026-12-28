@@ -7,6 +7,7 @@ root_packages =
     governor_core
     governor_data_science
     governor_decisions_api
+    governor_decisions_keys
     governor_decisions_llm_judge
     governor_ds_tools
     governor_engine
@@ -45,6 +46,7 @@ forbidden_modules =
     governor_agent_worker
     governor_data_science
     governor_decisions_api
+    governor_decisions_keys
     governor_decisions_llm_judge
     governor_ds_tools
     governor_engine
@@ -80,6 +82,7 @@ type = forbidden
 source_modules =
     governor_data_science
     governor_decisions_api
+    governor_decisions_keys
     governor_decisions_llm_judge
     governor_ds_tools
     governor_example
@@ -100,6 +103,7 @@ forbidden_modules =
     governor_agent_worker
     governor_data_science
     governor_decisions_api
+    governor_decisions_keys
     governor_decisions_llm_judge
     governor_ds_tools
     governor_engine

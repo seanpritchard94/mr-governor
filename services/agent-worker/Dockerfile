@@ -12,8 +12,12 @@
 #
 # GOVERNOR_MODEL defaults to the Anthropic adapter pointed at the gateway's
 # LLM listener in the compose stack (plan 1.7 sets the real address, the CA
-# bundle and the TLS certificate). The image holds no provider key: the
-# gateway attaches it.
+# bundle and the TLS certificate), for the reference runtime. GOVERNOR_RUNTIME
+# selects the Pydantic AI runtime instead (plan 7.2), which takes the
+# listener's address in its own settings and ignores GOVERNOR_MODEL. The image
+# holds no provider key: the gateway attaches it. PYDANTIC_AI_NO_VERSION_CHECK
+# keeps Pydantic AI from calling info.pydantic.dev (decision record 0003,
+# "Worker egress").
 
 ARG PYTHON_IMAGE=python:3.14-slim-trixie
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.11.21
@@ -44,6 +48,7 @@ ENV PATH="/app/.venv/bin:${PATH}" \
     PYTHONUNBUFFERED=1 \
     PORT=8080
 ENV GOVERNOR_PORT=${PORT} \
+    PYDANTIC_AI_NO_VERSION_CHECK=1 \
     GOVERNOR_MODEL='{"adapter":"anthropic","options":{"base_url":"https://agentgateway:8443"}}'
 WORKDIR /app
 USER 10001:10001

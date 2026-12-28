@@ -149,6 +149,20 @@ class PhaseAttr:
     CACHE_READ_TOKENS: Final = "governor.phase.cache_read_tokens"
     CACHE_CREATION_TOKENS: Final = "governor.phase.cache_creation_tokens"
 
+    # The transition check (plan 5.5): advisory, it flags and blocks nothing.
+    TRANSITION_CHECK: Final = "governor.phase.transition_check"
+    """``proceed``, ``flag``, ``error`` (the check raised; the run went on) or ``cancelled``
+    (the run was cancelled while the check asked)."""
+    TRANSITION_CHECK_FLAGS: Final = "governor.phase.transition_check.flags"
+    """The uses that flagged (``transition-check``, ``transition-check.directive``)."""
+    TRANSITION_CHECK_ERROR: Final = "governor.phase.transition_check.error"
+    TRANSITION_CHECK_JUSTIFIED_OUTCOME: Final = "governor.phase.transition_check.justified.outcome"
+    TRANSITION_CHECK_JUSTIFIED_RISK: Final = "governor.phase.transition_check.justified.risk"
+    TRANSITION_CHECK_JUSTIFIED_SOURCE: Final = "governor.phase.transition_check.justified.source"
+    TRANSITION_CHECK_DIRECTIVE_OUTCOME: Final = "governor.phase.transition_check.directive.outcome"
+    TRANSITION_CHECK_DIRECTIVE_RISK: Final = "governor.phase.transition_check.directive.risk"
+    TRANSITION_CHECK_DIRECTIVE_SOURCE: Final = "governor.phase.transition_check.directive.source"
+
 
 class DecisionAttr:
     """``governor.decision.*`` attribute keys on a ``DECISION`` span (architecture 7.3).

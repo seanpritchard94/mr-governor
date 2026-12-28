@@ -18,6 +18,8 @@ loop itself:
   arguments do not parse, or (for the success trigger) that comes before
   every tool ``spec.directive`` requires has been called; the model sees
   the rejection as an error result and may try again.
+  It counts the rejections in a row (a successful tool call resets the
+  count) in ``GateContext.finish_rejections``, for ``RejectedFinishGate``.
 - **Directive.** A call to a tool the directive forbids is refused with an
   error result, without reaching the gateway. This steers only: from
   Phase 2 the phase token's ``deny`` claim is what enforces it.
@@ -149,6 +151,8 @@ class _Visit:
     tool_calls: int = 0
     tool_errors: int = 0
     invalid_triggers: int = 0
+    finish_rejections: int = 0
+    """Finish calls rejected in a row; a successful tool call resets it."""
     called: set[QualifiedTool] = field(default_factory=set)
     pending: list[Section] = field(default_factory=list)
 
@@ -161,6 +165,7 @@ class _Visit:
             turn=self.turns,
             tool_calls=self.tool_calls,
             triggers=spec.triggers,
+            finish_rejections=self.finish_rejections,
         )
 
     def stats(self) -> PhaseStats:
@@ -316,11 +321,15 @@ class ReferenceRuntime:
         )
         self._apply(visit, decision, gate)
         if is_finish:
-            return self._finish(visit, call)
+            rejection = self._finish(visit, call)  # returns only to reject the call
+            visit.finish_rejections += 1
+            return rejection
 
         result, tool = await self._call_or_refuse(visit, session, call)
         if result.is_error:
             visit.tool_errors += 1
+        else:
+            visit.finish_rejections = 0
         if tool is not None:
             visit.called.add(tool)
         # ``tool`` is None exactly when the call was refused here, before the gateway.
