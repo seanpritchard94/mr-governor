@@ -22,9 +22,9 @@ checked:
    and a guard that fails refuses it too (fail closed): nothing unredacted
    is ever stored. Evidence keys are not free text: they must be short
    identifiers, so they need no redaction.
-4. **G5's classifier after redaction (plan 6.5).** When a classifier is
-   configured (guard-service's G5 chain, over HTTPS), the redacted content
-   is screened for poisoning: an item that tries to steer later runs. Its
+4. **G5's classifier after redaction (plan 6.5).** The classifier
+   (guard-service's G5 chain, over HTTPS; required, with no off mode)
+   screens the redacted content for poisoning: an item that tries to steer later runs. Its
    ``Block`` refuses the write (``blocked``), its ``Redact`` replaces the
    content, and a classifier that fails refuses the write
    (``guard_unavailable``), so the outbox retries it (fail closed). The
@@ -213,11 +213,11 @@ def _triage_data(result: DecisionResult) -> JsonObject:
 
 
 class MemoryTools:
-    """The tools, over one store, one guard and, if configured, G5's classifier and one triage use.
+    """The tools, over one store, the redaction guard, G5's classifier and, if configured, triage.
 
-    Built once by the composition root. Without ``classifier`` no write is
-    screened for poisoning, as before plan 6.5; without ``triage`` every
-    redacted write is stored, as before plan 5.6.
+    Built once by the composition root. Both guards are required (a guard
+    port has no off mode); without ``triage`` every screened write is stored,
+    as before plan 5.6.
     """
 
     def __init__(
@@ -226,7 +226,7 @@ class MemoryTools:
         store: MemoryStore,
         guard: Guard,
         verifier: TokenVerifier,
-        classifier: Guard | None = None,
+        classifier: Guard,
         triage: Triage | None = None,
         monitor: Monitor | None = None,
     ) -> None:
@@ -407,9 +407,7 @@ class MemoryTools:
         return await self._screen(self._guard, "redaction guard", text, sub)
 
     async def _classify(self, text: str, sub: str, span: Span) -> tuple[str, int]:
-        """G5's classifier on the redacted content, if one is configured."""
-        if self._classifier is None:
-            return text, 0
+        """G5's classifier on the redacted content."""
         try:
             screened, changed = await self._screen(self._classifier, "G5 classifier", text, sub)
         except _Refused as refused:

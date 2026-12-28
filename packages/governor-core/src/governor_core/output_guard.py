@@ -50,7 +50,7 @@ from typing import Final
 from pydantic import NonNegativeInt, PositiveInt
 
 from governor_core.ports.guard import Allow, Block, Guard, GuardInput, GuardPoint, Redact, Verdict
-from governor_core.ports.run_store import RunStore, StoredRef, StoreTree
+from governor_core.ports.run_store import EntryNotFoundError, RunStore, StoredRef, StoreTree
 from governor_core.types.base import FrozenModel
 from governor_core.types.json import JsonObject, JsonValue
 
@@ -232,8 +232,17 @@ class OutputScreen:
         return screened, report
 
     async def reset(self, run_id: str) -> None:
-        """As a run starts: its artifacts are not cleared until its screen says so."""
-        await self._store.delete(self._cleared(run_id))
+        """As a run starts: its artifacts are not cleared until its screen says so.
+
+        Raises if an earlier clearance cannot be removed, so the run fails
+        rather than leave a stale clearance over what it writes.
+        """
+        cleared = self._cleared(run_id)
+        try:
+            await self._store.read(cleared)
+        except EntryNotFoundError:
+            return
+        await self._store.delete(cleared)
 
     async def artifacts(self, run_id: str, sub: str) -> OutputGuardReport:
         """Screen the run's artifacts that the domain names; rewrite or withhold them.

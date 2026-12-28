@@ -24,7 +24,7 @@ Error results carry a `refusal_code`: `unauthenticated`, `no_memory_scope`, `for
 | `GOVERNOR_STORE` | The `MemoryStore` adapter, for example `{"adapter": "fs", "options": {"root": "/memory"}}`. Fails open to the null store, which refuses writes. |
 | `GOVERNOR_GUARD` | The redaction guard, `{"adapter": "presidio"}` by default. Fails closed. |
 | `GOVERNOR_TOKENS` | `{"jwks_url": "https://engine:8443/.well-known/jwks.json", "issuer": "https://engine:8443", "audience": "mcp-gateway", "ca_file": ...}` |
-| `GOVERNOR_CLASSIFIER` | G5's classifier, off if unset: `{"adapter": "guard-service", "options": {"url": "https://guard-service:8443", "ca_file": ...}}`. Fails closed. |
+| `GOVERNOR_CLASSIFIER` | G5's classifier, required (the service does not start without it): `{"adapter": "guard-service", "options": {"url": "https://guard-service:8443", "ca_file": ...}}`. Fails closed. |
 | `GOVERNOR_TRIAGE` | Memory triage, off if unset: `{"sources": [...], "escalation": ..., "mode": "advisory", "calibration_dir": ...}`. Each source is `{"name", "model", "client": {"adapter": "decisions-api" or "llm-judge", "options": {...}}}`, pointed at the gateway's LLM listener (no provider key here). |
 | `GOVERNOR_MONITOR` | The span exporter (`governor.monitor`), `{"adapter": "none"}` by default; `phoenix` exports each write's `memory.remember` span and triage's `decision.memory-triage` spans. |
 | `GOVERNOR_TLS__CERTFILE`, `GOVERNOR_TLS__KEYFILE` | The service certificate. Without them it serves plain HTTP, for tests only. |

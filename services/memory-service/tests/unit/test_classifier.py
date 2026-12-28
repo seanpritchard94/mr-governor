@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx2
 import mcp_types as types
+import pytest
 
 from governor_core.composition import Resolver
 from governor_core.config import AdapterSelection
@@ -136,10 +137,12 @@ def test_a_classifier_that_fails_refuses_the_write_so_the_outbox_retries(tokens:
     assert store.items == {}
 
 
-def test_without_a_classifier_nothing_is_screened(tokens: Tokens) -> None:
-    store = InMemoryMemoryStore()
-    stored(remember(tools(tokens, store, None), tokens, POISON))
-    assert len(store.items) == 1
+def test_the_classifier_is_required(tokens: Tokens) -> None:
+    """A guard port has no off mode: the tools and the service refuse to start without one."""
+    with pytest.raises(TypeError):
+        MemoryTools(  # type: ignore[call-arg]  # the missing classifier is the point
+            store=InMemoryMemoryStore(), guard=EmailGuard(), verifier=tokens.verifier()
+        )
 
 
 # ----- the real path: guard-service's app over the guard-service adapter -------

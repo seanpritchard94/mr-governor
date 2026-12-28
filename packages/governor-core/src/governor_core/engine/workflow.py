@@ -284,6 +284,8 @@ class WorkflowEngine:
         monitor: Monitor,
         bus: EventBus,
         images: Mapping[str, ImageRef],
+        # G6 (plan 6.5): required, as every guard port is; there is no off mode.
+        output_guard: Guard,
         default_models: Mapping[str, str] | None = None,
         gateway_mcp_url: HttpUrl | None = None,
         refresh_url: HttpUrl | None = None,
@@ -293,7 +295,6 @@ class WorkflowEngine:
         # refresh_url (the engine's refresh endpoint) until the visit ends.
         engine_token_ttl: timedelta = timedelta(hours=12),
         provenance: ProvenanceRegistrar | None = None,
-        output_guard: Guard | None = None,
         clock: Callable[[], datetime] = utc_now,
         sleep: Sleep = asyncio.sleep,
     ) -> None:
@@ -342,11 +343,7 @@ class WorkflowEngine:
         self._engine_token_ttl = engine_token_ttl
         self._provenance: ProvenanceRegistrar = provenance or NoProvenance()
         # G6 (plan 6.5): the domain says what to screen, the guard decides.
-        self._outputs = (
-            OutputScreen(output_guard, run_store, domain.output_guard())
-            if output_guard is not None
-            else None
-        )
+        self._outputs = OutputScreen(output_guard, run_store, domain.output_guard())
         self._clock = clock
         self._sleep = sleep
         signal = self._profile.progress_signal
@@ -415,9 +412,8 @@ class WorkflowEngine:
 
     async def _run(self, state: _RunState, cancel: asyncio.Event) -> None:
         request = state.request
-        if self._outputs is not None:
-            # G6: a resumed run's earlier clearance does not cover what this run writes.
-            await self._outputs.reset(request.run_id)
+        # G6: a resumed run's earlier clearance does not cover what this run writes.
+        await self._outputs.reset(request.run_id)
         models = bind_models(
             self._schema, {**self._default_models, **request.models}, self._pricing
         )
@@ -949,8 +945,6 @@ class WorkflowEngine:
         screened too. The screen fails closed itself (a failed check withholds
         its item), so this never raises.
         """
-        if self._outputs is None:
-            return
         run_id = state.request.run_id
         sub = engine_subject(run_id)
         try:

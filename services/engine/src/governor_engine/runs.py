@@ -118,11 +118,8 @@ class RunManager:
         recorder: AuditRecorder,
         store: RunStoreReader,
         *,
-        screens_outputs: bool = False,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
-        # With an output guard, artifacts are served only once it cleared them.
-        self._screens_outputs = screens_outputs
         self._engine = engine
         self._recorder = recorder
         self._store = store
@@ -238,8 +235,8 @@ class RunManager:
 
         A run's artifacts are served once the output guard (G6, plan 6.5)
         has cleared them, which it does as the run ends: never while it
-        runs, and, with an output guard, only if the run's records hold the
-        clearance (a run whose screen failed, or that never ended, has none).
+        runs, and only if the run's records hold the clearance (a run whose
+        screen failed, or that never ended, has none).
         """
         _check_shared(tree)
         if tree is not StoreTree.ARTIFACTS:
@@ -249,15 +246,14 @@ class RunManager:
             raise RunBusyError(
                 f"run {run_id} is still running: its artifacts are served once it has ended"
             )
-        if self._screens_outputs:
-            try:
-                await self._store.read(
-                    StoredRef(run_id=run_id, tree=StoreTree.RECORDS, name=CLEARED_ENTRY)
-                )
-            except EntryNotFoundError:
-                raise ArtifactsNotClearedError(
-                    f"the output guard has not cleared run {run_id}'s artifacts"
-                ) from None
+        try:
+            await self._store.read(
+                StoredRef(run_id=run_id, tree=StoreTree.RECORDS, name=CLEARED_ENTRY)
+            )
+        except EntryNotFoundError:
+            raise ArtifactsNotClearedError(
+                f"the output guard has not cleared run {run_id}'s artifacts"
+            ) from None
 
     async def wait(self, run_id: str) -> RunResult:
         run = self._get(run_id)

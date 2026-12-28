@@ -93,6 +93,7 @@ from governor_testkit.engine import (
 )
 from governor_testkit.events import EventSink
 from governor_testkit.gateway import FakeGateway
+from governor_testkit.guards import AllowingGuard
 from governor_testkit.models import stub_model_catalog
 from governor_testkit.monitor import InMemoryMonitor
 from governor_testkit.stores import FakeRunStore
@@ -351,6 +352,8 @@ class Lab:
         dispatcher = GatewayDispatcher(gateway, script)
         launcher = GatewayLauncher(gateway, self.server)
         extra: dict[str, Any] = {"sleep": sleep} if sleep is not None else {}
+        # A guard is required: a test that is not about G6 passes everything, explicitly.
+        kwargs.setdefault("output_guard", AllowingGuard())
         engine = WorkflowEngine(
             domain=domain,
             dispatcher=dispatcher,
@@ -1371,10 +1374,13 @@ def test_a_run_retires_its_earlier_clearance_as_it_starts(lab: Lab) -> None:
         asyncio.run(lab.store.read(cleared))
 
 
-def test_without_an_output_guard_nothing_is_screened(lab: Lab) -> None:
-    result = run(lab, NotesPolicy(), sequence("success", "success", "success"))
-    assert result.outputs is None
+def test_every_run_is_screened_and_cleared(lab: Lab) -> None:
+    """There is no off mode: even a guard that allows everything is asked, and clears the run."""
+    guard = AllowingGuard()
+    result = run(lab, NotesPolicy(), sequence("success", "success", "success"), output_guard=guard)
     assert result.domain_outcome["notes"] == list(NotesPolicy().notes)
+    assert result.outputs is not None and result.outputs.artifacts_cleared
+    assert [i.point for i in guard.seen] == [GuardPoint.FINAL_OUTPUT] * len(NotesPolicy().notes)
 
 
 def test_g6_through_guard_service_redacts_a_leaked_key_in_the_report(lab: Lab) -> None:

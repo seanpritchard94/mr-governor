@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import ssl
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
@@ -47,7 +46,6 @@ from governor_runtime.mcp_session import open_mcp_session
 
 __all__ = ["TOOL_SESSIONS_PORT", "EngineService", "Registries", "McpSessions", "build"]
 
-_log = logging.getLogger(__name__)
 
 TOOL_SESSIONS_PORT = Port[ToolSessionFactory](name="tool_sessions", fail_mode=FailMode.CLOSED)
 """How the engine opens its tool session to the gateway. Fails closed."""
@@ -167,13 +165,13 @@ def wire(
         if settings.guard_service_url is not None
         else None
     )
-    output_guard = (
-        adapters.resolve(registries.guard, settings.output_guard)
-        if settings.output_guard is not None
-        else None
-    )
-    if output_guard is None:
-        _log.warning("No output guard is configured: runs' reports and artifacts are not screened")
+    if settings.output_guard is None:
+        # G6 (plan 6.5): every domain declares an output guard, and a guard port has no off mode.
+        raise ConfigurationError(
+            "GOVERNOR_OUTPUT_GUARD is required when a domain is configured: "
+            "the domain's output guard (G6) screens every run's report and artifacts"
+        )
+    output_guard = adapters.resolve(registries.guard, settings.output_guard)
     engine = WorkflowEngine(
         domain=domain,
         dispatcher=HttpPhaseDispatcher(client),
@@ -195,7 +193,7 @@ def wire(
         provenance=HttpProvenanceRegistrar(guard_client) if guard_client is not None else None,
         output_guard=output_guard,
     )
-    manager = RunManager(engine, bus, recorder, run_store, screens_outputs=output_guard is not None)
+    manager = RunManager(engine, bus, recorder, run_store)
 
     async def shutdown() -> None:
         try:

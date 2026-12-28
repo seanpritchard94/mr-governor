@@ -61,17 +61,13 @@ class FakeEngine:
         return RunResult(run_id=run_id, termination_reason=reason, started_at=NOW, finished_at=NOW)
 
 
-def _service(
-    *, screens_outputs: bool = False
-) -> tuple[FakeEngine, InMemoryRunStore, httpx2.AsyncClient]:
+def _service() -> tuple[FakeEngine, InMemoryRunStore, httpx2.AsyncClient]:
     bus = EventBus()
     store = InMemoryRunStore()
     recorder = AuditRecorder(store)
     recorder.attach(bus)
     engine = FakeEngine(bus)
-    manager = RunManager(
-        engine, bus, recorder, store, screens_outputs=screens_outputs, clock=lambda: NOW
-    )
+    manager = RunManager(engine, bus, recorder, store, clock=lambda: NOW)
     client = httpx2.AsyncClient(
         transport=httpx2.ASGITransport(app=build_app(manager)), base_url="http://engine.invalid"
     )
@@ -235,6 +231,10 @@ def test_a_runs_records_and_artifacts_are_served_from_the_store() -> None:
             StoredRef(run_id="run-1", tree=StoreTree.CHECKPOINTS, name="phase_0_A/visit_0.pkl"),
             b"pickle",
         )
+        # The engine's output guard cleared them as the run ended (G6, plan 6.5).
+        await store.write(
+            StoredRef(run_id="run-1", tree=StoreTree.RECORDS, name=CLEARED_ENTRY), b"{}"
+        )
         records = await client.get("/runs/run-1/files/records")
         assert records.status_code == 200
         assert AUDIT_ENTRY in records.json()["names"]
@@ -285,6 +285,10 @@ def test_withheld_output_and_a_running_runs_artifacts_are_not_served() -> None:
             if (await client.get("/runs/run-1")).json()["status"] == "finished":
                 break
             await asyncio.sleep(0)
+        # Finished, but not cleared (this fake engine has no output guard): still refused.
+        assert (await client.get("/runs/run-1/files/artifacts/report.md")).status_code == 409
+        cleared = StoredRef(run_id="run-1", tree=StoreTree.RECORDS, name=CLEARED_ENTRY)
+        await store.write(cleared, b"{}")
         assert (await client.get("/runs/run-1/files/artifacts/report.md")).content == b"draft"
         for name in ("withheld/domain_outcome.json", "withheld/artifacts/leak.md"):
             await store.write(StoredRef(run_id="run-1", tree=StoreTree.RECORDS, name=name), b"x")
@@ -300,7 +304,7 @@ def test_with_an_output_guard_only_cleared_artifacts_are_served() -> None:
     """A run that never ended, or whose screen failed, has no clearance: nothing is served."""
 
     async def scenario() -> None:
-        _, store, client = _service(screens_outputs=True)
+        _, store, client = _service()
         artifact = StoredRef(run_id="old-run", tree=StoreTree.ARTIFACTS, name="report.md")
         await store.write(artifact, b"unscreened")
         refused = await client.get("/runs/old-run/files/artifacts/report.md")

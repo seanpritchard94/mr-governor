@@ -14,7 +14,7 @@
   fetch a run's results (plan 1.7). ``GET /runs/{run_id}/files/{tree}/{name}``
   returns one entry's bytes. Checkpoints are never served, nor the records
   the output guard withheld (``withheld/``, plan 6.5), nor a running run's
-  artifacts, nor, with an output guard, artifacts it has not cleared
+  artifacts, nor artifacts the output guard has not cleared
   (``409``: the output guard screens them as the run ends).
   ``400`` for a bad run id, tree or name; ``404`` for a missing entry.
 - ``GET /.well-known/jwks.json``: the public keys the gateway verifies

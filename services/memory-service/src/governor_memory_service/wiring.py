@@ -2,8 +2,8 @@
 
 It resolves the ``MemoryStore`` (fail open: a store that cannot start
 becomes the null store, which recalls nothing and refuses writes, so the
-engine's outbox keeps every item), the redaction ``Guard`` and, when one is
-configured, G5's classifier ``Guard`` (both fail closed: a guard that cannot
+engine's outbox keeps every item), the redaction ``Guard`` and G5's
+classifier ``Guard`` (both required and fail closed: a guard that cannot
 start stops the service), and the ``Monitor`` (fail open), builds memory
 triage's ``DecisionUse`` when it is configured (its calibration gate runs
 here, so a source without a fitting record stops start-up), and builds the
@@ -36,11 +36,7 @@ __all__ = ["wire"]
 def wire(settings: MemoryServiceSettings, adapters: Resolver) -> Starlette:
     store = adapters.resolve(Registry(MEMORY_PORT), settings.store)
     guard = adapters.resolve(Registry(GUARD_PORT), settings.guard)
-    classifier = (
-        adapters.resolve(Registry(GUARD_PORT), settings.classifier)
-        if settings.classifier is not None
-        else None
-    )
+    classifier = adapters.resolve(Registry(GUARD_PORT), settings.classifier)
     monitor = adapters.resolve(Registry(MONITOR_PORT), settings.monitor)
     triage = (
         build_triage(settings.triage, adapters, Registry(DECISIONS_PORT), monitor)
