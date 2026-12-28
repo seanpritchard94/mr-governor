@@ -415,7 +415,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 
 **5.1 Decisions API adapter** (M)
 - A `decisions-api` adapter that calls the LLM gateway's `/v1/decisions` route, with tight timeouts and a circuit breaker.
-- `Refused` covers both a refusal from the API and agentgateway's 502 on a refused translation.
+- `Refused` covers a refusal answer inside a 200. agentgateway's 502 on an untranslatable answer (`text/plain`, `failed to process LLM response`) is a failure, as are upstream errors, which pass through with their own status; the full mapping is in [decision 0004](../decisions/0004-spike-s4-decision-model.md). Guard-path timeout: 1 s (measured p99 about 250 ms).
 
 **5.2 LLM judge and fallback chain** (S)
 - A `decisions-llm-judge` adapter that uses structured output on any chat model.

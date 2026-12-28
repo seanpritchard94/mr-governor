@@ -8,8 +8,10 @@ secret, and a low one otherwise.
 
 Routes (POST):
     .../decisions with "input"   OpenAI Decisions shape, as agentgateway serves it.
-                                 A refusal is a 502 for the whole request, which
-                                 is how agentgateway reports a refused translation.
+                                 A refusal is a text/plain 502 for the whole
+                                 request ("failed to process LLM response"), as
+                                 agentgateway v1.8.1 answers when it cannot
+                                 translate an upstream answer (decision 0004).
     any other body               SystemOne-style shape (state plus a question
                                  map). A refusal is a per-question "refusal"
                                  answer, as OpenRouter returns it.
@@ -61,9 +63,11 @@ class _Handler(BaseHTTPRequestHandler):
         return  # keep the latency script's output readable
 
     def _send(self, status: int, payload: dict[str, Any]) -> None:
-        data = json.dumps(payload).encode()
+        self._send_bytes(status, json.dumps(payload).encode(), "application/json")
+
+    def _send_bytes(self, status: int, data: bytes, content_type: str) -> None:
         self.send_response(status)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -98,7 +102,7 @@ class _Handler(BaseHTTPRequestHandler):
             if isinstance(scored, str):
                 self._send(400, {"error": {"message": scored}})
             elif refuse:
-                self._send(502, {"error": {"message": "fake refused translation"}})
+                self._send_bytes(502, b"failed to process LLM response", "text/plain")
             else:
                 answers = [
                     {"type": "predicate", "name": name, "probability": p}
