@@ -181,8 +181,16 @@ def _all_spans(pages: int = 50) -> list[Json]:
 
 def _run_id(prefix: str) -> str:
     """A unique run id as long as the core allows (128 characters), so the stack
-    proves a launched tool server's alias fits DNS for any run id (review queue, 1.8)."""
-    return f"{prefix}-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}-".ljust(128, "x")
+    proves a launched tool server's alias fits DNS for any run id (review queue, 1.8).
+
+    The time and process id are spelled in letters (0 is a, 9 is j): memory
+    content that names the run is redacted by Presidio first, which reads some
+    digit runs as identifiers (a timestamp and pid once matched ``UK_NHS``)."""
+    stamp = f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}".translate(_DIGIT_LETTERS)
+    return f"{prefix}-{stamp}-".ljust(128, "x")
+
+
+_DIGIT_LETTERS = str.maketrans("0123456789", "abcdefghij")
 
 
 def test_every_service_is_healthy() -> None:
