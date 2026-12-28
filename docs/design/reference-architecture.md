@@ -279,7 +279,7 @@ Jev and decision models from several other vendors serve this API. agentgateway 
 **Design**
 
 - **Port.** `DecisionClient.decide(input, questions) -> answers`, in mr-governor's own types: `Predicate`, `Choice` and `Score` questions; `Probability`, `Distribution` and `Refused` answers. A call that gets no answers raises `DecisionRequestError` (the request or configuration is wrong; it does not trip the breaker) or `DecisionUnavailableError` (the dependency could not answer; it trips the breaker and takes the fallback) ([decision 0015](../decisions/0015-decisions-api-adapter.md)). Adapters:
-  - `DecisionsApiClient` calls the Decisions API through the LLM gateway. Which model answers (Jev, or another vendor's decision model) is a configuration binding, in the same way that chat models are bound to tiers. A second binding, `jev-1.14.0`, takes only a catalog entry, a gateway route and its own calibration records ([decision 0025](../decisions/0025-second-decision-binding.md)).
+  - `DecisionsApiClient` calls the Decisions API through the LLM gateway. Which model answers (Jev, or another vendor's decision model) is a configuration binding, in the same way that chat models are bound to tiers. A second binding, `jev-1.14.0`, takes only a catalog entry, a gateway route and its own calibration records ([decision 0025](../decisions/0025-second-decision-binding.md)); a second vendor's, Google's Gemini Decision 2 through OpenRouter, takes the same plus the `decisions-keys` adapter in its selection, because it takes no dot in a question key ([decision 0032](../decisions/0032-second-vendor-decision-model.md)).
   - `LlmJudgeDecisionClient` emulates a decision with any chat model and structured output. It is slower and more expensive, but it works with every gateway and provider, and it is the fallback when no decision model is available.
   - `StubDecisionClient` returns scripted answers for tests.
 - **Questions are data.** Each question has a name, a type, instructions, its choices or levels, and a version. Generic questions live in the core and domain questions in the domain pack (named `<domain>.<question>`, served by `DomainPack.questions()`). They are versioned and reviewed like prompts: each version's content is pinned by a digest in its catalog file, so a change needs a new version and cannot silently inherit the old one's calibration (`governor_core.questions`).
@@ -493,7 +493,7 @@ mr-governor/
   adapters/
     monitor-phoenix/  llm-anthropic/  llm-openai/  runtime-pydantic-ai/
     memory-mem0/  memory-zep/  guard-presidio/  guard-promptguard/  guard-bedrock/
-    decisions-api/  decisions-llm-judge/
+    decisions-api/  decisions-llm-judge/  decisions-keys/
     gateway-agentgateway/   # PolicyCompiler (lifecycle roles to agentgateway CEL) and CallLog
     identity-local/         # engine-local signing key and JWKS
     launcher-docker/        # ToolServerLauncher over the Docker Engine API

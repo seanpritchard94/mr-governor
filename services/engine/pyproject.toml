@@ -17,6 +17,7 @@ dependencies = [
     # The decision adapters serve the advisory transition check (plan 5.5);
     # the judge builds its chat model through llm-anthropic.
     "governor-decisions-api",
+    "governor-decisions-keys",
     "governor-decisions-llm-judge",
     "governor-llm-anthropic",
     "governor-identity-local",
@@ -38,6 +39,7 @@ governor-gateway-agentgateway = { workspace = true }
 governor-core = { workspace = true }
 governor-data-science = { workspace = true }
 governor-decisions-api = { workspace = true }
+governor-decisions-keys = { workspace = true }
 governor-decisions-llm-judge = { workspace = true }
 governor-example = { workspace = true }
 governor-identity-local = { workspace = true }

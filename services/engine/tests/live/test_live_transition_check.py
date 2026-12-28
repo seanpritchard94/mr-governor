@@ -1,4 +1,4 @@
-"""The transition check on a live Jev and Haiku 5.5, inside a real example run (paid, on demand).
+"""The transition check on a live decision model and Haiku 5.5, inside a real example run (paid, on demand).
 
 Skipped unless ``MRG_TRANSITION_LIVE_URL`` is set to a loopback agentgateway
 LLM listener that routes ``jev-1.16.0`` to TypeSafe and ``claude-*`` to
@@ -23,8 +23,11 @@ flag beyond printing them: the records are provisional (plan 5.4).
 It runs once per binding (plan 5.7, decision record 0025): the core's
 ``jev-1.16.0``, and the second binding ``jev-1.14.0``, which differs only in
 configuration (the model, the deployment catalog and the calibration
-directory under ``infra/decisions``). The second needs a gateway that also
-routes ``jev-1.14.0`` (``infra/decisions/gateway.yaml``).
+directory under ``infra/decisions``), and once on a second vendor's model,
+Google's ``gemini-decision-2`` through OpenRouter (decision record 0032),
+which also wraps the ``decisions-api`` adapter in ``decisions-keys``. The
+second and third need a gateway that also routes ``jev-1.14.0`` and
+``gemini-decision-2`` (``infra/decisions/gateway.yaml``).
 """
 
 from __future__ import annotations
@@ -77,6 +80,7 @@ FACTS = ("The moon pulls the sea.", "Tides come twice a day.")
 OPTIONS = LaunchOptions(topic="Tides", facts=FACTS)
 IMAGE = ImageRef(repository="mr-governor/example", digest="sha256:" + "e" * 64)
 SECOND = Path(__file__).resolve().parents[4] / "infra" / "decisions"
+SECOND_VENDOR = "gemini-decision-2"
 
 
 def _settings(binding: str) -> TransitionCheckSettings:
@@ -98,17 +102,17 @@ def _settings(binding: str) -> TransitionCheckSettings:
             },
         },
     }
+    client: dict[str, Any] = {
+        "adapter": "decisions-api",
+        "options": {"base_url": URL, "timeout_seconds": 10, **catalog},
+    }
+    if binding == SECOND_VENDOR:
+        # Google's model takes no dot in a question key (decision record 0032).
+        client = {"adapter": "decisions-keys", "options": {"client": client}}
     return TransitionCheckSettings.model_validate(
         {
             "sources": [
-                {
-                    "name": "decisions-api",
-                    "model": binding,
-                    "client": {
-                        "adapter": "decisions-api",
-                        "options": {"base_url": URL, "timeout_seconds": 10, **catalog},
-                    },
-                },
+                {"name": "decisions-api", "model": binding, "client": client},
                 judge,
             ],
             "escalation": judge,
@@ -145,7 +149,7 @@ def _script() -> list[Any]:
     ]
 
 
-@pytest.mark.parametrize("binding", ["jev-1.16.0", "jev-1.14.0"])
+@pytest.mark.parametrize("binding", ["jev-1.16.0", "jev-1.14.0", SECOND_VENDOR])
 def test_every_phase_span_carries_a_live_transition_check(binding: str) -> None:
     pack = ExamplePack()
     lifecycle = pack.lifecycle()

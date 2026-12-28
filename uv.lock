@@ -16,6 +16,7 @@ members = [
     "governor-core",
     "governor-data-science",
     "governor-decisions-api",
+    "governor-decisions-keys",
     "governor-decisions-llm-judge",
     "governor-ds-tools",
     "governor-engine",
@@ -996,6 +997,33 @@ requires-dist = [
 dev = [{ name = "governor-testkit", editable = "packages/governor-testkit" }]
 
 [[package]]
+name = "governor-decisions-keys"
+version = "0.1.0"
+source = { editable = "adapters/decisions-keys" }
+dependencies = [
+    { name = "governor-core" },
+    { name = "pydantic" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "governor-decisions-api" },
+    { name = "governor-testkit" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "governor-core", editable = "packages/governor-core" },
+    { name = "pydantic", specifier = ">=2.14.4" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "governor-decisions-api", editable = "adapters/decisions-api" },
+    { name = "governor-testkit", editable = "packages/governor-testkit" },
+]
+
+[[package]]
 name = "governor-decisions-llm-judge"
 version = "0.1.0"
 source = { editable = "adapters/decisions-llm-judge" }
@@ -1118,6 +1146,7 @@ dependencies = [
     { name = "governor-core" },
     { name = "governor-data-science" },
     { name = "governor-decisions-api" },
+    { name = "governor-decisions-keys" },
     { name = "governor-decisions-llm-judge" },
     { name = "governor-example" },
     { name = "governor-gateway-agentgateway" },
@@ -1144,6 +1173,7 @@ requires-dist = [
     { name = "governor-core", editable = "packages/governor-core" },
     { name = "governor-data-science", editable = "domains/data-science" },
     { name = "governor-decisions-api", editable = "adapters/decisions-api" },
+    { name = "governor-decisions-keys", editable = "adapters/decisions-keys" },
     { name = "governor-decisions-llm-judge", editable = "adapters/decisions-llm-judge" },
     { name = "governor-example", editable = "domains/example" },
     { name = "governor-gateway-agentgateway", editable = "adapters/gateway-agentgateway" },
@@ -1421,6 +1451,7 @@ dependencies = [
     { name = "governor-core" },
     { name = "governor-data-science" },
     { name = "governor-decisions-api" },
+    { name = "governor-decisions-keys" },
     { name = "governor-decisions-llm-judge" },
     { name = "governor-example" },
     { name = "governor-gateway-agentgateway" },
@@ -1445,6 +1476,7 @@ requires-dist = [
     { name = "governor-core", editable = "packages/governor-core" },
     { name = "governor-data-science", editable = "domains/data-science" },
     { name = "governor-decisions-api", editable = "adapters/decisions-api" },
+    { name = "governor-decisions-keys", editable = "adapters/decisions-keys" },
     { name = "governor-decisions-llm-judge", editable = "adapters/decisions-llm-judge" },
     { name = "governor-example", editable = "domains/example" },
     { name = "governor-gateway-agentgateway", editable = "adapters/gateway-agentgateway" },
