@@ -31,7 +31,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
-from contextlib import AbstractAsyncContextManager, AsyncExitStack
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, suppress
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
@@ -822,7 +822,7 @@ class WorkflowEngine:
             end = _phase_end(end_context, override)
             signal = self._profile.progress_signal
             score = signal.score(events) if signal is not None else None
-            await self._check_transition(span, end_context, end, inbound)
+            await self._check_transition(span, end_context, end, inbound, cancel)
             self._record_phase_end(span, end_context, end, inbound, role)
         record = VisitRecord(
             phase=phase,
@@ -919,11 +919,14 @@ class WorkflowEngine:
         context: PhaseEndContext,
         end: PhaseEnd,
         inbound: BacktrackDirective | None,
+        cancel: asyncio.Event,
     ) -> None:
         """Ask the transition check (plan 5.5) and flag the phase span. Never fails the run.
 
         Advisory: the verdict goes on the span and nowhere else, so nothing
-        the check says can change the run's path.
+        the check says can change the run's path. A cancel of the run cancels
+        the check too (the span records ``cancelled``), so a slow decision
+        source never holds up a cancel; the next step then stops the run.
         """
         check = self._transition_check
         if check is None:
@@ -945,8 +948,23 @@ class WorkflowEngine:
             exited_by=outcome.exited_by,
             declared=declared,
         )
+        asking = asyncio.ensure_future(check.check(visit))
+        cancelled = asyncio.ensure_future(cancel.wait())
+        waits: set[asyncio.Future[object]] = {asking, cancelled}  # type: ignore[arg-type]  # mixed result types
         try:
-            verdict = await check.check(visit)
+            await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            cancelled.cancel()
+            if not asking.done():
+                asking.cancel()
+        if not asking.done() or asking.cancelled():
+            # The run's cancel won: let the check unwind before the visit ends.
+            with suppress(asyncio.CancelledError, Exception):
+                await asking
+            span.set_attributes({PhaseAttr.TRANSITION_CHECK: "cancelled"})
+            return
+        try:
+            verdict = asking.result()
         except Exception as exc:
             _log.warning(
                 "The transition check failed for phase %s visit %d",

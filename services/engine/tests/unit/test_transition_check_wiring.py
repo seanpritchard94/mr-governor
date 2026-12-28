@@ -138,10 +138,13 @@ def test_client_options_cannot_name_another_model() -> None:
         world.build({"sources": [mismatched]})
 
 
-def test_one_name_cannot_mean_two_models() -> None:
+def test_one_name_cannot_mean_two_configurations() -> None:
     world = World()
-    with pytest.raises(ConfigurationError, match="two models"):
+    with pytest.raises(ConfigurationError, match="twice, differently"):
         world.build({"sources": [JEV], "escalation": {**JEV, "model": "claude-haiku-5-5"}})
+    other_options = {**JUDGE, "client": {"adapter": "scripted-judge", "options": {"x": 1}}}
+    with pytest.raises(ConfigurationError, match="twice, differently"):
+        world.build({"sources": [JEV, JUDGE], "escalation": other_options})
 
 
 def _ds_record(model: str) -> CalibrationRecord:

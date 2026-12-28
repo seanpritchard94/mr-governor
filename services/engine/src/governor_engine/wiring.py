@@ -212,14 +212,18 @@ def build_transition_check(
     runs here, so a source without a record for its question stops start-up.
     """
     built: dict[str, DecisionSource] = {}
+    configured: dict[str, DecisionSourceSettings] = {}
     wanted = [*settings.sources, *([settings.escalation] if settings.escalation else [])]
     for source in wanted:
-        known = built.get(source.name)
+        known = configured.get(source.name)
         if known is None:
+            configured[source.name] = source
             built[source.name] = _decision_source(source, adapters, registry, monitor)
-        elif known.model != source.model:
+        elif known != source:
+            # One name is one client: a second, different configuration would
+            # be dropped without a word, so it stops start-up instead.
             raise ConfigurationError(
-                f"decision source {source.name!r} is configured with two models"
+                f"decision source {source.name!r} is configured twice, differently"
             )
     sources = [built[s.name] for s in settings.sources]
     if len({s.name for s in sources}) != len(sources):

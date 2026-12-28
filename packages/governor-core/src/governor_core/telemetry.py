@@ -149,7 +149,8 @@ class PhaseAttr:
 
     # The transition check (plan 5.5): advisory, it flags and blocks nothing.
     TRANSITION_CHECK: Final = "governor.phase.transition_check"
-    """``proceed``, ``flag`` or ``error`` (the check raised; the run went on)."""
+    """``proceed``, ``flag``, ``error`` (the check raised; the run went on) or ``cancelled``
+    (the run was cancelled while the check asked)."""
     TRANSITION_CHECK_FLAGS: Final = "governor.phase.transition_check.flags"
     """The uses that flagged (``transition-check``, ``transition-check.directive``)."""
     TRANSITION_CHECK_ERROR: Final = "governor.phase.transition_check.error"

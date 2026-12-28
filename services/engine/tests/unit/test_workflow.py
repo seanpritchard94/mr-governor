@@ -1317,3 +1317,26 @@ def test_an_unavailable_decision_model_accepts_and_flags(lab: Lab) -> None:
 def test_phase_briefs_must_name_declared_phases(lab: Lab) -> None:
     with pytest.raises(ConfigurationError, match="Nowhere"):
         lab.engine(LabPolicy(), sequence(), phase_briefs={"Nowhere": PhaseBrief("x", "y")})
+
+
+def test_a_cancel_does_not_wait_for_a_slow_transition_check(lab: Lab) -> None:
+    cancel = asyncio.Event()
+    stopped: list[bool] = []
+
+    class Slow:
+        async def check(self, visit: TransitionVisit) -> TransitionVerdict:
+            cancel.set()  # the user cancels while the check is asking
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                stopped.append(True)
+                raise
+            raise AssertionError("never answers")
+
+    engine, _, _ = lab.engine(LabPolicy(), sequence("success", "success"), transition_check=Slow())
+    result = asyncio.run(engine.run(RunRequest(run_id="run-1"), cancel))
+
+    assert result.termination_reason == CANCELLED
+    assert stopped == [True]
+    [span] = lab.monitor.by_kind(SpanKind.PHASE)
+    assert span.attributes[PhaseAttr.TRANSITION_CHECK] == "cancelled"

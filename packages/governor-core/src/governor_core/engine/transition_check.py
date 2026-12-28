@@ -34,9 +34,12 @@ read it as they read the labelled sets:
     Reasoning: ...
     Transition signalled: below_threshold -> FeatureEngineering
 
-The tool log is the visit's own events, clipped as the phase span's is (the
-newest :data:`MAX_TOOL_LINES` calls, each preview already clipped by the
-event), so the decision model sees an excerpt, not a transcript. The
+The tool log is the visit's own events, clipped as the phase span's tool log
+is (the newest :data:`MAX_TOOL_LINES` calls, the span's own cap, each preview
+clipped by :func:`~governor_core.events.preview`), so the decision model sees
+an excerpt, not a transcript. Tools keep their qualified ``target/tool``
+names, where the labelled sets wrote bare names: a phase may call two
+targets, and the name costs the model nothing to read. The
 transition is the one that takes effect, after any domain override; an
 override or a budget-exhausted ending is stated in a ``Note:`` line, so the
 model judges the transition the run actually takes. Every part of the text
@@ -46,6 +49,7 @@ check only flags, so nothing steers on it.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -60,8 +64,9 @@ from governor_core.decisions.policy import (
 )
 from governor_core.decisions.use import DecisionResult, DecisionUse
 from governor_core.engine.profile import PhaseBrief
-from governor_core.events import ToolCalled
+from governor_core.events import ToolCalled, preview
 from governor_core.ports.decisions import DecisionInput
+from governor_core.telemetry import TOOL_LOG_MAX_ENTRIES
 from governor_core.types.base import FrozenModel
 from governor_core.types.directives import BacktrackDirective
 from governor_core.types.json import JsonValue
@@ -87,8 +92,8 @@ DIRECTIVE_USE: Final = "transition-check.directive"
 JUSTIFIED_QUESTION: Final = "transition.justified@v1"
 DIRECTIVE_QUESTION: Final = "transition.directive-applied@v1"
 
-MAX_TOOL_LINES: Final = 30
-"""The newest tool calls the input lists. Older ones are counted, not shown."""
+MAX_TOOL_LINES: Final = TOOL_LOG_MAX_ENTRIES
+"""The newest tool calls the input lists, as the phase span's tool log. Older ones are counted, not shown."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,10 +198,13 @@ class DecisionTransitionCheck:
 
     async def check(self, visit: TransitionVisit) -> TransitionVerdict:
         text = DecisionInput(text=transition_check_text(visit))
-        justified = await self._justified.decide(text)
-        applied: DecisionResult | None = None
-        if visit.inbound is not None and self._directive_applied is not None:
-            applied = await self._directive_applied.decide(text)
+        directive = self._directive_applied if visit.inbound is not None else None
+        if directive is None:
+            return TransitionVerdict(justified=await self._justified.decide(text))
+        # The two uses are independent: asked together, a slow source costs one wait, not two.
+        justified, applied = await asyncio.gather(
+            self._justified.decide(text), directive.decide(text)
+        )
         return TransitionVerdict(justified=justified, directive_applied=applied)
 
 
@@ -244,7 +252,7 @@ def _tool_lines(events: Sequence[ToolCalled]) -> list[str]:
 def _call(event: ToolCalled) -> str:
     result = event.result_preview
     if not result and event.structured_content is not None:
-        result = json.dumps(event.structured_content, sort_keys=True)[:300]
+        result = preview(json.dumps(event.structured_content, sort_keys=True))
     result = _one_line(result) or "(no output)"
     if event.is_error:
         result = f"error: {result}"
