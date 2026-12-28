@@ -20,6 +20,7 @@ root_packages =
     governor_mrg_cli
     governor_runstore_fs
     governor_runtime
+    governor_runtime_pydantic_ai
     governor_testkit
 
 [importlinter:contract:core-is-independent]
@@ -48,6 +49,7 @@ forbidden_modules =
     governor_mrg_cli
     governor_runstore_fs
     governor_runtime
+    governor_runtime_pydantic_ai
     governor_testkit
 
 [importlinter:contract:only-tests-import-testkit]
@@ -71,6 +73,7 @@ source_modules =
     governor_llm_anthropic
     governor_monitor_phoenix
     governor_runstore_fs
+    governor_runtime_pydantic_ai
 forbidden_modules =
     governor_agent_worker
     governor_data_science
@@ -87,4 +90,5 @@ forbidden_modules =
     governor_mrg_cli
     governor_runstore_fs
     governor_runtime
+    governor_runtime_pydantic_ai
     governor_testkit

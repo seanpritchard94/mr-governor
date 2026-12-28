@@ -1,4 +1,4 @@
-# 0016. The LLM judge and the decision fallback chain
+# 0017. The LLM judge and the decision fallback chain
 
 **Status:** Accepted · **Date:** 2026-12-28 · **Subphase:** 5.2 · **Builds on:** [0015](0015-decisions-api-adapter.md)
 
