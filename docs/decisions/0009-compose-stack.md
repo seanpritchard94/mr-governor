@@ -17,7 +17,7 @@ Plan 1.7 brings the whole system up from one compose file: a development CA, age
 5. **The gateway's config is seeded, in place, on every `up`,** with a fresh `config.session.key`, into a writable volume (review queue, spikes S1 and S2, item 9). Registrations from an earlier stack are dropped with it.
 6. **The engine's run API serves a run's records and artifacts** (`GET /runs/{run_id}/files/{records|artifacts}[/{name}]`), read from the run store, so `mrg results` can fetch them without a host mount. Checkpoints are never served.
 7. **Approved images are the ones just built.** `make stack-up` builds every image, then sets the engine's `images` from `docker image inspect --format '{{.Id}}'` (1.9 item 5). Plain `docker compose up` refuses to start without them.
-8. **Four networks** as a first cut of 2.5: `control` (engine, worker, gateway), `tools` (gateway and launched tool servers), `provider` (gateway and mock) and `telemetry` (Phoenix, engine, worker). Not enforced yet: the gateway's admin API listens on `control`, which the worker can reach. **Replaced in 2.5** ([record 0011](0011-network-isolation.md)): one network per launch instead of `tools`, the listeners bound to the gateway's control address, and the admin API on a Unix socket.
+8. **Four networks** as a first cut of 2.5: `control` (engine, worker, gateway), `tools` (gateway and launched tool servers), `provider` (gateway and mock) and `telemetry` (Phoenix, engine, worker). Not enforced yet: the gateway's admin API listens on `control`, which the worker can reach. **Replaced in 2.5** ([record 0012](0012-network-isolation.md)): one network per launch instead of `tools`, the listeners bound to the gateway's control address, and the admin API on a Unix socket.
 
 ## Consequences
 

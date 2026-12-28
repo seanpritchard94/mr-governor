@@ -1,4 +1,4 @@
-# 0011: Network isolation in the compose stack
+# 0012: Network isolation in the compose stack
 
 Status: accepted (subphase 2.5), 2026-12-27. Decided without a human in the loop; see the review queue, Phase 2.5.
 

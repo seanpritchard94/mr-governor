@@ -11,7 +11,9 @@ API (wire models in `governor_core.phase_runs`):
 
 Each visit runs the core's generic gates (`governor_core.gates`), exiting with the phase's budget-exhausted trigger, then the domain pack's `phase_gates()`. At startup the worker refuses a runtime that cannot honour the gates.
 
-Settings (`GOVERNOR_` variables): `GOVERNOR_MODEL` (an adapter selection; the image defaults it to the Anthropic adapter at `https://agentgateway:8443`), `GOVERNOR_DOMAIN`, `GOVERNOR_TLS__CERTFILE` and `GOVERNOR_TLS__KEYFILE` (HTTPS; without them it serves plain HTTP, for tests only), `GOVERNOR_GATEWAY_CA_BUNDLE`, `GOVERNOR_PORT`, `GOVERNOR_MAX_TOKENS`.
+Settings (`GOVERNOR_` variables): `GOVERNOR_MODEL` (an adapter selection; the image defaults it to the Anthropic adapter at `https://agentgateway:8443`), `GOVERNOR_DOMAIN`, `GOVERNOR_TLS__CERTFILE` and `GOVERNOR_TLS__KEYFILE` (HTTPS; without them it serves plain HTTP, for tests only), `GOVERNOR_GATEWAY_CA_BUNDLE`, `GOVERNOR_ENGINE_CA_BUNDLE` (for the engine's refresh endpoint; the gateway's bundle if unset), `GOVERNOR_PORT`, `GOVERNOR_MAX_TOKENS`.
+
+When a visit's spec names a `refresh_url`, the worker renews the phase token through the engine once half its lifetime has passed (`governor_runtime.token_refresh.RefreshingBearer`), and stops asking once the engine refuses (decision record 0011). Whether a token is renewed is the engine's decision, not the worker's.
 
 Build and check the image from the repository root:
 

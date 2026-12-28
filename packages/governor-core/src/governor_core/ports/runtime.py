@@ -69,6 +69,11 @@ class PhaseSpec(BaseModel):
     ``span_context`` is the engine phase span's context
     (:meth:`~governor_core.ports.monitor.Monitor.inject`). ``finish_tool`` is
     the schema of ``signal_transition``.
+
+    ``token`` is the visit's phase token, valid until ``token_expires_at``.
+    A worker renews it by posting it, as a bearer token, to ``refresh_url``
+    (the engine's refresh endpoint) before then; without a ``refresh_url``
+    the token is not renewable.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -80,6 +85,8 @@ class PhaseSpec(BaseModel):
     messages: tuple[Message, ...] = ()
     mcp_url: HttpUrl
     token: SecretStr
+    token_expires_at: AwareDatetime | None = None
+    refresh_url: HttpUrl | None = None
     model_tier: str = Field(pattern=r"^[a-z][a-z0-9_-]*$")
     model: str = Field(min_length=1)
     budgets: Budgets = Budgets()

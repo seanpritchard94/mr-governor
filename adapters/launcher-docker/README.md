@@ -2,7 +2,7 @@
 
 The `ToolServerLauncher` port (architecture 7.1; plan 1.9; [decision record 0007](../../docs/decisions/0007-run-store-layout-and-launcher.md)) on the Docker Engine API. Entry point `governor.tool_server_launcher: docker`.
 
-`launch` starts the run's tool server as its own container, `mrg-<target>-<run_id>`, on a bridge network of its own, named as the container and internal by default, which the gateway container (`network.gateway_container`) is attached to and nothing else joins (plan 2.5, [decision record 0011](../../docs/decisions/0011-network-isolation.md)):
+`launch` starts the run's tool server as its own container, `mrg-<target>-<run_id>`, on a bridge network of its own, named as the container and internal by default, which the gateway container (`network.gateway_container`) is attached to and nothing else joins (plan 2.5, [decision record 0012](../../docs/decisions/0012-network-isolation.md)):
 
 1. from the image pinned by digest (a repo digest, or a local build's image id), which the daemon must already hold: it never pulls and never starts a tag;
 2. with the launch options as `MRG_LAUNCH_OPTIONS` (JSON), plus `MRG_RUN_ID`, `MRG_TARGET` and `MRG_RUN_STORE_ROOT`, the static `env` and `mounts` from its options, and the run store mounts: `results/` and `checkpoints/` read-only, the run's own subdirectories read-write, never `runs/`;

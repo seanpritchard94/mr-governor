@@ -18,7 +18,10 @@
 #    are dropped with it;
 # 5. prepares the admin API's socket directory: the gateway's (65532), with
 #    the engine's group (10001) inherited by the socket (setgid), and nothing
-#    for anyone else.
+#    for anyone else;
+# 6. prepares the engine's signing-key volume (identity-local, plan 2.1),
+#    owned by the engine's user and closed to everyone else. Keys persist
+#    across `up`s, so tokens and the JWKS survive an engine restart.
 set -eu
 
 /seed/certs/generate.sh /certs /host-ca
@@ -50,4 +53,7 @@ chmod 600 /gateway/config.yaml
 mkdir -p /gateway-admin
 chown 65532:10001 /gateway-admin
 chmod 2770 /gateway-admin
+mkdir -p /engine-keys
+chown 10001:10001 /engine-keys
+chmod 700 /engine-keys
 echo "init: ready"
