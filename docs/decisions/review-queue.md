@@ -904,3 +904,4 @@ Context: the repository is private, so Actions minutes are billed. About two day
    - the OpenAI-wire compose step (#30) and the compose logs `env` changes (#47, #49, #61) go in `compose.yml`;
    - additions to the policy inputs go in `policy.yml`'s `paths`.
 7. **Not verified on GitHub.** Actions is blocked, so these workflows have only been parsed locally. Check the first runs after billing is fixed: a pull request with no image or policy input should start only `CI` (and `Compose` if labelled).
+8. **The compose job frees disk before it builds** (2026-12-28, after #68 merged): main's first Compose run with 6.4's images failed with "No space left on device" in the example run's build. `compose.yml` and `live.yml` now remove preinstalled toolchains no step uses (.NET, Android, GHC, CodeQL, Swift, PowerShell) and prune the runner's preloaded images. Decided by the merge steward without a person; the alternative, a larger runner, is billed at a higher rate.
