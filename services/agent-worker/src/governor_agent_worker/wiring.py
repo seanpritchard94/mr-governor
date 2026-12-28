@@ -34,6 +34,7 @@ from governor_core.ports.runtime import AgentRuntime, PhaseSpec
 from governor_core.ports.tools import TOOL_SESSION_PORT, ToolSession
 from governor_core.registry import Registry
 from governor_core.telemetry import PHASE, RUN_ID, PhaseAttr
+from governor_gateway_agentgateway import AGENTGATEWAY_DENIALS
 from governor_runtime.mcp_session import open_mcp_session
 from governor_runtime.runtime import REFERENCE_CAPABILITIES, ReferenceRuntime
 from governor_runtime.token_refresh import RefreshingBearer
@@ -82,7 +83,9 @@ async def phase_session(
     the token's expiry, the token is renewed through the engine as it ages;
     otherwise it is sent as it is until it expires."""
     if spec.refresh_url is None or spec.token_expires_at is None:
-        async with open_mcp_session(str(spec.mcp_url), spec.token, verify=verify) as session:
+        async with open_mcp_session(
+            str(spec.mcp_url), spec.token, denials=AGENTGATEWAY_DENIALS, verify=verify
+        ) as session:
             yield session
         return
     async with httpx2.AsyncClient(verify=engine_verify) as client:
@@ -93,7 +96,7 @@ async def phase_session(
             client=client,
         )
         async with open_mcp_session(
-            str(spec.mcp_url), spec.token, verify=verify, auth=auth
+            str(spec.mcp_url), spec.token, denials=AGENTGATEWAY_DENIALS, verify=verify, auth=auth
         ) as session:
             yield session
 

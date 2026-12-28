@@ -52,6 +52,7 @@ dev = [
     "governor-agent-worker",
     "governor-data-science",
     "governor-engine",
+    "governor-gateway-agentgateway",
     "governor-mrg-cli",
     "governor-runtime",
     "governor-testkit",
@@ -66,6 +67,7 @@ governor-agent-worker = { workspace = true }
 governor-core = { workspace = true }
 governor-data-science = { workspace = true }
 governor-engine = { workspace = true }
+governor-gateway-agentgateway = { workspace = true }
 governor-mcp-kit = { workspace = true }
 governor-mrg-cli = { workspace = true }
 governor-runstore-fs = { workspace = true }

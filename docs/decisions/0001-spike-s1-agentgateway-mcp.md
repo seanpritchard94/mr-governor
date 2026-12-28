@@ -4,6 +4,7 @@
 - **Date:** 2026-12-27
 - **Spike code:** [`spikes/s1-agentgateway-mcp/`](../../spikes/s1-agentgateway-mcp/README.md); raw evidence in [`results/s1-results.json`](../../spikes/s1-agentgateway-mcp/results/s1-results.json)
 - **Feeds:** 0.5, 1.9, 2.1, 2.2, 2.3, 2.4, 6.6
+- **Amended by:** [0014](0014-policy-compiler.md): the run binding is one static compiled rule on the request path, so it no longer depends on the launcher writing a rule per endpoint first
 
 ## Context
 

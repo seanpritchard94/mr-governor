@@ -109,6 +109,54 @@ jobs:
           violate "$SERVICE/src/$SERVICE_MODULE/__init__.py" governor_testkit \
             "Only tests import governor_testkit"
 
+  # The policy suite (plan 2.2, section 6): the compiled gateway policy in one
+  # real agentgateway container, checked against every role's allow and deny
+  # matrix and the run binding. It runs on merges to main, nightly, and on
+  # pull requests that change a policy input: a lifecycle or domain pack, the
+  # compiled policy, the policy compiler, the core's policy model and
+  # lifecycle loader, the job-status tool's name, the launcher's endpoint
+  # path, the token issuer and audiences, the pinned gateway, the lock file, or the suite itself.
+  policy:
+    name: Policy suite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Does this change a policy input?
+        id: inputs
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            if [ "$EVENT" = "push" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
+              echo "run=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "run=true" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+          inputs='^(domains/[^/]+/src/|domains/[^/]+/pyproject.toml|infra/agentgateway/|adapters/gateway-agentgateway/|packages/governor-core/src/governor_core/(policy|lifecycle)/|packages/governor-core/src/governor_core/engine/(workflow|profile)\.py|packages/governor-core/src/governor_core/engine/tokens\.py|packages/governor-core/src/governor_core/ports/policy_compiler\.py|adapters/identity-local/src/|packages/governor-mcp-kit/src/governor_mcp_kit/protocol\.py|adapters/launcher-docker/src/governor_launcher_docker/gateway\.py|apps/mrg-cli/src/governor_mrg_cli/policy\.py|apps/mrg-cli/tests/policy/|uv\.lock$)'
+          if git diff --name-only "$BASE...HEAD" | grep -Eq "$inputs"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: steps.inputs.outputs.run == 'true'
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: Install the workspace
+        if: steps.inputs.outputs.run == 'true'
+        run: uv sync --all-packages
+      - name: make policy-test
+        if: steps.inputs.outputs.run == 'true'
+        run: make policy-test
+
   # The compose layer (plan 1.7, section 6): the full stack, then an example
   # run and a data-science run through it with mrg-cli, the real gateway and
   # a launched tool-server container per run, and the mock provider. It runs

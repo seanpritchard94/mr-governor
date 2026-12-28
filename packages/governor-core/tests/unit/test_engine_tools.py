@@ -18,7 +18,7 @@ from governor_core.engine_tools import (
 )
 from governor_core.policy import QualifiedTool
 from governor_core.ports.tools import (
-    AGENTGATEWAY_DENIALS,
+    DenialSignature,
     RpcErrorReply,
     StubToolSession,
     ToolAuthorizationError,
@@ -130,14 +130,16 @@ def test_verify_declared_tools_catches_a_stale_gateway_configuration() -> None:
     ("reply", "denied"),
     [
         (RpcErrorReply(400, -32602, "unknown resource"), True),
-        (RpcErrorReply(400, -32602, "Unknown Resource "), True),
-        (RpcErrorReply(400, -32602, "invalid params: missing 'x'"), False),
-        (RpcErrorReply(403, None, "authorization failed"), True),
+        (RpcErrorReply(200, -32602, " Unknown Resource "), True),
+        (RpcErrorReply(400, -32602, "invalid params"), False),
+        (RpcErrorReply(403, None, "anything"), True),
         (RpcErrorReply(401, None, "unauthorized"), False),
-        (RpcErrorReply(500, -32603, "unknown target"), False),
     ],
 )
-def test_agentgateway_denials_are_recognised_on_the_wire(
-    reply: RpcErrorReply, denied: bool
-) -> None:
-    assert is_denial(reply, AGENTGATEWAY_DENIALS) is denied
+def test_is_denial_matches_any_signature(reply: RpcErrorReply, denied: bool) -> None:
+    # A gateway's own table lives in its adapter (agentgateway's is tested there).
+    signatures = (
+        DenialSignature(code=-32602, message="unknown resource"),
+        DenialSignature(http_status=403),
+    )
+    assert is_denial(reply, signatures) is denied

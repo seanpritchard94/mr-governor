@@ -18,15 +18,15 @@ LIST_PROJECTS = projects="$(PROJECTS)"; \
 	projects=$$(printf '%s\n' "$$projects" | sed "s|^$(CURDIR)/||")
 
 .DEFAULT_GOAL := build
-.PHONY: build sync lint ruff format-check imports contracts typecheck test test-unit test-contract fmt images \
-	stack-build stack-up stack-down stack-test
+.PHONY: build sync lint ruff format-check imports contracts policy-check typecheck test test-unit \
+	test-contract fmt images policy policy-test stack-build stack-up stack-down stack-test
 
 build: lint typecheck test
 
 sync:
 	$(UV) sync --all-packages --locked
 
-lint: ruff format-check imports
+lint: ruff format-check imports policy-check
 
 ruff:
 	$(UV) run ruff check .
@@ -42,6 +42,21 @@ imports:
 
 contracts:
 	$(UV) run python scripts/workspace.py contracts
+
+# The gateway policy compiled from each domain's lifecycle (plan 2.2) is
+# checked in under infra/agentgateway/policy/. `make policy` rewrites it;
+# policy-check fails the build when it is stale.
+policy:
+	$(UV) run mrg policy compile
+
+policy-check:
+	$(UV) run mrg policy compile --check
+
+# The policy suite (plan 2.2): the checked-in policy in one real agentgateway
+# container in front of stub targets for two runs. Needs Docker. Run it before
+# pushing a change to a policy input (CLAUDE.md, Testing).
+policy-test:
+	MRG_POLICY=1 $(UV) run pytest -m policy apps/mrg-cli/tests/policy
 
 # One mypy run per project, because test module names repeat across projects.
 # MYPYPATH makes the project's src/ and root the package bases (see [tool.mypy]).

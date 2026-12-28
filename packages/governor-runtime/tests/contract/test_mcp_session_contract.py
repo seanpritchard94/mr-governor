@@ -15,6 +15,7 @@ from pydantic import SecretStr
 from governor_core.policy import PolicyModel, Role, RoleKind
 from governor_core.ports.credentials import TokenRequest
 from governor_core.ports.tools import ToolSession
+from governor_gateway_agentgateway import AGENTGATEWAY_DENIALS
 from governor_runtime.jobs import JobPolling
 from governor_runtime.mcp_session import open_mcp_session
 from governor_testkit.contracts._support import run
@@ -67,7 +68,9 @@ class TestMcpToolSession(ToolSessionContract):
 
         @asynccontextmanager
         async def open_one() -> AsyncIterator[ToolSession]:
-            async with open_mcp_session(url, token, jobs=NO_WAIT) as session:
+            async with open_mcp_session(
+                url, token, denials=AGENTGATEWAY_DENIALS, jobs=NO_WAIT
+            ) as session:
                 yield session
 
         return open_one

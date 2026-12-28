@@ -35,6 +35,7 @@ from governor_core.ports.monitor import SpanKind
 from governor_core.ports.runtime import PhaseSpec
 from governor_core.ports.tools import ToolSession
 from governor_core.types.messages import Section, Source
+from governor_gateway_agentgateway import AGENTGATEWAY_DENIALS
 from governor_runtime.finish import finish_tool_spec
 from governor_runtime.mcp_session import open_mcp_session
 from governor_testkit.credentials import FakeCredentialIssuer
@@ -84,7 +85,7 @@ def _spec(served: tuple[str, FakeCredentialIssuer], *, phase: str = "Work") -> P
 
 
 def _open(spec: PhaseSpec) -> AbstractAsyncContextManager[ToolSession]:
-    return open_mcp_session(str(spec.mcp_url), spec.token)
+    return open_mcp_session(str(spec.mcp_url), spec.token, denials=AGENTGATEWAY_DENIALS)
 
 
 def _wiring(model: ModelClient, domain: StubDomainPack | None = None) -> VisitWiring:

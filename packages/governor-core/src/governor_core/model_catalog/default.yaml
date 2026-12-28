@@ -64,7 +64,7 @@ models:
     price: {input: "4", cache_write: "5", cache_read: "0.20", output: "20"}
     capabilities: {prompt_caching: true, thinking: always_on, parallel_tool_calls: true}
 
-  # Through OpenRouter, over OpenAI Chat Completions (plan 3.1, record 0014):
+  # Through OpenRouter, over OpenAI Chat Completions (plan 3.1, record 0015):
   # OpenRouter's id for Haiku 5.5, at the rates its /api/v1/models listed on
   # 2026-12-27 (the same as Anthropic's). No cache markers: the OpenAI Chat
   # protocol sends none. Thinking is turned off with reasoning_effort "none".
