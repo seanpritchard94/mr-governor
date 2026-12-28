@@ -358,6 +358,7 @@ def build_launcher(
         admin_url=options.gateway.admin_url,
         mcp_url=options.gateway.mcp_url,
         target_policies=options.gateway.target_policies,
+        shared_targets=options.gateway.shared_targets,
         ready_timeout=options.gateway.ready_timeout_seconds,
         clock=time,
         sleep=time.sleep,

@@ -68,6 +68,7 @@ class DomainPack(Protocol):
 
     def memory_policy(self) -> MemoryPolicy:
         """What the domain remembers across runs and how it reads it back (plan 4.2)."""
+
     def questions(self) -> QuestionCatalog:
         """The domain's decision-model questions, each named ``<domain>.<question>`` (plan 5.3)."""
         ...
@@ -121,6 +122,7 @@ class StubDomainPack:
 
     def memory_policy(self) -> MemoryPolicy:
         return self._memory
+
     def questions(self) -> QuestionCatalog:
         return self._questions
 

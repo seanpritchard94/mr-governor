@@ -186,6 +186,7 @@ class DomainPackContract:
             assert policy.render(phase.id, (), scope) == ()
             sections = policy.render(phase.id, recalled, scope)
             check_rendered(sections, recalled)
+
     def test_questions_are_the_domains_own(self, domain_pack: DomainPack) -> None:
         """Every question is named ``<domain>.<question>`` and merges with the core's."""
         catalog = domain_pack.questions()

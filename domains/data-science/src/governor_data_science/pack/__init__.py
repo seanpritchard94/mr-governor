@@ -127,6 +127,7 @@ class DataSciencePack:
 
     def memory_policy(self) -> MemoryPolicy:
         return DsMemoryPolicy()
+
     def questions(self) -> QuestionCatalog:
         """GOVERNOR's ``transition-justified`` and ``directive-applied`` judges as questions."""
         return self._questions

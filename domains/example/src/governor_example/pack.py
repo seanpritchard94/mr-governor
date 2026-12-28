@@ -114,6 +114,7 @@ class ExamplePack:
 
     def memory_policy(self) -> ExampleMemoryPolicy:
         return ExampleMemoryPolicy()
+
     def questions(self) -> QuestionCatalog:
         return self._questions
 

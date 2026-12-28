@@ -14,6 +14,7 @@ from pydantic import (
     model_validator,
 )
 
+from governor_core.policy.names import TARGET_PATTERN
 from governor_core.types.json import JsonObject
 
 __all__ = [
@@ -23,6 +24,7 @@ __all__ = [
     "MountSpec",
     "NetworkOptions",
     "RunStoreMount",
+    "SharedTarget",
 ]
 
 _ABSOLUTE = r"^/"
@@ -86,6 +88,32 @@ class NetworkOptions(BaseModel):
     """No route out of the network either, so the tool server cannot reach the internet."""
 
 
+class SharedTarget(BaseModel):
+    """A long-lived MCP target that joins every run's endpoint (plan 8.2, decision record 0019).
+
+    The launcher starts nothing for it: the deployment runs it (the compose
+    stack runs ``fetch`` this way, and memory-service can be another). When a
+    run's first launched target registers, every shared target is registered
+    on the same endpoint, in the same admin write, and when the run's last
+    launched target is removed, they are removed too. Which roles may call its
+    tools is the domain's compiled policy, as for any target, so a shared
+    target no role names is listed and callable by none.
+
+    ``policies`` are the target's own agentgateway policies, such as its
+    ``backendTLS`` and a ``backendAuth`` that brokers its credential (a file
+    reference, so the secret stays in the gateway's mounts and never passes
+    through the engine). ``target_policies`` do not apply to it: they are for
+    the launched tool servers.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str = Field(pattern=f"^{TARGET_PATTERN.pattern}$")
+    url: HttpUrl
+    """The target's MCP URL as the gateway reaches it, for example ``https://fetch:8443/mcp``."""
+    policies: JsonObject = Field(default_factory=dict)
+
+
 class GatewayOptions(BaseModel):
     """agentgateway's admin API and MCP listener (decision record 0001).
 
@@ -107,7 +135,16 @@ class GatewayOptions(BaseModel):
     ca_file: str | None = None
     """A CA bundle for the MCP listener's certificate; the system store otherwise."""
     target_policies: JsonObject = Field(default_factory=dict)
+    shared_targets: tuple[SharedTarget, ...] = ()
+    """Targets joined to every run's endpoint (:class:`SharedTarget`)."""
     ready_timeout_seconds: PositiveFloat = 30.0
+
+    @model_validator(mode="after")
+    def _shared_names_are_unique(self) -> Self:
+        names = [t.name for t in self.shared_targets]
+        if len(set(names)) != len(names):
+            raise ValueError(f"shared targets repeat a name: {names}")
+        return self
 
 
 class DockerLauncherOptions(BaseModel):

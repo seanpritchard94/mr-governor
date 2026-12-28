@@ -276,6 +276,8 @@ def test_memory_service_scopes_redacts_and_stores_in_its_container() -> None:
     mine = [json.loads(line) for line in stored.splitlines() if run_id in line]
     assert [m["item"]["scope"] for m in mine] == [scope]
     assert "maria" not in stored.casefold() and "555-0132" not in stored
+
+
 # Run inside the agent-worker's container, on a live run's endpoint (argv[1]):
 # the MCP listener refuses a request with no token, or with one the engine did
 # not sign, before any MCP handling. (A path with no endpoint is a 404 first.)
