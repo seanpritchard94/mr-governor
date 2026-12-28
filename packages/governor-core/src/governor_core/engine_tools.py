@@ -33,13 +33,14 @@ from governor_core.budget import utc_now
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.tools import ToolAuthorizationError, ToolSession, qualified_name
 from governor_core.types.json import JsonObject
-from governor_core.types.tools import ToolCall, ToolResult
+from governor_core.types.tools import ToolCall, ToolResult, ToolSpec
 
 __all__ = [
     "Denial",
     "DenialLedger",
     "EngineTools",
     "MissingGrantError",
+    "check_declared_tools",
     "ensure_no_denials",
     "run_policy_hook",
     "verify_declared_tools",
@@ -185,9 +186,14 @@ async def verify_declared_tools(
     The engine checks its own tools with the engine token, and every role's
     tools with a catalog token (plan 2.4). ``after`` names the check in the error.
     """
-    listed: set[QualifiedTool] = set()
-    for spec in await session.list_tools():
-        listed.add(qualified_name(spec.name))
+    check_declared_tools(await session.list_tools(), declared, after=after)
+
+
+def check_declared_tools(
+    listing: Iterable[ToolSpec], declared: Iterable[QualifiedTool], *, after: str
+) -> None:
+    """Raise :class:`MissingGrantError` unless ``listing`` holds every declared tool."""
+    listed = {qualified_name(spec.name) for spec in listing}
     missing = frozenset(declared) - listed
     if missing:
         raise MissingGrantError(after=after, missing=missing)

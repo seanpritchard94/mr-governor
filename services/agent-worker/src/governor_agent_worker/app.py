@@ -43,7 +43,15 @@ from governor_core.phase_runs import (
 )
 from governor_core.ports.runtime import AgentRuntime, PhaseOutcome, PhaseSpec
 
-__all__ = ["HooksFactory", "PhaseRunService", "RuntimeFactory", "UnknownPhaseError", "create_app"]
+__all__ = [
+    "CatalogMismatchError",
+    "HooksFactory",
+    "PhaseRunService",
+    "RuntimeFactory",
+    "SpecRefusedError",
+    "UnknownPhaseError",
+    "create_app",
+]
 
 _log = logging.getLogger(__name__)
 
@@ -54,8 +62,16 @@ type HooksFactory = Callable[[PhaseSpec], PhaseHooks]
 """Builds a fresh gate chain for one visit."""
 
 
-class UnknownPhaseError(ValueError):
+class SpecRefusedError(ValueError):
+    """The worker cannot run this spec as it is (HTTP 422)."""
+
+
+class UnknownPhaseError(SpecRefusedError):
     """The spec names a phase the worker's domain does not declare."""
+
+
+class CatalogMismatchError(SpecRefusedError):
+    """The engine priced the visit from another model catalog than the worker's (plan 3.3)."""
 
 
 @dataclass(slots=True)
@@ -184,7 +200,7 @@ def create_app(
             return JSONResponse({"error": "invalid phase spec", "detail": detail}, status_code=422)
         try:
             run = service.start(spec)
-        except UnknownPhaseError as exc:
+        except SpecRefusedError as exc:
             return JSONResponse({"error": str(exc)}, status_code=422)
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=409)

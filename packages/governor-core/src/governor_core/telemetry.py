@@ -231,6 +231,10 @@ class RunAttr:
     OUTPUT_TOKENS: Final = "governor.output_tokens"
     CACHE_READ_TOKENS: Final = "governor.cache_read_tokens"
     CACHE_CREATION_TOKENS: Final = "governor.cache_creation_tokens"
+    OUTPUTS_SCREENED: Final = "governor.outputs.screened"
+    """G6 (plan 6.5): items of the report and artifacts the output guard screened."""
+    OUTPUTS_REDACTED: Final = "governor.outputs.redacted"
+    OUTPUTS_WITHHELD: Final = "governor.outputs.withheld"
 
 
 # ----- Values -------------------------------------------------------------------

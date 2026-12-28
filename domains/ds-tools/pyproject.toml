@@ -41,6 +41,10 @@ forecasting = [
     "prophet>=1.1",
 ]
 
+[project.entry-points."governor.tool_server"]
+# The list-tools entrypoint (governor_mcp_kit.list_tools, plan 6.6).
+ds-tools = "governor_ds_tools.server:listing_server"
+
 [dependency-groups]
 # The DS pack is here only so contract tests can pin the served manifest and
 # result fields against what the pack reads (plan 1.2). ds-tools code never

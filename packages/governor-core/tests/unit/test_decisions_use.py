@@ -146,6 +146,9 @@ class _Span:
     def record_error(self, error: BaseException | str) -> None:
         self.error = error
 
+    def add_event(self, name: str, attributes: Mapping[str, JsonValue]) -> None:
+        pass
+
 
 class _Monitor:
     def __init__(self) -> None:

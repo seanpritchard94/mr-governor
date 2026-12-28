@@ -28,6 +28,7 @@ from governor_core.memory_policy import (
     RunMemoryContext,
     check_rendered,
 )
+from governor_core.output_guard import OutputGuard
 from governor_core.policy.catalog import ToolCatalog
 from governor_core.policy.model import RoleKind
 from governor_core.policy.names import QualifiedTool
@@ -196,3 +197,9 @@ class DomainPackContract:
         merged = core_question_catalog().merge(catalog)
         for question in catalog.questions:
             assert merged.resolve(question.ref) == question
+
+    def test_the_output_guard_is_declared(self, domain_pack: DomainPack) -> None:
+        """G6 (plan 6.5): the pack says which final outputs the engine screens."""
+        spec = domain_pack.output_guard()
+        assert isinstance(spec, OutputGuard)
+        assert spec.screen_outcome or spec.artifacts, "a pack's output guard screens something"

@@ -21,14 +21,21 @@ from governor_core.composition import Resolver
 from governor_core.errors import ConfigurationError
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.call_log import CallStatus, InMemoryCallLog
+from governor_core.ports.launcher import ImageRef
 from governor_engine.api import MAX_EXPORT_BYTES
 from governor_engine.settings import EngineSettings
 from governor_engine.wiring import Registries, access_log_receiver, wire
+from governor_example.tools import listing_server
+from governor_testkit.catalog import approve_kits, write_catalog
 from governor_testkit.stores import FakeCallLog
 
 KEY = "0123abcd" * 8
 SUB = "run-1/phase-2"
 PROTOBUF = {"content-type": "application/x-protobuf"}
+
+NOTES = ImageRef(repository="mr-governor/example", digest="sha256:" + "0" * 64)
+NOTES_CATALOG = approve_kits({"notes": (listing_server(), NOTES)}).catalog
+"""The example domain's catalog, approved from its server's offline listing."""
 
 
 def _export(*calls: tuple[str, str, str]) -> bytes:
@@ -69,11 +76,15 @@ def _service(tmp_path: Path, log: InMemoryCallLog) -> httpx2.AsyncClient:
         {
             "domain": {"adapter": "example"},
             "worker_url": "https://worker.invalid",
-            "images": {
-                "notes": {"repository": "mr-governor/example", "digest": "sha256:" + "0" * 64}
-            },
+            "tool_catalog": write_catalog(tmp_path / "catalog.json", NOTES_CATALOG),
             "call_log": {"adapter": "test"},
             "access_log_key_file": str(key_file),
+            "operator_key_file": str(key_file),  # any key: these tests send none
+            # G6 (plan 6.5): a domain needs its output guard; never called here.
+            "output_guard": {
+                "adapter": "guard-service",
+                "options": {"url": "https://guard-service.invalid:8443"},
+            },
         }
     )
     service = wire(settings, Resolver(), registries)
@@ -156,14 +167,19 @@ def test_a_body_that_is_no_export_or_too_large_is_refused(tmp_path: Path) -> Non
     assert asyncio.run(log.records(SUB)) == ()
 
 
-def test_without_a_key_file_the_endpoint_is_not_served() -> None:
+def test_without_a_key_file_the_endpoint_is_not_served(tmp_path: Path) -> None:
     registries = Registries()
+    (tmp_path / "operator.key").write_text("operator-test-key\n")
     settings = EngineSettings.model_validate(
         {
             "domain": {"adapter": "example"},
             "worker_url": "https://worker.invalid",
-            "images": {
-                "notes": {"repository": "mr-governor/example", "digest": "sha256:" + "0" * 64}
+            "tool_catalog": write_catalog(tmp_path / "catalog.json", NOTES_CATALOG),
+            "operator_key_file": str(tmp_path / "operator.key"),
+            # G6 (plan 6.5): a domain needs its output guard; never called here.
+            "output_guard": {
+                "adapter": "guard-service",
+                "options": {"url": "https://guard-service.invalid:8443"},
             },
         }
     )
@@ -196,3 +212,48 @@ def test_a_missing_or_empty_key_or_a_read_only_call_log_fails_at_start(tmp_path:
     with pytest.raises(ConfigurationError, match="accepts appends"):
         access_log_receiver(str(keyed), ReadOnly())
     assert access_log_receiver(str(keyed), FakeCallLog()).key.get_secret_value() == KEY
+
+
+def _model_export(attrs: dict[str, str]) -> bytes:
+    record = LogRecord(
+        time_unix_nano=1_798_426_402_000_000_000,
+        attributes=[KeyValue(key=k, value=AnyValue(string_value=v)) for k, v in attrs.items()],
+    )
+    scope = ScopeLogs(log_records=[record])
+    scope.scope.name = "agentgateway.access"
+    return ExportLogsServiceRequest(
+        resource_logs=[ResourceLogs(scope_logs=[scope])]
+    ).SerializeToString()
+
+
+@pytest.mark.parametrize(("cost", "warned"), [("0.0001", False), (None, True)])
+def test_a_model_call_the_gateway_did_not_price_is_recorded_and_flagged(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, cost: str | None, warned: bool
+) -> None:
+    """Plan 3.3: the gateway's cost is the cost of record; a call it could not
+    price is kept at $0 and the engine says so, rather than losing it quietly."""
+    log = InMemoryCallLog()
+    attrs = {
+        "listener": "llm",
+        "http.response.status_code": "200",
+        "jwt_sub": SUB,
+        "jwt_jti": "jti-m",
+        "llm_model": "claude-haiku-5-5",
+    }
+    if cost is not None:
+        attrs["llm_cost_usd"] = cost
+
+    async def scenario() -> None:
+        async with _service(tmp_path, log) as client:
+            reply = await client.post(
+                "/v1/logs",
+                content=_model_export(attrs),
+                headers={**PROTOBUF, "Authorization": f"Bearer {KEY}"},
+            )
+            assert reply.status_code == 200, reply.text
+
+    with caplog.at_level(logging.WARNING, logger="governor_engine"):
+        asyncio.run(scenario())
+    (record,) = asyncio.run(log.records(SUB))
+    assert (record.model, record.status) == ("claude-haiku-5-5", CallStatus.OK)
+    assert ("no cost for a claude-haiku-5-5 call" in caplog.text) is warned
