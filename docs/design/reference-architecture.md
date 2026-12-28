@@ -416,11 +416,11 @@ Adapters declare their capabilities, and a domain declares the hooks it needs. T
 
 | `PhaseSpec` / hook | Pydantic AI concept |
 |--------------------|---------------------|
-| MCP gateway URL and phase token | `MCPToolset` over streamable HTTP with an `Authorization` header; `process_tool_call` wraps each call to poll job handles |
+| MCP gateway URL and phase token | A toolset over the visit's `ToolSession` (the reference runtime's MCP client, which carries the token and polls job handles); S3 tested `MCPToolset` with `process_tool_call`, and 7.1 chose the session instead ([record 0016](../decisions/0016-pydantic-ai-runtime.md)) |
 | Model tier | Model whose provider points at the LLM gateway's base URL |
 | Prompt sections | Agent `instructions` |
 | `signal_transition` | Structured output type (`ToolOutput`) |
-| Turn, tool-call and cost budgets; deadline | `UsageLimits`; the run's `timeout` |
+| Turn, tool-call and cost budgets; deadline | The core's budget ledger and breaker around each model request (`UsageLimits` off); the run's `timeout` |
 | `before_model` / `after_model` / `before_tool` / `after_tool` gates | One capability's model-request and tool-execute hooks |
 | Mid-loop reflection (`Inject`) | `RunContext.enqueue` |
 | Forced exit (`Exit`) | `RunContext.cancel`, with the decision kept in the run's deps |
