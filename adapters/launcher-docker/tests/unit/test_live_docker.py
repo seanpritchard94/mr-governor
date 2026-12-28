@@ -10,9 +10,9 @@ Unit tests run with no network, so this module is skipped unless
   ``cr.agentgateway.dev/agentgateway:v1.8.1``.
 
 It creates a network, a run-store volume and a pass-through gateway (as
-Phase 1's compose stack will run it), launches a run's tool server (under a 128-character run id), calls
-``initialize`` through the run's endpoint, checks the container's mounts,
-and removes everything again.
+Phase 1's compose stack will run it), launches a run's tool server under a
+128-character run id, calls ``initialize`` through the run's endpoint, checks
+the container's mounts, and removes everything again.
 """
 
 from __future__ import annotations
