@@ -109,7 +109,9 @@ def _spans(run_id: str, wanted: set[str], timeout: float = 60.0) -> list[Json]:
 
 
 def _run_id(prefix: str) -> str:
-    return f"{prefix}-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+    """A unique run id as long as the core allows (128 characters), so the stack
+    proves a launched tool server's alias fits DNS for any run id (review queue, 1.8)."""
+    return f"{prefix}-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}-".ljust(128, "x")
 
 
 def test_every_service_is_healthy() -> None:

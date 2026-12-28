@@ -10,10 +10,10 @@ Unit tests run with no network, so this module is skipped unless
   ``cr.agentgateway.dev/agentgateway:v1.8.1``.
 
 It creates a network, a run-store volume and a pass-through gateway (as
-Phase 1's compose stack will run it), launches a run's tool server, calls
-``initialize`` through the run's endpoint, checks the container's mounts and
-its own network (the container and the gateway, nothing else), and removes
-everything again.
+Phase 1's compose stack will run it), launches a run's tool server under a
+128-character run id, calls ``initialize`` through the run's endpoint, checks
+the container's mounts and its own network (the container and the gateway,
+nothing else), and removes everything again.
 """
 
 from __future__ import annotations
@@ -69,7 +69,10 @@ def stack(tmp_path: Path) -> Iterator[dict[str, str]]:
         "network": f"mrg-live-{suffix}",
         "volume": f"mrg-live-store-{suffix}",
         "gateway": f"mrg-live-gw-{suffix}",
-        "run": f"live-{suffix}",
+        # The longest run id the core accepts: one run of 124 characters that no
+        # DNS label can hold, then characters a label cannot carry, so the real
+        # daemon and gateway must resolve the derived alias (review queue, 1.8).
+        "run": f"Live-{suffix}-".ljust(124, "x") + "._.x",
     }
     config_dir = tmp_path / "gateway"
     config_dir.mkdir()
