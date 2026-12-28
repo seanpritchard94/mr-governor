@@ -181,7 +181,7 @@ def test_the_composition_root_wires_the_selected_adapters(
     )
     app, report = compose(MemoryServiceSettings, wire)
     assert report.degraded == ()
-    assert {r.port for r in report.resolutions} == {"memory", "guard"}
+    assert {r.port for r in report.resolutions} == {"memory", "guard", "monitor"}
     assert app is not None
 
 
