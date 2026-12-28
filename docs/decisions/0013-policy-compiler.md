@@ -1,4 +1,4 @@
-# 0012. The policy compiler and the policy suite
+# 0013. The policy compiler and the policy suite
 
 - **Status:** accepted (subphase 2.2; the review-queue section "Phase 2.2 (policy compiler)" asks a human to confirm the judgment calls)
 - **Date:** 2026-12-27

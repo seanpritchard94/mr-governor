@@ -13,7 +13,7 @@ from typing import Protocol, runtime_checkable
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from governor_core.types.json import JsonObject
+from governor_core.types.json import JsonObject, JsonValue
 
 __all__ = [
     "ContainerInfo",
@@ -23,6 +23,8 @@ __all__ = [
     "HealthState",
     "HttpDockerEngine",
     "ImageInfo",
+    "NetworkEndpoint",
+    "NetworkInfo",
 ]
 
 
@@ -67,6 +69,19 @@ class ContainerInfo(_Vendor):
     config: ContainerConfig = Field(default_factory=ContainerConfig, alias="Config")
 
 
+class NetworkEndpoint(_Vendor):
+    name: str = Field(alias="Name")
+    """The container's name, without the leading slash."""
+
+
+class NetworkInfo(_Vendor):
+    id: str = Field(alias="Id")
+    name: str = Field(alias="Name")
+    labels: dict[str, str] | None = Field(default=None, alias="Labels")
+    containers: dict[str, NetworkEndpoint] | None = Field(default=None, alias="Containers")
+    """The containers attached, by container id."""
+
+
 @runtime_checkable
 class DockerEngine(Protocol):
     async def inspect_image(self, reference: str) -> ImageInfo | None:
@@ -88,6 +103,26 @@ class DockerEngine(Protocol):
 
         A container that is already gone is not an error.
         """
+        ...
+
+    async def create_network(self, name: str, *, internal: bool, labels: dict[str, str]) -> str:
+        """Create a bridge network; its id. A name in use is a :class:`DockerError` (409)."""
+        ...
+
+    async def inspect_network(self, network: str) -> NetworkInfo | None:
+        """The network, or ``None`` if there is none by that id or name."""
+        ...
+
+    async def connect_network(self, network: str, container: str) -> None:
+        """Attach a running container to the network."""
+        ...
+
+    async def disconnect_network(self, network: str, container: str) -> None:
+        """Detach a container from the network (forced, so a stopped container goes too)."""
+        ...
+
+    async def remove_network(self, network: str) -> None:
+        """Remove the network. A network that is already gone is not an error."""
         ...
 
     async def aclose(self) -> None: ...
@@ -168,6 +203,38 @@ class HttpDockerEngine:
             ok=(204, 404, 409),
             params={"force": "true", "v": "true"},
         )
+
+    async def create_network(self, name: str, *, internal: bool, labels: dict[str, str]) -> str:
+        body: JsonObject = {
+            "Name": name,
+            "Driver": "bridge",
+            "Internal": internal,
+            "Labels": dict[str, JsonValue](labels),
+        }
+        response = await self._request("POST", "/networks/create", ok=(201,), json=body)
+        return _parse(_Created, response).id
+
+    async def inspect_network(self, network: str) -> NetworkInfo | None:
+        response = await self._request("GET", f"/networks/{network}", ok=(200, 404))
+        if response.status_code == 404:
+            return None
+        return _parse(NetworkInfo, response)
+
+    async def connect_network(self, network: str, container: str) -> None:
+        await self._request(
+            "POST", f"/networks/{network}/connect", ok=(200,), json={"Container": container}
+        )
+
+    async def disconnect_network(self, network: str, container: str) -> None:
+        await self._request(
+            "POST",
+            f"/networks/{network}/disconnect",
+            ok=(200,),
+            json={"Container": container, "Force": True},
+        )
+
+    async def remove_network(self, network: str) -> None:
+        await self._request("DELETE", f"/networks/{network}", ok=(204, 404))
 
 
 class _Created(_Vendor):

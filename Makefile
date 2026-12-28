@@ -96,6 +96,9 @@ images:
 # MRG_DOMAIN picks the domain the stack serves: example or data-science.
 COMPOSE = docker compose -f infra/compose/compose.yaml
 MRG_DOMAIN ?= example
+# The tag of the stack's images, so two stacks on one host need not share them.
+MRG_TAG ?= dev
+export MRG_TAG
 STACK_PYTHON = python:3.14-slim-trixie@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0
 # The group that owns the Docker socket inside containers, for the engine's
 # launcher (0 on Docker Desktop, the docker group on Linux).
@@ -104,8 +107,8 @@ MRG_DOCKER_GID ?= $(shell docker run --rm -v /var/run/docker.sock:/s:ro --entryp
 # The engine starts only the tool-server images just built, by image id.
 IMAGE_ID = $$(docker image inspect --format '{{.Id}}' $(1))
 STACK_ENV = MRG_DOMAIN=$(MRG_DOMAIN) MRG_DOCKER_GID=$(MRG_DOCKER_GID) \
-	MRG_DS_TOOLS_IMAGE=$(call IMAGE_ID,mr-governor/ds-tools:dev) \
-	MRG_NOTES_IMAGE=$(call IMAGE_ID,mr-governor/example:dev)
+	MRG_DS_TOOLS_IMAGE=$(call IMAGE_ID,mr-governor/ds-tools:$(MRG_TAG)) \
+	MRG_NOTES_IMAGE=$(call IMAGE_ID,mr-governor/example:$(MRG_TAG))
 # Commands that need no tool-server image ids still parse the whole file.
 NO_IMAGES = MRG_DS_TOOLS_IMAGE=unset MRG_NOTES_IMAGE=unset
 

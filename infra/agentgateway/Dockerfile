@@ -15,5 +15,7 @@ COPY --from=busybox /bin/busybox /usr/local/bin/busybox
 # Ready once the configuration has loaded and the listeners are up.
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --start-interval=1s --retries=3 \
     CMD ["/usr/local/bin/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:15021/healthz/ready"]
-ENTRYPOINT ["/app/agentgateway"]
+# umask 007, so a Unix socket the gateway makes (the admin API's, plan 2.5)
+# is open to its directory's group and closed to everyone else.
+ENTRYPOINT ["/usr/local/bin/busybox", "sh", "-c", "umask 007 && exec /app/agentgateway \"$@\"", "agentgateway"]
 CMD ["-f", "/gateway/config.yaml"]
