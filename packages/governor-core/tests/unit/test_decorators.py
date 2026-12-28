@@ -380,6 +380,9 @@ class _RecordingSpan:
     def record_error(self, error: BaseException | str) -> None:
         self.errors.append(error)
 
+    def add_event(self, name: str, attributes: Mapping[str, JsonValue]) -> None:
+        pass
+
 
 class _RecordingMonitor:
     def __init__(self) -> None:

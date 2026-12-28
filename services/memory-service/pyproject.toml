@@ -1,0 +1,37 @@
+[project]
+name = "governor-memory-service"
+version = "0.1.0"
+description = "mr-governor memory-service: recall_memory and remember over MCP, scoped by the forwarded token, with Presidio redaction on every write."
+readme = "README.md"
+requires-python = ">=3.14"
+# Workspace dependencies also need an entry under [tool.uv.sources].
+dependencies = [
+    "governor-core",
+    "governor-mcp-kit",
+    # The adapters the image can select, found by entry point (only the
+    # composition root resolves them; nothing imports them).
+    "governor-guard-presidio",
+    "governor-memory-fs",
+    "httpx2>=2.18.2",
+    "mcp>=2.4.1,<3",
+    "pydantic>=2.14.4,<3",
+    "pyjwt[crypto]>=2.15.1,<3",
+    "starlette>=1.11.2",
+    "uvicorn>=0.58.0",
+]
+
+[dependency-groups]
+# identity-local signs the test tokens, as the engine does.
+dev = ["governor-identity-local", "governor-testkit", "trustme>=1.2"]
+
+[tool.uv.sources]
+governor-core = { workspace = true }
+governor-guard-presidio = { workspace = true }
+governor-identity-local = { workspace = true }
+governor-mcp-kit = { workspace = true }
+governor-memory-fs = { workspace = true }
+governor-testkit = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"

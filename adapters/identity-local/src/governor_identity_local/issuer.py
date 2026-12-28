@@ -92,6 +92,8 @@ class LocalCredentialIssuer:
         expires = issued_at + int(request.ttl.total_seconds())
         jti = uuid4().hex
         deny: list[JsonValue] = [str(tool) for tool in sorted(request.deny, key=str)]
+        # Always present, like deny: the LLM listener requires it (plan 3.3).
+        models: list[JsonValue] = [*sorted(request.models)]
         claims: dict[str, JsonValue] = {
             "iss": self._issuer,
             "aud": list(request.audience),
@@ -99,6 +101,7 @@ class LocalCredentialIssuer:
             "run_id": request.run_id,
             "role": request.role,
             "deny": deny,
+            "models": models,
             "iat": issued_at,
             "nbf": issued_at,
             "exp": expires,

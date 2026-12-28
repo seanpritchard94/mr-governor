@@ -57,6 +57,7 @@ class RecordedSpan:
     output: JsonValue = None
     model_calls: list[ModelCall] = field(default_factory=list)
     error: BaseException | str | None = None
+    events: list[tuple[str, dict[str, JsonValue]]] = field(default_factory=list)
     ended: bool = False
 
     def set_input(self, value: JsonValue) -> None:
@@ -73,6 +74,9 @@ class RecordedSpan:
 
     def record_error(self, error: BaseException | str) -> None:
         self.error = error
+
+    def add_event(self, name: str, attributes: Mapping[str, JsonValue]) -> None:
+        self.events.append((name, dict(attributes)))
 
     @property
     def traceparent(self) -> str:

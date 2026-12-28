@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+#
+# The on-demand live check of plan 3.1 (README.md here): agentgateway v1.8.1
+# with one LLM listener and two provider routes, so the same request differs
+# only in the worker's GOVERNOR_MODEL. The gateway holds both provider keys,
+# named here by variable and expanded when it loads the file; the test
+# process holds neither.
+config:
+  adminAddr: 127.0.0.1:15000
+  readinessAddr: 0.0.0.0:15021
+  logging:
+    format: json
+    level: info
+
+gateways:
+  llm:
+    port: 4000
+
+llm:
+  gateways: llm
+  models:
+    # Anthropic Messages, straight to Anthropic.
+    - name: "claude-*"
+      provider: anthropic
+      params:
+        apiKey: $ANTHROPIC_API_KEY
+    # OpenAI Chat Completions, to OpenRouter (OpenRouter's model ids).
+    - name: "anthropic/*"
+      provider: openai
+      params:
+        baseUrl: https://openrouter.ai/api/v1
+        apiKey: $OPENROUTER_API_KEY

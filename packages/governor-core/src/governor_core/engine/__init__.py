@@ -46,6 +46,7 @@ from governor_core.engine.progress import (
     is_plateau_at_ceiling,
 )
 from governor_core.engine.prompting import FINISH_TOOL, OpenFinding, finish_tool_spec
+from governor_core.engine.provenance import NoProvenance, ProvenanceRegistrar, trusted_texts
 from governor_core.engine.run import (
     CANCELLED,
     FAILED,
@@ -64,6 +65,9 @@ from governor_core.engine.tokens import (
     TokenRefreshError,
     TokenRefreshResponse,
     VisitTokens,
+    catalog_sub,
+    engine_sub,
+    phase_sub,
 )
 from governor_core.engine.transitions import (
     Direction,
@@ -80,6 +84,9 @@ from governor_core.engine.workflow import (
 )
 
 __all__ = [
+    "NoProvenance",
+    "ProvenanceRegistrar",
+    "trusted_texts",
     "CANCELLED",
     "CANCEL_JOBS",
     "CATALOG_TOKEN_TTL",
@@ -129,6 +136,9 @@ __all__ = [
     "ToolSessionFactory",
     "UnpricedModelError",
     "VisitTokens",
+    "catalog_sub",
+    "engine_sub",
+    "phase_sub",
     "WorkflowEngine",
     "bind_models",
     "control_plane_tools",

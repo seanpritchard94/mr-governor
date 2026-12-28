@@ -34,6 +34,7 @@ from governor_core.decorators.fallback import (
     DecisionFallback,
     DecisionFallbackExhaustedError,
     FallbackLink,
+    SourcedAnswers,
     falls_back,
     is_fail_open,
 )
@@ -53,6 +54,7 @@ __all__ = [
     "DecisionFallback",
     "DecisionFallbackExhaustedError",
     "FallbackLink",
+    "SourcedAnswers",
     "Interceptor",
     "Meter",
     "Monitoring",

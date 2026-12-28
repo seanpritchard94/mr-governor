@@ -1,0 +1,33 @@
+[project]
+name = "governor-guard-rules"
+version = "0.1.0"
+description = "mr-governor Guard adapters: deterministic rules (regex rules with allowlists, and size limits), the cheap first links of every guard chain (plan 6.2)."
+readme = "README.md"
+requires-python = ">=3.14"
+# Workspace dependencies also need an entry under [tool.uv.sources].
+dependencies = [
+    "governor-core",
+    "pydantic>=2.14.4,<3",
+    # The `regex` engine, not the standard library's `re`: it takes a timeout,
+    # so a rule that backtracks badly on hostile content fails closed in
+    # bounded time instead of stalling guard-service.
+    "regex>=2024.11.6",
+]
+
+[project.entry-points."governor.guard"]
+regex = "governor_guard_rules.loader:load_regex"
+size-limit = "governor_guard_rules.loader:load_size_limit"
+
+[dependency-groups]
+dev = [
+    "governor-testkit",
+    "types-regex>=2024.11.6",
+]
+
+[tool.uv.sources]
+governor-core = { workspace = true }
+governor-testkit = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"

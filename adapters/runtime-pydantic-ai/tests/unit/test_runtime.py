@@ -419,6 +419,8 @@ def test_a_directive_forbids_and_requires_tools() -> None:
     outcome = run(h.runtime().run_phase(spec(directive=directive), PhaseHooks()))
     assert outcome.trigger == "success"
     assert [c.name for c in h.session.calls] == [ECHO]  # the forbidden call never left
+    # ... and its event says so, so the audit does not look for it (plan 2.4).
+    assert [(e.tool, e.reached_gateway) for e in h.events] == [(FAIL, False), (ECHO, True)]
     assert "is forbidden by the inbound directive" in texts(h.script.seen[1])[-1]
     assert "requires these tools to be called in this phase first" in texts(h.script.seen[2])[-1]
 
@@ -462,6 +464,49 @@ def test_consecutive_errors_end_the_visit() -> None:
     h = Harness([tool(FAIL_WIRE, call_id=f"c{i}") for i in range(5)])
     outcome = run(h.runtime().run_phase(spec(), PhaseHooks(generic_gates("data_issue"))))
     assert (outcome.trigger, outcome.exited_by) == ("data_issue", "ConsecutiveErrorsGate")
+
+
+def test_an_unlisted_tool_reaches_the_tool_gates_as_an_error() -> None:
+    # Pydantic AI answers an unknown name itself; the runtime still runs it
+    # through the gates, refuses it and counts it (review queue, 7.1 item 12).
+    seen: list[tuple[str, str, bool | None]] = []
+
+    class Watch(BaseGate):
+        def before_tool(self, event: BeforeTool) -> GateDecision:
+            seen.append(("before", event.call.name, None))
+            return CONTINUE
+
+        def after_tool(self, event: AfterTool) -> GateDecision:
+            seen.append(("after", event.call.name, event.result.is_error))
+            return CONTINUE
+
+    h = Harness([tool("contract__nope", {"x": 1}), finish()])
+    outcome = run(h.runtime().run_phase(spec(), PhaseHooks([Watch()])))
+    assert outcome.trigger == "success"
+    assert seen[:2] == [("before", "contract__nope", None), ("after", "contract__nope", True)]
+    assert (outcome.stats.tool_errors, outcome.stats.tool_calls) == (1, 0)
+    [event] = h.events
+    assert (event.tool, event.is_error, event.call_id) == ("contract__nope", True, "c1")
+    assert event.arguments_preview == '{"x": 1}'
+    assert h.session.calls == []  # an unknown name never reaches the gateway
+
+
+def test_unlisted_tools_end_the_visit_through_consecutive_errors() -> None:
+    h = Harness([tool("contract__nope", call_id=f"c{i}") for i in range(5)])
+    outcome = run(h.runtime().run_phase(spec(), PhaseHooks(generic_gates("data_issue"))))
+    assert (outcome.trigger, outcome.exited_by) == ("data_issue", "ConsecutiveErrorsGate")
+    assert outcome.stats.tool_errors == 5  # the gate's limit
+
+
+def test_a_gate_exit_on_an_unlisted_tool_ends_the_visit() -> None:
+    class Stop(BaseGate):
+        def before_tool(self, event: BeforeTool) -> GateDecision:
+            return Exit(trigger="data_issue", reason="no guessing")
+
+    h = Harness([tool("contract__nope")])
+    outcome = run(h.runtime().run_phase(spec(), PhaseHooks([Stop()])))
+    assert (outcome.trigger, outcome.exited_by) == ("data_issue", "Stop")
+    assert h.events == []
 
 
 def test_silent_turns_are_reprompted_until_the_silence_gate_exits() -> None:

@@ -45,6 +45,13 @@ class ServeSettings(BaseSettings):
     """The CA that signed the certificate, which the health probe trusts."""
     insecure_plaintext: bool = False
     """Serve plain HTTP. Only for local tests; never in a container."""
+    require_caller: bool = False
+    """Refuse a fenced call whose request names no caller (``x-mrg-caller-sub``).
+
+    Set behind a gateway that names every caller (the compose stack, plan
+    2.3), so a gateway that lost that setting fails closed rather than
+    skipping the visit fence's ``sub`` check.
+    """
 
     @model_validator(mode="after")
     def _tls_or_plaintext(self) -> Self:
@@ -68,7 +75,11 @@ class ServeSettings(BaseSettings):
 def build_app(
     kit: KitServer, settings: ServeSettings, *, ready: Callable[[], bool] = lambda: True
 ) -> Starlette:
-    """The ASGI app: the MCP endpoint and the health endpoint."""
+    """The ASGI app: the MCP endpoint and the health endpoint.
+
+    It also applies ``settings.require_caller`` to the kit's visit fence.
+    """
+    kit.fence.require_caller = settings.require_caller
 
     async def health(request: Request) -> Response:
         if ready():

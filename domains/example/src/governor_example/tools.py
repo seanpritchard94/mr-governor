@@ -52,6 +52,7 @@ __all__ = [
     "build_server",
     "draft_score",
     "fingerprint",
+    "listing_server",
 ]
 
 TARGET = "notes"
@@ -242,3 +243,9 @@ def build_server(options: LaunchOptions, *, files: RunFiles | None = None) -> Ki
         )
 
     return kit
+
+
+def listing_server() -> KitServer:
+    """The server as the list-tools entrypoint lists it (plan 6.6): its tools do not
+    depend on the subject, so a placeholder topic will do."""
+    return build_server(LaunchOptions(topic="catalog listing"))

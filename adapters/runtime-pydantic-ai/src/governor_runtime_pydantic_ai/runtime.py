@@ -19,6 +19,14 @@ One visit is one ``Agent.run``. The pieces:
   trigger) that comes before every tool ``spec.directive`` requires; the
   model sees the rejection and may try again (a duty of every runtime,
   record 0003 note 2).
+  It counts the rejections in a row (a successful tool call resets the
+  count) in ``GateContext.finish_rejections``, for ``RejectedFinishGate``.
+- **Text answers.** Beside the finish tool the agent has a text output
+  (``TextOutput``) that never ends the run: it re-prompts with
+  :data:`REPROMPT`, as the reference runtime does. With text allowed,
+  Pydantic AI sends ``tool_choice: auto`` rather than forcing a tool call,
+  so the model may fall silent and ``SilenceGate`` can end the visit
+  (record 0027; record 0024 found the forced tool use).
 - **Gates.** :class:`_GateCapability` asks ``before_model`` and
   ``after_model`` from Pydantic AI's model-request hooks, and ``before_tool``
   for the finish tool from its output-validation hook (never ``after_tool``,
@@ -71,7 +79,7 @@ import pydantic_ai
 from opentelemetry import context as otel_context
 from opentelemetry import propagate
 from pydantic import ValidationError
-from pydantic_ai import Agent, RunContext, StructuredDict, ToolOutput
+from pydantic_ai import Agent, RunContext, StructuredDict, TextOutput, ToolOutput
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.exceptions import (
     ModelAPIError,
@@ -84,8 +92,15 @@ from pydantic_ai.exceptions import (
     ToolRetriesExceeded,
     UnexpectedModelBehavior,
 )
+from pydantic_ai.messages import (
+    ModelMessage,
+    RetryPromptPart,
+    TextPart,
+    ToolCallPart,
+    ToolReturnPart,
+)
+from pydantic_ai.messages import ModelRequest as PaiRequest
 from pydantic_ai.messages import ModelResponse as PaiResponse
-from pydantic_ai.messages import TextPart
 from pydantic_ai.models import Model, ModelRequestContext
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset
@@ -126,10 +141,10 @@ from governor_core.model_catalog import (
 )
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.model import MODEL_PORT
-from governor_core.ports.runtime import PhaseOutcome, PhaseSpec, PhaseStats
+from governor_core.ports.runtime import PhaseOutcome, PhaseSpec, PhaseStats, refuse_before_gateway
 from governor_core.ports.tools import (
     ToolAuthorizationError,
-    ToolNameError,
+    ToolLimitError,
     ToolSession,
     ToolSessionError,
     qualified_name,
@@ -160,11 +175,12 @@ from governor_runtime_pydantic_ai.model import (
     PydanticAIModelError,
     PydanticAIModelRefused,
 )
-from governor_runtime_pydantic_ai.names import ToolNames
+from governor_runtime_pydantic_ai.names import QUALIFIED_NAME, ToolNames
 
 __all__ = [
     "KICKOFF",
     "PYDANTIC_AI_CAPABILITIES",
+    "REPROMPT",
     "RETRY_HEADROOM",
     "PydanticAIRuntime",
     "SessionOpener",
@@ -195,8 +211,9 @@ PYDANTIC_AI_CAPABILITIES: frozenset[RuntimeCapability] = frozenset(RuntimeCapabi
 """Every hook point and decision maps onto Pydantic AI 2.84 (record 0003)."""
 
 _NOT_RUN = "Not run: the phase ended."
-_REPROMPT = "Please include your response in a tool call."
-"""Pydantic AI's own re-prompt after a turn with no tool call, as gates see it."""
+REPROMPT = "Please call a tool or signal_transition to proceed."
+"""The re-prompt after a turn with no tool call: the reference runtime's words
+(GOVERNOR's), sent as the text output's retry (record 0027)."""
 
 _ANY_ARGS = SchemaValidator(
     schema=core_schema.dict_schema(core_schema.str_schema(), core_schema.any_schema())
@@ -227,9 +244,14 @@ class _Visit:
     tool_calls: int = 0
     tool_errors: int = 0
     invalid_triggers: int = 0
+    finish_rejections: int = 0
+    """Finish calls rejected in a row; a successful tool call resets it."""
     called: set[QualifiedTool] = field(default_factory=set)
     pending: list[Block] = field(default_factory=list)
     """Blocks for the next user turn: tool results, rejections and injected sections."""
+    unlisted: dict[str, str] = field(default_factory=dict)
+    """The result text of each call to a tool the visit did not list, by call id,
+    to show the model in place of Pydantic AI's own retry text."""
     charge: Decimal | None = None
     """The cost of the model response the budget breaker has yet to charge."""
     outcome: PhaseOutcome | None = None
@@ -256,6 +278,7 @@ class _Visit:
             turn=self.turns,
             tool_calls=self.tool_calls,
             triggers=spec.triggers,
+            finish_rejections=self.finish_rejections,
         )
 
     def stats(self) -> PhaseStats:
@@ -340,7 +363,16 @@ def _empty_response(visit: _Visit) -> PaiResponse:
 
 
 class _GateCapability(AbstractCapability[_Visit]):
-    """The budget breaker around each model request, and the gates at Pydantic AI's hooks."""
+    """The budget breaker around each model request, and the gates at Pydantic AI's hooks.
+
+    ``toolset`` is the visit's gateway toolset: a call to a tool name the visit
+    did not list goes through its call path from ``after_model_request``
+    (:meth:`_GatewayToolset.unlisted`), since Pydantic AI answers an unknown
+    name itself and runs no tool hook for it.
+    """
+
+    def __init__(self, toolset: _GatewayToolset) -> None:
+        self._toolset = toolset
 
     async def wrap_model_request(
         self,
@@ -371,6 +403,7 @@ class _GateCapability(AbstractCapability[_Visit]):
     ) -> ModelRequestContext:
         visit = ctx.deps
         visit.flush()
+        _show_unlisted(visit, request_context.messages)
         decision, gate = _ask(
             visit.gates,
             lambda g: g.before_model(
@@ -401,16 +434,20 @@ class _GateCapability(AbstractCapability[_Visit]):
         visit.charge = canonical.cost.usd
         visit.messages.append(canonical.message)
         if not canonical.message.tool_calls:
-            visit.pending.append(Section(text=_REPROMPT, source=Source.GATE, key="reprompt"))
+            visit.pending.append(Section(text=REPROMPT, source=Source.GATE, key="reprompt"))
         decision, gate = _ask(
             visit.gates,
             lambda g: g.after_model(AfterModel(context=visit.context(), response=canonical)),
         )
         if isinstance(decision, Exit):
             visit.end(ctx, _exit_outcome(visit, decision, gate))
-        elif isinstance(decision, Inject):
+            return response
+        if isinstance(decision, Inject):
             ctx.enqueue(render_sections(decision.sections))
             visit.pending.extend(decision.sections)
+        for part in response.parts:
+            if isinstance(part, ToolCallPart) and self._toolset.is_unlisted(part.tool_name):
+                await self._toolset.unlisted(ctx, part)
         return response
 
     async def before_output_validate(
@@ -437,6 +474,7 @@ class _GateCapability(AbstractCapability[_Visit]):
         held = decision.sections if isinstance(decision, Inject) else ()
         rejection, signal = _check_finish(visit, call)
         if rejection is not None:
+            visit.finish_rejections += 1
             visit.pending.append(
                 ToolResultBlock(call_id=call.id, result=ToolResult(text=rejection, is_error=True))
             )
@@ -453,6 +491,54 @@ class _GateCapability(AbstractCapability[_Visit]):
             stats=visit.stats(),
         )
         return output
+
+
+def _reprompt_text(ctx: RunContext[_Visit], text: str) -> dict[str, Any]:
+    """The text output: never a finish. Re-prompt, so ``SilenceGate`` decides when to stop.
+
+    A text answer after a gate or a budget ended the visit (the cancellation
+    has yet to land) ends the run instead; ``run_phase`` returns the visit's
+    outcome and ignores this value.
+    """
+    # Any: the agent's output type, the finish tool's arguments.
+    if ctx.deps.outcome is not None:
+        return {}
+    raise ModelRetry(REPROMPT)
+
+
+def _show_unlisted(visit: _Visit, messages: Sequence[ModelMessage]) -> None:
+    """Show the model the result of each call to a tool the visit did not list.
+
+    Pydantic AI answers such a call with its own retry prompt ("Unknown tool
+    name"). The call has already run through the toolset's path
+    (:meth:`_GatewayToolset.unlisted`), so the prompt becomes a failed tool
+    return with that path's text: the gateway's denial, or the local refusal
+    of a name that is not ``target/tool``, as the reference runtime shows it.
+    The messages are Pydantic AI's history, shared with this request, so the
+    replacement lasts for the rest of the visit.
+    """
+    if not visit.unlisted:
+        return
+    for message in messages:
+        if not isinstance(message, PaiRequest):
+            continue
+        parts = list(message.parts)
+        for index, part in enumerate(parts):
+            # Pydantic AI 2.84 answers with a retried tool return; older ones with a retry prompt.
+            if isinstance(part, ToolReturnPart) and part.outcome == "success":
+                continue
+            if not isinstance(part, ToolReturnPart | RetryPromptPart) or part.tool_name is None:
+                continue
+            text = visit.unlisted.pop(part.tool_call_id, None)
+            if text is not None:
+                parts[index] = ToolReturnPart(
+                    tool_name=part.tool_name,
+                    content=text,
+                    tool_call_id=part.tool_call_id,
+                    outcome="failed",
+                )
+        # The message object is the history's own, so this lasts past this request.
+        message.parts = parts
 
 
 def _model_spend(visit: _Visit) -> Spend:
@@ -522,12 +608,14 @@ class _GatewayToolset(AbstractToolset[_Visit]):
                     description=spec.description,
                     parameters_json_schema=copy.deepcopy(spec.input_schema),
                     sequential=True,
+                    metadata={QUALIFIED_NAME: spec.name},
                 ),
                 max_retries=RETRY_HEADROOM,
                 args_validator=_ANY_ARGS,
             )
             for wire, spec in visit.tools.items()
         }
+        self._finish = visit.names.to_wire(visit.spec.finish_tool.name)
         self._bus = bus
         self._clock = clock
         self._job_status_tool = job_status_tool
@@ -548,11 +636,41 @@ class _GatewayToolset(AbstractToolset[_Visit]):
         tool: ToolsetTool[_Visit],
     ) -> str:
         # Any: tool arguments are model-generated JSON, checked downstream.
+        return await self._run(ctx, name, tool_args, ctx.tool_call_id)
+
+    def is_unlisted(self, wire: str) -> bool:
+        """Whether ``wire`` names neither one of the visit's tools nor the finish tool."""
+        return wire not in self._tools and wire != self._finish
+
+    async def unlisted(self, ctx: RunContext[_Visit], part: ToolCallPart) -> None:
+        """Run a call to a tool the visit did not list through the same path as a listed one.
+
+        Pydantic AI answers such a call itself, with a retry prompt, and runs no
+        tool hook for it (review queue, 7.1 item 12). Here the tool gates see it,
+        and it is handled as the reference runtime handles it: a name that is
+        not a qualified ``target/tool`` name (any wire name the visit did not
+        offer) is refused locally, and one that is goes to the gateway, which
+        denies it. Either way it is counted as a tool error and published as a
+        ``ToolCalled`` event, so ``ConsecutiveErrorsGate`` and the engine see the
+        same visit on both runtimes. Its result goes to the gates' view of the
+        conversation, and the model sees it too: the next request shows it in
+        place of Pydantic AI's own retry text (:func:`_show_unlisted`).
+        """
+        try:
+            text = await self._run(ctx, part.tool_name, part.args_as_dict(), part.tool_call_id)
+        except ToolFailed as failed:
+            text = failed.message
+        ctx.deps.unlisted[part.tool_call_id] = text
+
+    async def _run(
+        self, ctx: RunContext[_Visit], name: str, tool_args: dict[str, Any], call_id: str | None
+    ) -> str:
+        # Any: tool arguments are model-generated JSON, checked downstream.
         visit = ctx.deps
         if visit.outcome is not None:
             raise ToolFailed(_NOT_RUN)
         call = ToolCall(
-            id=ctx.tool_call_id or f"call-{visit.tool_calls + 1}",
+            id=call_id or f"call-{visit.tool_calls + 1}",
             name=visit.names.from_wire(name),
             arguments=tool_args,
         )
@@ -572,9 +690,12 @@ class _GatewayToolset(AbstractToolset[_Visit]):
             raise ToolFailed(_NOT_RUN)  # the tool-call budget ran out
         if result.is_error:
             visit.tool_errors += 1
+        else:
+            visit.finish_rejections = 0
         if qualified is not None:
             visit.called.add(qualified)
-        self._publish(visit, call, result)
+        # ``qualified`` is None exactly when the call was refused here, before the gateway.
+        self._publish(visit, call, result, reached_gateway=qualified is not None)
 
         decision, gate = _ask(
             visit.gates,
@@ -600,27 +721,10 @@ class _GatewayToolset(AbstractToolset[_Visit]):
     ) -> tuple[ToolResult, QualifiedTool | None]:
         """Call the tool through the gateway, or refuse it here (as the reference runtime does)."""
         visit = ctx.deps
-        try:
-            tool = qualified_name(call.name)
-        except ToolNameError:
-            refused = ToolResult(
-                text=f"Unknown tool {call.name!r}: call one of the tools you were given.",
-                is_error=True,
-            )
+        refused = refuse_before_gateway(call, visit.spec.directive)
+        if refused is not None:
             return refused, None
-        directive = visit.spec.directive
-        if directive is not None and tool in directive.forbidden_tools:
-            forbidden = ", ".join(sorted(str(t) for t in directive.forbidden_tools))
-            refused = ToolResult(
-                text=(
-                    f"Tool '{tool}' is forbidden by the inbound directive from the prior "
-                    f"backtrack. Forbidden tools in this phase: {forbidden}. Choose a different "
-                    "tool, or signal a backtrack with a new directive if the guidance no "
-                    "longer holds."
-                ),
-                is_error=True,
-            )
-            return refused, None
+        tool = qualified_name(call.name)
 
         counted = tool.tool != self._job_status_tool
         if counted:
@@ -632,6 +736,11 @@ class _GatewayToolset(AbstractToolset[_Visit]):
                 return ToolResult(text=_NOT_RUN, is_error=True), None
         try:
             result = await visit.session.call_tool(call)
+        except ToolLimitError as exc:
+            result = ToolResult(
+                text=f"The gateway refused {exc.tool}: this phase's tool-call budget is spent.",
+                is_error=True,
+            )
         except ToolAuthorizationError as exc:
             result = ToolResult(
                 text=f"The gateway denied {exc.tool}: this phase may not call it.", is_error=True
@@ -643,7 +752,9 @@ class _GatewayToolset(AbstractToolset[_Visit]):
             visit.ledger.charge(Spend(tool_calls=1))
         return result, tool
 
-    def _publish(self, visit: _Visit, call: ToolCall, result: ToolResult) -> None:
+    def _publish(
+        self, visit: _Visit, call: ToolCall, result: ToolResult, *, reached_gateway: bool
+    ) -> None:
         spec = visit.spec
         self._bus.publish(
             ToolCalled(
@@ -657,6 +768,7 @@ class _GatewayToolset(AbstractToolset[_Visit]):
                 is_error=result.is_error,
                 structured_content=result.structured_content,
                 refusal_code=result.refusal_code,
+                reached_gateway=reached_gateway,
                 arguments_preview=json.dumps(call.arguments, sort_keys=True, default=str),
                 result_preview=result.text,
             )
@@ -745,32 +857,37 @@ class PydanticAIRuntime:
     async def _run(self, visit: _Visit, model: Model) -> PhaseOutcome:
         spec = visit.spec
         finish = spec.finish_tool
+        toolset = _GatewayToolset(
+            visit,
+            self._bus,
+            clock=self._clock,
+            job_status_tool=self._job_status_tool,
+            max_chars=self._max_chars,
+        )
         agent = Agent[_Visit, dict[str, Any]](
             model,
             deps_type=_Visit,
-            output_type=ToolOutput(
-                StructuredDict(
-                    # Deep copies: Pydantic AI may edit a schema in place.
-                    copy.deepcopy(finish.input_schema),
+            output_type=[
+                ToolOutput(
+                    StructuredDict(
+                        # Deep copies: Pydantic AI may edit a schema in place.
+                        copy.deepcopy(finish.input_schema),
+                        name=finish.name,
+                        description=finish.description or None,
+                    ),
                     name=finish.name,
                     description=finish.description or None,
+                    max_retries=RETRY_HEADROOM,
                 ),
-                name=finish.name,
-                description=finish.description or None,
-                max_retries=RETRY_HEADROOM,
-            ),
+                # A text output, so the model may answer in prose and Pydantic AI
+                # sends tool_choice auto, as the reference runtime does; the
+                # answer is re-prompted, never accepted (record 0027).
+                TextOutput(_reprompt_text),
+            ],
             retries={"tools": RETRY_HEADROOM, "output": RETRY_HEADROOM},
             instructions=instructions(spec.system),
-            toolsets=[
-                _GatewayToolset(
-                    visit,
-                    self._bus,
-                    clock=self._clock,
-                    job_status_tool=self._job_status_tool,
-                    max_chars=self._max_chars,
-                )
-            ],
-            capabilities=[_GateCapability()],
+            toolsets=[toolset],
+            capabilities=[_GateCapability(toolset)],
         )
         past = history(spec.messages, visit.names)
         prompt = None if past else KICKOFF

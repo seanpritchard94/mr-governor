@@ -1,0 +1,85 @@
+name: Live
+
+# The live smoke test (plan 2.6, section 6): one run per domain on
+# claude-haiku-5-5 through the compose stack, the real gateway and Anthropic.
+# Nightly when main has moved, and on demand (workflow_dispatch). The key is
+# the repository secret ANTHROPIC_API_KEY, given to the one step that brings
+# the stack up, which passes it to the gateway's container alone
+# (infra/compose/live.override.yaml); the test step runs without it. Without
+# the secret the job does nothing.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: live-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Keep in step with [tool.uv] required-version and the Dockerfile template.
+  UV_VERSION: "0.11.21"
+  # Fail instead of rewriting uv.lock when it is out of date.
+  UV_LOCKED: "1"
+
+jobs:
+  # Nightly runs skip when main has not moved since the last good one.
+  gate:
+    if: github.event_name == 'schedule'
+    uses: ./.github/workflows/nightly-gate.yml
+
+  live:
+    name: Live smoke test
+    needs: gate
+    # A skipped gate (workflow_dispatch) lets the job run.
+    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || needs.gate.outputs.run == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+      MRG_LIVE_REPORT_DIR: live-reports
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.HAS_KEY == 'true'
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: env.HAS_KEY == 'true'
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: Install the workspace
+        if: env.HAS_KEY == 'true'
+        run: uv sync --all-packages
+      - name: An example run on a live model
+        if: env.HAS_KEY == 'true'
+        run: make live-up MRG_DOMAIN=example
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      - name: The example run's checks
+        if: env.HAS_KEY == 'true'
+        run: make live-test MRG_DOMAIN=example
+      - name: A data-science run on a live model
+        if: env.HAS_KEY == 'true'
+        run: make live-up MRG_DOMAIN=data-science
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      - name: The data-science run's checks
+        if: env.HAS_KEY == 'true'
+        run: make live-test MRG_DOMAIN=data-science
+      - name: The runs' metered usage and cost
+        if: always() && env.HAS_KEY == 'true'
+        run: cat live-reports/*.json || true
+      - name: The stack's logs
+        if: failure() && env.HAS_KEY == 'true'
+        run: docker compose -f infra/compose/compose.yaml logs --no-color --timestamps engine agent-worker
+        env:
+          MRG_DS_TOOLS_IMAGE: unset
+          MRG_NOTES_IMAGE: unset
+      - name: Stop the stack
+        if: always() && env.HAS_KEY == 'true'
+        run: make stack-down

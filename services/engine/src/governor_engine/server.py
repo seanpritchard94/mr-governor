@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import uvicorn
 
 from governor_engine.wiring import EngineService, build
@@ -25,5 +27,9 @@ def uvicorn_config(service: EngineService) -> uvicorn.Config:
 
 
 def serve() -> None:
+    # The engine's own lines at INFO (run progress, the gateway's streamed
+    # access log); every other library at WARNING.
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    logging.getLogger("governor_engine").setLevel(logging.INFO)
     # uvicorn handles SIGTERM, which the container runtime sends to stop the service.
     uvicorn.Server(uvicorn_config(build())).run()
