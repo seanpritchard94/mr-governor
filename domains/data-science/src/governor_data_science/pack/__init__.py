@@ -15,10 +15,11 @@ from __future__ import annotations
 
 from functools import cache
 from importlib import resources
+from typing import Final
 
 from pydantic import BaseModel, ConfigDict
 
-from governor_core.engine.profile import EngineProfile
+from governor_core.engine.profile import EngineProfile, PhaseBrief
 from governor_core.engine_policy import EnginePolicy
 from governor_core.hooks import PhaseGate
 from governor_core.lifecycle import GoalToolLists, LifecycleSchema, parse_lifecycle
@@ -80,6 +81,35 @@ def _prompt_names(schema: LifecycleSchema, config: DsDomainConfig) -> set[str]:
     return names
 
 
+PHASE_BRIEFS: Final = {
+    "EDA": PhaseBrief(
+        purpose="Profile the datasets to guide every later phase.",
+        exit_criteria="Every dataset profiled (shape, types, nulls, target) and correlations surveyed.",
+    ),
+    "Cleaning": PhaseBrief(
+        purpose="Shape the raw data into one ready-to-engineer dataset.",
+        exit_criteria="Auxiliary tables merged or added, types cast, nulls handled, open findings resolved.",
+    ),
+    "FeatureEngineering": PhaseBrief(
+        purpose="Turn the cleaned dataset into a model-ready feature set.",
+        exit_criteria="Every column numeric, bool or category, with no string columns left.",
+    ),
+    "Modeling": PhaseBrief(
+        purpose="Fit quick baselines per model family to see whether the features can reach the target.",
+        exit_criteria="Baselines fitted and scored; tuning and ensembling are left to Tuning.",
+    ),
+    "Tuning": PhaseBrief(
+        purpose="Close the gap to the target metric by tuning, ensembling or final-data training.",
+        exit_criteria="The best model improved and saved, with an ensemble when several families score alike.",
+    ),
+    "Evaluation": PhaseBrief(
+        purpose="Assess the best model and decide whether it meets the target.",
+        exit_criteria="The best model evaluated against the target metric.",
+    ),
+}
+"""What each phase is for and when it is done, for the transition check (plan 5.5)."""
+
+
 class DataSciencePack:
     def __init__(self) -> None:
         self._schema = _schema()
@@ -93,6 +123,7 @@ class DataSciencePack:
             prompts={name: _read(name) for name in _prompt_names(self._schema, self._config)},
             goal_prompts={goal: dict(c.prompts) for goal, c in self._config.goals.items()},
             progress_signal=DsProgressSignal(),
+            phase_briefs=PHASE_BRIEFS,
         )
         # Read now, so a broken or re-edited questions file fails at load.
         self._questions = _questions()
