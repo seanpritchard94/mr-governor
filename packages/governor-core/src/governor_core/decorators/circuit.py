@@ -6,8 +6,9 @@ applies at once instead of waiting on a dead dependency. After
 ``reset_after`` seconds it lets one trial call through (half open): success
 closes it, failure opens it again.
 
-Refusals the dependency made on purpose are not failures: a tool denial, an
-exhausted budget or an open inner breaker says nothing about its health.
+Refusals the dependency made on purpose are not failures: a tool denial, a
+refused model request, an exhausted budget or an open inner breaker says
+nothing about its health.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from enum import StrEnum
 from governor_core.budget import BudgetExhaustedError
 from governor_core.decorators.base import CallNext, PortCall
 from governor_core.ports.decisions import DecisionRequestError
+from governor_core.ports.model import ModelRequestRefused
 from governor_core.ports.tools import ToolAuthorizationError
 
 __all__ = [
@@ -46,7 +48,12 @@ class CircuitOpenError(Exception):
 
 def counts_as_failure(error: BaseException) -> bool:
     """The default failure test: any exception but a deliberate refusal."""
-    deliberate = (ToolAuthorizationError, BudgetExhaustedError, CircuitOpenError)
+    deliberate = (
+        ToolAuthorizationError,
+        ModelRequestRefused,
+        BudgetExhaustedError,
+        CircuitOpenError,
+    )
     return isinstance(error, Exception) and not isinstance(error, deliberate)
 
 

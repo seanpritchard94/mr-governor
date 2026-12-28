@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt
+from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, PositiveInt
 
 from governor_core.config import AdapterSelection, GovernorSettings
 
-__all__ = ["AgentWorkerSettings", "TlsSettings"]
+__all__ = ["AgentWorkerSettings", "ModelResilience", "TlsSettings"]
 
 
 class TlsSettings(BaseModel):
@@ -16,6 +16,24 @@ class TlsSettings(BaseModel):
 
     certfile: str = Field(min_length=1)
     keyfile: str = Field(min_length=1)
+
+
+class ModelResilience(BaseModel):
+    """The decorators the worker wraps its ``ModelClient`` in (plan 3.5).
+
+    No retry: retries and failover belong to the gateway's LLM listener. The
+    budget breaker takes its limits from each visit's spec, not from here.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    timeout_seconds: PositiveFloat = 300.0
+    """The longest one model call may take, end to end, before it is cancelled.
+    The visit's deadline still bounds every call too."""
+    breaker_failures: PositiveInt = 5
+    """Consecutive failed model calls (timeouts included) that open the breaker."""
+    breaker_reset_seconds: PositiveFloat = 30.0
+    """How long the breaker stays open before it lets one trial call through."""
 
 
 class AgentWorkerSettings(GovernorSettings):
@@ -40,6 +58,8 @@ class AgentWorkerSettings(GovernorSettings):
     engine_ca_bundle: str | None = Field(default=None, min_length=1)
     """The CA bundle that verifies the engine's token refresh endpoint; the
     gateway's if unset."""
+    model_resilience: ModelResilience = ModelResilience()
+    """Timeout and circuit breaker on the model (``GOVERNOR_MODEL_RESILIENCE__*``)."""
     max_tokens: PositiveInt = 4096
     success_trigger: str = Field(default="success", pattern=r"^[a-z][a-z0-9_]*$")
     """The success trigger when no domain is configured (the lifecycle's otherwise)."""
