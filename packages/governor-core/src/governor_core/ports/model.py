@@ -30,6 +30,7 @@ __all__ = [
     "MODEL_PORT",
     "ModelClient",
     "ModelError",
+    "ModelRequestRefused",
     "ModelRequest",
     "ModelResponse",
     "StopReason",
@@ -86,6 +87,17 @@ class ModelResponse(BaseModel):
 
 class ModelError(Exception):
     """A completion failed. Adapters raise this (or a subclass), never a vendor error."""
+
+
+class ModelRequestRefused(ModelError):
+    """The gateway or provider refused this request for its own sake: its content,
+    its credentials, its caller's limits, or a model the adapter cannot price.
+
+    It says nothing about the dependency's health, so a circuit breaker does not
+    count it as a failure (plan 3.5). Adapters raise it for HTTP 4xx replies
+    other than 408, and raise plain :class:`ModelError` for 5xx replies, 408,
+    transport failures and unreadable replies.
+    """
 
 
 @runtime_checkable

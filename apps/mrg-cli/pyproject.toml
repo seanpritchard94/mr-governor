@@ -7,6 +7,11 @@ requires-python = ">=3.14"
 # Workspace dependencies also need an entry under [tool.uv.sources].
 dependencies = [
     "governor-core",
+    # `mrg policy compile` (plan 2.2): the in-tree domain packs, found by entry
+    # point, and the policy compiler.
+    "governor-data-science",
+    "governor-example",
+    "governor-gateway-agentgateway",
     "httpx2>=2.18.2",
     "pydantic>=2.14.4,<3",
     "pydantic-settings>=2.16",
@@ -17,11 +22,26 @@ mrg = "governor_mrg_cli.cli:main"
 
 [dependency-groups]
 # The unit tests drive the CLI against the engine's real run API in process.
-dev = ["governor-engine", "governor-testkit"]
+# The policy suite mints tokens with the engine's issuer (identity-local), and
+# signs one claim shape it refuses by hand (pyjwt, cryptography).
+# The launcher names the run endpoints the compiled run binding must match.
+dev = [
+    "cryptography>=46",
+    "governor-engine",
+    "governor-identity-local",
+    "governor-launcher-docker",
+    "governor-testkit",
+    "pyjwt>=2.10",
+]
 
 [tool.uv.sources]
 governor-core = { workspace = true }
+governor-data-science = { workspace = true }
 governor-engine = { workspace = true }
+governor-example = { workspace = true }
+governor-gateway-agentgateway = { workspace = true }
+governor-launcher-docker = { workspace = true }
+governor-identity-local = { workspace = true }
 governor-testkit = { workspace = true }
 
 [build-system]

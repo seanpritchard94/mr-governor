@@ -24,6 +24,8 @@ The workspace root is not a package, and `uv sync --all-packages` installs every
 | `make imports` | checks `.importlinter` is current, then `uv run lint-imports` |
 | `make typecheck` | `uv run mypy` in strict mode, over `scripts/`, then once per project (`PROJECTS="a b"` limits it) |
 | `make test` | `make test-unit` (`pytest -m "not contract"`), then `make test-contract`: `scripts/workspace.py contract-suites` (every project under `adapters/` and `domains/` runs a port contract suite), then `pytest -m contract`, which fails if it selects no tests |
+| `make policy-check` | part of `make lint`: `mrg policy compile --check` fails if the compiled gateway policy under `infra/agentgateway/policy/` is stale (`make policy` rewrites it) |
+| `make policy-test` | the policy suite: the compiled policy in a real agentgateway container (needs Docker; not part of `make build`; CI runs it when a policy input changes) |
 | `make images` | `docker build --load` of every project's Dockerfile, from the repository root, tagged `mr-governor/<directory>:dev` (`PROJECTS=` limits it) |
 
 mypy runs once per project because test module names repeat across projects (every project can have `tests/unit/test_version.py`), and mypy needs module names to be unique within a run. Within a project, `explicit_package_bases` names test modules from the project root (`tests.unit.test_x`, `tests.contract.test_x`), so test directories need no `__init__.py` and suites may reuse file names. pytest uses `--import-mode=importlib` for the same reasons.

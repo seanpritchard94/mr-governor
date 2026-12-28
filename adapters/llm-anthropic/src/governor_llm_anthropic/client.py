@@ -19,14 +19,20 @@ Translation at the boundary:
   :func:`~governor_core.types.messages.render_section`, so data is framed
   as data. Tool results go as ``tool_result`` blocks, with the result's
   structured content as JSON when it has no text.
-- **Caching.** With ``prompt_cache``, the last system block and the last
-  tool carry ``cache_control`` (GOVERNOR's prompt-caching layout, without
-  moving any section out of the system prompt).
-- **Cost.** Metered inline from the catalog
-  (:mod:`governor_llm_anthropic.catalog`). A model the catalog cannot price
-  is refused before any request.
+- **Caching.** With ``prompt_cache``, and only for a model whose catalog
+  entry accepts cache markers, the last system block and the last tool carry
+  ``cache_control`` (GOVERNOR's prompt-caching layout, without moving any
+  section out of the system prompt).
+- **Thinking.** The request carries the ``thinking`` setting the catalog
+  gives the model, if any (:mod:`governor_core.model_catalog`).
+- **Cost.** Metered inline from the model catalog, the only price list. A
+  model the catalog cannot price is refused before any request.
 - **Errors.** Transport errors, non-2xx replies and unreadable bodies raise
   :class:`AnthropicError`, a :class:`~governor_core.ports.model.ModelError`.
+  A 4xx reply other than 408, and a model the catalog cannot price, raise
+  :class:`AnthropicRequestRefused`, which is also a
+  :class:`~governor_core.ports.model.ModelRequestRefused`: the request was
+  refused for its own sake, so the worker's circuit breaker does not count it.
 """
 
 from __future__ import annotations
@@ -39,7 +45,19 @@ from collections.abc import Iterable
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
-from governor_core.ports.model import ModelError, ModelRequest, ModelResponse, StopReason
+from governor_core.model_catalog import (
+    ModelCatalog,
+    ModelKind,
+    UnknownModelError,
+    default_model_catalog,
+)
+from governor_core.ports.model import (
+    ModelError,
+    ModelRequest,
+    ModelRequestRefused,
+    ModelResponse,
+    StopReason,
+)
 from governor_core.types.cost import Cost, Usage
 from governor_core.types.json import JsonObject
 from governor_core.types.messages import (
@@ -53,9 +71,14 @@ from governor_core.types.messages import (
     render_section,
 )
 from governor_core.types.tools import TOOL_NAME_PATTERN, ToolCall, ToolResult
-from governor_llm_anthropic.catalog import UnknownModelError, get_model_spec
 
-__all__ = ["ANTHROPIC_VERSION", "AnthropicError", "AnthropicMessagesClient", "ToolNames"]
+__all__ = [
+    "ANTHROPIC_VERSION",
+    "AnthropicError",
+    "AnthropicMessagesClient",
+    "AnthropicRequestRefused",
+    "ToolNames",
+]
 
 ANTHROPIC_VERSION = "2023-06-01"
 """The ``anthropic-version`` header the request shapes below follow."""
@@ -80,6 +103,15 @@ class AnthropicError(ModelError):
     def __init__(self, message: str, *, status: int | None = None) -> None:
         self.status = status
         super().__init__(message)
+
+
+class AnthropicRequestRefused(AnthropicError, ModelRequestRefused):
+    """The gateway or provider refused the request itself (4xx but 408), or the
+    model is not in the catalog: not a sign the listener is unhealthy."""
+
+
+def _refused(status: int) -> bool:
+    return 400 <= status < 500 and status != 408
 
 
 # ----- names ---------------------------------------------------------------------
@@ -167,30 +199,38 @@ class AnthropicMessagesClient:
 
     ``base_url`` is the LLM listener's (for example
     ``https://agentgateway:8443``). ``http`` is the shared ``httpx2`` client;
-    give it the timeouts and CA bundle the deployment needs.
+    give it the timeouts and CA bundle the deployment needs. ``catalog`` is
+    the model catalog; the core's default unless the deployment gives its own,
+    which must be the one the engine prices runs with.
     """
 
-    def __init__(self, base_url: str, http: httpx2.AsyncClient) -> None:
+    def __init__(
+        self, base_url: str, http: httpx2.AsyncClient, *, catalog: ModelCatalog | None = None
+    ) -> None:
         self._url = f"{base_url.rstrip('/')}/v1/messages"
         self._http = http
+        self._catalog = catalog if catalog is not None else default_model_catalog()
 
     async def complete(self, request: ModelRequest) -> ModelResponse:
         try:
-            spec = get_model_spec(request.model)
+            entry = self._catalog.require(request.model, ModelKind.CHAT)
         except UnknownModelError as exc:
-            raise AnthropicError(str(exc)) from None
+            raise AnthropicRequestRefused(str(exc)) from None
+        cache = request.prompt_cache and entry.capabilities.prompt_caching
         names = ToolNames(tool.name for tool in request.tools)
         body: JsonObject = {
             "model": request.model,
             "max_tokens": request.max_tokens,
             "messages": [_message(m, names) for m in request.messages],
-            **spec.request_settings(),
         }
+        thinking = entry.capabilities.thinking_type()
+        if thinking is not None:
+            body["thinking"] = {"type": thinking}
         if request.system:
             system: list[JsonObject] = [
                 {"type": "text", "text": render_section(s)} for s in request.system
             ]
-            if request.prompt_cache:
+            if cache:
                 system[-1]["cache_control"] = dict(_CACHE)
             body["system"] = list[JsonValue](system)
         if request.tools:
@@ -202,7 +242,7 @@ class AnthropicMessagesClient:
                 }
                 for tool in request.tools
             ]
-            if request.prompt_cache:
+            if cache:
                 tools[-1]["cache_control"] = dict(_CACHE)
             body["tools"] = list[JsonValue](tools)
 
@@ -218,7 +258,7 @@ class AnthropicMessagesClient:
             stop_reason=_STOP_REASONS.get(reply.stop_reason or "", StopReason.OTHER),
             model=reply.model,
             usage=usage,
-            cost=Cost(usd=spec.cost_usd(usage), usage=usage),
+            cost=Cost(usd=entry.cost_usd(usage), usage=usage),
         )
 
     async def _post(self, body: JsonObject) -> _WireMessage:
@@ -228,7 +268,8 @@ class AnthropicMessagesClient:
         except httpx2.HTTPError as exc:
             raise AnthropicError(f"the Messages call to {self._url} failed: {exc}") from exc
         if response.status_code // 100 != 2:
-            raise AnthropicError(
+            error = AnthropicRequestRefused if _refused(response.status_code) else AnthropicError
+            raise error(
                 f"the Messages call returned HTTP {response.status_code}: {_error_text(response)}",
                 status=response.status_code,
             )
@@ -298,7 +339,7 @@ def _assistant(blocks: Iterable[_WireBlock], names: ToolNames) -> Message:
             content.append(
                 ToolUseBlock(call=ToolCall(id=block.id, name=name, arguments=block.input or {}))
             )
-        # Thinking and other block types are not replayed (catalog note).
+        # Thinking and other block types are not replayed (review queue, 3.2).
     if not content:
         content.append(Section(text="", source=Source.MODEL))
     return Message(role=Role.ASSISTANT, content=tuple(content))

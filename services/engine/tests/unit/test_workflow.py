@@ -7,6 +7,7 @@ import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -28,7 +29,6 @@ from governor_core.engine import (
     CheckpointIndex,
     EngineProfile,
     ModelPrice,
-    PriceTable,
     Progress,
     RefreshRefusal,
     RunRequest,
@@ -77,6 +77,7 @@ from governor_testkit.engine import (
 )
 from governor_testkit.events import EventSink
 from governor_testkit.gateway import FakeGateway
+from governor_testkit.models import stub_model_catalog
 from governor_testkit.monitor import InMemoryMonitor
 from governor_testkit.stores import FakeRunStore
 
@@ -330,7 +331,9 @@ class Lab:
             issuer=self.issuer,
             call_log=gateway.call_log,
             run_store=self.store,
-            pricing=PriceTable({"model-a": ModelPrice(input=1, output=2)}),
+            pricing=stub_model_catalog(
+                {"model-a": ModelPrice(input=Decimal(1), output=Decimal(2))}
+            ),
             monitor=self.monitor,
             bus=self.bus,
             images={"lab": IMAGE},
@@ -879,7 +882,7 @@ def test_an_unpriced_model_fails_before_launch(lab: Lab) -> None:
     engine, _, launcher = lab.engine(LabPolicy(), sequence())
     result = asyncio.run(engine.run(RunRequest(run_id="run-1", models={"standard": "mystery"})))
     assert result.termination_reason == FAILED
-    assert result.error is not None and "no price" in result.error
+    assert result.error is not None and "cannot price" in result.error
     assert launcher.launched == []
 
 

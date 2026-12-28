@@ -10,6 +10,7 @@ import pytest
 from pydantic import BaseModel, ConfigDict
 
 from governor_core.lifecycle import (
+    Budgets,
     EngineGrants,
     LifecycleError,
     LifecycleSchema,
@@ -251,3 +252,39 @@ def test_a_backtrack_deny_overlay_narrows_the_phase_role(resolved: ResolvedLifec
     role = resolved.phase_role("Gather", "report")
     deny = qs("notes/search")
     assert resolved.policy.callable_tools(role, deny) == qs("notes/read", "memory/recall_memory")
+
+
+# ----- role budgets (for the policy compiler) -------------------------------------------
+
+
+def test_each_agent_role_gets_its_phase_budgets(resolved: ResolvedLifecycle) -> None:
+    budgets = resolved.role_budgets()
+    assert set(budgets) == {
+        "example.gather",
+        "example.draft.summary",
+        "example.draft.report",
+        "example.review",
+    }, "engine roles hold no phase budgets"
+    assert budgets["example.gather"] == Budgets(tool_calls=20, turns=40, deadline_seconds=600)
+    assert budgets["example.draft.report"].tool_calls == 40
+    assert budgets["example.draft.summary"].tool_calls == 40
+
+
+def test_a_shared_role_gets_the_loosest_limits(example_catalog: ToolCatalog) -> None:
+    schema = parse_lifecycle(
+        """
+domain: shared
+initial_phase: A
+model_tiers: [standard]
+default_model_tier: standard
+roles:
+  r.shared: { tools: [notes/read] }
+phases:
+  - { id: A, role: r.shared, prompt: a, budgets: { tool_calls: 5, turns: 9 },
+      transitions: [{ "on": success, target: B }] }
+  - { id: B, role: r.shared, prompt: b, budgets: { tool_calls: 8 },
+      transitions: [{ "on": success, target: null }] }
+"""
+    )
+    budgets = resolve_lifecycle(schema, catalog=example_catalog).role_budgets()
+    assert budgets == {"r.shared": Budgets(tool_calls=8)}, "B sets no turn limit, so none binds"

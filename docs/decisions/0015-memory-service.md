@@ -1,6 +1,6 @@
-# 0014: memory-service, its token checks and the memory scope claim
+# 0015: memory-service, its token checks and the memory scope claim
 
-As of 2026-12-28. Subphase 4.1.
+As of 2026-12-28. Subphase 4.1. (2.2's policy compiler merged meanwhile.)
 
 ## Context
 
@@ -26,7 +26,7 @@ Architecture 7.5 puts learned memory in its own MCP service behind the gateway, 
   - register `memory` (`https://memory-service:8443/mcp`, `backendTLS` with the stack's CA and hostname `memory-service`) on each run's endpoint, beside the run's tool server, with `transformations.request.set: {authorization: '"Bearer " + jwt.rawToken.unredacted()'}` on that target only;
   - serve it on the shared `/mcp` endpoint too, for the outbox's deliveries after a run's endpoint is gone, and let engine roles call memory tools there (2.2's compiled run binding admits only the `catalog` role on `/mcp`);
   - send a valid token on the launcher's readiness probe, since memory-service answers `401` without one;
-  - recompile the policy: both domains' engine roles now name `memory/recall_memory` and `memory/remember` (4.4 adds recall to agent roles).
+  - load the compiled policy, recompiled here: both domains' engine roles now name `memory/recall_memory` and `memory/remember` (4.4 adds recall to agent roles).
 - **What 4.3 must build:** the per-use memory tokens of item 5 (a `VisitTokens` method), and the outbox that stores the scope and the idempotency key with each item.
 - Until 2.3, the compose layer proves the service by calling it from the engine's container, with tokens the engine's own keys sign; nothing reaches it through the gateway yet.
 - presidio-analyzer caps numpy below 2.5, which the workspace overrides, so ds-tools keeps numpy 2.5.

@@ -46,4 +46,12 @@ Keep that module light and import the vendor SDK inside the loader.
 | `governor_core.decorators` | `decorate(port, interceptor, port=...)` and four interceptors: `Timeout`, `CircuitBreaker`, `BudgetBreaker` (over a shared `governor_core.budget.BudgetLedger`) and `Monitoring`. No retry decorator. |
 | `governor_core.types.directives` | `BacktrackDirective`, with qualified tool names. |
 
-Tool names across `ToolSession` are qualified (`target/tool`). The gateway adapter maps them to the wire form, and a model adapter maps them to whatever its provider accepts. A gateway denial is classified by the adapter from a `DenialSignature` table (`AGENTGATEWAY_DENIALS` holds agentgateway's), so the core's error type carries no wire detail.
+Tool names across `ToolSession` are qualified (`target/tool`). The gateway adapter maps them to the wire form, and a model adapter maps them to whatever its provider accepts. A gateway denial is classified by the adapter from a `DenialSignature` table (agentgateway's, `AGENTGATEWAY_DENIALS`, is in `adapters/gateway-agentgateway`), so the core's error type carries no wire detail.
+
+## The model catalog (plan 3.2)
+
+`governor_core.model_catalog` is the only price list (architecture 7.4). A `ModelCatalog` lists `ModelEntry` values: a model id, its provider, its kind (`chat`, or `decisions` for decision models such as Jev), a `ModelPrice` (USD per million tokens for input, output, 5-minute cache writes and cache reads, with optional `long_context` rates that apply to a whole request whose prompt passes a threshold) and `ModelCapabilities` (`prompt_caching`, `thinking`, `parallel_tool_calls`). `default_model_catalog()` reads the shipped `default.yaml` (the current Haiku, Sonnet and Opus models, priced from Anthropic's pricing page on the date it records, and the Jev decision model `jev-1.16.0` at TypeSafe's standard rate, record 0004); `load_model_catalog(path)` reads a deployment's own file. Lookups never guess: `get` returns `None` and `require` raises `UnknownModelError`.
+
+- The engine's preflight (`governor_core.engine.bind_models`) binds each phase's tier to a model id from run configuration and refuses the run, before any paid call, if a phase's tier binds no model, the binding names a tier the lifecycle does not declare, or a bound model is unpriced or not a chat model.
+- A `ModelClient` adapter meters each call's cost inline from the catalog, and sends cache markers and thinking settings only to models whose capabilities say they take them.
+- From 3.3 the policy compiler writes the gateway's cost configuration from the same catalog.

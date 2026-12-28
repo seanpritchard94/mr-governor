@@ -15,9 +15,11 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["governor-testkit"]
+# Tests hand the session agentgateway's denial shapes, as the wiring does.
+dev = ["governor-gateway-agentgateway", "governor-testkit"]
 
 [tool.uv.sources]
+governor-gateway-agentgateway = { workspace = true }
 governor-core = { workspace = true }
 governor-mcp-kit = { workspace = true }
 governor-testkit = { workspace = true }

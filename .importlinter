@@ -9,6 +9,7 @@ root_packages =
     governor_ds_tools
     governor_engine
     governor_example
+    governor_gateway_agentgateway
     governor_guard_presidio
     governor_identity_local
     governor_launcher_docker
@@ -38,6 +39,7 @@ forbidden_modules =
     governor_ds_tools
     governor_engine
     governor_example
+    governor_gateway_agentgateway
     governor_guard_presidio
     governor_identity_local
     governor_launcher_docker
@@ -63,6 +65,7 @@ source_modules =
     governor_data_science
     governor_ds_tools
     governor_example
+    governor_gateway_agentgateway
     governor_guard_presidio
     governor_identity_local
     governor_launcher_docker
@@ -76,6 +79,7 @@ forbidden_modules =
     governor_ds_tools
     governor_engine
     governor_example
+    governor_gateway_agentgateway
     governor_guard_presidio
     governor_identity_local
     governor_launcher_docker
