@@ -560,7 +560,7 @@ class WorkflowEngine:
         run at the next visit. The check reads the engine's own listing, not
         the worker's: a server that answers the two differently is not caught
         here, only by a comparison at the gateway (the guard-service MCP
-        hook, review queue 6.6 item 16).
+        hook, review queue 6.6 item 13).
         """
         pinned = state.catalog
         if pinned is None or not pinned.third_party():
