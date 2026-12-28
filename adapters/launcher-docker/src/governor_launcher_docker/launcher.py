@@ -1,20 +1,25 @@
 """``DockerLauncher``: the ``ToolServerLauncher`` port on the Docker Engine API (plan 1.9).
 
-``launch`` does four things, and undoes what it did if any of them fails:
+``launch`` does five things, and undoes what it did if any of them fails:
 
-1. **Start** the run's container from the image pinned by digest. The image
+1. **Isolate**: make the launch's own bridge network, named as its container,
+   and attach the gateway to it (plan 2.5). Only the gateway and the tool
+   server join it, so nothing else can reach the tool server, and the tool
+   server can reach nothing but the gateway, which serves no listener on it.
+2. **Start** the run's container from the image pinned by digest. The image
    must already be on the daemon (the compose build made it); the launcher
    never pulls and never starts a tag. The container gets the run's launch
    options as ``MRG_LAUNCH_OPTIONS`` (JSON), its run id, and the run store's
    mounts: every run's ``results/`` and ``checkpoints/`` read-only, its own
    run's directories read-write on top, and never ``runs/``, so concurrent
    runs never write each other's files.
-2. **Wait** for the image's health check, through the Docker Engine API. An
+3. **Wait** for the image's health check, through the Docker Engine API. An
    image without one is refused: there would be no readiness signal.
-3. **Register** the container with the gateway under the run's id
+4. **Register** the container with the gateway under the run's id
    (:class:`~governor_launcher_docker.gateway.GatewayRegistrar`), and wait
    until the run's endpoint serves.
-4. ``remove`` deregisters the target, then stops and removes the container.
+5. ``remove`` deregisters the target, stops and removes the container, then
+   detaches the gateway and removes the network.
 
 Until the pinned tool catalog (6.6), the image digest is the one the
 engine's ``images`` setting names, which the compose stack sets to the image
@@ -136,13 +141,16 @@ class DockerLauncher:
         image = await self._approved_image_or_fail(request.image)
         self._make_run_dirs(request.run_id)
         nonce = secrets.token_hex(8)
-        spec = self._container_spec(request, image, nonce)
+        labels = _labels(request, nonce)
+        await self._isolate(name, labels)
+        spec = self._container_spec(request, image, labels)
         try:
             await self._docker.create_container(name, spec)
         except BaseException as exc:
             # The reply was lost, or the launch cancelled mid-create: the daemon may
             # have made the container. Remove it only if this launch made it (a 409
-            # means the name belongs to another launch).
+            # means the name belongs to another launch), and the network, which is
+            # this launch's.
             await self._undo_create(name, nonce)
             if isinstance(exc, DockerError):
                 raise LaunchError(f"could not create {name}: {exc}") from exc
@@ -161,6 +169,60 @@ class DockerLauncher:
         return LaunchedTarget(
             run_id=request.run_id, target=request.target, endpoint=endpoint, handle=name
         )
+
+    async def _isolate(self, network: str, labels: dict[str, str]) -> None:
+        """Make the launch's network and attach the gateway, or undo both and fail."""
+        try:
+            try:
+                await self._docker.create_network(
+                    network, internal=self._options.network.internal, labels=labels
+                )
+            except DockerError as exc:
+                if exc.status != 409 or not await self._reclaim_stale_network(network, labels):
+                    raise
+                await self._docker.create_network(
+                    network, internal=self._options.network.internal, labels=labels
+                )
+        except BaseException as exc:
+            # As for the container: a lost reply may have made it. A 409 means the
+            # name belongs to another launch, whose network is never touched.
+            await self._undo_network_create(network, labels[LABEL_LAUNCH])
+            if isinstance(exc, DockerError):
+                raise LaunchError(f"could not create network {network}: {exc}") from exc
+            raise
+        try:
+            await self._docker.connect_network(network, self._options.network.gateway_container)
+        except BaseException as exc:
+            await self._undo_network(network)
+            if isinstance(exc, DockerError):
+                raise LaunchError(
+                    f"could not attach {self._options.network.gateway_container} "
+                    f"to {network}: {exc}"
+                ) from exc
+            raise
+
+    async def _reclaim_stale_network(self, network: str, labels: dict[str, str]) -> bool:
+        """Remove a network an earlier launch of this run and target left behind.
+
+        An engine that stopped mid-launch can leave the network with nothing on
+        it but the gateway. It is reclaimed only when it is labelled for the
+        same run and target, no container by its name exists, and nothing but
+        the gateway is attached; any other network by that name is left alone.
+        """
+        info = await self._docker.inspect_network(network)
+        if info is None:
+            return True  # gone since the 409: just create it again
+        own = info.labels or {}
+        if any(own.get(key) != labels[key] for key in (LABEL_RUN_ID, LABEL_TARGET)):
+            return False
+        gateway = self._options.network.gateway_container
+        if any(e.name != gateway for e in (info.containers or {}).values()):
+            return False
+        if await self._docker.inspect_container(network) is not None:
+            return False
+        _log.warning("Reclaiming network %s, left by an earlier launch", network)
+        await self._remove_network(network)
+        return True
 
     async def _approved_image_or_fail(self, ref: ImageRef) -> str:
         try:
@@ -188,7 +250,9 @@ class DockerLauncher:
                 f"could not create run {run_id}'s run-store directories: {exc}"
             ) from exc
 
-    def _container_spec(self, request: LaunchRequest, image_id: str, nonce: str) -> JsonObject:
+    def _container_spec(
+        self, request: LaunchRequest, image_id: str, labels: dict[str, str]
+    ) -> JsonObject:
         options = self._options
         store = options.run_store
         mounts: list[MountSpec] = [*options.mounts]
@@ -214,20 +278,17 @@ class DockerLauncher:
             ENV_RUN_STORE_ROOT: store.container_root,
         }
         alias = network_alias(request.target, request.run_id)
+        network = container_name(request.target, request.run_id)
         return {
             "Image": image_id,
             "Env": list[JsonValue](f"{k}={v}" for k, v in sorted(env.items())),
-            "Labels": {
-                LABEL_RUN_ID: request.run_id,
-                LABEL_TARGET: request.target,
-                LABEL_LAUNCH: nonce,
-            },
+            "Labels": dict[str, JsonValue](labels),
             "HostConfig": {
                 "Mounts": list[JsonValue](_mount_body(m) for m in mounts),
-                "NetworkMode": options.network,
+                "NetworkMode": network,
                 "RestartPolicy": {"Name": "no"},
             },
-            "NetworkingConfig": {"EndpointsConfig": {options.network: {"Aliases": [alias]}}},
+            "NetworkingConfig": {"EndpointsConfig": {network: {"Aliases": [alias]}}},
         }
 
     def _upstream(self, target: str, run_id: str) -> str:
@@ -257,7 +318,7 @@ class DockerLauncher:
             await self._sleep(self._options.poll_interval_seconds)
 
     async def _undo_create(self, name: str, nonce: str) -> None:
-        """Remove ``name`` if this launch's create made it; nothing is registered yet."""
+        """Remove ``name`` if this launch's create made it, then the launch's network."""
         try:
             info = await self._docker.inspect_container(name)
             if info is not None and (info.config.labels or {}).get(LABEL_LAUNCH) == nonce:
@@ -266,6 +327,22 @@ class DockerLauncher:
                 )
         except Exception:
             _log.exception("Could not clean up %s after a failed create", name)
+        await self._undo_network(name)
+
+    async def _undo_network_create(self, network: str, nonce: str) -> None:
+        """Remove ``network`` if this launch's create made it (never another launch's)."""
+        try:
+            info = await self._docker.inspect_network(network)
+            if info is not None and (info.labels or {}).get(LABEL_LAUNCH) == nonce:
+                await self._remove_network(network)
+        except Exception:
+            _log.exception("Could not clean up network %s after a failed create", network)
+
+    async def _undo_network(self, network: str) -> None:
+        try:
+            await self._remove_network(network)
+        except Exception:
+            _log.exception("Could not remove network %s after a failed launch", network)
 
     async def _undo(self, run_id: str, target: str, name: str) -> None:
         try:
@@ -283,13 +360,37 @@ class DockerLauncher:
 
     async def _remove(self, run_id: str, target: str, name: str) -> None:
         # The gateway first, so no request is routed to a container that is going away;
-        # the container goes even when the gateway cannot be reached, so it never leaks.
+        # the container and its network go even when the gateway cannot be reached, so
+        # neither leaks. The network is the container's name (``_container_spec``).
         try:
             await self._gateway.deregister(run_id, target)
         finally:
-            await self._docker.remove_container(
-                name, stop_timeout=self._options.stop_timeout_seconds
-            )
+            try:
+                await self._docker.remove_container(
+                    name, stop_timeout=self._options.stop_timeout_seconds
+                )
+            finally:
+                await self._remove_network(name)
+
+    async def _remove_network(self, network: str) -> None:
+        """Detach whatever is still attached (the gateway), then remove ``network``.
+
+        Idempotent: a network that is gone is not an error. The Docker daemon
+        refuses to remove a network with endpoints, and answers 500 to a
+        disconnect of a container that is not attached, so this reads the
+        network's endpoints first.
+        """
+        info = await self._docker.inspect_network(network)
+        if info is None:
+            return
+        for endpoint in (info.containers or {}).values():
+            await self._docker.disconnect_network(network, endpoint.name)
+        await self._docker.remove_network(network)
+
+
+def _labels(request: LaunchRequest, nonce: str) -> dict[str, str]:
+    """The labels of the launch's container and network."""
+    return {LABEL_RUN_ID: request.run_id, LABEL_TARGET: request.target, LABEL_LAUNCH: nonce}
 
 
 def _matches(info: ImageInfo, ref: ImageRef) -> bool:

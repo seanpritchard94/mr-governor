@@ -24,6 +24,7 @@ def load(options: AdapterOptions) -> ToolServerLauncher:
         docker=HttpDockerEngine(socket_path=parsed.docker_socket, api_version=parsed.api_version),
         gateway=AgentgatewayRegistrar(
             admin_url=gateway.admin_url,
+            admin_socket=gateway.admin_socket,
             mcp_url=gateway.mcp_url,
             target_policies=gateway.target_policies,
             ready_timeout=gateway.ready_timeout_seconds,

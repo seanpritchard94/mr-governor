@@ -18,7 +18,9 @@ the gateway and the reference runtime all run for real.
   finish tool ``signal_transition``); the mock sends it under the wire name
   the request offered for it (``notes__add_note``), and refuses with 400 a
   call to a tool the request did not offer, as a model sees only the tools it
-  is given. A call past the end of the script also gets 400.
+  is given. A call past the end of the script also gets 400. A turn may hold
+  its answer back for ``delay_seconds``, which keeps a run in flight while a
+  compose test looks at it (the network checks of plan 2.5).
 - **Control** (``PUT /_mock/script``, ``GET /_mock/state``) is for the
   compose-layer tests, from the host's loopback only.
 
@@ -36,6 +38,7 @@ import itertools
 import json
 import logging
 import threading
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 import uvicorn
@@ -84,6 +87,8 @@ class MockTurn(BaseModel):
     calls: tuple[MockCall, ...] = ()
     input_tokens: int = Field(default=100, ge=0)
     output_tokens: int = Field(default=20, ge=0)
+    delay_seconds: float = Field(default=0.0, ge=0.0, le=300.0)
+    """How long the mock waits before it answers with this turn."""
 
 
 class MockScript(BaseModel):
@@ -148,6 +153,11 @@ class MockLlm:
     def state(self) -> MockState:
         with self._lock:
             return MockState(remaining=len(self.turns), calls=tuple(self.calls))
+
+    def next_delay(self) -> float:
+        """The delay of the turn the next call gets (0 when the script is exhausted)."""
+        with self._lock:
+            return self.turns[0].delay_seconds if self.turns else 0.0
 
     def answer(self, headers: dict[str, str], body: bytes) -> Response:
         had_key = headers.get("x-api-key") == self.api_key
@@ -214,12 +224,18 @@ class MockLlm:
         return JSONResponse(body)
 
 
-def messages_app(mock: MockLlm) -> Starlette:
+def messages_app(
+    mock: MockLlm, *, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
+) -> Starlette:
     """The provider side: ``POST /v1/messages`` and ``GET /healthz``."""
 
     async def messages(request: Request) -> Response:
         headers = {k.lower(): v for k, v in request.headers.items()}
-        return mock.answer(headers, await request.body())
+        body = await request.body()
+        delay = mock.next_delay()
+        if delay:
+            await sleep(delay)
+        return mock.answer(headers, body)
 
     async def healthz(request: Request) -> Response:
         return PlainTextResponse("ok\n")

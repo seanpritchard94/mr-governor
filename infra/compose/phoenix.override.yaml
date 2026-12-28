@@ -1,6 +1,9 @@
 # Merged into infra/phoenix/compose.yaml by the stack (compose.yaml, include):
 # Phoenix's certificate comes from the stack's certs volume, made by the init
-# service, instead of a host directory.
+# service, instead of a host directory. The telemetry network is internal, so
+# the span exporters on it (the engine and the worker) get no route out
+# through it (plan 2.5); Phoenix joins phoenix-edge, its own, so Docker can
+# still publish its port on the host's loopback.
 services:
   phoenix:
     environment:
@@ -13,6 +16,14 @@ services:
         read_only: true
         volume:
           subpath: phoenix
+    networks:
+      - telemetry
+      - phoenix-edge
     depends_on:
       init:
         condition: service_completed_successfully
+
+networks:
+  telemetry:
+    internal: true
+  phoenix-edge:
