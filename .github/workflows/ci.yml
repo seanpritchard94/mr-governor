@@ -1,16 +1,21 @@
 name: CI
 
-# Every push and pull request (CLAUDE.md, Tooling), and nightly for the
-# compose layer (CLAUDE.md, Testing).
+# Lint, types and tests on every pull request and every push to main
+# (CLAUDE.md, Tooling), and nightly when main has moved. Pushes to other
+# branches run nothing: their pull request runs the same checks, and running
+# both doubled the bill. The images, policy and compose layers have their own
+# workflows, so each can skip without starting a runner.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened]
   push:
+    branches: [main]
   schedule:
     - cron: "17 3 * * *"
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -25,8 +30,16 @@ env:
   RUFF_OUTPUT_FORMAT: github
 
 jobs:
+  # Nightly runs skip when main has not moved since the last good one.
+  gate:
+    if: github.event_name == 'schedule'
+    uses: ./.github/workflows/nightly-gate.yml
+
   checks:
     name: Lint, types and tests
+    needs: gate
+    # A skipped gate (every event but the nightly one) lets the job run.
+    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || needs.gate.outputs.run == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -44,156 +57,3 @@ jobs:
       - name: make build
         run: make build
 
-  images:
-    name: Templates and container images
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    env:
-      # Created from the templates; workspace.py names the import packages
-      # governor_<directory> and `make images` tags mr-governor/<directory>:dev.
-      ADAPTER: adapters/ci-template-adapter
-      ADAPTER_MODULE: governor_ci_template_adapter
-      SERVICE: services/ci-template-service
-      SERVICE_MODULE: governor_ci_template_service
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: ${{ env.UV_VERSION }}
-          enable-cache: true
-      # The templates are checked by using them: create an adapter and a
-      # service from them in this throwaway checkout, check both, build every
-      # image (the template service's included) and check its health, then
-      # check that each import contract breaks when its rule is broken.
-      - name: Create projects from the templates
-        env:
-          # New members change uv.lock; the later steps check it is then current.
-          UV_LOCKED: "0"
-        run: |
-          uv run python scripts/workspace.py new package "$ADAPTER"
-          uv run python scripts/workspace.py new service "$SERVICE"
-          uv sync --all-packages
-      - name: Check the created projects
-        run: |
-          make imports
-          uv run ruff check "$ADAPTER" "$SERVICE"
-          uv run ruff format --check "$ADAPTER" "$SERVICE"
-          make typecheck PROJECTS="$ADAPTER $SERVICE"
-          uv run pytest "$ADAPTER" "$SERVICE"
-      - name: Build project images
-        run: make images
-      - name: Check the service template image
-        run: scripts/check-image.sh "mr-governor/$(basename "$SERVICE"):dev"
-      - name: Check the ds-tools image
-        run: scripts/check-ds-tools-image.sh mr-governor/ds-tools:dev
-      # Last, because it leaves forbidden imports in the checkout.
-      - name: Check that the import contracts catch violations
-        run: |
-          # Append a forbidden import to <file> and require lint-imports to
-          # report <contract> broken: a configuration error also exits 1, so
-          # the exit code alone proves nothing. Each import breaks a
-          # different contract.
-          violate() { # <file> <import> <contract>
-            echo "import $2  # noqa: F401" >> "$1"
-            if ! uv run lint-imports --no-logo | grep --quiet --fixed-strings "$3 BROKEN"; then
-              echo "::error::lint-imports did not report '$3' broken for $1 importing $2"
-              exit 1
-            fi
-          }
-          violate packages/governor-core/src/governor_core/__init__.py "$ADAPTER_MODULE" \
-            "governor_core imports nothing else in the workspace"
-          violate "$ADAPTER/src/$ADAPTER_MODULE/__init__.py" "$SERVICE_MODULE" \
-            "Adapters and domains import only governor_core and governor_mcp_kit"
-          violate "$SERVICE/src/$SERVICE_MODULE/__init__.py" governor_testkit \
-            "Only tests import governor_testkit"
-
-  # The policy suite (plan 2.2, section 6): the compiled gateway policy in one
-  # real agentgateway container, checked against every role's allow and deny
-  # matrix and the run binding. It runs on merges to main, nightly, and on
-  # pull requests that change a policy input: a lifecycle or domain pack, the
-  # compiled policy, the policy compiler, the core's policy model and
-  # lifecycle loader, the job-status tool's name, the launcher's endpoint
-  # path, the token issuer and audiences, the pinned gateway, the lock file, or the suite itself.
-  policy:
-    name: Policy suite
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Does this change a policy input?
-        id: inputs
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          if [ "$EVENT" != "pull_request" ]; then
-            if [ "$EVENT" = "push" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
-              echo "run=false" >> "$GITHUB_OUTPUT"
-            else
-              echo "run=true" >> "$GITHUB_OUTPUT"
-            fi
-            exit 0
-          fi
-          inputs='^(domains/[^/]+/src/|domains/[^/]+/pyproject.toml|infra/agentgateway/|adapters/gateway-agentgateway/|packages/governor-core/src/governor_core/(policy|lifecycle)/|packages/governor-core/src/governor_core/engine/(workflow|profile)\.py|packages/governor-core/src/governor_core/engine/tokens\.py|packages/governor-core/src/governor_core/ports/policy_compiler\.py|adapters/identity-local/src/|packages/governor-mcp-kit/src/governor_mcp_kit/protocol\.py|adapters/launcher-docker/src/governor_launcher_docker/gateway\.py|apps/mrg-cli/src/governor_mrg_cli/policy\.py|apps/mrg-cli/tests/policy/|uv\.lock$)'
-          if git diff --name-only "$BASE...HEAD" | grep -Eq "$inputs"; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        if: steps.inputs.outputs.run == 'true'
-        with:
-          version: ${{ env.UV_VERSION }}
-          enable-cache: true
-      - name: Install the workspace
-        if: steps.inputs.outputs.run == 'true'
-        run: uv sync --all-packages
-      - name: make policy-test
-        if: steps.inputs.outputs.run == 'true'
-        run: make policy-test
-
-  # The compose layer (plan 1.7, section 6): the full stack, then an example
-  # run and a data-science run through it with mrg-cli, the real gateway and
-  # a launched tool-server container per run, and the mock provider. It runs
-  # on merges to main, nightly, and on a pull request labelled "compose".
-  compose:
-    name: Compose stack
-    if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/main')
-      || github.event_name == 'schedule'
-      || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'compose'))
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: ${{ env.UV_VERSION }}
-          enable-cache: true
-      - name: Install the workspace
-        run: uv sync --all-packages
-      - name: An example run through the stack
-        run: |
-          make stack-up MRG_DOMAIN=example
-          make stack-test MRG_DOMAIN=example
-      - name: A data-science run through the stack
-        run: |
-          make stack-up MRG_DOMAIN=data-science
-          make stack-test MRG_DOMAIN=data-science
-      - name: The stack's logs
-        if: failure()
-        run: docker compose -f infra/compose/compose.yaml logs --no-color --timestamps
-        env:
-          MRG_DS_TOOLS_IMAGE: unset
-          MRG_NOTES_IMAGE: unset
-          MRG_MODELS: unset
-      - name: Stop the stack
-        if: always()
-        run: make stack-down

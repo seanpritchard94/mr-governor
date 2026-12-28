@@ -27,6 +27,13 @@ mode and its own timeout:
 
 The chain is itself a :class:`~governor_core.ports.guard.Guard`, whose
 :meth:`GuardChain.check` returns the verdict acted on.
+
+**Verdicts as span events** (architecture 7.6, plan 6.4): a caller that
+screens under a ``GUARD`` span records each link's outcome on it with
+:func:`verdict_event`, so shadow verdicts show in Phoenix. An event carries
+the guard's identity, its verdict's kind, a block's reason (which names a
+rule, never the matched text), whether it was acted on, cached or failed, and
+the content's length and hash prefix, never the content.
 """
 
 from __future__ import annotations
@@ -40,21 +47,25 @@ from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Protocol, runtime_checkable
+from typing import Final, Protocol, runtime_checkable
 
 from pydantic import Field, NonNegativeFloat
 
 from governor_core.ports.guard import Allow, Block, Guard, GuardInput, GuardPoint, Redact, Verdict
 from governor_core.types.base import FrozenModel
+from governor_core.types.json import JsonValue
 
 __all__ = [
+    "GUARD_VERDICT_EVENT",
     "ChainResult",
+    "GuardAttr",
     "GuardChain",
     "GuardLink",
     "GuardMode",
     "GuardOutcome",
     "InMemoryVerdictCache",
     "VerdictCache",
+    "verdict_event",
     "verdict_key",
 ]
 
@@ -279,3 +290,54 @@ class GuardChain:
             _log.warning("guard %s returned %r, not a verdict", link.name, type(verdict))
             return Block(reason=f"guard {link.name}: returned no verdict"), True
         return verdict, False
+
+
+GUARD_VERDICT_EVENT: Final = "guard.verdict"
+"""The span event that records one link's outcome on one item (plan 6.4)."""
+
+
+class GuardAttr:
+    """Attribute names of ``GUARD`` spans and their ``guard.verdict`` events."""
+
+    SUB: Final = "governor.guard.sub"
+    """The token subject the screened content belongs to (the gateway sets it)."""
+    HOOK: Final = "governor.guard.hook"
+    """Which hook asked: ``webhook.request``, ``webhook.response``, ``mcp.request``, ..."""
+    ITEMS: Final = "governor.guard.items"
+    BLOCKED: Final = "governor.guard.blocked"
+    REDACTED: Final = "governor.guard.redacted"
+    POINT: Final = "governor.guard.point"
+    GUARD: Final = "governor.guard.name"
+    VERSION: Final = "governor.guard.version"
+    CALIBRATION: Final = "governor.guard.calibration"
+    MODE: Final = "governor.guard.mode"
+    VERDICT: Final = "governor.guard.verdict"
+    """``allow``, ``redact`` or ``block``: the link's raw verdict, before its mode."""
+    REASON: Final = "governor.guard.reason"
+    ACTED: Final = "governor.guard.acted"
+    CACHED: Final = "governor.guard.cached"
+    FAILED: Final = "governor.guard.failed"
+    ELAPSED_MS: Final = "governor.guard.elapsed_ms"
+    CHARS: Final = "governor.guard.chars"
+    CONTENT_HASH: Final = "governor.guard.content_hash"
+    """The first 16 hex digits of the item's SHA-256: joins repeats, reveals nothing."""
+
+
+def verdict_event(point: GuardPoint, content: str, outcome: GuardOutcome) -> dict[str, JsonValue]:
+    """The attributes of one ``guard.verdict`` event: metadata only, never the content."""
+    verdict = outcome.verdict
+    return {
+        GuardAttr.POINT: point.value,
+        GuardAttr.GUARD: outcome.guard,
+        GuardAttr.VERSION: outcome.version,
+        GuardAttr.CALIBRATION: outcome.calibration,
+        GuardAttr.MODE: outcome.mode.value,
+        GuardAttr.VERDICT: verdict.kind,
+        GuardAttr.REASON: verdict.reason if isinstance(verdict, Block) else None,
+        GuardAttr.ACTED: outcome.acted,
+        GuardAttr.CACHED: outcome.cached,
+        GuardAttr.FAILED: outcome.failed,
+        GuardAttr.ELAPSED_MS: round(outcome.elapsed_seconds * 1000, 3),
+        GuardAttr.CHARS: len(content),
+        GuardAttr.CONTENT_HASH: hashlib.sha256(content.encode()).hexdigest()[:16],
+    }

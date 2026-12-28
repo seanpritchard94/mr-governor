@@ -30,9 +30,26 @@ tool results (decision record 0018), so this is where G1 screens them for
 both wire protocols, once per result, and where G2 (secrets and personal
 data on their way to the model's provider, plan 6.2) does.
 
-Other methods pass; ``tools/list`` (G7) is plan 6.6's. Any failure refuses
-(fail closed); the gateway also fails closed when the hook is unreachable
-(``failureMode: failClosed``).
+A run's **engine token** (``<run_id>/engine``) is not screened: the engine's
+own calls (seeding, checkpoints, reports) never reach a model, and the
+gateway sets ``sub`` from the verified token, so a worker cannot claim it.
+
+``tools/list`` responses (**G7**, plan 6.4): every listing the gateway
+returns to a token other than the engine's own (``<run_id>/engine`` and
+``<run_id>/catalog``, whose listings the engine compares itself at preflight
+and at each visit) is compared with the pinned catalog
+(:meth:`~governor_core.policy.pinned.PinnedCatalog.shown_drift`), and one
+that adds, changes or repeats a tool is refused. With no catalog configured,
+every such listing is refused: G7 has no off mode. This closes what the
+engine's own comparison cannot: a third-party server that answers the
+engine's catalog token with the approved listing and a worker's token with
+another (record 0022). The catalog is read for every listing, so a
+re-approval needs no restart (it is parsed again only when the file
+changes). Names arrive as ``<target>_<tool>``
+(``prefixMode: always``; target names hold no underscore).
+
+Other methods pass. Any failure refuses (fail closed); the gateway also fails
+closed when the hook is unreachable (``failureMode: failClosed``).
 """
 
 from __future__ import annotations
@@ -46,7 +63,11 @@ from typing import Any
 import grpc
 from google.protobuf import struct_pb2
 
+from governor_core.engine.tokens import is_catalog_sub, is_engine_sub
+from governor_core.errors import ConfigurationError
+from governor_core.policy.pinned import PinnedCatalogSource
 from governor_core.ports.guard import GuardPoint
+from governor_core.types.tools import ToolSpec
 from governor_guard_service._proto import ext_mcp_pb2 as pb
 from governor_guard_service.screening import Item, ItemResult, Screener
 
@@ -56,6 +77,7 @@ _log = logging.getLogger(__name__)
 
 EXT_MCP_SERVICE = "agentgateway.dev.ext_mcp.ExtMcp"
 TOOLS_CALL = "tools/call"
+TOOLS_LIST = "tools/list"
 
 # Any: JSON values parsed from the gateway's raw JSON-RPC bytes, walked by type.
 type Json = Any
@@ -143,8 +165,9 @@ def _metadata(context: struct_pb2.Struct) -> _Metadata:
 class McpHook:
     """The hook's logic, apart from gRPC."""
 
-    def __init__(self, screener: Screener) -> None:
+    def __init__(self, screener: Screener, catalog: PinnedCatalogSource | None = None) -> None:
         self._screener = screener
+        self._catalog = catalog
 
     async def check_request(self, request: pb.McpRequest) -> pb.McpRequestResult:
         try:
@@ -175,6 +198,8 @@ class McpHook:
             return None
         meta = _metadata(request.metadata_context)
         sub, risky = meta.sub, meta.risky
+        if sub is not None and is_engine_sub(sub):
+            return None
         params = _parse(request.mcp_request if request.HasField("mcp_request") else b"")
         if not isinstance(params, dict):
             raise _Refused("guard-service: tools/call without params")
@@ -191,7 +216,9 @@ class McpHook:
                 f'"arguments": {json.dumps(arguments, sort_keys=True)}}}'
             )
             items.append(Item(GuardPoint.TOOL_AUTHORIZATION, call))
-        results = await self._screener.screen(items, sub=sub, deadline=self._screener.deadline())
+        results = await self._screener.screen(
+            items, sub=sub, deadline=self._screener.deadline(), hook="mcp.request"
+        )
         _refuse_blocks(results)
         changed = _apply(leaves, results[: len(leaves)])
         if risky and results[-1].redacted is not None:
@@ -199,9 +226,24 @@ class McpHook:
         return json.dumps(params).encode() if changed else None
 
     async def _response(self, request: pb.McpResponse) -> bytes | None:
+        if request.method == TOOLS_LIST:
+            sub = _metadata(request.metadata_context).sub
+            # The engine's own listings: its preflight and each visit's
+            # third-party recheck compare them with the catalog itself (plan
+            # 6.6), and ``mrg catalog approve --live`` lists a changed target
+            # through them to pin it, which a refusal here would make
+            # impossible. Every token a worker holds is a phase token, and the
+            # engine's ``GET /catalog/tools``, which relays a catalog-token
+            # listing, answers only the operator's key (record 0028, item 5),
+            # so no listing a worker can obtain is skipped.
+            if sub is None or not (is_engine_sub(sub) or is_catalog_sub(sub)):
+                await self._compare_listing(_parse(request.mcp_response))
+            return None
         if request.method != TOOLS_CALL:
             return None
         sub = _metadata(request.metadata_context).sub
+        if sub is not None and is_engine_sub(sub):
+            return None
         result = _parse(request.mcp_response)
         if not isinstance(result, dict):
             raise _Refused("guard-service: tools/call result is not an object")
@@ -215,15 +257,61 @@ class McpHook:
         # next request, whose webhook does not see it on the Anthropic wire
         # (decision record 0018), so this is G2's only look at it too. In
         # turn, not together, so G2 screens G1's redaction and the two never
-        # rewrite one string in different ways. One budget covers both.
-        deadline = self._screener.deadline()
+        # rewrite one string in different ways. Each point has a budget of
+        # its own, as at the webhook: with one shared budget a slow G1 link
+        # (the shadow classifier) would spend G2's, and G2's enforcing links
+        # would then refuse the result for want of time, so a link that may
+        # not act would decide the call.
         changed = False
         for point in (GuardPoint.INBOUND_CONTEXT, GuardPoint.LLM_REQUEST):
             items = [Item(point, leaf.text) for leaf in leaves]
-            results = await self._screener.screen(items, sub=sub, deadline=deadline)
+            results = await self._screener.screen(
+                items, sub=sub, deadline=self._screener.deadline(), hook="mcp.response"
+            )
             _refuse_blocks(results)
             changed = _apply(leaves, results) or changed
         return json.dumps(result).encode() if changed else None
+
+    async def _compare_listing(self, result: Json) -> None:
+        """Refuse a listing that differs from the pinned catalog (G7); pass it otherwise."""
+        if self._catalog is None:
+            # G7 has no off mode: a listing nothing can compare is refused.
+            raise _Refused("guard-service: no pinned tool catalog to compare the listing with")
+        try:
+            pinned = await self._catalog.load()
+        except ConfigurationError as exc:
+            _log.error("Cannot read the pinned tool catalog: %s", exc)
+            raise _Refused("guard-service: the pinned tool catalog cannot be read") from exc
+        drift = pinned.shown_drift(_listed(result))
+        if drift:
+            listed = ", ".join(str(d) for d in drift)
+            _log.warning("Refused a tools/list that differs from the pinned catalog: %s", listed)
+            raise _Refused(f"blocked by guard-service (g7): the listing differs ({listed})")
+
+
+def _listed(result: Json) -> list[ToolSpec]:
+    """A ``tools/list`` result's tools, with qualified names (``<target>/<tool>``)."""
+    if not isinstance(result, dict) or not isinstance(result.get("tools"), list):
+        raise _Refused("guard-service: a tools/list result without tools")
+    specs: list[ToolSpec] = []
+    for tool in result["tools"]:
+        if not isinstance(tool, dict) or not isinstance(tool.get("name"), str):
+            raise _Refused("guard-service: a listed tool without a name")
+        target, underscore, name = tool["name"].partition("_")
+        if not underscore or not target or not name:
+            raise _Refused(f"guard-service: tool {tool['name']!r} names no target")
+        try:
+            specs.append(
+                ToolSpec(
+                    name=f"{target}/{name}",
+                    description=tool.get("description") or "",
+                    input_schema=tool.get("inputSchema") or {"type": "object"},
+                    output_schema=tool.get("outputSchema"),
+                )
+            )
+        except ValueError as exc:
+            raise _Refused(f"guard-service: tool {tool['name']!r} does not parse") from exc
+    return specs
 
 
 def _parse(raw: bytes) -> Json:

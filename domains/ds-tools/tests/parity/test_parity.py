@@ -5,9 +5,11 @@ swapped for a ``ScriptedOrchestrator``. Here every scenario runs the real
 engine path of the engine service (``RunManager`` over ``WorkflowEngine``,
 with the audit recorder), the data-science pack, and a real ds-tools server
 built by the MCP kit and launched per run behind the testkit's fake gateway,
-which enforces the roles the engine compiled. Each visit runs on the
-reference runtime with the worker's gate chain; only the model is scripted
-(:class:`~governor_testkit.scripted_runtime.ScriptedRuntime`). The run store
+which enforces the roles the engine compiled. Each visit runs with the
+worker's gate chain on one of the two shipped runtimes, and every scenario
+runs on both (plan 7.3): the reference runtime, and the Pydantic AI runtime,
+whose loop the same scripts drive through ``client_models``. Only the model
+is scripted (:class:`~governor_testkit.scripted_runtime.ScriptedRuntime`). The run store
 is the real ``runstore-fs`` on a temporary directory.
 
 Two transports:
@@ -21,7 +23,9 @@ Two transports:
 
 A third layer, at the end of this module, runs some scenarios through the
 compose stack (1.7) when it is up: the containers, the real agentgateway
-and HTTPS. What no layer here proves: the gateway's enforcement (Phase 2)
+and HTTPS, on the runtime the stack's worker runs (``MRG_RUNTIME``); on the
+Pydantic AI runtime it also checks that the worker's spans nest under the
+engine's phase spans in Phoenix. What no layer here proves: the gateway's enforcement (Phase 2)
 and a live model (from 2.6).
 
 **Scenario files** (``scenarios/*.yaml``) are data, so the compose layer
@@ -48,11 +52,15 @@ import importlib.util
 import io
 import json
 import os
+import re
+import ssl
+import subprocess
 import time
 import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import AbstractAsyncContextManager, contextmanager
 from dataclasses import dataclass, field
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
@@ -65,7 +73,7 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, model_val
 import governor_ds_tools.engine_tools as ds_engine_tools
 import governor_ds_tools.server as ds_server
 from governor_agent_worker.app import PhaseRunService, create_app
-from governor_agent_worker.wiring import VisitWiring, monitored_sessions
+from governor_agent_worker.wiring import VisitWiring, monitored_sessions, reference_runtime
 from governor_core.budget import BudgetDimension
 from governor_core.engine import (
     InProcessDispatcher,
@@ -79,7 +87,7 @@ from governor_core.engine import (
 )
 from governor_core.engine.checkpoints import CHECKPOINT_INDEX_ENTRY, CheckpointIndex
 from governor_core.engine_policy import VisitRecord
-from governor_core.events import EventBus
+from governor_core.events import EventBus, ToolCalled
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.call_log import CallLog
 from governor_core.ports.launcher import ImageRef, LaunchRequest
@@ -87,6 +95,7 @@ from governor_core.ports.model import ModelClient
 from governor_core.ports.run_store import StoredRef, StoreTree
 from governor_core.ports.runtime import AgentRuntime, PhaseSpec
 from governor_core.ports.tools import ToolSession
+from governor_core.telemetry import PHASE, RUN_ID, PhaseAttr
 from governor_core.types.json import JsonObject
 from governor_core.types.messages import ToolResultBlock
 from governor_core.types.tools import ToolResult
@@ -96,7 +105,7 @@ from governor_data_science.pack.results import REFUSAL_STACK_ON_RESAMPLED
 from governor_data_science.pack.tools import TARGET
 from governor_ds_tools.registry import TOOLS as DS_TOOLS
 from governor_ds_tools.registry import DsTool
-from governor_ds_tools.server import build_server, load
+from governor_ds_tools.server import build_server, listing_server, load
 from governor_ds_tools.settings import LaunchOptions, LaunchSettings
 from governor_engine.dispatcher import HttpPhaseDispatcher
 from governor_engine.records import AUDIT_ENTRY, AuditRecorder
@@ -110,10 +119,13 @@ from governor_runstore_fs.store import FsRunStore
 from governor_runtime.jobs import JobPolling
 from governor_runtime.mcp_session import open_mcp_session
 from governor_runtime.runtime import ReferenceRuntime
+from governor_runtime_pydantic_ai import PydanticAIRuntime, client_models
+from governor_testkit.catalog import approve_kits
 from governor_testkit.credentials import FakeCredentialIssuer
 from governor_testkit.engine import GatewayLauncher, GatewaySessions
 from governor_testkit.gateway import FakeGateway, JobProtocol
 from governor_testkit.gateway.http import HttpGateway, serve_asgi, serve_http_gateway
+from governor_testkit.guards import AllowingGuard
 from governor_testkit.mock_llm import MockCall, MockScript, MockTurn
 from governor_testkit.models import stub_model_catalog
 from governor_testkit.monitor import InMemoryMonitor
@@ -128,6 +140,8 @@ IMAGE = ImageRef(repository="mr-governor/ds-tools", digest="sha256:" + "d" * 64)
 # Child jobs spawn an interpreter that imports the ML stack: poll for up to two minutes.
 IN_PROCESS_JOBS = JobProtocol(max_polls=12_000, interval_seconds=0.01, sleep=asyncio.sleep)
 HTTP_JOBS = JobPolling(intervals=(0.05,), max_wait_seconds=120)
+SCENARIO_CATALOG = stub_model_catalog({MODEL: ModelPrice(input=Decimal(0), output=Decimal(0))})
+"""The one price list of a scenario's model: the engine's preflight and the Pydantic AI runtime read it."""
 DENIED_TEXT = "The gateway denied"
 """The reference runtime's text for a call the gateway refused."""
 
@@ -208,9 +222,15 @@ class Visit(_Strict):
         return (*turns, finish(self.trigger, arguments=self.finish_arguments()))
 
     def mock_turns(self) -> list[MockTurn]:
-        """The same turns for the compose stack's mock provider."""
+        """The same turns for the compose stack's mock provider.
+
+        A call the gateway must refuse is outside the phase's role, so the
+        gateway does not offer it (2.3): the mock names it anyway, as a model
+        that strays would, and the gateway refuses the call.
+        """
         turns = [
-            MockTurn(calls=(MockCall(name=c.qualified, arguments=c.args),)) for c in self.expanded()
+            MockTurn(calls=(MockCall(name=c.qualified, arguments=c.args, unoffered=c.denied),))
+            for c in self.expanded()
         ]
         done = {"trigger": self.trigger, **self.finish_arguments()}
         return [*turns, MockTurn(calls=(MockCall(name=FINISH_TOOL, arguments=done),))]
@@ -311,6 +331,8 @@ class Outcome:
     records: dict[str, bytes]
     kit: KitServer
     gateway: FakeGateway
+    tool_events: dict[tuple[str, int, str], ToolCalled] = field(default_factory=dict)
+    """The runtime's ``ToolCalled`` events by phase, visit and call id (in process only)."""
 
     def visits(self, phase: str) -> list[PhaseSpec]:
         return [entry.spec for entry in self.scripts.log if entry.spec.phase == phase]
@@ -333,6 +355,9 @@ def all_visits(result: RunResult) -> list[VisitRecord]:
 
 
 type Transport = Literal["in_process", "http"]
+type RuntimeKind = Literal["reference", "pydantic-ai"]
+RUNTIMES: tuple[RuntimeKind, ...] = ("reference", "pydantic-ai")
+"""Every scenario runs on both shipped runtimes (plan 7.3)."""
 type Fault = Callable[[DsTool], DsTool]
 
 
@@ -370,6 +395,7 @@ class World:
         *,
         run_id: str | None = None,
         transport: Transport = "in_process",
+        runtime: RuntimeKind = "reference",
         resume: bool = True,
         restart_from: str | None = None,
     ) -> Outcome:
@@ -386,9 +412,14 @@ class World:
             resume=resume,
             restart_from=restart_from,
         )
+        events: dict[tuple[str, int, str], ToolCalled] = {}
         if transport == "in_process":
             gateway = FakeGateway(policy, issuer=self.issuer, jobs=IN_PROCESS_JOBS)
             sessions = GatewaySessions(gateway)
+            bus = EventBus()
+            bus.subscribe(
+                ToolCalled, lambda e: events.__setitem__((e.phase, e.visit, e.call_id), e)
+            )
             result = asyncio.run(
                 self._submit(
                     submit,
@@ -396,8 +427,8 @@ class World:
                     InProcessDispatcher(
                         ScriptedRuntime(
                             scripts,
-                            _reference(
-                                lambda spec: sessions.open(spec.mcp_url, spec.token), EventBus()
+                            RUNTIME_BUILDERS[runtime](
+                                lambda spec: sessions.open(spec.mcp_url, spec.token), bus
                             ),
                         ),
                         lambda spec: _worker_wiring(pack).hooks(spec).gates,
@@ -410,7 +441,10 @@ class World:
         else:
             http = HttpGateway(policy, self.issuer)
             gateway = http.inner
-            with serve_http_gateway(http) as gateway_url, _worker(pack, scripts) as url:
+            with (
+                serve_http_gateway(http) as gateway_url,
+                _worker(pack, scripts, runtime) as url,
+            ):
                 result = asyncio.run(
                     self._over_http(
                         submit,
@@ -427,6 +461,7 @@ class World:
             records=asyncio.run(self._records(run_id)),
             kit=self.kits[run_id],
             gateway=gateway,
+            tool_events=events,
         )
 
     async def _over_http(
@@ -453,7 +488,9 @@ class World:
     ) -> RunResult:
         # As the engine service wires it (governor_engine.wiring), less HTTP.
         bus = EventBus()
-        recorder = AuditRecorder(self.store)
+        # The gateway's own call log is the audit's record (plan 2.4): the fake
+        # gateway's records every call in process, so nothing is left to settle.
+        recorder = AuditRecorder(self.store, call_log, settle=timedelta(0))
         recorder.attach(bus)
         engine = WorkflowEngine(
             domain=pack,
@@ -463,11 +500,13 @@ class World:
             issuer=self.issuer,
             call_log=call_log,
             run_store=self.store,
-            pricing=stub_model_catalog({MODEL: ModelPrice(input=Decimal(0), output=Decimal(0))}),
+            pricing=SCENARIO_CATALOG,
             monitor=InMemoryMonitor(),
             bus=bus,
-            images={TARGET: IMAGE},
+            # Approved from the image's offline listing, as mrg catalog approve does.
+            catalog=approve_kits({TARGET: (listing_server(), IMAGE)}),
             default_models={"standard": MODEL},
+            output_guard=AllowingGuard(),  # these tests are not about G6
         )
         manager = RunManager(engine, bus, recorder, self.store)
         view = await manager.submit(submit)
@@ -482,10 +521,10 @@ class World:
         return records
 
 
-def _reference(
-    open_session: Callable[[PhaseSpec], AbstractAsyncContextManager[ToolSession]],
-    bus: EventBus,
-) -> Callable[[ModelClient], AgentRuntime]:
+type SessionOpener = Callable[[PhaseSpec], AbstractAsyncContextManager[ToolSession]]
+
+
+def _reference(open_session: SessionOpener, bus: EventBus) -> Callable[[ModelClient], AgentRuntime]:
     """The reference runtime around each visit's scripted model, as the worker builds it."""
     sessions = monitored_sessions(open_session, InMemoryMonitor())
 
@@ -495,10 +534,42 @@ def _reference(
     return build
 
 
+def _pydantic_ai(
+    open_session: SessionOpener, bus: EventBus
+) -> Callable[[ModelClient], AgentRuntime]:
+    """The Pydantic AI runtime around each visit's scripted model (plan 7.3).
+
+    The scripted model answers Pydantic AI's requests through
+    ``client_models``, so the same scripts drive Pydantic AI's own loop, its
+    toolset and its gate hooks; the sessions and gates are the worker's.
+    """
+    sessions = monitored_sessions(open_session, InMemoryMonitor())
+
+    def build(model: ModelClient) -> AgentRuntime:
+        return PydanticAIRuntime(
+            client_models(model),
+            sessions,
+            bus,
+            catalog=SCENARIO_CATALOG,
+            success_trigger="success",
+        )
+
+    return build
+
+
+RUNTIME_BUILDERS: dict[
+    RuntimeKind, Callable[[SessionOpener, EventBus], Callable[[ModelClient], AgentRuntime]]
+] = {
+    "reference": _reference,
+    "pydantic-ai": _pydantic_ai,
+}
+
+
 def _worker_wiring(pack: DataSciencePack) -> VisitWiring:
     """The worker's gate chain: the core's generic gates, then the pack's."""
     return VisitWiring(
-        ScriptedModelClient(()),  # unused: each visit has its own scripted model
+        # Unused: each visit has its own scripted model.
+        reference_runtime(ScriptedModelClient(())),
         pack,
         open_session=_no_session,
     )
@@ -516,7 +587,7 @@ class _HttpSessions:
 
 
 @contextmanager
-def _worker(pack: DataSciencePack, scripts: VisitScripts) -> Iterator[str]:
+def _worker(pack: DataSciencePack, scripts: VisitScripts, kind: RuntimeKind) -> Iterator[str]:
     """The real agent-worker app, with the scripted runtime, served over HTTP."""
     wiring = _worker_wiring(pack)
 
@@ -526,7 +597,7 @@ def _worker(pack: DataSciencePack, scripts: VisitScripts) -> Iterator[str]:
         )
 
     def runtime(bus: EventBus) -> AgentRuntime:
-        return ScriptedRuntime(scripts, _reference(open_session, bus))
+        return ScriptedRuntime(scripts, RUNTIME_BUILDERS[kind](open_session, bus))
 
     app = create_app(PhaseRunService(runtime, wiring.hooks))
     with serve_asgi(app, name="agent-worker") as url:
@@ -672,6 +743,8 @@ def assert_audit_well_formed(
     data = records.get(AUDIT_ENTRY)
     assert data is not None, f"{where} {AUDIT_ENTRY} was not written"
     counts: dict[str, int] = {}
+    summaries: list[dict[str, object]] = []
+    mismatches: list[dict[str, object]] = []
     for number, line in enumerate(data.decode().splitlines(), start=1):
         if not line.strip():
             continue
@@ -680,9 +753,20 @@ def assert_audit_well_formed(
         kind = entry.get("kind")
         assert isinstance(kind, str), f"{where} {AUDIT_ENTRY} line {number} has no kind"
         counts[kind] = counts.get(kind, 0) + 1
+        if kind == "audit_reconciliation":
+            summaries.append(entry)
+        elif kind == "audit_mismatch":
+            mismatches.append(entry)
     assert counts.get("run_finished") == 1, f"{where} audit log: {counts}"
+    # The gateway's record of tool calls (plan 2.4): one reconciliation, and
+    # every worker event matches it.
+    assert len(summaries) == 1, f"{where} audit reconciliations: {summaries}"
+    assert not mismatches, f"{where} worker events and the gateway's record differ: {mismatches}"
     if require_events:
         assert counts.get("tool_called", 0) > 0, f"{where} no tool calls in the audit log: {counts}"
+        assert counts.get("gateway_call", 0) > 0, (
+            f"{where} no gateway call records in the audit log: {counts}"
+        )
         assert counts.get("phase_finished", 0) > 0, (
             f"{where} no transitions in the audit log: {counts}"
         )
@@ -728,14 +812,19 @@ def assert_denied_calls(outcome: Outcome) -> None:
 
 def _tool_results(requests: tuple[Any, ...]) -> list[ToolResult]:
     # Any: ModelRequest; the results the model was shown, in call order.
+    return [block.result for block in _result_blocks(requests)]
+
+
+def _result_blocks(requests: tuple[Any, ...]) -> list[ToolResultBlock]:
+    # Any: ModelRequest.
     if not requests:
         return []
-    results: list[ToolResult] = []
-    for message in requests[-1].messages:
-        for block in message.content:
-            if isinstance(block, ToolResultBlock):
-                results.append(block.result)
-    return results
+    return [
+        block
+        for message in requests[-1].messages
+        for block in message.content
+        if isinstance(block, ToolResultBlock)
+    ]
 
 
 # ----- Faults and capabilities --------------------------------------------------------------
@@ -794,11 +883,14 @@ def test_every_scenario_file_is_run() -> None:
     assert set(scenario_names()) == set(PORTED) | restart | set(NEW)
 
 
+@pytest.mark.parametrize("runtime", RUNTIMES)
 @pytest.mark.parametrize("name", PORTED)
-def test_ported_scenario(name: str, world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_ported_scenario(
+    name: str, runtime: RuntimeKind, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
     scenario = load_scenario(name)
     report_capabilities(monkeypatch, scenario.capabilities)
-    outcome = world.run(scenario)
+    outcome = world.run(scenario, runtime=runtime)
     assert_expectations(outcome)
 
 
@@ -813,7 +905,8 @@ NEW = [
 # ----- GOVERNOR's restart scenario (test_resume.py) ------------------------------------------
 
 
-def test_restart_from_modeling(world: World) -> None:
+@pytest.mark.parametrize("runtime", RUNTIMES)
+def test_restart_from_modeling(world: World, runtime: RuntimeKind) -> None:
     """A first run commits a checkpoint per phase; a second run restarts at Modeling.
 
     The run store's layout replaces GOVERNOR's ``checkpoints/<fingerprint>/``
@@ -821,7 +914,9 @@ def test_restart_from_modeling(world: World) -> None:
     ``checkpoints/<run>/`` tree, and its engine-only index under ``runs/<run>/``
     says which are committed.
     """
-    first = world.run(load_scenario("restart_from_modeling__first_run"), run_id="run-1")
+    first = world.run(
+        load_scenario("restart_from_modeling__first_run"), run_id="run-1", runtime=runtime
+    )
     assert_expectations(first)
     index = CheckpointIndex.model_validate_json(first.records[CHECKPOINT_INDEX_ENTRY])
     assert all(b.checkpoint is not None for b in index.committed), index
@@ -839,7 +934,10 @@ def test_restart_from_modeling(world: World) -> None:
     )
 
     second = world.run(
-        load_scenario("restart_from_modeling__second_run"), run_id="run-2", restart_from="Modeling"
+        load_scenario("restart_from_modeling__second_run"),
+        run_id="run-2",
+        restart_from="Modeling",
+        runtime=runtime,
     )
     assert_expectations(second)
     result = second.result
@@ -872,14 +970,27 @@ def test_restart_from_modeling(world: World) -> None:
 
 
 def visit_results(outcome: Outcome, phase: str, nth: int = 0) -> list[ToolResult]:
-    """The tool results of a phase's nth visit, in call order."""
-    entries = [e for e in outcome.scripts.log if e.spec.phase == phase]
-    return _tool_results(entries[nth].requests)
+    """The tool results of a phase's nth visit, in call order.
+
+    A result's structured content (its refusal code) is the one the runtime
+    published for that call: the Pydantic AI runtime shows its model only the
+    text, as a model on either runtime sees it.
+    """
+    entry = [e for e in outcome.scripts.log if e.spec.phase == phase][nth]
+    results: list[ToolResult] = []
+    for block in _result_blocks(entry.requests):
+        event = outcome.tool_events.get((phase, entry.spec.visit, block.call_id))
+        result = block.result
+        if event is not None and result.structured_content is None:
+            result = result.model_copy(update={"structured_content": event.structured_content})
+        results.append(result)
+    return results
 
 
-def test_group_column(world: World) -> None:
+@pytest.mark.parametrize("runtime", RUNTIMES)
+def test_group_column(world: World, runtime: RuntimeKind) -> None:
     """The seeded group column reaches the fits: the holdout split keeps each region whole."""
-    outcome = world.run(load_scenario("group_column"))
+    outcome = world.run(load_scenario("group_column"), runtime=runtime)
     assert_expectations(outcome)
     assert outcome.ledger("_config_group_col") == "region_id"
     assert outcome.result.domain_outcome["group_col"] == "region_id"
@@ -888,6 +999,15 @@ def test_group_column(world: World) -> None:
     assert len(train) and len(test)
     shared = set(train["region_id"]) & set(test["region_id"])
     assert not shared, f"regions on both sides of the holdout split: {sorted(shared)}"
+
+
+def test_phase_tokens_carry_the_schema_hash_scope(world: World) -> None:
+    """Plan 4.2 on the real path: the DS memory scope, from ds-tools' schema hash, on every phase token."""
+    outcome = world.run(load_scenario("group_column"))
+    assert_expectations(outcome)
+    phase_scopes = {c.mem_scope for c in world.issuer.issued if "/phase-" in c.sub}
+    (scope,) = phase_scopes
+    assert scope is not None and re.fullmatch(r"data-science:schema\.[0-9a-f]{64}", scope), scope
 
 
 def engine_calls(outcome: Outcome) -> list[str]:
@@ -899,9 +1019,10 @@ def engine_calls(outcome: Outcome) -> list[str]:
     ]
 
 
-def test_resample_undo_before_tuning(world: World) -> None:
+@pytest.mark.parametrize("runtime", RUNTIMES)
+def test_resample_undo_before_tuning(world: World, runtime: RuntimeKind) -> None:
     """A forward entry into Tuning undoes the resample, so stack_models is not refused."""
-    outcome = world.run(load_scenario("resample_undo_before_tuning"))
+    outcome = world.run(load_scenario("resample_undo_before_tuning"), runtime=runtime)
     assert_expectations(outcome)
     (resample,) = visit_results(outcome, "FeatureEngineering")
     assert not resample.is_error, resample.text
@@ -912,10 +1033,13 @@ def test_resample_undo_before_tuning(world: World) -> None:
     assert outcome.ledger("_config_resampled") is None
 
 
-def test_resample_refusal_then_budget(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("runtime", RUNTIMES)
+def test_resample_refusal_then_budget(
+    world: World, runtime: RuntimeKind, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A spent budget after the resample refusal exits data_issue with resample forbidden."""
     restores = fail_first_call(monkeypatch, "restore_unresampled_split")
-    outcome = world.run(load_scenario("resample_refusal_budget"))
+    outcome = world.run(load_scenario("resample_refusal_budget"), runtime=runtime)
     assert_expectations(outcome)
     assert restores[0] >= 2  # the failed undo, then the one before the second Tuning
 
@@ -943,9 +1067,10 @@ def test_resample_refusal_then_budget(world: World, monkeypatch: pytest.MonkeyPa
     assert not stacked.is_error and stacked.refusal_code is None, stacked.text
 
 
-def test_last_chance_blend(world: World) -> None:
+@pytest.mark.parametrize("runtime", RUNTIMES)
+def test_last_chance_blend(world: World, runtime: RuntimeKind) -> None:
     """A backtrack-cap halt blends the iteration archive before the run ends."""
-    outcome = world.run(load_scenario("last_chance_blend"))
+    outcome = world.run(load_scenario("last_chance_blend"), runtime=runtime)
     assert_expectations(outcome)
     calls = engine_calls(outcome)
     archived = [c for c in calls if c == "archive_iteration_best_model"]
@@ -980,8 +1105,11 @@ def test_forecasting_without_its_extra_halts(world: World) -> None:
 OVER_HTTP = ["happy_classification", "directive_carry", "resample_refusal_budget"]
 
 
+@pytest.mark.parametrize("runtime", RUNTIMES)
 @pytest.mark.parametrize("name", OVER_HTTP)
-def test_scenario_over_http(name: str, world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_scenario_over_http(
+    name: str, runtime: RuntimeKind, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The same scenario through ``HttpPhaseDispatcher`` and the agent-worker's phase-run API.
 
     The worker streams each visit's tool calls back as server-sent events, so
@@ -992,7 +1120,7 @@ def test_scenario_over_http(name: str, world: World, monkeypatch: pytest.MonkeyP
     if name == "resample_refusal_budget":
         fail_first_call(monkeypatch, "restore_unresampled_split")
     scenario = load_scenario(name)
-    outcome = world.run(scenario, transport="http")
+    outcome = world.run(scenario, transport="http", runtime=runtime)
     assert_expectations(outcome)
     if name == "resample_refusal_budget":
         stuck = [v for v in outcome.all_visits() if v.phase == "Tuning"][0]
@@ -1007,21 +1135,30 @@ def test_scenario_over_http(name: str, world: World, monkeypatch: pytest.MonkeyP
 
 # ----- The compose layer (plan 1.8, on merge and nightly) --------------------------------------
 
-# The scenarios that can run through the compose stack as they are: no call
-# the gateway must refuse (in Phase 1 the gateway lets the agent call every
-# tool, so a refused call would run: review queue 1.7 item 8), no injected
-# fault or reported capability (the tool server is a launched container),
-# and one run each (the restart shares a store across runs).
+# The scenarios that can run through the compose stack as they are: no
+# injected fault or reported capability (the tool server is a launched
+# container), and one run each (the restart shares a store across runs).
+# Calls outside a phase's role are refused by the real gateway from 2.3
+# (review queue 1.8 item 9), so the scenarios that check refusals run here
+# too; the others need injection or two runs and stay in process.
 COMPOSE = [
     "backtrack_fe_modeling",
     "directive_carry",
+    "global_stagnation",
     "group_column",
+    "happy_classification",
+    "happy_regression",
     "last_chance_blend",
     "metric_unsupported",
+    "multi_file_merge",
     "open_finding_discharge",
     "resample_undo_before_tuning",
     "target_metric_na_early_backtrack",
 ]
+REFUSED_ON_COMPOSE = frozenset(
+    {"global_stagnation", "happy_classification", "happy_regression", "multi_file_merge"}
+)
+"""The compose scenarios with a call the gateway must refuse (2.3 enforces roles)."""
 COMPOSE_DATASETS = "/datasets/parity"
 """Where the stack's init service copies ``datasets/`` (infra/compose/init.sh)."""
 
@@ -1030,7 +1167,8 @@ def test_compose_scenarios_are_runnable_there() -> None:
     for name in COMPOSE:
         scenario = load_scenario(name)
         assert not scenario.capabilities, name
-        assert all(not c.denied for v in scenario.visits for c in v.calls), name
+        refused = any(c.denied for v in scenario.visits for c in v.calls)
+        assert refused == (name in REFUSED_ON_COMPOSE), name
 
 
 @pytest.mark.compose
@@ -1043,26 +1181,27 @@ def test_scenario_through_compose(name: str, tmp_path: Path) -> None:
     """The scenario through the real stack: ``mrg``, the engine over HTTPS, agentgateway,
     a launched ds-tools container and the agent-worker, with the mock provider
     answering from the scenario's turns. Checked from the run's own records."""
+    # Short: the launcher names the container's network alias after the run
+    # id, and a DNS label holds 63 characters (review queue, Phase 1.8).
+    run_id = f"parity-{COMPOSE.index(name)}-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+    result = _through_compose(name, run_id, tmp_path)
+    if RUNTIME == "pydantic-ai":
+        assert_spans_nest(run_id, result)
+
+
+def _through_compose(name: str, run_id: str, tmp_path: Path) -> RunResult:
+    """Run scenario ``name`` through the stack as ``run_id``; check its expectations from the
+    run's records, and that the mock answered every scripted turn."""
     scenario = load_scenario(name)
     script = MockScript(turns=tuple(t for v in scenario.visits for t in v.mock_turns()))
     state = _mock("PUT", "/_mock/script", script.model_dump_json().encode())
     assert state["calls"] == []
-    # Short: the launcher names the container's network alias after the run
-    # id, and a DNS label holds 63 characters (review queue, Phase 1.8).
-    run_id = f"parity-{COMPOSE.index(name)}-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
     launch = scenario.launch_options() | {"data_path": f"{COMPOSE_DATASETS}/{scenario.dataset}"}
     params = scenario.parameters.model_dump(mode="json", exclude_none=True)
     _, out = _mrg(
-        "submit",
-        "--run-id",
-        run_id,
-        "--launch",
-        json.dumps(launch),
-        "--params",
-        json.dumps(params),
-        "--no-resume",
-        "--follow",
-    )
+        "submit", "--run-id", run_id, "--launch", json.dumps(launch),
+        "--params", json.dumps(params), "--no-resume", "--follow",
+    )  # fmt: skip
     assert f"run {run_id}:" in out, out
     # mrg's exit code follows the run's termination, which assert_run checks.
     _, out = _mrg("results", run_id, "--output", str(tmp_path))
@@ -1073,6 +1212,13 @@ def test_scenario_through_compose(name: str, tmp_path: Path) -> None:
     assert_run(scenario, result, records)
     state = _mock("GET", "/_mock/state")
     assert state["remaining"] == 0, f"[{name}] the mock has turns left: {state['remaining']}"
+    # Any model call came over the wire the worker was configured for (Makefile
+    # MRG_WIRE, plan 3.1). A run that fails preflight makes none.
+    wire = {"anthropic": "anthropic-messages", "openai": "openai-chat"}[
+        os.environ.get("MRG_WIRE", "anthropic")
+    ]
+    assert {c["protocol"] for c in state["calls"]} <= {wire}, name
+    return result
 
 
 def _mock(method: str, path: str, body: bytes | None = None) -> Any:
@@ -1087,7 +1233,103 @@ def _mock(method: str, path: str, body: bytes | None = None) -> Any:
 def _mrg(*argv: str) -> tuple[int, str]:
     root = Path(__file__).parents[4]
     engine = f"https://localhost:{os.environ.get('MRG_ENGINE_PORT', '8443')}"
-    settings = CliSettings(engine_url=engine, ca_file=str(root / "infra/certs/out/ca.crt"))
+    stack = os.environ.get("MRG_STACK", "mrg")
+    settings = CliSettings(
+        engine_url=engine,
+        ca_file=str(root / "infra/certs/out/ca.crt"),
+        # The run API answers only the operator's key, which init copies out (record 0030).
+        operator_key_file=str(root / "infra/compose/operator" / stack / "operator.key"),
+    )
     out, err = io.StringIO(), io.StringIO()
     code = mrg(argv, out=out, err=err, settings=settings)
     return code, out.getvalue() + err.getvalue()
+
+
+# ----- The runtime and its spans through the compose stack (plan 7.3) -------------------------
+
+RUNTIME = os.environ.get("MRG_RUNTIME", "reference")
+"""The runtime the stack's worker runs (``make stack-up MRG_RUNTIME=...``)."""
+STACK = os.environ.get("MRG_STACK", "mrg")
+
+
+@pytest.mark.compose
+@pytest.mark.skipif(
+    os.environ.get("MRG_COMPOSE") != "1" or os.environ.get("MRG_DOMAIN") != "data-science",
+    reason="needs the compose stack serving the data-science domain",
+)
+def test_the_worker_runs_the_selected_runtime() -> None:
+    """The stack's worker runs the runtime ``MRG_RUNTIME`` names (infra/compose)."""
+    inspect = ["docker", "inspect", "--format", "{{json .Config.Env}}", f"{STACK}-agent-worker-1"]
+    env = json.loads(subprocess.run(inspect, check=True, capture_output=True, text=True).stdout)
+    settings = [e.split("=", 1)[1] for e in env if e.startswith("GOVERNOR_RUNTIME=")]
+    kind = json.loads(settings[0])["kind"] if settings else "reference"
+    assert kind == RUNTIME, f"the worker runs {kind!r}, MRG_RUNTIME is {RUNTIME!r}"
+
+
+def assert_spans_nest(run_id: str, result: RunResult) -> None:
+    """Every tool span of the run's visits is a child of its visit's phase span, in the run's
+    trace, as Phoenix stores them (plan 7.3).
+
+    The Pydantic AI runtime runs each visit under the trace context the
+    engine sent in ``PhaseSpec.span_context``, so the worker's tool spans
+    nest under the engine's phase span without the worker or the gateway
+    propagating anything more. The reference runtime's tool spans start their
+    own traces until 3.4 (PR #32), so this is checked on Pydantic AI only.
+    """
+    visits = all_visits(result)
+    keys = {(v.phase, v.visit) for v in visits}
+    spans = _phoenix_spans(run_id, len(keys))
+    (run_span,) = [s for s in spans if s["name"] == "governor.workflow"]
+    trace = run_span["context"]["trace_id"]
+    phases = {
+        (s["attributes"][PHASE], s["attributes"][PhaseAttr.VISIT]): s
+        for s in spans
+        if s["name"].startswith("phase.")
+    }
+    assert set(phases) == keys, sorted(phases)
+    for phase in phases.values():
+        assert phase["context"]["trace_id"] == trace
+        assert phase["parent_id"] == run_span["context"]["span_id"]
+    tools = [s for s in spans if s["span_kind"] == "TOOL" and s["attributes"].get(RUN_ID) == run_id]
+    agent = [
+        s for s in tools if (s["attributes"][PHASE], s["attributes"][PhaseAttr.VISIT]) in phases
+    ]
+    if any(v.outcome.stats.tool_calls for v in visits):
+        assert agent, f"no tool spans for the run's visits: {[s['name'] for s in tools]}"
+    for tool in agent:
+        key = (tool["attributes"][PHASE], tool["attributes"][PhaseAttr.VISIT])
+        where = f"{tool['name']} in {key}"
+        assert tool["context"]["trace_id"] == trace, f"{where} is in another trace"
+        assert tool["parent_id"] == phases[key]["context"]["span_id"], (
+            f"{where} is not a child of its phase span"
+        )
+
+
+def _phoenix_spans(run_id: str, phase_spans: int, timeout: float = 90.0) -> list[Any]:
+    """The spans of ``run_id``'s trace, and every tool span carrying its run id, once the run
+    span and ``phase_spans`` phase spans have arrived."""
+    # Any: Phoenix's JSON, checked field by field.
+    port = os.environ.get("PHOENIX_HOST_PORT", "6006")
+    root = Path(__file__).parents[4]
+    context = ssl.create_default_context(cafile=str(root / "infra/certs/out/ca.crt"))
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context)
+    )
+    deadline = time.monotonic() + timeout
+    while True:
+        url = f"https://127.0.0.1:{port}/v1/projects/governor/spans?limit=1000"
+        with opener.open(url, timeout=30) as response:
+            data = json.loads(response.read())["data"]
+        traces = {s["context"]["trace_id"] for s in data if s["attributes"].get(RUN_ID) == run_id}
+        mine = [
+            s
+            for s in data
+            if s["context"]["trace_id"] in traces or s["attributes"].get(RUN_ID) == run_id
+        ]
+        names = [s["name"] for s in mine]
+        done = "governor.workflow" in names and sum(n.startswith("phase.") for n in names) >= (
+            phase_spans
+        )
+        if done or time.monotonic() > deadline:
+            return mine
+        time.sleep(2)

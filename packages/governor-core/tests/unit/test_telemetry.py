@@ -191,6 +191,7 @@ def test_phase_input_lists_transitions_and_inbound_directive() -> None:
         PhaseAttr.HAS_INBOUND_DIRECTIVE: True,
         PhaseAttr.OPEN_FINDINGS: 1,
         PhaseAttr.PRIOR_ATTEMPTS: 2,
+        PhaseAttr.RECALLED_MEMORIES: 0,
     }
 
 

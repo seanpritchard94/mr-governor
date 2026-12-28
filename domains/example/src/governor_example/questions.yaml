@@ -1,16 +1,16 @@
-# The example domain's decision-model questions (plan 5.3): the reference
+# The research domain's decision-model questions (plan 5.3): the reference
 # for a pack's own catalog. Every name starts with "example.". A published
 # version's content is fixed by its digest; to change a question, add a new
 # version and keep the old one.
 
 questions:
-  - name: example.draft-states-the-notes
+  - name: example.answer-cites-the-evidence
     version: 1
     kind: predicate
     instructions: |
-      The input gives the notes an AI agent collected about a topic and the
-      draft it wrote from them.
-      Is it true that the draft states every fact in the notes, without
-      adding claims the notes do not support? Judge only from the notes and
-      the draft.
-    digest: sha256:1de4c3eac34f9cce3f4dcb9ff9aaea6d184956ef5224e9fa7fd1d3be189b6cbe
+      The input gives the evidence an AI agent saved from a corpus (verbatim
+      quotes) and the answer it wrote from them.
+      Is it true that every claim in the answer is supported by the evidence
+      it cites, without adding claims the evidence does not support? Judge
+      only from the evidence and the answer.
+    digest: sha256:586b436bc81a33fe5535d586d2f757355f1422113156e5ffb01ea1f06226d6bb

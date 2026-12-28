@@ -117,6 +117,8 @@ class PhaseAttr:
     HAS_INBOUND_DIRECTIVE: Final = "governor.phase.has_inbound_directive"
     OPEN_FINDINGS: Final = "governor.phase.open_findings"
     PRIOR_ATTEMPTS: Final = "governor.phase.prior_attempts"
+    RECALLED_MEMORIES: Final = "governor.phase.recalled_memories"
+    """How many items engine priming recalled for the visit (plan 4.3)."""
     VISIT: Final = "governor.phase.visit"
 
     TRANSITION_TRIGGER: Final = "governor.phase.transition_trigger"
@@ -146,6 +148,20 @@ class PhaseAttr:
     OUTPUT_TOKENS: Final = "governor.phase.output_tokens"
     CACHE_READ_TOKENS: Final = "governor.phase.cache_read_tokens"
     CACHE_CREATION_TOKENS: Final = "governor.phase.cache_creation_tokens"
+
+    # The transition check (plan 5.5): advisory, it flags and blocks nothing.
+    TRANSITION_CHECK: Final = "governor.phase.transition_check"
+    """``proceed``, ``flag``, ``error`` (the check raised; the run went on) or ``cancelled``
+    (the run was cancelled while the check asked)."""
+    TRANSITION_CHECK_FLAGS: Final = "governor.phase.transition_check.flags"
+    """The uses that flagged (``transition-check``, ``transition-check.directive``)."""
+    TRANSITION_CHECK_ERROR: Final = "governor.phase.transition_check.error"
+    TRANSITION_CHECK_JUSTIFIED_OUTCOME: Final = "governor.phase.transition_check.justified.outcome"
+    TRANSITION_CHECK_JUSTIFIED_RISK: Final = "governor.phase.transition_check.justified.risk"
+    TRANSITION_CHECK_JUSTIFIED_SOURCE: Final = "governor.phase.transition_check.justified.source"
+    TRANSITION_CHECK_DIRECTIVE_OUTCOME: Final = "governor.phase.transition_check.directive.outcome"
+    TRANSITION_CHECK_DIRECTIVE_RISK: Final = "governor.phase.transition_check.directive.risk"
+    TRANSITION_CHECK_DIRECTIVE_SOURCE: Final = "governor.phase.transition_check.directive.source"
 
 
 class DecisionAttr:
@@ -229,6 +245,10 @@ class RunAttr:
     OUTPUT_TOKENS: Final = "governor.output_tokens"
     CACHE_READ_TOKENS: Final = "governor.cache_read_tokens"
     CACHE_CREATION_TOKENS: Final = "governor.cache_creation_tokens"
+    OUTPUTS_SCREENED: Final = "governor.outputs.screened"
+    """G6 (plan 6.5): items of the report and artifacts the output guard screened."""
+    OUTPUTS_REDACTED: Final = "governor.outputs.redacted"
+    OUTPUTS_WITHHELD: Final = "governor.outputs.withheld"
 
 
 # ----- Values -------------------------------------------------------------------
@@ -335,8 +355,12 @@ def phase_start_telemetry(
     directive_origin: str | None = None,
     open_findings: Sequence[OpenFinding] = (),
     prior_attempts: int = 0,
+    recalled_memories: Sequence[JsonValue] = (),
 ) -> SpanTelemetry:
     """The phase span's opening attributes and its input.
+
+    ``recalled_memories`` are the items engine priming recalled for the
+    visit (plan 4.3), recorded in the input so priming stays inspectable.
 
     The input is everything a judge needs about the visit's starting
     conditions, because evaluators read one span, not its children. GOVERNOR
@@ -355,6 +379,7 @@ def phase_start_telemetry(
         PhaseAttr.HAS_INBOUND_DIRECTIVE: directive is not None,
         PhaseAttr.OPEN_FINDINGS: len(open_findings),
         PhaseAttr.PRIOR_ATTEMPTS: prior_attempts,
+        PhaseAttr.RECALLED_MEMORIES: len(recalled_memories),
     }
     payload: JsonObject = {
         "phase": phase,
@@ -370,6 +395,8 @@ def phase_start_telemetry(
         ],
         "prior_attempts": prior_attempts,
     }
+    if recalled_memories:
+        payload["recalled_memories"] = list(recalled_memories)
     return SpanTelemetry(attributes, payload)
 
 

@@ -28,6 +28,14 @@ class BacktrackDirective(BaseModel):
     forbidden_tools: frozenset[QualifiedTool] = frozenset()
     rationale: str = ""
 
+    def required_within(self, tools: frozenset[QualifiedTool]) -> BacktrackDirective:
+        """This directive with ``required_tools`` cut to ``tools``: what a phase that can call
+        only ``tools`` is able to honour (decision record 0027). Returns ``self`` when
+        nothing is cut."""
+        if self.required_tools <= tools:
+            return self
+        return self.model_copy(update={"required_tools": self.required_tools & tools})
+
     @model_validator(mode="after")
     def _disjoint(self) -> Self:
         both = self.required_tools & self.forbidden_tools

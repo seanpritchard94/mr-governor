@@ -93,7 +93,7 @@ explicit_package_bases = true
 exclude = ["^spikes/", "^templates/", "^domains/[^/]+/evals/phoenix/code/"]
 
 # ds-tools' ML stack ships without type information (GOVERNOR's list), and so
-# does Presidio (guard-presidio).
+# do Presidio (guard-presidio) and Mem0 (memory-mem0's server).
 # xgboost is typed but does not re-export its estimators, so its imports are
 # checked as attr-defined there instead.
 # guard-service's ExtMcp messages are protoc output (with its .pyi stub). The
@@ -105,7 +105,7 @@ ignore_errors = true
 
 [[tool.mypy.overrides]]
 module = [
-    "catboost.*", "imblearn.*", "lightgbm.*", "optuna.*", "pmdarima.*", "prophet.*",
+    "catboost.*", "imblearn.*", "lightgbm.*", "mem0.*", "optuna.*", "pmdarima.*", "prophet.*",
     "presidio_analyzer.*", "pytabkit.*", "scipy.*", "sklearn.*", "statsmodels.*",
 ]
 ignore_missing_imports = true
@@ -177,4 +177,5 @@ markers = [
     "contract: a port contract suite (set automatically for tests under tests/contract/)",
     "compose: runs against the compose stack (make stack-up, then make stack-test)",
     "policy: the compiled gateway policy in a real agentgateway container (make policy-test)",
+    "live: one run on a live model through the compose stack (make live-smoke)",
 ]

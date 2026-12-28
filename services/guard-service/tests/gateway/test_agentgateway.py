@@ -17,8 +17,8 @@ What it shows: which text of a request the webhook actually receives on each
 wire (decision record 0018), that a reject stops the call before the
 provider, that the ``sub`` header comes from the gateway's expression, and
 that the hook's refusals and in-place redactions reach the client and the
-target. What it does not: the compose stack's wiring (the gateway does not
-call guard-service there until 6.4), jwtAuth (the ``sub`` here comes from a
+target. What it does not: the compose stack's wiring (from 6.4 its compose
+tests cover that: ``apps/mrg-cli/tests/compose``), jwtAuth (the ``sub`` here comes from a
 test header, not ``jwt.sub``), and any real guard (the word guard of the
 conftest stands in for 6.2 and 6.3).
 

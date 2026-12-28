@@ -10,6 +10,12 @@ belong to the gateway.
 Tool names in ``tools`` and in the response's tool calls are mr-governor's
 qualified names (``target/tool``). A provider that does not accept ``/`` in a
 tool name is the adapter's problem: it maps names on the way out and back.
+
+A model call carries its caller's credential (plan 3.3): the LLM listener
+requires the visit's phase token, as the MCP listener does. A client that
+can carry one is a :class:`CallerBoundModelClient`; the worker binds it to
+each visit's :class:`CallerAuth`, which renews the token as it ages. The
+credential is the caller's, never a provider key.
 """
 
 from __future__ import annotations
@@ -28,6 +34,8 @@ from governor_core.types.tools import ToolSpec
 
 __all__ = [
     "MODEL_PORT",
+    "CallerAuth",
+    "CallerBoundModelClient",
     "ModelClient",
     "ModelError",
     "ModelRequestRefused",
@@ -105,6 +113,27 @@ class ModelClient(Protocol):
     """Makes one completion. Implementations must be safe to call concurrently."""
 
     async def complete(self, request: ModelRequest) -> ModelResponse: ...
+
+
+@runtime_checkable
+class CallerAuth(Protocol):
+    """The caller's credential for the next model call."""
+
+    async def authorization(self) -> str:
+        """The ``Authorization`` header value to send (``Bearer <token>``).
+
+        Raises :class:`ModelRequestRefused` when there is none to send.
+        """
+        ...
+
+
+@runtime_checkable
+class CallerBoundModelClient(ModelClient, Protocol):
+    """A ``ModelClient`` that can send each call with a caller's credential."""
+
+    def for_caller(self, caller: CallerAuth) -> ModelClient:
+        """This client, sending every call with ``caller``'s credential."""
+        ...
 
 
 class StubModelClient:

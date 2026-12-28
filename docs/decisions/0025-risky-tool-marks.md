@@ -23,7 +23,7 @@ Plan 6.7: each domain pack marks its risky tools, and the MCP guardrail hook sen
 
 ## Consequences
 
-- Neither the compose stack's gateway nor anything else loads `mcp-guardrails.yaml` yet: 6.4 turns the hook on, and 2.3 loads compiled policy. Until then no call reaches G4 in the stack.
-- In the stack, G4 has no chain (record 0021: guard-service cannot yet reach the gateway's LLM listener), so once 6.4 turns the hook on, every call to a marked tool is refused until G4's decision guard is wired. That is fail closed, as G4 must be, but it stops research runs at their first `fetch`: 6.4 must wire G4's chain before or with the hook.
+- Nothing deployed loads `mcp-guardrails.yaml` yet. 6.4 turned the hook on with a fixed `risky: "false"`, and it stays that way when 6.7 lands on main (review queue, "Merge steward: 6.7 on 6.4"), so no call reaches G4 in the stack.
+- In the stack, G4 has no chain (record 0021: guard-service cannot yet reach the gateway's LLM listener), so once 6.4 turns the hook on, every call to a marked tool is refused until G4's decision guard is wired. That is fail closed, as G4 must be, but it would stop research runs at their first `fetch`, so the compiled marks and a G4 chain must reach the stack together; that is left to a person.
 - Every risky call costs one decision call (Jev's p99 0.42 s, record 0021). `create_formula_column` may be called tens of times a run.
 - 6.6's pinned catalog (unmerged, PR #49) also builds on `ToolCatalog`; whichever merges second keeps the `risky` field.

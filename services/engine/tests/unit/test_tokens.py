@@ -26,21 +26,35 @@ from governor_core.engine.tokens import (
     TokenRefreshResponse,
     VisitTokens,
 )
+from governor_core.engine.workflow import resolve_domain
+from governor_core.errors import ConfigurationError
 from governor_core.lifecycle.schema import Budgets
 from governor_core.policy.model import CATALOG_ROLE
 from governor_core.policy.names import QualifiedTool
+from governor_core.policy.pinned import PinnedCatalog, PinnedTarget, TargetSource, Trust
 from governor_core.ports.call_log import CallKind, CallRecord, CallStatus
 from governor_core.ports.credentials import JWKS_MAX_AGE_SECONDS
+from governor_core.ports.domain import DOMAIN_PORT
+from governor_core.ports.launcher import ImageRef
+from governor_core.registry import Registry
+from governor_core.types.tools import ToolSpec
 from governor_engine.api import build_app
+from governor_engine.runs import RunManager
 from governor_engine.settings import EngineSettings
 from governor_engine.wiring import Registries, wire
+from governor_example.catalog import listing_server
 from governor_identity_local import LocalCredentialIssuer, RotationPolicy
+from governor_testkit.catalog import approve_kits, write_catalog
 from governor_testkit.credentials import FakeCredentialIssuer
 from governor_testkit.stores import FakeCallLog
 
 T0 = datetime(2026, 12, 27, 12, tzinfo=UTC)
 SUB = "run-1/phase-3"
 RESAMPLE = QualifiedTool.parse("ds-tools/resample")
+
+LIBRARY = ImageRef(repository="mr-governor/example", digest="sha256:" + "0" * 64)
+LIBRARY_CATALOG = approve_kits({"library": (listing_server(), LIBRARY)}).catalog
+"""The example domain's catalog, approved from its server's offline listing."""
 
 
 class Clock:
@@ -309,17 +323,23 @@ def test_the_engine_finds_the_local_issuer_and_serves_its_jwks(tmp_path: Path) -
     assert type(issuer.instance).__name__ == "LocalCredentialIssuer" and not issuer.degraded
     assert type(call_log.instance).__name__ == "InMemoryCallLog"
 
+    operator_key = tmp_path / "operator" / "operator.key"
+    operator_key.parent.mkdir()
+    operator_key.write_text("operator-test-key\n")
     settings = EngineSettings.model_validate(
         {
             "domain": {"adapter": "example"},
             "worker_url": "https://worker.invalid",
             "public_url": "https://engine.invalid:8443/",
-            "images": {
-                "library": {"repository": "mr-governor/example", "digest": "sha256:" + "0" * 64}
-            },
+            "tool_catalog": write_catalog(tmp_path / "catalog" / "catalog.json", LIBRARY_CATALOG),
+            "operator_key_file": str(operator_key),
             "credential_issuer": {
                 "adapter": "local",
                 "options": {"key_dir": str(tmp_path), "issuer": ISS},
+            },
+            "output_guard": {
+                "adapter": "guard-service",
+                "options": {"url": "https://guard-service.invalid:8443"},
             },
         }
     )
@@ -357,3 +377,113 @@ def test_expired_tokens_are_forgotten_without_any_refresh() -> None:
     world.clock.now += timedelta(minutes=11)
     world.open("run-1/phase-1")
     assert len(world.tokens._minted) == 1  # the first visit's token is gone
+
+
+def _example_settings(tmp_path: Path, **extra: object) -> EngineSettings:
+    (tmp_path / "operator.key").write_text("operator-test-key\n")
+    return EngineSettings.model_validate(
+        {
+            "domain": {"adapter": "example"},
+            "worker_url": "https://worker.invalid",
+            "tool_catalog": write_catalog(tmp_path / "catalog.json", LIBRARY_CATALOG),
+            "operator_key_file": str(tmp_path / "operator.key"),
+            # G6 (plan 6.5): a domain needs its output guard; never called here.
+            "output_guard": {
+                "adapter": "guard-service",
+                "options": {"url": "https://guard-service.invalid:8443"},
+            },
+            **extra,
+        }
+    )
+
+
+def test_the_outbox_publisher_runs_for_the_apps_lifetime(tmp_path: Path) -> None:
+    """Plan 4.3: with an outbox file the engine delivers in the background while it serves."""
+    settings = _example_settings(
+        tmp_path,
+        outbox_path=str(tmp_path / "outbox.sqlite3"),
+        gateway_mcp_url="https://gateway.invalid:3443/mcp",
+    )
+    service = wire(settings, Resolver(), Registries())
+
+    async def scenario() -> list[str]:
+        async with service.app.router.lifespan_context(service.app):
+            await asyncio.sleep(0.05)
+            return [t.get_name() for t in asyncio.all_tasks()]
+
+    assert "memory-outbox" in asyncio.run(scenario())
+    assert (tmp_path / "outbox.sqlite3").exists()
+
+
+def test_an_outbox_without_the_gateways_shared_endpoint_is_refused(tmp_path: Path) -> None:
+    settings = _example_settings(tmp_path, outbox_path=str(tmp_path / "outbox.sqlite3"))
+    with pytest.raises(ConfigurationError, match="shared MCP endpoint"):
+        wire(settings, Resolver(), Registries())
+
+
+def test_an_outbox_that_cannot_be_opened_is_a_configuration_error(tmp_path: Path) -> None:
+    settings = _example_settings(
+        tmp_path,
+        outbox_path=str(tmp_path / "missing" / "outbox.sqlite3"),
+        gateway_mcp_url="https://gateway.invalid:3443/mcp",
+    )
+    with pytest.raises(ConfigurationError, match="memory outbox"):
+        wire(settings, Resolver(), Registries())
+
+
+def _names_only(domain: str) -> PinnedCatalog:
+    """A catalog approving, by name only, every tool ``domain``'s roles name on its tool
+    servers, and an image for each: enough for the engine to start, not to run."""
+    pack = Registry(DOMAIN_PORT).create(domain)
+    roles = resolve_domain(pack).policy.roles.values()
+    launched = set(pack.engine_profile().tool_servers)
+    by_target: dict[str, dict[str, ToolSpec]] = {target: {} for target in launched}
+    for tool in {t for r in roles for t in r.tools if t.target in launched}:
+        by_target[tool.target][tool.tool] = ToolSpec(name=tool.tool)
+    image = ImageRef(repository=f"mr-governor/{domain}", digest="sha256:" + "0" * 64)
+    return PinnedCatalog(
+        targets={
+            target: PinnedTarget.pin(
+                tools,
+                source=TargetSource.IMAGE,
+                trust=Trust.FIRST_PARTY,
+                approved_at=datetime(2026, 12, 28, tzinfo=UTC),
+                image=image,
+            )
+            for target, tools in by_target.items()
+        }
+    )
+
+
+def test_the_engine_imports_history_only_with_an_outbox_and_a_domain_that_reads_it(
+    tmp_path: Path,
+) -> None:
+    """Plan 4.6, on the real wiring: the data-science pack reads GOVERNOR's runs; the
+    example pack reads none; without an outbox nothing could be stored."""
+    shared = {"gateway_mcp_url": "https://gateway.invalid:3443/mcp"}
+
+    def manager(**extra: object) -> RunManager:
+        service = wire(EngineSettings.model_validate(extra), Resolver(), Registries())
+        assert service.manager is not None
+        return service.manager
+
+    base = _example_settings(tmp_path).model_dump(mode="json", exclude_unset=True)
+    data_science = {
+        **base,
+        "domain": {"adapter": "data-science"},
+        "tool_catalog": write_catalog(tmp_path / "ds.json", _names_only("data-science")),
+    }
+    assert manager(**data_science, outbox_path=str(tmp_path / "a.sqlite3"), **shared).imports
+    assert not manager(**data_science).imports
+    example = _example_settings(tmp_path, outbox_path=str(tmp_path / "b.sqlite3"), **shared)
+    service = wire(example, Resolver(), Registries())
+    assert service.manager is not None and not service.manager.imports
+
+
+def test_with_a_domain_the_engine_refuses_to_start_without_an_output_guard() -> None:
+    """G6 (plan 6.5): every domain declares an output guard; a guard port has no off mode."""
+    settings = EngineSettings.model_validate(
+        {"domain": {"adapter": "example"}, "worker_url": "https://worker.invalid"}
+    )
+    with pytest.raises(ConfigurationError, match="GOVERNOR_OUTPUT_GUARD"):
+        wire(settings, Resolver(), Registries())

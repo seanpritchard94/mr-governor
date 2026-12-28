@@ -36,7 +36,11 @@ def test_the_checked_in_policy_is_current() -> None:
 def test_compile_writes_one_directory_per_installed_domain(tmp_path: Path) -> None:
     code, out, _ = _mrg("policy", "compile", "--out", str(tmp_path))
     assert code == 0, out
-    assert {p.name for p in tmp_path.iterdir()} == DOMAINS
+    assert {p.name for p in tmp_path.iterdir() if p.is_dir()} == DOMAINS
+    # The gateway's cost catalog (plan 3.3), beside the domains.
+    assert (tmp_path / "model-catalog.json").read_text("utf-8") == (
+        ROOT / DEFAULT_OUT / "model-catalog.json"
+    ).read_text("utf-8")
     for domain in DOMAINS:
         assert (tmp_path / domain / POLICIES_FILE).read_text("utf-8") == (
             ROOT / DEFAULT_OUT / domain / POLICIES_FILE

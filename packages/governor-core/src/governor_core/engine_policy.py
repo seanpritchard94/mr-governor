@@ -42,6 +42,7 @@ from pydantic import AwareDatetime, Field, NonNegativeInt, model_validator
 
 from governor_core.engine_tools import EngineTools
 from governor_core.events import ToolCalled
+from governor_core.memory import MemoryScope
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.runtime import PhaseOutcome
 from governor_core.types.base import FrozenModel
@@ -99,11 +100,18 @@ class Proceed(FrozenModel):
     checkpoint on resume (plan 1.4). Both come from the domain's inspection
     tools; a domain with neither leaves them ``None``, and then the run
     neither resumes nor restarts.
+
+    ``memory_scope`` is the run's memory scope, which the domain's memory
+    policy derives from the same inspection (plan 4.2). The engine puts it
+    in the tokens' ``mem_scope`` claim as ``<domain>:<key>``; with none, the
+    run's tokens carry no memory scope, so it neither recalls nor writes
+    memories.
     """
 
     kind: Literal["proceed"] = "proceed"
     goal: str | None = None
     fingerprint: str | None = Field(default=None, min_length=1)
+    memory_scope: MemoryScope | None = None
 
 
 class Halt(FrozenModel):

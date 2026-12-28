@@ -92,7 +92,8 @@ class SharedTarget(BaseModel):
     """A long-lived MCP target that joins every run's endpoint (plan 8.2, decision record 0019).
 
     The launcher starts nothing for it: the deployment runs it (the compose
-    stack runs ``fetch`` this way, and memory-service can be another). When a
+    stack runs memory-service this way, plan 4.4, and the research domain's
+    ``fetch``). When a
     run's first launched target registers, every shared target is registered
     on the same endpoint, in the same admin write, and when the run's last
     launched target is removed, they are removed too. Which roles may call its

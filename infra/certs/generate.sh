@@ -36,6 +36,7 @@ phoenix|65532|DNS:phoenix,DNS:localhost,IP:127.0.0.1
 mock-llm|10001|DNS:mock-llm
 guard-service|10001|DNS:guard-service
 memory-service|10001|DNS:memory-service
+mem0|10001|DNS:mem0
 tool-server|10001|DNS:tool-server.mrg.internal
 fetch|10001|DNS:fetch
 corpus-web|10001|DNS:corpus-web

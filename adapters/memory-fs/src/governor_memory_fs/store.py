@@ -11,7 +11,8 @@ outbox is the only retry loop). Any OS error is a
 :class:`~governor_core.ports.memory.MemoryUnavailableError`, so the caller
 answers with an error and the outbox tries again later.
 
-- **Idempotency.** An item's id is derived from its idempotency key, and a
+- **Idempotency.** An item's id is derived from its idempotency key (the
+  core's ``item_id``, as in every store), and a
   second write with the same key returns the first id without writing.
 - **A torn last line** (a crash mid-append) is cut off when the file is
   read, so the next append starts on a fresh line. A bad line anywhere else
@@ -20,6 +21,8 @@ answers with an error and the outbox tries again later.
 - **Search** ranks the scope's items by the share of the query's words each
   one contains, newest first among equals. A store with semantic search
   (Mem0, 4.5) replaces it; the contract only fixes scope, kinds and ``k``.
+- **Export** hands over every item, oldest first, for the one-time copy into
+  Mem0 during the migration (``MemoryExport``, plan 4.5).
 
 One process owns the file: memory-service is its only writer.
 """
@@ -27,7 +30,6 @@ One process owns the file: memory-service is its only writer.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import os
 import re
@@ -39,7 +41,13 @@ from pathlib import Path
 from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
 from governor_core.budget import utc_now
-from governor_core.ports.memory import MemoryHit, MemoryItem, MemoryQuery, MemoryUnavailableError
+from governor_core.ports.memory import (
+    MemoryHit,
+    MemoryItem,
+    MemoryQuery,
+    MemoryUnavailableError,
+    item_id,
+)
 
 __all__ = ["ITEMS_FILE", "FsMemoryStore", "StoreCorruptError", "item_id"]
 
@@ -64,11 +72,6 @@ class _Record(BaseModel):
 class _Indexed:
     record: _Record
     words: frozenset[str]
-
-
-def item_id(idempotency_key: str) -> str:
-    """The id of the item written with ``idempotency_key``: the same key, the same id."""
-    return "mem-" + hashlib.sha256(idempotency_key.encode()).hexdigest()[:24]
 
 
 def _words(text: str) -> frozenset[str]:
@@ -124,6 +127,11 @@ class FsMemoryStore:
             MemoryHit(id=entry.record.id, item=entry.record.item, score=score)
             for score, _, entry in ranked[: query.k]
         )
+
+    async def export(self) -> tuple[MemoryItem, ...]:
+        async with self._lock:
+            items = await self._index()
+            return tuple(entry.record.item for entry in items.values())
 
     # ----- the file -----------------------------------------------------------------
 

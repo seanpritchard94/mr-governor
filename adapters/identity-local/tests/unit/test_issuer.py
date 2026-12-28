@@ -100,8 +100,17 @@ def test_a_token_carries_the_claims_of_section_7_1(tmp_path: Path) -> None:
     assert claims["iat"] == claims["nbf"] == int(T0.timestamp())
     assert claims["exp"] == int((T0 + timedelta(minutes=5)).timestamp())
     assert token.expires_at == T0 + timedelta(minutes=5)
+    assert claims["models"] == [], "no models claim asked for: the LLM listener refuses every model"
     # The LLM listener's audience verifies too.
     verify(token, asyncio.run(issuer.jwks()), at=T0, audience="llm-gateway")
+
+
+def test_the_models_claim_names_the_bound_models_sorted(tmp_path: Path) -> None:
+    """Plan 3.3: the LLM listener lets a token call only the models it names."""
+    issuer = make(tmp_path, Clock())
+    token = asyncio.run(issuer.mint(request(models=frozenset({"m-2", "m-1"}))))
+    claims = verify(token, asyncio.run(issuer.jwks()), at=T0, audience="llm-gateway")
+    assert claims["models"] == ["m-1", "m-2"]
 
 
 def test_an_empty_deny_and_no_memory_scope(tmp_path: Path) -> None:
