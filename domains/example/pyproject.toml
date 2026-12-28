@@ -21,11 +21,14 @@ example = "governor_example.pack:load"
 
 [dependency-groups]
 # The runtime is here only so the end-to-end tests can drive real visits
-# through the reference runtime. Pack code never imports it (import-linter).
-dev = ["governor-runtime", "governor-testkit"]
+# through the reference runtime, and llm-anthropic so some of them run the
+# real model adapter against the mock provider (plan 3.6). Pack code never
+# imports either (import-linter).
+dev = ["governor-llm-anthropic", "governor-runtime", "governor-testkit", "httpx2"]
 
 [tool.uv.sources]
 governor-core = { workspace = true }
+governor-llm-anthropic = { workspace = true }
 governor-mcp-kit = { workspace = true }
 governor-runstore-fs = { workspace = true }
 governor-runtime = { workspace = true }

@@ -54,7 +54,8 @@ services:
       - gateway-config:/gateway
     restart: "no"
 
-  # Anthropic's Messages API, answered from a script (governor_testkit).
+  # The default model provider (plan 3.6): Anthropic's Messages API and
+  # OpenAI's Chat Completions API, answered from one script (governor_testkit).
   mock-llm:
     build:
       context: ../..
@@ -62,6 +63,7 @@ services:
     image: mr-governor/mock-llm:dev
     environment:
       MRG_MOCK_LLM_API_KEY: ${MRG_PROVIDER_KEY:-mock-provider-key}
+      MRG_MOCK_LLM_OPENAI_API_KEY: ${MRG_OPENAI_PROVIDER_KEY:-mock-openai-provider-key}
       MRG_MOCK_LLM_TLS_CERT_FILE: /certs/self/tls.crt
       MRG_MOCK_LLM_TLS_KEY_FILE: /certs/self/tls.key
     volumes:
@@ -77,9 +79,10 @@ services:
       context: ../agentgateway
     image: mr-governor/agentgateway:dev
     environment:
-      # The provider key lives here and nowhere else. A dummy for the mock;
+      # The provider keys live here and nowhere else. Dummies for the mock;
       # a live run (2.6) sets a real one.
       ANTHROPIC_API_KEY: ${MRG_PROVIDER_KEY:-mock-provider-key}
+      OPENAI_API_KEY: ${MRG_OPENAI_PROVIDER_KEY:-mock-openai-provider-key}
     volumes:
       # Writable: run registrations are admin API writes to this file.
       - gateway-config:/gateway

@@ -7,7 +7,8 @@ with the mock provider answering from a scenario script. What runs for
 real: the engine, its Docker launcher and run store, the tool server's own
 container (launched per run), agentgateway's MCP and LLM listeners, the
 agent-worker with the reference runtime and the ``llm-anthropic`` adapter,
-and Phoenix. What is mocked: only the model. What this does not prove: a
+and Phoenix. What is mocked: only the model, by the mock provider on both
+wire protocols (plan 3.6). What this does not prove: a
 live model (2.6) and the gateway's enforcement (Phase 2).
 """
 
@@ -116,9 +117,61 @@ def test_every_service_is_healthy() -> None:
 def test_the_worker_holds_no_provider_key() -> None:
     env = json.loads(_docker("inspect", "--format", "{{json .Config.Env}}", "mrg-agent-worker-1"))
     names = {item.partition("=")[0] for item in env}
-    assert not {name for name in names if "API_KEY" in name or "ANTHROPIC" in name}
+    assert not {
+        name for name in names if "API_KEY" in name or "ANTHROPIC" in name or "OPENAI" in name
+    }
     values = " ".join(item.partition("=")[2] for item in env)
     assert os.environ.get("MRG_PROVIDER_KEY", "mock-provider-key") not in values
+    assert os.environ.get("MRG_OPENAI_PROVIDER_KEY", "mock-openai-provider-key") not in values
+
+
+# Run inside the agent-worker's container, which reaches the gateway's LLM
+# listener over HTTPS: one call per wire protocol, plus a Chat Completions
+# call for a Claude model, which the gateway translates to Anthropic's
+# Messages API for the provider. No credential is sent: the gateway adds the
+# provider key (3.3 makes the listener require the phase token).
+_WIRE_PROBE = """
+import json, ssl, urllib.request
+ctx = ssl.create_default_context(cafile="/certs/ca/ca.crt")
+def post(path, body):
+    request = urllib.request.Request(
+        "https://agentgateway:4443" + path, data=json.dumps(body).encode(), method="POST",
+        headers={"content-type": "application/json", "anthropic-version": "2023-06-01"})
+    with urllib.request.urlopen(request, context=ctx, timeout=30) as response:
+        return json.loads(response.read())
+ask = [{"role": "user", "content": "go"}]
+messages = post("/v1/messages", {"model": "claude-haiku-4-5", "max_tokens": 16, "messages": ask,
+    "tools": [{"name": "notes__add_note", "input_schema": {"type": "object"}}]})
+chat = post("/v1/chat/completions", {"model": "gpt-mock", "messages": ask, "tools": [
+    {"type": "function", "function": {"name": "notes__add_note", "parameters": {"type": "object"}}}]})
+translated = post("/v1/chat/completions", {"model": "claude-haiku-4-5", "messages": ask})
+print(json.dumps([messages, chat, translated]))
+"""
+
+
+def test_both_wire_protocols_reach_the_mock_through_the_gateway() -> None:
+    _load_script("wire-protocols.json")
+    out = _docker("exec", "mrg-agent-worker-1", "python", "-c", _WIRE_PROBE)
+    messages, chat, translated = json.loads(out)
+    assert messages["content"][1] == {
+        "type": "tool_use",
+        "id": messages["content"][1]["id"],
+        "name": "notes__add_note",
+        "input": {"fact": 0},
+    }
+    [tool_call] = chat["choices"][0]["message"]["tool_calls"]
+    assert tool_call["function"]["name"] == "notes__add_note"
+    assert json.loads(tool_call["function"]["arguments"]) == {"fact": 1}
+    assert chat["choices"][0]["finish_reason"] == "tool_calls"
+    assert translated["choices"][0]["message"]["content"] == "translated"
+    state = _http(f"{MOCK}/_mock/state")
+    assert [c["protocol"] for c in state["calls"]] == [
+        "anthropic-messages",
+        "openai-chat",
+        "anthropic-messages",  # the gateway spoke Messages to the Claude route
+    ]
+    assert all(c["had_provider_key"] and not c["had_caller_token"] for c in state["calls"])
+    assert state["remaining"] == 0
 
 
 def _check_model_calls(turns: int) -> None:
@@ -126,7 +179,7 @@ def _check_model_calls(turns: int) -> None:
     assert state["remaining"] == 0
     assert len(state["calls"]) == turns
     # The gateway attached the provider key to every call; the worker sent none.
-    assert all(c["had_api_key"] and not c["had_bearer"] for c in state["calls"])
+    assert all(c["had_provider_key"] and not c["had_caller_token"] for c in state["calls"])
     assert all(c["status"] == 200 for c in state["calls"])
 
 

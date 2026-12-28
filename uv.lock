@@ -1057,8 +1057,10 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "governor-llm-anthropic" },
     { name = "governor-runtime" },
     { name = "governor-testkit" },
+    { name = "httpx2" },
 ]
 
 [package.metadata]
@@ -1072,8 +1074,10 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "governor-llm-anthropic", editable = "adapters/llm-anthropic" },
     { name = "governor-runtime", editable = "packages/governor-runtime" },
     { name = "governor-testkit", editable = "packages/governor-testkit" },
+    { name = "httpx2" },
 ]
 
 [[package]]
