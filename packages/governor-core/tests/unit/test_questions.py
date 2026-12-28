@@ -46,6 +46,9 @@ def test_the_core_catalog_loads_its_generic_questions() -> None:
         "transition.justified",
         "transition.directive-applied",
         "memory.durable-specific",
+        "guard.injection",
+        "guard.secret-disclosure",
+        "guard.risky-call",
     ]
     assert all(q.kind is QuestionKind.PREDICATE for q in catalog.questions)
     assert all(not q.instructions.endswith("\n") for q in catalog.questions)

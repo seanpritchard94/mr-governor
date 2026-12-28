@@ -10,6 +10,7 @@ from governor_core.ports.guard import GuardPoint
 
 __all__ = [
     "DecisionSettings",
+    "DecisionSourceSettings",
     "GuardLinkSettings",
     "GuardServiceSettings",
     "ProvenanceSettings",
@@ -54,16 +55,37 @@ class ProvenanceSettings(_Settings):
     assistant_turns_per_sub: PositiveInt = 4096
 
 
-class DecisionSettings(_Settings):
-    """The decision client that classifier and judge guards call (plan 6.3).
+class DecisionSourceSettings(_Settings):
+    """One decision source: its name in the wiring, the exact model it asks, and its adapter.
 
-    ``primary`` is a ``governor.decisions`` adapter (``decisions-api``, through
-    the gateway's ``/v1/decisions`` route) and ``judge`` an optional fallback
-    (``llm-judge``). The chain fails closed: a guard that gets no answer blocks.
+    ``client`` selects a ``governor.decisions`` adapter (``decisions-api``
+    through the gateway's ``/v1/decisions`` route, or ``llm-judge`` through its
+    LLM listener) with its own options. The root adds ``model`` to them, so the
+    client asks the model the calibration record names. No provider key: the
+    gateway holds it.
     """
 
-    primary: AdapterSelection
-    judge: AdapterSelection | None = None
+    name: str = Field(min_length=1, pattern=r"^[a-z][a-z0-9_.-]*$")
+    model: str = Field(min_length=1)
+    client: AdapterSelection
+
+
+class DecisionSettings(_Settings):
+    """The decision sources that classifier guards ask (plan 6.3).
+
+    ``sources`` are asked in order, through 5.2's fallback chain: the
+    decision model (Jev), then the LLM judge. ``escalation`` is where an
+    uncertain or refused answer goes, normally the same judge, as a plain
+    client (review queue, 5.4 item 20). Every source and the escalation need
+    a calibration record for each guard's question: the core's
+    (``core_calibration_records()``), plus any in ``calibration_dir``, which
+    may add records but not redefine one. Guards fail closed: a guard whose
+    sources cannot answer blocks.
+    """
+
+    sources: tuple[DecisionSourceSettings, ...] = Field(min_length=1)
+    escalation: DecisionSourceSettings | None = None
+    calibration_dir: str | None = Field(default=None, min_length=1)
 
 
 class GuardServiceSettings(GovernorSettings):

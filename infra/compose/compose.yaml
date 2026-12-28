@@ -156,8 +156,12 @@ services:
   # webhook (8443) and MCP guardrail hook (gRPC, 9443), and the engine's
   # provenance API. Only the gateway and the engine share its network. The
   # deterministic guards and Presidio (plan 6.2) make G1, G2 and G3's chains,
-  # every link in shadow mode; G4 has no chain until 6.3, so a risky call is
-  # refused (fail closed). The gateway does not call the service until 6.4.
+  # every link in shadow mode. The classifier guard (plan 6.3) is not wired
+  # here yet: it asks the gateway's LLM listener, which binds only to the
+  # control network and does not yet check a decision caller's token (3.3),
+  # and this service is not on that network (record 0021). So G4 has no chain
+  # and a risky call is refused (fail closed). The gateway does not call the
+  # service until 6.4.
   guard-service:
     build:
       context: ../..

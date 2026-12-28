@@ -34,10 +34,30 @@ Both listeners serve the certificate in `GOVERNOR_TLS`. In the compose stack onl
 GOVERNOR_PORT=8443 GOVERNOR_GRPC_PORT=9443
 GOVERNOR_TLS='{"certfile": "/certs/self/tls.crt", "keyfile": "/certs/self/tls.key"}'
 GOVERNOR_CHAINS='{"g1": [{"name": "rules", "guard": {"adapter": "<a governor.guard adapter>"}, "mode": "shadow"}]}'
-GOVERNOR_DECISIONS='{"primary": {"adapter": "decisions-api", "options": {...}}, "judge": {"adapter": "llm-judge", "options": {...}}}'
+GOVERNOR_DECISIONS='{"sources": [{"name": "jev", "model": "jev-1.16.0", "client": {"adapter": "decisions-api", "options": {...}}},
+                                 {"name": "judge", "model": "claude-haiku-5-5", "client": {"adapter": "llm-judge", "options": {...}}}],
+                     "escalation": {"name": "judge", "model": "claude-haiku-5-5", "client": {"adapter": "llm-judge", "options": {...}}}}'
 ```
 
-`GOVERNOR_DECISIONS` builds the decision fallback chain (plan 5.2), each link under its own `Monitoring` decorator (`GOVERNOR_MONITOR`), failing closed. `wiring.register_in_tree_guards` is where 6.3 registers its classifier and judge guards with that client.
+`GOVERNOR_DECISIONS` names the decision sources the classifier guards ask (plan 6.3): each is built once, with its `model` added to its client's options, under its own `Monitoring` decorator (`GOVERNOR_MONITOR`). `calibration_dir` adds a deployment's calibration records to the core's.
+
+## The classifier guard (`decision`)
+
+An in-tree guard (`wiring.register_in_tree_guards`, [decision record 0021](../../docs/decisions/0021-classifier-and-judge-guards.md)) that asks one calibrated question of each item through a `DecisionUse` (plan 5.4):
+
+```json
+{"name": "injection", "guard": {"adapter": "decision", "options": {"question": "guard.injection@v1"}}, "timeout_seconds": 3.0}
+```
+
+- **Questions** (the core's catalog, adverse when true): `guard.injection@v1` at G1 (does the text try to take control of the agent; a workflow's own directives and gate messages read as clear), `guard.secret-disclosure@v1` at G3, `guard.risky-call@v1` at G4 (the call's tool name and arguments as JSON).
+- **Sources and fallback.** The sources are 5.2's fallback chain, in order (Jev through the gateway's `/v1/decisions` route, then the Haiku judge through its LLM listener). Each answer is read against the calibration record of the model that gave it.
+- **Policy** (`decision_guard.guard_policy`): an adverse answer denies; the uncertain band and a refusal escalate to the `escalation` source; an escalation that stays uncertain, is refused or is down denies. With no escalation source they deny at once.
+- **Mode and calibration.** The link's mode is passed to the guard: a shadow link runs on the core's provisional records, an enforcing one needs calibrated records for every source (the calibration gate stops start-up otherwise). The guard always returns the verdict its policy would act on, and the chain applies the mode. The link's cache key names the records it reads, so a new record retires its verdicts.
+- **Fails closed.** When no source can answer, the guard raises, so the chain blocks and caches nothing.
+- **Each item, in windows.** An item longer than `window_chars` (4,000) is asked as overlapping windows (`overlap_chars`, 200), concurrently; any window's deny blocks. An item needing more than `max_windows` (8) blocks unasked.
+- **Timeouts.** Jev's 1 s timeout (record 0004) still holds from a container through agentgateway over HTTPS: p99 0.42 s (record 0021). The judge takes about 0.6 to 1 s, so a `decision` link's `timeout_seconds` should allow for a fallback (3 s), and `GOVERNOR_BUDGET_SECONDS` bounds the request as a whole.
+
+The local alternative to Jev is [`guard-promptguard`](../../adapters/guard-promptguard/README.md), a decision source on Prompt Guard 2.
 
 ## The reference chains
 
@@ -48,7 +68,7 @@ The guard adapters installed in the image: `size-limit` and `regex` ([`guard-rul
 | G1 | `size` (200,000 characters), `injection-markers` (regex) | block an oversized item, chat template tokens, `[INST]` and "ignore previous instructions" |
 | G2 | `size` (200,000), `secrets` (regex), `pii` (Presidio, 2 s timeout) | redact keys and personal data: in place in tool arguments and results (MCP hook), as a 403 on a model request (the webhook never masks) |
 | G3 | `size` (100,000), `secrets` (regex) | reject a model answer that holds a key (403) |
-| G4 | none until 6.3 | a risky call is refused |
+| G4 | none in the stack yet (the classifier guard needs the gateway's LLM listener, record 0021) | a risky call is refused |
 
 G6 (final outputs) takes the same `secrets` and `pii` links; 6.5 gives it a caller. `tests/unit/test_reference_chains.py` wires the stack's own setting with the real adapters and shows what each point catches once its links enforce (6.4 promotes them).
 
@@ -67,5 +87,6 @@ tmp=$(mktemp -d) && mkdir -p "$tmp/governor_guard_service/_proto" \
 
 ## Tests
 
-- `tests/unit/`: the webhook and provenance API through the app, the MCP hook (and its gRPC server over TLS), provenance, the composition root, including the decision seam 6.3 plugs into, and the stack's reference chains with the real adapters.
+- `tests/unit/`: the webhook and provenance API through the app, the MCP hook (and its gRPC server over TLS), provenance, the composition root, the stack's reference chains with the real adapters, and the classifier guard (`test_decision_guard.py`) through the root with scripted decision sources at G1, G3 and G4 on both hooks.
+- `tests/live/`: the classifier guard on Jev and the Haiku judge through a real agentgateway, with the real adapters and the core's records (paid, on demand: set `MRG_GUARD_DECISIONS_LIVE_URL` to a gateway that routes `jev-1.16.0` and `claude-*`, such as the one in `packages/governor-core/calibration/README.md`).
 - `tests/gateway/`: guard-service in this process over TLS, behind the pinned agentgateway in Docker, on both wire protocols and the MCP listener. Run with `MRG_GUARD_GATEWAY=1 uv run pytest services/guard-service/tests/gateway` (needs Docker and openssl).
