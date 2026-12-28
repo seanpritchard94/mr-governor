@@ -8,7 +8,7 @@ ledger is the worker's and engine's local copy: it lets a caller stop cleanly
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
@@ -107,14 +107,17 @@ class BudgetLedger:
     def charge(self, spend: Spend) -> None:
         self._spent = self._spent + spend
 
-    def reserve(self, spend: Spend) -> BudgetDimension | None:
+    def reserve(
+        self, spend: Spend, *, ignore: Collection[BudgetDimension] = ()
+    ) -> BudgetDimension | None:
         """Hold ``spend`` for a call about to be made, unless a budget has run out.
 
         Returns the exhausted dimension (and holds nothing) if the budget is
-        already spent counting earlier reservations, else ``None``. Pair every
+        already spent counting earlier reservations, else ``None``. Dimensions
+        in ``ignore`` do not stop the call (see :meth:`exhausted`). Pair every
         successful reservation with :meth:`release`.
         """
-        dimension = self.exhausted()
+        dimension = self.exhausted(ignore=ignore)
         if dimension is None:
             self._reserved = self._reserved + spend
         return dimension
@@ -127,18 +130,21 @@ class BudgetLedger:
             cost_usd=r.cost_usd - spend.cost_usd,
         )
 
-    def exhausted(self) -> BudgetDimension | None:
+    def exhausted(self, *, ignore: Collection[BudgetDimension] = ()) -> BudgetDimension | None:
         """The first dimension that has run out, counting reservations, or ``None``.
 
-        Checked in a fixed order: deadline, cost, tool calls, turns.
+        Checked in a fixed order: deadline, cost, tool calls, turns. Dimensions
+        in ``ignore`` are skipped: a spent tool-call budget, for example, does
+        not stop a model call, so the model can still finish the visit.
         """
         limits, spent = self._limits, self._spent + self._reserved
+        found: list[BudgetDimension] = []
         if self._deadline is not None and self._clock() >= self._deadline:
-            return BudgetDimension.DEADLINE
+            found.append(BudgetDimension.DEADLINE)
         if limits.cost_usd is not None and spent.cost_usd >= Decimal(str(limits.cost_usd)):
-            return BudgetDimension.COST
+            found.append(BudgetDimension.COST)
         if limits.tool_calls is not None and spent.tool_calls >= limits.tool_calls:
-            return BudgetDimension.TOOL_CALLS
+            found.append(BudgetDimension.TOOL_CALLS)
         if limits.turns is not None and spent.turns >= limits.turns:
-            return BudgetDimension.TURNS
-        return None
+            found.append(BudgetDimension.TURNS)
+        return next((d for d in found if d not in ignore), None)

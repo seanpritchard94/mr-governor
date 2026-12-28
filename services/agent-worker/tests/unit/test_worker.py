@@ -2,6 +2,8 @@
 MCP session on the testkit's HTTP gateway, and streams the visit's events."""
 
 import asyncio
+import json
+import socket
 from collections.abc import Iterator
 from contextlib import AbstractAsyncContextManager
 from datetime import timedelta
@@ -11,7 +13,9 @@ import pytest
 from pydantic import HttpUrl, SecretStr
 
 from governor_agent_worker.app import PhaseRunService, create_app
-from governor_agent_worker.wiring import VisitWiring, build_app
+from governor_agent_worker.settings import AgentWorkerSettings, ModelResilience
+from governor_agent_worker.wiring import VisitWiring, build_app, resilient_model, wire
+from governor_core.composition import compose
 from governor_core.events import ToolCalled
 from governor_core.hooks import BaseGate, Exit, GateDecision, RuntimeCapability
 from governor_core.hooks import BeforeTool as BeforeToolEvent
@@ -30,16 +34,26 @@ from governor_core.policy import PolicyModel, Role, RoleKind
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.credentials import TokenRequest
 from governor_core.ports.domain import StubDomainPack
-from governor_core.ports.model import ModelClient
+from governor_core.ports.model import ModelClient, ModelRequest, ModelResponse
 from governor_core.ports.monitor import SpanKind
 from governor_core.ports.runtime import PhaseSpec
 from governor_core.ports.tools import ToolSession
-from governor_core.types.messages import Section, Source
+from governor_core.types.messages import Message, Section, Source
+from governor_core.types.messages import Role as MessageRole
 from governor_gateway_agentgateway import AGENTGATEWAY_DENIALS
+from governor_llm_anthropic.client import AnthropicMessagesClient
 from governor_runtime.finish import finish_tool_spec
 from governor_runtime.mcp_session import open_mcp_session
 from governor_testkit.credentials import FakeCredentialIssuer
 from governor_testkit.gateway.http import HttpGateway, serve_http_gateway
+from governor_testkit.mock_llm import (
+    MockCall,
+    MockError,
+    MockLlm,
+    MockScript,
+    MockTurn,
+    serve_provider,
+)
 from governor_testkit.monitor import InMemoryMonitor
 from governor_testkit.sample_server import SAMPLE_TARGET, sample_server
 from governor_testkit.scripted_llm import ScriptedModelClient, call, finish, say
@@ -318,3 +332,155 @@ def test_unknown_runs_are_not_found_and_health_answers() -> None:
             ]
 
     assert asyncio.run(go()) == [200, 404, 404, 404]
+
+
+# ----- Model resilience (plan 3.5) ---------------------------------------------------
+
+
+def _refusing_url() -> str:
+    """A local URL nothing listens on, so every connection is refused."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    return f"http://127.0.0.1:{port}"
+
+
+def test_a_down_llm_listener_opens_the_breaker_for_later_visits(
+    served: tuple[str, FakeCredentialIssuer], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The real composition root and adapter, against a listener that is down.
+    options = {"base_url": _refusing_url()}
+    monkeypatch.setenv("GOVERNOR_MODEL", json.dumps({"adapter": "anthropic", "options": options}))
+    monkeypatch.setenv("GOVERNOR_MODEL_RESILIENCE__BREAKER_FAILURES", "2")
+    (app, _), _ = compose(AgentWorkerSettings, wire)
+    spec = _spec(served).model_copy(update={"model": "claude-haiku-4-5"})
+
+    async def three_visits() -> list[str]:
+        errors: list[str] = []
+        for _ in range(3):
+            _, events, status = await _visit(app, spec)
+            failed = events[-1]
+            assert isinstance(failed, PhaseRunFailed) and status.state is PhaseRunState.FAILED
+            errors.append(failed.error)
+        return errors
+
+    first, second, third = asyncio.run(three_visits())
+    assert first.startswith("AnthropicError") and second.startswith("AnthropicError")
+    assert third.startswith("CircuitOpenError")
+
+
+def test_a_model_call_past_its_timeout_fails_the_visit(
+    served: tuple[str, FakeCredentialIssuer],
+) -> None:
+    class _Hang:
+        async def complete(self, request: ModelRequest) -> ModelResponse:
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable")
+
+    model = resilient_model(_Hang(), ModelResilience(timeout_seconds=0.05))
+    _, events, _ = asyncio.run(_visit(build_app(_wiring(model)), _spec(served)))
+    failed = events[-1]
+    assert isinstance(failed, PhaseRunFailed)
+    assert failed.error.startswith("PortTimeoutError")
+
+
+def test_the_breaker_lets_a_trial_through_after_its_reset_time() -> None:
+    now = [0.0]
+    inner = ScriptedModelClient([])  # every call fails: the script is empty
+    model = resilient_model(
+        inner, ModelResilience(breaker_failures=1, breaker_reset_seconds=30), clock=lambda: now[0]
+    )
+    request = ModelRequest(
+        model="m",
+        messages=(
+            Message(
+                role=MessageRole.USER, content=(Section(text="hi", source=Source.INSTRUCTION),)
+            ),
+        ),
+        max_tokens=10,
+    )
+
+    async def calls() -> list[str]:
+        seen: list[str] = []
+        for advance in (0.0, 1.0, 30.0):
+            now[0] += advance
+            try:
+                await model.complete(request)
+            except Exception as exc:
+                seen.append(type(exc).__name__)
+        return seen
+
+    failures = asyncio.run(calls())
+    assert failures[1] == "CircuitOpenError"
+    assert failures[0] == failures[2] != "CircuitOpenError"
+    assert len(inner.requests) == 2
+
+
+MOCK_KEY = "mock-provider-key"  # a dummy: the mock provider never sees a real key
+
+
+async def _visits_through_mock_provider(
+    mock: MockLlm, spec: PhaseSpec, resilience: ModelResilience, visits: int
+) -> list[PhaseRunEvent]:
+    """Run ``visits`` visits on the real Anthropic adapter against the mock provider,
+    behind the worker's resilience decorators; return each visit's last event."""
+    last: list[PhaseRunEvent] = []
+    with serve_provider(mock) as url:
+        # The gateway's part: attach the provider key (the worker holds none).
+        async with httpx2.AsyncClient(headers={"x-api-key": MOCK_KEY}, timeout=30) as http:
+            model = resilient_model(AnthropicMessagesClient(url, http), resilience)
+            app = build_app(_wiring(model))
+            for _ in range(visits):
+                _, events, _ = await _visit(app, spec)
+                last.append(events[-1])
+    return last
+
+
+def test_provider_errors_open_the_breaker_on_the_real_adapter(
+    served: tuple[str, FakeCredentialIssuer],
+) -> None:
+    overloaded = MockTurn(error=MockError(status=529, kind="overloaded_error"))
+    mock = MockLlm(api_key=MOCK_KEY)
+    mock.load(MockScript(turns=(overloaded, overloaded, MockTurn(text="never sent"))))
+    spec = _spec(served).model_copy(update={"model": "claude-haiku-4-5"})
+    ended = asyncio.run(
+        _visits_through_mock_provider(mock, spec, ModelResilience(breaker_failures=2), 3)
+    )
+    errors = [e.error for e in ended if isinstance(e, PhaseRunFailed)]
+    assert len(errors) == 3
+    assert errors[0].startswith("AnthropicError") and errors[1].startswith("AnthropicError")
+    assert errors[2].startswith("CircuitOpenError")
+    assert len(mock.state().calls) == 2  # the open breaker made no third call
+
+
+def test_a_slow_provider_is_cut_off_by_the_timeout_on_the_real_adapter(
+    served: tuple[str, FakeCredentialIssuer],
+) -> None:
+    mock = MockLlm(api_key=MOCK_KEY)
+    mock.load(MockScript(turns=(MockTurn(text="late", delay_seconds=2.0),)))
+    spec = _spec(served).model_copy(update={"model": "claude-haiku-4-5"})
+    [ended] = asyncio.run(
+        _visits_through_mock_provider(mock, spec, ModelResilience(timeout_seconds=0.2), 1)
+    )
+    assert isinstance(ended, PhaseRunFailed)
+    assert ended.error.startswith("PortTimeoutError")
+
+
+def test_refused_requests_do_not_open_the_breaker_for_other_visits(
+    served: tuple[str, FakeCredentialIssuer],
+) -> None:
+    # One visit's requests are refused (a bad request, its own rate limit):
+    # the listener is healthy, so the next visit still reaches the model.
+    refused = MockTurn(error=MockError(status=429, kind="rate_limit_error"))
+    mock = MockLlm(api_key=MOCK_KEY)
+    done = MockCall(name="signal_transition", arguments={"trigger": "success", "reasoning": "ok"})
+    mock.load(MockScript(turns=(refused, refused, MockTurn(calls=(done,)))))
+    spec = _spec(served).model_copy(update={"model": "claude-haiku-4-5"})
+    ended = asyncio.run(
+        _visits_through_mock_provider(mock, spec, ModelResilience(breaker_failures=1), 3)
+    )
+    first, second, third = ended
+    assert isinstance(first, PhaseRunFailed) and isinstance(second, PhaseRunFailed)
+    assert first.error.startswith("AnthropicRequestRefused")
+    assert second.error.startswith("AnthropicRequestRefused")
+    assert isinstance(third, PhaseRunEnded) and third.outcome.trigger == "success"
