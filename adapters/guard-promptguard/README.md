@@ -10,6 +10,8 @@ It is a decision source, not a guard of its own, so guard-service's classifier g
 - Any other question is refused (`Refused`), which a guard's policy escalates to the judge.
 - Text longer than `max_tokens` (512) is scored in overlapping token windows (`stride_tokens`, 64), and the highest probability is the answer.
 - A classifier failure is a `DecisionUnavailableError`, counted by the adapter's circuit breaker, so the use falls back.
+- Scoring runs one at a time on the adapter's own thread, never the event loop's shared pool (which the regex and Presidio guards use). At most `max_pending` (16) calls wait; one more fails at once as unavailable, so a slow classifier sheds load and trips the breaker. A caller's timeout stops waiting, not the score.
+- `threads` pins torch's intra-op threads for the process. Leave it unset in guard-service's container; set it to 1 where another OpenMP runtime shares the process (on macOS, LightGBM's libomp crashes with torch's), as the workspace's test run does.
 
 ## Options
 

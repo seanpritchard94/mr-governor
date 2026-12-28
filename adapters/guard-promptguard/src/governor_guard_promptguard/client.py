@@ -19,6 +19,13 @@ its probabilities are its own.
 - **Failures.** A scorer that raises is a
   :class:`~governor_core.ports.decisions.DecisionUnavailableError`, so the
   breaker counts it and the use falls back.
+- **One inference at a time, on its own thread.** Scoring runs on a
+  single-thread executor of its own, never the event loop's shared default
+  pool (which the regex and Presidio guards use), and at most
+  ``max_pending`` calls may wait for it. A call beyond that fails at once as
+  unavailable, so a classifier slower than its callers' timeouts sheds load
+  and trips the breaker instead of piling up threads. A caller's timeout
+  cannot stop a score already running; it only stops waiting for it.
 
 The scorer is a seam (:class:`Scorer`): :class:`TransformersScorer` runs a
 model directory from local disk with ``transformers`` on CPU, and tests inject
@@ -28,8 +35,8 @@ a fake.
 from __future__ import annotations
 
 import asyncio
-import threading
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Final, Protocol, runtime_checkable
 
@@ -63,22 +70,31 @@ class Scorer(Protocol):
 class PromptGuardClient:
     """Answers injection predicates with a local classifier's malicious probability."""
 
-    def __init__(self, scorer: Scorer, *, questions: Sequence[str] = DEFAULT_QUESTIONS) -> None:
+    def __init__(
+        self,
+        scorer: Scorer,
+        *,
+        questions: Sequence[str] = DEFAULT_QUESTIONS,
+        max_pending: int = 16,
+    ) -> None:
         if not questions:
             raise ValueError("a prompt guard client needs at least one question to answer")
+        if max_pending < 1:
+            raise ValueError("max_pending must be at least 1")
         self._scorer = scorer
         self._questions = frozenset(questions)
-        # One model, one thread at a time: torch inference on one CPU model is
-        # not made faster by racing threads, and some tokenizers are not
-        # thread-safe.
-        self._lock = threading.Lock()
+        # One model, one thread: torch inference on one CPU model is not made
+        # faster by racing threads, and some tokenizers are not thread-safe.
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="promptguard")
+        self._max_pending = max_pending
+        self._pending = 0
 
     async def decide(
         self, input: DecisionInput, questions: tuple[Question, ...]
     ) -> tuple[Answer, ...]:
         if not any(self._answers(q) for q in questions):
             return tuple(self._refuse(q) for q in questions)
-        p = await asyncio.to_thread(self._score, input.text)
+        p = await self._submit(input.text)
         return tuple(
             Probability(question=q.name, p=p) if self._answers(q) else self._refuse(q)
             for q in questions
@@ -92,10 +108,24 @@ class PromptGuardClient:
             question=question.name, reason="the local classifier answers only injection predicates"
         )
 
+    async def _submit(self, text: str) -> float:
+        if self._pending >= self._max_pending:
+            raise DecisionUnavailableError(
+                f"the local classifier has {self._pending} calls waiting: shedding load"
+            )
+        self._pending += 1
+        future = asyncio.get_running_loop().run_in_executor(self._executor, self._score, text)
+        # The count drops when the score finishes, not when a caller gives up,
+        # so it counts the work the thread still owes.
+        future.add_done_callback(self._done)
+        return await asyncio.shield(future)
+
+    def _done(self, _: object) -> None:
+        self._pending -= 1
+
     def _score(self, text: str) -> float:
         try:
-            with self._lock:
-                p = float(self._scorer.score(text))
+            p = float(self._scorer.score(text))
         except Exception as exc:
             raise DecisionUnavailableError(f"the local classifier failed: {exc}") from exc
         if not 0.0 <= p <= 1.0:

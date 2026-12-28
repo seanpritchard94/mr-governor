@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import Callable
 from pathlib import Path
 
@@ -85,6 +86,32 @@ def test_with_nothing_to_answer_it_does_not_score() -> None:
 def test_a_failing_or_unreadable_scorer_is_unavailable(p: float | Exception) -> None:
     with pytest.raises(DecisionUnavailableError):
         asyncio.run(PromptGuardClient(Scripted(p)).decide(TEXT, (INJECTION,)))
+
+
+def test_it_sheds_load_beyond_max_pending_and_counts_work_a_caller_gave_up_on() -> None:
+    release = threading.Event()
+
+    class Slow:
+        def score(self, text: str) -> float:
+            release.wait(5)
+            return 0.1
+
+    client = PromptGuardClient(Slow(), max_pending=2)
+
+    async def go() -> None:
+        first = asyncio.create_task(client.decide(TEXT, (INJECTION,)))
+        await asyncio.sleep(0.05)
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(client.decide(TEXT, (INJECTION,)), 0.05)
+        # The abandoned call still holds its place until its score runs.
+        with pytest.raises(DecisionUnavailableError, match="shedding load"):
+            await client.decide(TEXT, (INJECTION,))
+        release.set()
+        assert isinstance((await first)[0], Probability)
+        await asyncio.sleep(0.05)
+        assert isinstance((await client.decide(TEXT, (INJECTION,)))[0], Probability)
+
+    asyncio.run(go())
 
 
 def test_it_needs_a_question() -> None:

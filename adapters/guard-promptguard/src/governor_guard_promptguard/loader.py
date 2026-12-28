@@ -41,6 +41,8 @@ class PromptGuardOptions(BaseModel):
     stride_tokens: int = Field(default=64, ge=0)
     threads: PositiveInt | None = None
     """torch's intra-op threads for the process; unset leaves torch's default."""
+    max_pending: PositiveInt = 16
+    """Calls that may wait for the classifier; one more fails at once as unavailable."""
     breaker_failures: PositiveInt = 5
     breaker_reset_seconds: PositiveFloat = 30.0
 
@@ -65,5 +67,5 @@ def load(options: AdapterOptions) -> DecisionClient:
         reset_after=parsed.breaker_reset_seconds,
         is_failure=counts_as_decision_failure,
     )
-    client = PromptGuardClient(scorer, questions=parsed.questions)
+    client = PromptGuardClient(scorer, questions=parsed.questions, max_pending=parsed.max_pending)
     return decorate(client, breaker, port=DECISIONS_PORT.name)

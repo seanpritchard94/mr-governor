@@ -164,7 +164,13 @@ class McpHook:
         leaves = _string_leaves(arguments)
         items = [Item(GuardPoint.LLM_REQUEST, leaf.text) for leaf in leaves]
         if risky:
-            call = json.dumps({"tool": name, "arguments": arguments}, sort_keys=True)
+            # The tool first, so a classifier asking about a long call in
+            # windows sees the tool in each one (decision_guard's ``head_chars``);
+            # the arguments sorted, so one call always hashes the same.
+            call = (
+                f'{{"tool": {json.dumps(name)}, '
+                f'"arguments": {json.dumps(arguments, sort_keys=True)}}}'
+            )
             items.append(Item(GuardPoint.TOOL_AUTHORIZATION, call))
         results = await self._screener.screen(items, sub=sub, deadline=self._screener.deadline())
         _refuse_blocks(results)

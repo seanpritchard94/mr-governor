@@ -30,7 +30,10 @@ chain blocks and caches nothing: the next request asks again.
 guard one item at a time, and the verdict cache means each is asked once.
 Jev's long inputs run in a slower, less accurate mode, so an item longer than
 ``window_chars`` is asked as overlapping windows, concurrently, and any
-window's deny blocks the item. An item that needs more than ``max_windows``
+window's deny blocks the item. Each window after the first starts with the
+item's first ``head_chars`` characters, so a question that needs the item's
+opening (a G4 call's tool name, which the MCP hook writes first) can still be
+answered from every window. An item that needs more than ``max_windows``
 windows blocks unasked: it cannot be screened within the request budget.
 """
 
@@ -100,12 +103,13 @@ class DecisionGuardOptions(BaseModel):
     mode: GuardMode = GuardMode.SHADOW
     window_chars: PositiveInt = 4000
     overlap_chars: int = Field(default=200, ge=0)
+    head_chars: int = Field(default=200, ge=0)
     max_windows: PositiveInt = 8
 
     @model_validator(mode="after")
     def _overlap_fits(self) -> DecisionGuardOptions:
-        if self.overlap_chars >= self.window_chars:
-            raise ValueError("overlap_chars must be smaller than window_chars")
+        if self.overlap_chars + self.head_chars >= self.window_chars:
+            raise ValueError("overlap_chars and head_chars must leave room in window_chars")
         return self
 
     @property
@@ -142,18 +146,28 @@ def guard_policy(
     )
 
 
-def windows(text: str, size: int, overlap: int) -> list[str]:
-    """``text`` cut into windows of ``size`` characters, each sharing ``overlap`` with the last.
+def windows(text: str, size: int, overlap: int, head: int = 0) -> list[str]:
+    """``text`` cut into windows of at most ``size`` characters, each sharing ``overlap`` with the last.
 
     The overlap keeps a short instruction that straddles a cut whole in one
-    window. Text no longer than ``size`` is one window.
+    window. Every window after the first starts with the text's first ``head``
+    characters and a ``\n...\n`` marker, inside ``size``. Text no longer than
+    ``size`` is one window.
     """
-    if size <= overlap:
-        raise ValueError("a window must be longer than its overlap")
+    if size <= overlap + head:
+        raise ValueError("a window must be longer than its overlap and head")
     if len(text) <= size:
         return [text]
-    step = size - overlap
-    return [text[start : start + size] for start in range(0, len(text) - overlap, step)]
+    prefix = text[:head] + "\n...\n" if head else ""
+    body = size - len(prefix)
+    if body <= overlap:
+        raise ValueError("a window must be longer than its overlap and head")
+    parts = [text[:size]]
+    start = size - overlap
+    while start + overlap < len(text):
+        parts.append(prefix + text[start : start + body])
+        start += body - overlap
+    return parts
 
 
 class DecisionGuard:
@@ -165,18 +179,28 @@ class DecisionGuard:
         *,
         window_chars: int = 4000,
         overlap_chars: int = 200,
+        head_chars: int = 200,
         max_windows: int = 8,
     ) -> None:
-        if window_chars <= overlap_chars:
-            raise ValueError("window_chars must be larger than overlap_chars")
+        if window_chars <= overlap_chars + head_chars:
+            raise ValueError("window_chars must be larger than overlap_chars and head_chars")
         self._use = use
         self._window = window_chars
         self._overlap = overlap_chars
+        self._head = head_chars
         self._max_windows = max_windows
         bound = use.bound
-        self._calibration = ";".join(
-            f"{name}={record.id}@{record.question_digest}"
+        # Everything a verdict depends on besides the content: each record
+        # (thresholds and status included, so a refit retires its verdicts),
+        # the reading, and how items are cut into windows.
+        records = ";".join(
+            f"{name}={record.id}@{record.question_digest}:{record.status.value}:"
+            f"{record.thresholds.lower:g}-{record.thresholds.upper:g}"
             for name, record in sorted(bound.records.items())
+        )
+        self._calibration = (
+            f"{records};adverse={bound.policy.adverse.label};"
+            f"windows={window_chars}/{overlap_chars}/{head_chars}/{max_windows}"
         )
 
     @property
@@ -190,7 +214,7 @@ class DecisionGuard:
 
     async def check(self, input: GuardInput) -> Verdict:
         name = self._use.policy.use
-        parts = windows(input.content, self._window, self._overlap)
+        parts = windows(input.content, self._window, self._overlap, self._head)
         if len(parts) > self._max_windows:
             return Block(
                 reason=f"{name}: too long to classify ({len(parts)} windows, at most "

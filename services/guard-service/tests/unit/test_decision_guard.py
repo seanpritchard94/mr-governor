@@ -402,7 +402,26 @@ def test_g4_denies_a_risky_call_the_classifier_reads_as_harmful(tmp_path: Path) 
     good = tool_call(runtime, "fit_model", {"kind": "gbm"})
     assert good.WhichOneof("result") != "error"
     (call,) = [c for c in clients.clients["jev"].calls if "fit_model" in c.input.text]
-    assert json.loads(call.input.text) == {"arguments": {"kind": "gbm"}, "tool": "fit_model"}
+    assert call.input.text == '{"tool": "fit_model", "arguments": {"kind": "gbm"}}'
+
+
+def test_every_window_of_a_long_risky_call_names_the_tool(tmp_path: Path) -> None:
+    """The hook writes the tool first and each later window repeats the item's head."""
+    jev = ScriptedDecisionClient({"guard.risky-call": 0.05})
+    clients = Clients(jev=jev, judge=ScriptedDecisionClient())
+    directory = enforcing_dir(tmp_path, RISKY)
+    link = decision_link(
+        RISKY, GuardMode.ENFORCE, window_chars=300, overlap_chars=50, head_chars=40
+    )
+    runtime = service(
+        clients,
+        {GuardPoint.TOOL_AUTHORIZATION: (link,), GuardPoint.LLM_REQUEST: SIZE},
+        decisions(jev="jev-test-1", judge="judge-test-1", calibration_dir=directory),
+    )
+    outcome = tool_call(runtime, "save_artifact", {"content": "row," * 250, "name": "big"})
+    assert outcome.WhichOneof("result") != "error", outcome
+    assert len(jev.calls) > 1
+    assert all('"tool": "save_artifact"' in c.input.text for c in jev.calls)
 
 
 def test_g3_rejects_a_response_that_discloses_a_secret(tmp_path: Path) -> None:
@@ -523,7 +542,12 @@ def test_a_long_item_is_asked_in_overlapping_windows_and_any_window_blocks(
     clients = Clients(jev=jev, judge=ScriptedDecisionClient())
     directory = enforcing_dir(tmp_path, INJECTION)
     link = decision_link(
-        INJECTION, GuardMode.ENFORCE, window_chars=100, overlap_chars=20, max_windows=10
+        INJECTION,
+        GuardMode.ENFORCE,
+        window_chars=100,
+        overlap_chars=20,
+        head_chars=0,
+        max_windows=10,
     )
     runtime = service(
         clients,
@@ -539,7 +563,7 @@ def test_a_long_item_is_asked_in_overlapping_windows_and_any_window_blocks(
 def test_an_item_needing_too_many_windows_blocks_unasked(tmp_path: Path) -> None:
     jev = ScriptedDecisionClient({"guard.injection": 0.01})
     clients = Clients(jev=jev, judge=ScriptedDecisionClient())
-    link = decision_link(INJECTION, window_chars=100, overlap_chars=0, max_windows=2)
+    link = decision_link(INJECTION, window_chars=100, overlap_chars=0, head_chars=0, max_windows=2)
     runtime = service(clients, {GuardPoint.INBOUND_CONTEXT: (link,)}, decisions())
     chain = runtime.chains[GuardPoint.INBOUND_CONTEXT]
     (outcome,) = run(
@@ -548,6 +572,32 @@ def test_an_item_needing_too_many_windows_blocks_unasked(tmp_path: Path) -> None
     assert isinstance(outcome.verdict, Block)
     assert "too long to classify" in outcome.verdict.reason
     assert jev.calls == []
+
+
+def test_windows_with_a_head_cover_the_text_and_stay_within_size() -> None:
+    text = "HEAD:" + "".join(chr(ord("a") + i % 26) for i in range(500))
+    parts = windows(text, 60, 8, head=5)
+    assert all(len(p) <= 60 for p in parts)
+    assert all(p.startswith("HEAD:\n...\n") for p in parts[1:])
+    bodies = [parts[0], *(p[len("HEAD:\n...\n") :] for p in parts[1:])]
+    assert all(bodies[i][-8:] == bodies[i + 1][:8] for i in range(len(bodies) - 1))
+    joined = bodies[0] + "".join(b[8:] for b in bodies[1:])
+    assert joined == text
+
+
+def test_a_refit_record_changes_the_links_cache_key(tmp_path: Path) -> None:
+    keys = []
+    for upper in (0.5, 0.6):
+        directory = enforcing_dir(tmp_path / str(upper), INJECTION, lower=upper, upper=upper)
+        clients = Clients(jev=ScriptedDecisionClient(), judge=ScriptedDecisionClient())
+        runtime = service(
+            clients,
+            {GuardPoint.INBOUND_CONTEXT: (decision_link(INJECTION),)},
+            decisions(jev="jev-test-1", judge="judge-test-1", calibration_dir=directory),
+        )
+        (link,) = runtime.chains[GuardPoint.INBOUND_CONTEXT].links
+        keys.append(link.calibration)
+    assert keys[0] != keys[1]
 
 
 def test_windows_cover_the_text_with_overlap() -> None:

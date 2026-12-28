@@ -150,6 +150,7 @@ def _load_decision_guard(context: GuardContext, options: AdapterOptions) -> Deci
         use,
         window_chars=parsed.window_chars,
         overlap_chars=parsed.overlap_chars,
+        head_chars=parsed.head_chars,
         max_windows=parsed.max_windows,
     )
 
