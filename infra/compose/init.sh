@@ -13,15 +13,28 @@
 #    into each run's ds-tools container;
 # 4. writes agentgateway's configuration into its volume, in place (never by
 #    rename, decision record 0001), with a fresh session key, so the gateway
-#    never writes a generated one into it, and the address its listeners bind
-#    to (MRG_GATEWAY_CONTROL_IP, plan 2.5). Registrations of an earlier stack
-#    are dropped with it;
+#    never writes a generated one into it, the address its listeners bind
+#    to (MRG_GATEWAY_CONTROL_IP, plan 2.5) and the compiled policy of the
+#    stack's domain (MRG_DOMAIN, plan 2.3; infra/agentgateway/render-config.sh),
+#    and the LLM listener's upstream (MRG_LLM_UPSTREAM: mock, the default, or
+#    live for the live smoke test of plan 2.6), with the domain's compiled
+#    LLM policy and the cost catalog compiled from the core's model catalog
+#    (plan 3.3), which the gateway reloads when it changes.
+#    Registrations of an earlier stack are dropped with it;
 # 5. prepares the admin API's socket directory: the gateway's (65532), with
 #    the engine's group (10001) inherited by the socket (setgid), and nothing
-#    for anyone else;
+#    for anyone else. An access-log key goes there too (once per volume), which the
+#    gateway sends with its OTLP export and the engine checks (plan 2.3);
+#    both can read it, nobody else can;
 # 6. prepares the engine's signing-key volume (identity-local, plan 2.1),
 #    owned by the engine's user and closed to everyone else. Keys persist
-#    across `up`s, so tokens and the JWKS survive an engine restart.
+#    across `up`s, so tokens and the JWKS survive an engine restart;
+# 7. writes the gateway's trust bundle (the system CAs and the stack's CA),
+#    which it uses for the engine's JWKS (SSL_CERT_FILE, plan 2.3), so a
+#    live provider's public certificate still verifies;
+# 8. prepares the engine's call-log volume (plan 2.4): the gateway's record
+#    of every tool call, which the engine keeps across restarts, owned by the
+#    engine's user and closed to everyone else.
 set -eu
 
 /seed/certs/generate.sh /certs /host-ca
@@ -43,17 +56,46 @@ ip=${MRG_GATEWAY_CONTROL_IP:?set it to the address of the gateway on the control
 case $ip in
   *[!0-9.]* | "") echo "init: MRG_GATEWAY_CONTROL_IP is not an IPv4 address: $ip" >&2; exit 1 ;;
 esac
+domain=${MRG_DOMAIN:?set it to the domain the stack serves}
+case $domain in
+  *[!a-z0-9-]* | "") echo "init: MRG_DOMAIN is not a domain name: $domain" >&2; exit 1 ;;
+esac
 mkdir -p /gateway
 # In place: truncate and rewrite the file the gateway watches.
-sed -e "s/@SESSION_KEY@/$key/" -e "s/@CONTROL_IP@/$ip/g" \
-  /seed/agentgateway/config.yaml >/gateway/config.yaml
-chown 65532:65532 /gateway /gateway/config.yaml
-chmod 600 /gateway/config.yaml
+upstream=${MRG_LLM_UPSTREAM:-mock}
+case $upstream in
+  mock | live) ;;
+  *) echo "init: MRG_LLM_UPSTREAM must be mock or live, not $upstream" >&2; exit 1 ;;
+esac
+/seed/agentgateway/render-config.sh /seed/agentgateway/config.yaml \
+  "/seed/agentgateway/policy/$domain/mcp-policies.yaml" "$ip" "$key" \
+  "/seed/agentgateway/models/$upstream.yaml" \
+  "/seed/agentgateway/policy/$domain/llm-policies.yaml" >/gateway/config.yaml
+# In place too: the gateway watches the cost catalog file.
+cat /seed/agentgateway/policy/model-catalog.json >/gateway/model-catalog.json
+chown 65532:65532 /gateway /gateway/config.yaml /gateway/model-catalog.json
+chmod 600 /gateway/config.yaml /gateway/model-catalog.json
 
 mkdir -p /gateway-admin
 chown 65532:10001 /gateway-admin
 chmod 2770 /gateway-admin
+# Made once per volume, not on every `up`: the engine reads it at start, and
+# an `up` that reran init without recreating the engine would leave the two
+# sides with different keys, so every export would be refused and the
+# gateway's record lost. Remove the gateway-admin volume to rotate it.
+[ -s /gateway-admin/access-log.key ] || openssl rand -hex 32 >/gateway-admin/access-log.key
+chown 65532:10001 /gateway-admin/access-log.key
+chmod 440 /gateway-admin/access-log.key
 mkdir -p /engine-keys
 chown 10001:10001 /engine-keys
 chmod 700 /engine-keys
+
+# The engine's call log (plan 2.4): the gateway's record of every tool call,
+# the engine's alone.
+mkdir -p /call-log
+chown 10001:10001 /call-log
+chmod 700 /call-log
+mkdir -p /certs/gateway-trust
+cat /etc/ssl/certs/ca-certificates.crt /certs/ca/ca.crt >/certs/gateway-trust/bundle.pem
+chmod 644 /certs/gateway-trust/bundle.pem
 echo "init: ready"

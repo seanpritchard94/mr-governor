@@ -126,10 +126,10 @@ from governor_core.model_catalog import (
 )
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.model import MODEL_PORT
-from governor_core.ports.runtime import PhaseOutcome, PhaseSpec, PhaseStats
+from governor_core.ports.runtime import PhaseOutcome, PhaseSpec, PhaseStats, refuse_before_gateway
 from governor_core.ports.tools import (
     ToolAuthorizationError,
-    ToolNameError,
+    ToolLimitError,
     ToolSession,
     ToolSessionError,
     qualified_name,
@@ -574,7 +574,8 @@ class _GatewayToolset(AbstractToolset[_Visit]):
             visit.tool_errors += 1
         if qualified is not None:
             visit.called.add(qualified)
-        self._publish(visit, call, result)
+        # ``qualified`` is None exactly when the call was refused here, before the gateway.
+        self._publish(visit, call, result, reached_gateway=qualified is not None)
 
         decision, gate = _ask(
             visit.gates,
@@ -600,27 +601,10 @@ class _GatewayToolset(AbstractToolset[_Visit]):
     ) -> tuple[ToolResult, QualifiedTool | None]:
         """Call the tool through the gateway, or refuse it here (as the reference runtime does)."""
         visit = ctx.deps
-        try:
-            tool = qualified_name(call.name)
-        except ToolNameError:
-            refused = ToolResult(
-                text=f"Unknown tool {call.name!r}: call one of the tools you were given.",
-                is_error=True,
-            )
+        refused = refuse_before_gateway(call, visit.spec.directive)
+        if refused is not None:
             return refused, None
-        directive = visit.spec.directive
-        if directive is not None and tool in directive.forbidden_tools:
-            forbidden = ", ".join(sorted(str(t) for t in directive.forbidden_tools))
-            refused = ToolResult(
-                text=(
-                    f"Tool '{tool}' is forbidden by the inbound directive from the prior "
-                    f"backtrack. Forbidden tools in this phase: {forbidden}. Choose a different "
-                    "tool, or signal a backtrack with a new directive if the guidance no "
-                    "longer holds."
-                ),
-                is_error=True,
-            )
-            return refused, None
+        tool = qualified_name(call.name)
 
         counted = tool.tool != self._job_status_tool
         if counted:
@@ -632,6 +616,11 @@ class _GatewayToolset(AbstractToolset[_Visit]):
                 return ToolResult(text=_NOT_RUN, is_error=True), None
         try:
             result = await visit.session.call_tool(call)
+        except ToolLimitError as exc:
+            result = ToolResult(
+                text=f"The gateway refused {exc.tool}: this phase's tool-call budget is spent.",
+                is_error=True,
+            )
         except ToolAuthorizationError as exc:
             result = ToolResult(
                 text=f"The gateway denied {exc.tool}: this phase may not call it.", is_error=True
@@ -643,7 +632,9 @@ class _GatewayToolset(AbstractToolset[_Visit]):
             visit.ledger.charge(Spend(tool_calls=1))
         return result, tool
 
-    def _publish(self, visit: _Visit, call: ToolCall, result: ToolResult) -> None:
+    def _publish(
+        self, visit: _Visit, call: ToolCall, result: ToolResult, *, reached_gateway: bool
+    ) -> None:
         spec = visit.spec
         self._bus.publish(
             ToolCalled(
@@ -657,6 +648,7 @@ class _GatewayToolset(AbstractToolset[_Visit]):
                 is_error=result.is_error,
                 structured_content=result.structured_content,
                 refusal_code=result.refusal_code,
+                reached_gateway=reached_gateway,
                 arguments_preview=json.dumps(call.arguments, sort_keys=True, default=str),
                 result_preview=result.text,
             )

@@ -3,7 +3,10 @@
 The issuer signs what it is asked to; it decides nothing. The engine decides
 when to mint and refresh (only while a phase visit is active, before its
 deadline and within its budget). A token names a role, never a tool list,
-and its ``deny`` claim can only narrow that role (principle 2).
+and its ``deny`` claim can only narrow that role (principle 2). Its
+``models`` claim names the model ids the run bound for the bearer (plan 3.3):
+the bindings are run configuration, which the engine alone decides, so the
+gateway's static policy reads them from the token it verified.
 """
 
 from __future__ import annotations
@@ -59,6 +62,19 @@ class TokenRequest(BaseModel):
     mem_scope: str | None = Field(default=None, min_length=1)
     audience: tuple[str, ...] = Field(min_length=1)
     ttl: timedelta
+    models: frozenset[str] = frozenset()
+    """The model ids the bearer may call on the LLM listener (plan 3.3): for a
+    phase token, the model its phase's tier binds in this run. Empty means
+    none: the listener refuses every model call."""
+
+    @field_validator("models")
+    @classmethod
+    def _model_ids(cls, value: frozenset[str]) -> frozenset[str]:
+        if any(not m or m != m.strip() for m in value):
+            raise ValueError(
+                "a model id in a token is a non-empty string without surrounding spaces"
+            )
+        return value
 
     @field_validator("role")
     @classmethod

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx2
@@ -12,6 +12,7 @@ import httpx2
 from governor_core.composition import Resolver
 from governor_core.engine import CANCELLED, TERMINAL_SUCCESS, RunRequest, RunResult
 from governor_core.events import EventBus, Origin, PhaseStarted, RunFinished, ToolCalled
+from governor_core.ports.call_log import InMemoryCallLog
 from governor_core.ports.run_store import InMemoryRunStore, StoredRef, StoreTree
 from governor_engine.api import build_app
 from governor_engine.records import AUDIT_ENTRY, AuditRecorder
@@ -63,7 +64,7 @@ class FakeEngine:
 def _service() -> tuple[FakeEngine, InMemoryRunStore, httpx2.AsyncClient]:
     bus = EventBus()
     store = InMemoryRunStore()
-    recorder = AuditRecorder(store)
+    recorder = AuditRecorder(store, InMemoryCallLog(), settle=timedelta(0))
     recorder.attach(bus)
     engine = FakeEngine(bus)
     manager = RunManager(engine, bus, recorder, store, clock=lambda: NOW)
@@ -93,8 +94,17 @@ def test_a_submitted_run_finishes_and_writes_its_audit_log() -> None:
         assert engine.requests[0].parameters == {"target_col": "y"}
         data = await store.read(StoredRef(run_id="run-1", tree=StoreTree.RECORDS, name=AUDIT_ENTRY))
         entries = [json.loads(line) for line in data.decode().splitlines()]
-        assert [e["kind"] for e in entries] == ["phase_started", "tool_called", "run_finished"]
-        assert [e["verified"] for e in entries] == [True, False, True]
+        # The fake engine's tool call reached no gateway, so the audit flags it (plan 2.4).
+        assert [e["kind"] for e in entries] == [
+            "phase_started",
+            "tool_called",
+            "run_finished",
+            "audit_mismatch",
+            "audit_reconciliation",
+        ]
+        assert [e["verified"] for e in entries] == [True, False, True, True, True]
+        assert entries[1]["gateway_match"] is False
+        assert entries[3]["problem"] == "invented"
 
     asyncio.run(scenario())
 

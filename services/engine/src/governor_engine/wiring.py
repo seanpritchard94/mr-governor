@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import ssl
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
@@ -37,7 +38,15 @@ from governor_core.errors import ConfigurationError
 from governor_core.events import EventBus
 from governor_core.fail_mode import FailMode
 from governor_core.model_catalog import ModelCatalog, default_model_catalog, load_model_catalog
-from governor_core.ports.call_log import CALL_LOG_PORT, CallLog, InMemoryCallLog
+from governor_core.ports.call_log import (
+    CALL_LOG_PORT,
+    CallKind,
+    CallLog,
+    CallLogWriter,
+    CallRecord,
+    CallStatus,
+    InMemoryCallLog,
+)
 from governor_core.ports.credentials import (
     CREDENTIAL_ISSUER_PORT,
     CredentialIssuer,
@@ -55,7 +64,7 @@ from governor_core.ports.run_store import RUN_STORE_PORT, InMemoryRunStore, RunS
 from governor_core.ports.tools import ToolSession
 from governor_core.questions import QuestionCatalog, core_question_catalog
 from governor_core.registry import AdapterOptions, Port, Registry, parse_options
-from governor_engine.api import build_app
+from governor_engine.api import AccessLogReceiver, build_app
 from governor_engine.dispatcher import HttpPhaseDispatcher
 from governor_engine.records import AuditRecorder
 from governor_engine.runs import RunManager
@@ -65,17 +74,25 @@ from governor_engine.settings import (
     TransitionCheckSettings,
     TransitionQuestionSettings,
 )
-from governor_gateway_agentgateway import AGENTGATEWAY_DENIALS
+from governor_gateway_agentgateway import (
+    AGENTGATEWAY_DENIALS,
+    AccessLogEntry,
+    call_record,
+    decode_export,
+)
 from governor_runtime.mcp_session import open_mcp_session
 
 __all__ = [
     "TOOL_SESSIONS_PORT",
     "EngineService",
-    "Registries",
     "McpSessions",
+    "Registries",
+    "access_log_receiver",
     "build",
     "build_transition_check",
 ]
+
+_log = logging.getLogger(__name__)
 
 TOOL_SESSIONS_PORT = Port[ToolSessionFactory](name="tool_sessions", fail_mode=FailMode.CLOSED)
 """How the engine opens its tool session to the gateway. Fails closed."""
@@ -130,8 +147,8 @@ class Registries:
         self.run_store.register("memory", lambda options: InMemoryRunStore())
         self.launcher.register("stub", lambda options: StubToolServerLauncher())
         self.credential_issuer.register("stub", lambda options: StubCredentialIssuer())
-        # Empty until the gateway's access-log adapter (2.4): refresh is then
-        # bounded by the visit's deadline only (review queue, Phase 2.1).
+        # For a bare engine and tests. The compose stack selects agentgateway's
+        # (plan 2.4), found by its entry point: deduplicated and kept in a file.
         self.call_log.register("memory", lambda options: InMemoryCallLog())
         self.tool_sessions.register("mcp", _mcp_sessions)
 
@@ -256,6 +273,48 @@ def build_transition_check(
         use(JUSTIFIED_USE, settings.justified),
         use(DIRECTIVE_USE, settings.directive) if settings.directive is not None else None,
     )
+def unpriced(entry: AccessLogEntry, record: CallRecord) -> bool:
+    """A model call that succeeded with no cost from the gateway (plan 3.3)."""
+    return (
+        record.kind is CallKind.MODEL and record.status is CallStatus.OK and entry.cost_usd is None
+    )
+
+
+def access_log_receiver(key_file: str, call_log: CallLog) -> AccessLogReceiver:
+    """``POST /v1/logs`` for agentgateway's OTLP export: each tool call into ``call_log``."""
+    if not isinstance(call_log, CallLogWriter):
+        raise ConfigurationError(
+            "the gateway's access log needs a call log that accepts appends; "
+            "select the agentgateway call log or unset GOVERNOR_ACCESS_LOG_KEY_FILE"
+        )
+    try:
+        key = Path(key_file).read_text("utf-8").strip()
+    except OSError as exc:
+        raise ConfigurationError(f"cannot read the access-log key {key_file!r}: {exc}") from exc
+    if not key:
+        raise ConfigurationError(f"the access-log key {key_file!r} is empty")
+    writer = call_log
+
+    def ingest(body: bytes) -> int:
+        recorded = 0
+        for entry in decode_export(body):
+            record = call_record(entry)
+            if record is not None:
+                if unpriced(entry, record):
+                    # Recorded at $0, so say so: the audit's cost is short by this call.
+                    _log.warning(
+                        "The gateway logged no cost for a %s call by %s: recorded at $0; "
+                        "check that the model is in the compiled cost catalog",
+                        record.model,
+                        record.sub,
+                    )
+                writer.append(record)
+                recorded += 1
+        if recorded:
+            _log.info("Recorded %d tool calls from the gateway's access log", recorded)
+        return recorded
+
+    return AccessLogReceiver(key=SecretStr(key), ingest=ingest)
 
 
 def wire(
@@ -270,9 +329,17 @@ def wire(
     domain = adapters.resolve(registries.domain, settings.domain)
     run_store = adapters.resolve(registries.run_store, settings.run_store)
     bus = EventBus()
-    recorder = AuditRecorder(run_store)
+    call_log = adapters.resolve(registries.call_log, settings.call_log)
+    recorder = AuditRecorder(
+        run_store, call_log, settle=timedelta(seconds=settings.audit_settle_seconds)
+    )
     recorder.attach(bus)
     issuer = adapters.resolve(registries.credential_issuer, settings.credential_issuer)
+    access_log = (
+        access_log_receiver(settings.access_log_key_file, call_log)
+        if settings.access_log_key_file is not None
+        else None
+    )
     refresh_url = (
         HttpUrl(f"{str(settings.public_url).rstrip('/')}/tokens/refresh")
         if settings.public_url is not None
@@ -294,7 +361,7 @@ def wire(
         launcher=adapters.resolve(registries.launcher, settings.launcher),
         sessions=adapters.resolve(registries.tool_sessions, settings.tool_sessions),
         issuer=issuer,
-        call_log=adapters.resolve(registries.call_log, settings.call_log),
+        call_log=call_log,
         run_store=run_store,
         pricing=_model_catalog(settings),
         monitor=monitor,
@@ -316,7 +383,9 @@ def wire(
         finally:
             monitor.shutdown()
 
-    app = build_app(manager, on_shutdown=shutdown, issuer=issuer, tokens=engine.tokens)
+    app = build_app(
+        manager, on_shutdown=shutdown, issuer=issuer, tokens=engine.tokens, access_log=access_log
+    )
     return EngineService(settings, app, manager)
 
 

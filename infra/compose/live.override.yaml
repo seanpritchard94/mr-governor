@@ -1,0 +1,19 @@
+# The live smoke test (plan 2.6): the compose stack with the gateway's LLM
+# listener sending claude-* models to Anthropic, anthropic/* to OpenRouter and
+# jev-1.16.0 to TypeSafe, instead of the mock provider.
+# `make live-up` applies it on top of compose.yaml (README.md, "Live smoke
+# test"). The keys come from the environment of `make live-up` and go into
+# the gateway's environment, and nowhere else: not the worker, not a tool
+# server, not the mock, not a file.
+services:
+  init:
+    environment:
+      # init renders infra/agentgateway/models/live.yaml into the gateway's config.
+      MRG_LLM_UPSTREAM: live
+  agentgateway:
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?the live smoke test needs ANTHROPIC_API_KEY in the environment of make live-up}
+      # Optional (plan 3.3): the OpenRouter route (MRG_WIRE=openai) and Jev
+      # on /v1/decisions. Empty when unset, and the provider refuses the call.
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      TYPESAFE_API_KEY: ${TYPESAFE_API_KEY:-}

@@ -37,12 +37,13 @@ from governor_core.budget import BudgetDimension
 from governor_core.fail_mode import FailMode
 from governor_core.hooks import PhaseHooks, RuntimeCapability
 from governor_core.lifecycle.schema import Budgets
+from governor_core.ports.tools import ToolNameError, qualified_name
 from governor_core.registry import Port
 from governor_core.types.cost import Cost
 from governor_core.types.directives import BacktrackDirective
 from governor_core.types.ids import RunId
 from governor_core.types.messages import Message, Section
-from governor_core.types.tools import ToolSpec
+from governor_core.types.tools import ToolCall, ToolResult, ToolSpec
 
 __all__ = [
     "AGENT_RUNTIME_PORT",
@@ -52,6 +53,7 @@ __all__ = [
     "PhaseStats",
     "REVEAL_SECRETS",
     "StubAgentRuntime",
+    "refuse_before_gateway",
 ]
 
 
@@ -89,6 +91,11 @@ class PhaseSpec(BaseModel):
     refresh_url: HttpUrl | None = None
     model_tier: str = Field(pattern=r"^[a-z][a-z0-9_-]*$")
     model: str = Field(min_length=1)
+    model_catalog_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    """The engine's model catalog (:meth:`ModelCatalog.digest`), which priced
+    ``model`` at preflight. A worker whose client prices from another catalog
+    refuses the visit before any call (plan 3.3), so the two cannot differ
+    unnoticed."""
     budgets: Budgets = Budgets()
     deadline: AwareDatetime | None = None
     triggers: tuple[str, ...] = Field(min_length=1)
@@ -187,3 +194,37 @@ class StubAgentRuntime:
 
 
 AGENT_RUNTIME_PORT = Port[AgentRuntime](name="agent_runtime", fail_mode=FailMode.CLOSED)
+
+
+def refuse_before_gateway(
+    call: ToolCall, directive: BacktrackDirective | None
+) -> ToolResult | None:
+    """The runtime's own refusal of ``call``, or ``None`` when the call goes to the gateway.
+
+    A runtime refuses, without calling the gateway, a name that is not a
+    qualified ``target/tool`` and a tool the inbound directive forbids. The
+    refusal is an error result like any other, so the gates count it, but it
+    spends no tool-call budget, and the visit's ``ToolCalled`` event says it
+    never reached the gateway, so the audit does not look for it in the
+    gateway's record (plan 2.4). Every runtime, and the engine's in-process
+    event tap, decide it here, so they agree.
+    """
+    try:
+        tool = qualified_name(call.name)
+    except ToolNameError:
+        return ToolResult(
+            text=f"Unknown tool {call.name!r}: call one of the tools you were given.",
+            is_error=True,
+        )
+    if directive is not None and tool in directive.forbidden_tools:
+        forbidden = ", ".join(sorted(str(t) for t in directive.forbidden_tools))
+        return ToolResult(
+            text=(
+                f"Tool '{tool}' is forbidden by the inbound directive from the prior "
+                f"backtrack. Forbidden tools in this phase: {forbidden}. Choose a different "
+                "tool, or signal a backtrack with a new directive if the guidance no "
+                "longer holds."
+            ),
+            is_error=True,
+        )
+    return None

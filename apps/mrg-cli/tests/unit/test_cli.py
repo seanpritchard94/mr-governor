@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx2
@@ -19,6 +19,7 @@ import pytest
 
 from governor_core.engine import FAILED, TERMINAL_SUCCESS, RunRequest, RunResult
 from governor_core.events import EventBus, Origin, PhaseStarted, RunFinished
+from governor_core.ports.call_log import InMemoryCallLog
 from governor_core.ports.run_store import InMemoryRunStore, StoredRef, StoreTree
 from governor_engine.api import build_app
 from governor_engine.records import AuditRecorder
@@ -67,7 +68,7 @@ class Engine:
     def __init__(self) -> None:
         bus = EventBus()
         self.store = InMemoryRunStore()
-        recorder = AuditRecorder(self.store)
+        recorder = AuditRecorder(self.store, InMemoryCallLog(), settle=timedelta(0))
         recorder.attach(bus)
         self.workflow = FakeEngine(bus, self.store)
         self.app = build_app(

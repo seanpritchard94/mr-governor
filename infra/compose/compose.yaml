@@ -1,5 +1,5 @@
 # The mr-governor compose stack (plan 1.7): engine, agent-worker, agentgateway
-# (pass-through in Phase 1), Phoenix and a mock LLM provider, with each run's
+# (enforcing tokens and the compiled policy from 2.3), Phoenix and a mock LLM provider, with each run's
 # tool server started by the engine's Docker launcher. Every hop between
 # containers is HTTPS, verified against the development CA that the init
 # service makes (infra/certs).
@@ -69,8 +69,14 @@ services:
       - gateway-config:/gateway
       - gateway-admin:/gateway-admin
       - engine-keys:/engine-keys
+      - call-log:/call-log
     environment:
       MRG_GATEWAY_CONTROL_IP: *gateway-control-ip
+      # Picks the compiled policy the gateway enforces (plan 2.3).
+      MRG_DOMAIN: ${MRG_DOMAIN:-example}
+      # Where the LLM listener sends model calls: the mock provider. The live
+      # smoke test's override (live.override.yaml) sets live (plan 2.6).
+      MRG_LLM_UPSTREAM: mock
     restart: "no"
 
   # The default model provider (plan 3.6): Anthropic's Messages API and
@@ -99,24 +105,34 @@ services:
     image: mr-governor/agentgateway:${MRG_TAG:-dev}
     environment:
       # The provider keys live here and nowhere else. Dummies for the mock;
-      # a live run (2.6) sets a real one.
+      # the live smoke test's override (live.override.yaml) sets a real
+      # Anthropic key here, and only here (plan 2.6).
       ANTHROPIC_API_KEY: ${MRG_PROVIDER_KEY:-mock-provider-key}
       OPENAI_API_KEY: ${MRG_OPENAI_PROVIDER_KEY:-mock-openai-provider-key}
+      # The system CAs and the stack's CA (init.sh), for the engine's JWKS.
+      SSL_CERT_FILE: /certs/trust/bundle.pem
     volumes:
       # Writable: run registrations are admin API writes to this file.
       - gateway-config:/gateway
-      # The admin API's Unix socket, shared with the engine alone.
+      # The admin API's Unix socket, shared with the engine alone, and the
+      # access-log key the OTLP export presents to the engine.
       - gateway-admin:/gateway-admin
       - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: agentgateway}}
+      - {type: volume, source: certs, target: /certs/trust, read_only: true, volume: {subpath: gateway-trust}}
       - *ca-cert
     # The launcher also attaches it to each run's tool-server network.
     networks:
       control:
         ipv4_address: *gateway-control-ip
       provider: {}
+    # After the engine: it verifies tokens against the engine's JWKS and
+    # exports its access log to the engine, and a gateway that started first
+    # would cache an empty key set (review queue, Phase 2.1 item 4).
     depends_on:
       <<: *after-init
       mock-llm:
+        condition: service_healthy
+      engine:
         condition: service_healthy
 
   agent-worker:
@@ -131,7 +147,10 @@ services:
       GOVERNOR_GATEWAY_CA_BUNDLE: /certs/ca/ca.crt
       # The engine's token refresh endpoint (plan 2.1) is verified against the same CA.
       GOVERNOR_ENGINE_CA_BUNDLE: /certs/ca/ca.crt
-      GOVERNOR_MODEL: '{"adapter": "anthropic", "options": {"base_url": "https://agentgateway:4443", "ca_bundle": "/certs/ca/ca.crt"}}'
+      # The wire protocol is configuration alone (plan 3.1): `anthropic` speaks
+      # Anthropic Messages, `openai` OpenAI Chat Completions. MRG_MODEL must
+      # name a model the gateway routes on that wire (Makefile, MRG_WIRE).
+      GOVERNOR_MODEL: '{"adapter": "${MRG_MODEL_ADAPTER:-anthropic}", "options": {"base_url": "https://agentgateway:4443", "ca_bundle": "/certs/ca/ca.crt"}}'
       GOVERNOR_DOMAIN: '{"adapter": "${MRG_DOMAIN:-example}"}'
       GOVERNOR_MONITOR: '{"adapter": "phoenix", "options": {"endpoint": "https://phoenix:6006/v1/traces", "ca_file": "/certs/ca/ca.crt"}}'
     volumes:
@@ -165,9 +184,16 @@ services:
       GOVERNOR_PUBLIC_URL: https://engine:8443
       # Phase tokens signed with the engine's own key (identity-local), whose
       # JWKS the engine serves at /.well-known/jwks.json. The gateway verifies
-      # them from 2.3; the call log is the in-memory stub until 2.4.
+      # them from 2.3.
       GOVERNOR_CREDENTIAL_ISSUER: '{"adapter": "local", "options": {"key_dir": "/keys", "issuer": "https://engine:8443"}}'
       GOVERNOR_DOMAIN: '{"adapter": "${MRG_DOMAIN:-example}"}'
+      # The gateway's access log arrives at POST /v1/logs with this key (plan
+      # 2.3); its tool calls feed the call log that token refresh reads.
+      GOVERNOR_ACCESS_LOG_KEY_FILE: /gateway-admin/access-log.key
+      # Those calls are kept by agentgateway's CallLog adapter (plan 2.4):
+      # deduplicated, in a file on the engine's own volume, read back at start.
+      # The audit log takes its tool calls from it.
+      GOVERNOR_CALL_LOG: '{"adapter": "agentgateway", "options": {"path": "/call-log/calls.jsonl"}}'
       GOVERNOR_RUN_STORE: '{"adapter": "fs", "options": {"root": "/runstore"}}'
       GOVERNOR_TOOL_SESSIONS: '{"adapter": "mcp", "options": {"ca_file": "/certs/ca/ca.crt"}}'
       GOVERNOR_MONITOR: '{"adapter": "phoenix", "options": {"endpoint": "https://phoenix:6006/v1/traces", "ca_file": "/certs/ca/ca.crt"}}'
@@ -177,10 +203,15 @@ services:
          "notes": {"repository": "mr-governor/example", "digest": "${MRG_NOTES_IMAGE:?run make stack-up, or set MRG_NOTES_IMAGE to the example image id}"}}
       # Prices come from the core's model catalog, the only price list (3.2).
       GOVERNOR_MODELS: '{"standard": "${MRG_MODEL:-claude-haiku-5-5}"}'
+      # Every registered target gets the backend TLS settings and the caller's
+      # token subject (x-mrg-caller-sub, set from the verified token, so a
+      # client cannot forge it), which the tool server's visit fence checks and,
+      # with MRG_MCP_REQUIRE_CALLER, requires
+      # (plan 2.3, governor_mcp_kit.fence).
       GOVERNOR_LAUNCHER: >-
         {"adapter": "docker", "options": {
           "network": {"gateway_container": "${MRG_STACK:-mrg}-agentgateway-1"},
-          "env": {"MRG_MCP_TLS_CERT_FILE": "/certs/self/tls.crt", "MRG_MCP_TLS_KEY_FILE": "/certs/self/tls.key"},
+          "env": {"MRG_MCP_TLS_CERT_FILE": "/certs/self/tls.crt", "MRG_MCP_TLS_KEY_FILE": "/certs/self/tls.key", "MRG_MCP_REQUIRE_CALLER": "true"},
           "mounts": [
             {"source": "${MRG_STACK:-mrg}-certs", "subpath": "tool-server", "target": "/certs/self"},
             {"source": "${MRG_STACK:-mrg}-datasets", "target": "/datasets"}],
@@ -190,13 +221,17 @@ services:
             "admin_socket": "/gateway-admin/admin.sock",
             "mcp_url": "https://agentgateway:3443",
             "ca_file": "/certs/ca/ca.crt",
-            "target_policies": {"backendTLS": {"root": "/certs/ca/ca.crt", "hostname": "tool-server.mrg.internal"}}}}}
+            "target_policies": {
+              "backendTLS": {"root": "/certs/ca/ca.crt", "hostname": "tool-server.mrg.internal"},
+              "transformations": {"request": {"set": {"x-mrg-caller-sub": "jwt.sub"}}}}}}}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - gateway-admin:/gateway-admin
       - runstore:/runstore
       # The signing keys: the engine's alone, mounted nowhere else.
       - engine-keys:/keys
+      # The gateway's call records (the CallLog): the engine's alone too.
+      - call-log:/call-log
       - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: engine}}
       - *ca-cert
     # The run API, for mrg-cli: the host's loopback only. Docker publishes a
@@ -204,12 +239,10 @@ services:
     ports:
       - "127.0.0.1:${MRG_ENGINE_PORT:-8443}:8443"
     networks: [control, telemetry, engine-edge]
+    # First of the three: the gateway needs its JWKS, and the worker the
+    # gateway. The engine reaches neither until a run starts.
     depends_on:
       <<: *after-init
-      agent-worker:
-        condition: service_healthy
-      agentgateway:
-        condition: service_healthy
       phoenix:
         condition: service_healthy
 
@@ -236,8 +269,8 @@ networks:
     ipam:
       config:
         - subnet: ${MRG_NET_PREFIX:-10.231.0}.0/24
-  # The gateway and the LLM provider. Not internal: a live run (2.6) reaches
-  # the real provider from here.
+  # The gateway and the LLM provider. Not internal: the live smoke test
+  # (plan 2.6) reaches Anthropic from here.
   provider:
   # The engine's alone, so Docker can publish its run API on the host.
   engine-edge:
@@ -257,3 +290,4 @@ volumes:
   # The admin API's Unix socket (gateway and engine only).
   gateway-admin:
   engine-keys:
+  call-log:

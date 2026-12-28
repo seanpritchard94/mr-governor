@@ -9,14 +9,15 @@ every path that ends a run.
 
 What "ready" means is the adapter's business. For agentgateway (decision
 record 0001) it is ``initialize`` returning 200 on the run's endpoint with a
-token for that run, and 403 with a token for another run.
+token for that run, and 403 with a token for another run: the request's
+``probe`` tokens, which the engine mints for each launch (plan 2.3).
 """
 
 from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr
 
 from governor_core.fail_mode import FailMode
 from governor_core.policy.names import TARGET_PATTERN
@@ -30,6 +31,7 @@ __all__ = [
     "LaunchError",
     "LaunchRequest",
     "LaunchedTarget",
+    "ProbeTokens",
     "StubToolServerLauncher",
     "ToolServerLauncher",
 ]
@@ -49,6 +51,19 @@ class ImageRef(BaseModel):
         return f"{self.repository}@{self.digest}"
 
 
+class ProbeTokens(BaseModel):
+    """Two tokens for the readiness probe: ``own`` for the launch's run, which the
+    run's endpoint must accept, and ``foreign`` for another run, which it must refuse.
+
+    Only the engine holds them; the launcher sends them to the gateway alone.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    own: SecretStr
+    foreign: SecretStr
+
+
 class LaunchRequest(BaseModel):
     """Start one per-run target. ``options`` are the domain's launch options
     (for ds-tools: the dataset location and the job timeout)."""
@@ -59,6 +74,8 @@ class LaunchRequest(BaseModel):
     target: str = Field(pattern=_TARGET)
     image: ImageRef
     options: JsonObject = Field(default_factory=dict)
+    probe: ProbeTokens | None = None
+    """Tokens for the readiness probe; a gateway that checks tokens needs them."""
 
 
 class LaunchedTarget(BaseModel):
