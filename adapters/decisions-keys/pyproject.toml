@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "mr-governor DecisionClient decorator that sends question names as vendor-safe keys."
 readme = "README.md"
 requires-python = ">=3.14"
+license = "Apache-2.0"
 # Workspace dependencies also need an entry under [tool.uv.sources].
 dependencies = [
     "governor-core",

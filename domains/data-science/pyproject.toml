@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "The data-science domain: its domain pack (lifecycle, prompts, gates, engine policy, outcome telemetry) and, from 1.2, the ds-tools MCP server."
 readme = "README.md"
 requires-python = ">=3.14"
+license = "Apache-2.0"
 # Workspace dependencies also need an entry under [tool.uv.sources].
 # The pack needs only the core. ds-tools (1.2) brings its own dependencies,
 # best as an optional extra, so the engine and worker that load the pack do

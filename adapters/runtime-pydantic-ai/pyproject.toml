@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "mr-governor AgentRuntime adapter for Pydantic AI, with its model pointed at the LLM gateway."
 readme = "README.md"
 requires-python = ">=3.14"
+license = "Apache-2.0"
 # Workspace dependencies also need an entry under [tool.uv.sources].
 # Pydantic AI and the Anthropic SDK are pinned exactly (decision record 0003,
 # "Version churn"): the contract suite gates every upgrade.

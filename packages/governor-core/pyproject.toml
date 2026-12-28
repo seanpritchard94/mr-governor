@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "mr-governor core: engine, lifecycle schema, policy model, ports, events and registry."
 readme = "README.md"
 requires-python = ">=3.14"
+license = "Apache-2.0"
 # The core imports nothing else in the workspace (import-linter enforces it).
 dependencies = [
     "pydantic>=2.14.4",
