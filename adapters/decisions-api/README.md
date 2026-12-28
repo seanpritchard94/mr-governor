@@ -4,7 +4,7 @@ A `DecisionClient` adapter (port `decisions`, entry point `decisions-api`) that 
 
 Options: `base_url` (the LLM listener), `model` (default `jev-1.16.0`; it must be a `decisions` model in the catalog, so a model the catalog cannot price stops start-up), `timeout_seconds` (default 1, the guard path's), `breaker_failures` (default 5) and `breaker_reset_seconds` (default 30), `ca_bundle` and `model_catalog`. The loader wraps the client in a circuit breaker that counts `DecisionUnavailableError` and not `DecisionRequestError` (`counts_as_decision_failure`). It never retries; retries belong to the gateway.
 
-Mapping, as [decision 0014](../../docs/decisions/0014-decisions-api-adapter.md) records it:
+Mapping, as [decision 0015](../../docs/decisions/0015-decisions-api-adapter.md) records it:
 
 | Reply | Result |
 |-------|--------|

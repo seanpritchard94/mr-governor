@@ -1,4 +1,4 @@
-# 0014. The Decisions API adapter
+# 0015. The Decisions API adapter
 
 **Status:** Accepted · **Date:** 2026-12-28 · **Subphase:** 5.1 · **Builds on:** [0004](0004-spike-s4-decision-model.md)
 

@@ -22,7 +22,7 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from governor_core.lifecycle.schema import LifecycleSchema, RoleSpec
+from governor_core.lifecycle.schema import Budgets, LifecycleSchema, RoleSpec
 from governor_core.policy.catalog import ToolCatalog
 from governor_core.policy.model import (
     PolicyModel,
@@ -163,6 +163,34 @@ class ResolvedLifecycle:
 
     def role(self, name: str) -> Role:
         return self.policy.roles[name]
+
+    def role_budgets(self) -> dict[str, Budgets]:
+        """Each agent role's per-visit budgets, for the policy compiler (plan 2.2).
+
+        A role gets the budgets of the phase that runs as it (over the
+        lifecycle's phase defaults); a goal role gets them for every goal.
+        When phases share a role, each limit is the loosest of theirs (no
+        limit if any has none), so the gateway never refuses a call that the
+        phase's own budget allows: the engine's refresh check stays the
+        binding control (decision record 0001).
+        """
+        found: dict[str, list[Budgets]] = {}
+        goals: tuple[str | None, ...] = tuple(sorted(self.goals)) or (None,)
+        for phase in self.schema.phases:
+            budgets = self.schema.phase_budgets(phase.id)
+            spec = self.schema.roles[phase.role]
+            for goal in goals if spec.goal_lists else (None,):
+                found.setdefault(self.phase_role(phase.id, goal), []).append(budgets)
+        return {role: _loosest(limits) for role, limits in sorted(found.items())}
+
+
+def _loosest(limits: Sequence[Budgets]) -> Budgets:
+    merged: dict[str, float | int] = {}
+    for field in Budgets.model_fields:
+        values = [getattr(budget, field) for budget in limits]
+        if all(value is not None for value in values):
+            merged[field] = max(values)
+    return Budgets.model_validate(merged)
 
 
 def expanded_role_name(role: str, goal: str) -> str:

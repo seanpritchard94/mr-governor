@@ -204,14 +204,17 @@ def serve_http_gateway(gateway: HttpGateway) -> Iterator[str]:
 
 
 @contextmanager
-def serve_asgi(app: ASGIApp, *, name: str = "ASGI app") -> Iterator[str]:
-    """Serve ``app`` with uvicorn on an ephemeral localhost port, in a thread; yields its base URL.
+def serve_asgi(app: ASGIApp, *, name: str = "ASGI app", host: str = "127.0.0.1") -> Iterator[str]:
+    """Serve ``app`` with uvicorn on an ephemeral port, in a thread; yields its base URL.
 
     The app runs on the thread's own event loop, as a separate service would.
+    ``host`` is the address to listen on: loopback by default, or ``0.0.0.0``
+    for a container to reach (the policy suite's stub targets). The URL
+    always names ``127.0.0.1``.
     """
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind(("127.0.0.1", 0))
+    sock.bind((host, 0))
     port = sock.getsockname()[1]
     config = uvicorn.Config(app, log_level="warning", lifespan="on")
     server = uvicorn.Server(config)

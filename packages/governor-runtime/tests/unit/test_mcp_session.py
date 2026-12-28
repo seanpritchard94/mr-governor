@@ -21,6 +21,7 @@ from governor_core.ports.runtime import PhaseSpec
 from governor_core.ports.tools import ToolSessionError
 from governor_core.types.messages import Section, Source
 from governor_core.types.tools import ToolCall, ToolResult
+from governor_gateway_agentgateway import AGENTGATEWAY_DENIALS
 from governor_runtime.finish import finish_tool_spec
 from governor_runtime.jobs import JobPolling
 from governor_runtime.mcp_session import from_wire_name, open_mcp_session, to_wire_name
@@ -115,7 +116,9 @@ def test_a_job_result_keeps_its_structured_content(
     token = _token(issuer)
 
     async def go() -> object:
-        async with open_mcp_session(f"{base}/runs/{RUN}/mcp", token, jobs=NO_WAIT) as session:
+        async with open_mcp_session(
+            f"{base}/runs/{RUN}/mcp", token, denials=AGENTGATEWAY_DENIALS, jobs=NO_WAIT
+        ) as session:
             return await session.call_tool(ToolCall(id="c1", name=str(STACK)))
 
     result = asyncio.run(go())
@@ -145,7 +148,11 @@ def test_the_runtime_publishes_a_job_refusal_code(served: tuple[str, FakeCredent
     sink = EventSink.attached(bus)
     model = ScriptedModelClient([call(str(STACK)), finish("below_threshold")])
     runtime = ReferenceRuntime(
-        model, lambda s: open_mcp_session(str(s.mcp_url), s.token, jobs=NO_WAIT), bus
+        model,
+        lambda s: open_mcp_session(
+            str(s.mcp_url), s.token, denials=AGENTGATEWAY_DENIALS, jobs=NO_WAIT
+        ),
+        bus,
     )
     outcome = asyncio.run(runtime.run_phase(spec, PhaseHooks(generic_gates("below_threshold"))))
     assert outcome.trigger == "below_threshold"
@@ -160,7 +167,9 @@ def test_a_token_for_another_run_is_refused(served: tuple[str, FakeCredentialIss
     token = _token(issuer, OTHER)
 
     async def go() -> None:
-        async with open_mcp_session(f"{base}/runs/{RUN}/mcp", token) as session:
+        async with open_mcp_session(
+            f"{base}/runs/{RUN}/mcp", token, denials=AGENTGATEWAY_DENIALS
+        ) as session:
             await session.list_tools()
 
     with pytest.raises(ToolSessionError, match="403"):
@@ -171,7 +180,9 @@ def test_an_unknown_token_is_refused(served: tuple[str, FakeCredentialIssuer]) -
     base, _ = served
 
     async def go() -> None:
-        async with open_mcp_session(f"{base}/runs/{RUN}/mcp", SecretStr("nope")) as session:
+        async with open_mcp_session(
+            f"{base}/runs/{RUN}/mcp", SecretStr("nope"), denials=AGENTGATEWAY_DENIALS
+        ) as session:
             await session.list_tools()
 
     with pytest.raises(ToolSessionError):
@@ -180,7 +191,9 @@ def test_an_unknown_token_is_refused(served: tuple[str, FakeCredentialIssuer]) -
 
 def test_an_unreachable_gateway_is_a_session_error() -> None:
     async def go() -> None:
-        async with open_mcp_session("http://127.0.0.1:9/runs/x/mcp", SecretStr("t")) as session:
+        async with open_mcp_session(
+            "http://127.0.0.1:9/runs/x/mcp", SecretStr("t"), denials=AGENTGATEWAY_DENIALS
+        ) as session:
             await session.list_tools()
 
     with pytest.raises(ToolSessionError):
@@ -194,7 +207,9 @@ def test_errors_the_caller_raises_inside_the_session_pass_through(
     token = _token(issuer)
 
     async def go() -> None:
-        async with open_mcp_session(f"{base}/runs/{RUN}/mcp", token, jobs=NO_WAIT):
+        async with open_mcp_session(
+            f"{base}/runs/{RUN}/mcp", token, denials=AGENTGATEWAY_DENIALS, jobs=NO_WAIT
+        ):
             raise TimeoutError("the caller's own timeout")
 
     with pytest.raises(TimeoutError, match="the caller's own timeout"):
@@ -208,7 +223,9 @@ def test_a_dropped_connection_during_a_call_is_a_session_error(
     token = _token(issuer)
 
     async def go() -> None:
-        async with open_mcp_session(f"{base}/runs/{RUN}/mcp", token, jobs=NO_WAIT) as session:
+        async with open_mcp_session(
+            f"{base}/runs/{RUN}/mcp", token, denials=AGENTGATEWAY_DENIALS, jobs=NO_WAIT
+        ) as session:
             client = session._client  # the SDK client under the session
 
             async def dropped(*args: object, **kwargs: object) -> object:
@@ -263,9 +280,13 @@ def test_a_kit_job_refusal_and_the_visit_fence_reach_the_session_over_http() -> 
 
     async def go(base: str) -> tuple[ToolResult, ToolResult]:
         url = f"{base}/runs/{RUN}/mcp"
-        async with open_mcp_session(url, agent_token, jobs=NO_WAIT) as session:
+        async with open_mcp_session(
+            url, agent_token, denials=AGENTGATEWAY_DENIALS, jobs=NO_WAIT
+        ) as session:
             fenced = await session.call_tool(ToolCall(id="c0", name=str(STACK)))
-            async with open_mcp_session(url, engine_token, jobs=NO_WAIT) as engine_session:
+            async with open_mcp_session(
+                url, engine_token, denials=AGENTGATEWAY_DENIALS, jobs=NO_WAIT
+            ) as engine_session:
                 await engine_session.call_tool(
                     ToolCall(
                         id="e1",
