@@ -808,7 +808,7 @@ def test_an_example_run_passes_through_compose(tmp_path: Path) -> None:
     assert summary["termination_reason"] == "terminal_success"
     assert (tmp_path / run_id / "records" / "audit.jsonl").exists()
     # G6 (plan 6.5): the output guard ran, cleared the run, and withheld nothing.
-    # The example's outcome holds no text, so the probe test below shows the screening.
+    # The answer is screened too (its claims are text in the outcome).
     outputs = summary["outputs"]
     assert outputs["withheld"] == [] and outputs["failed"] == 0 and outputs["artifacts_cleared"]
 
@@ -838,10 +838,15 @@ def _stored_memories(prefix: str, timeout: float = 60.0) -> list[Json]:
         time.sleep(1.0)
 
 
-def _example_run(run_id: str, topic: str, out_dir: Path) -> list[Json]:
-    """One example run on ``topic`` to the end; its audit log's entries."""
+def _own_question() -> str:
+    """The example question with a suffix of its own: a memory scope no earlier run used."""
+    return f"{EXAMPLE_LAUNCH['question']} ({time.time_ns()})"
+
+
+def _example_run(run_id: str, question: str, out_dir: Path) -> list[Json]:
+    """One research run on ``question`` to the end; its audit log's entries."""
     _load_script("example.json")
-    launch = {"topic": topic, "facts": ["The moon pulls the sea.", "Tides come twice a day."]}
+    launch = {**EXAMPLE_LAUNCH, "question": question}
     code, out = _mrg(
         "submit", "--run-id", run_id, "--launch", json.dumps(launch), "--no-resume", "--follow"
     )
@@ -869,11 +874,11 @@ def test_a_second_run_is_primed_with_the_first_runs_memory(tmp_path: Path) -> No
     """
     from governor_example.memory import memory_scope
 
-    topic = f"Tides {time.time_ns()}"  # a scope of its own, so earlier runs are not recalled
-    scope = "example:" + memory_scope(topic, "unused").key
+    question = _own_question()  # a scope of its own, so earlier runs are not recalled
+    scope = "example:" + memory_scope("harbour-town", question, "unused").key
     first, second = _run_id("mem-one"), _run_id("mem-two")
 
-    entries = _example_run(first, topic, tmp_path)
+    entries = _example_run(first, question, tmp_path)
     # Priming recalled through the gateway under the engine's sub; nothing was there yet.
     recalls = [e for e in entries if e["kind"] == "gateway_call" and e.get("tool") == RECALL]
     assert recalls and {e["sub"] for e in recalls} == {f"{first}/engine"}
@@ -883,9 +888,9 @@ def test_a_second_run_is_primed_with_the_first_runs_memory(tmp_path: Path) -> No
     assert stored["item"]["kind"] == "example.outcome"
     assert first in stored["item"]["content"]
 
-    _example_run(second, topic, tmp_path)
-    spans = _spans(second, {"phase.Collect", "phase.Write"})
-    for name in ("phase.Collect", "phase.Write"):
+    _example_run(second, question, tmp_path)
+    spans = _spans(second, {"phase.Gather", "phase.Draft", "phase.Review"})
+    for name in ("phase.Gather", "phase.Draft", "phase.Review"):
         [phase] = [s for s in spans if s["name"] == name]
         assert phase["attributes"]["governor.phase.recalled_memories"] >= 1, name
         assert first in str(phase["attributes"].get("input.value", "")), name
@@ -903,18 +908,18 @@ def test_a_run_survives_a_memory_outage_and_its_fact_is_delivered_later(tmp_path
     volume, and it is delivered once the service is back."""
     from governor_example.memory import memory_scope
 
-    topic = f"Tides {time.time_ns()}"
+    question = _own_question()
     run_id = _run_id("mem-down")
     service = f"{STACK}-memory-service-1"
     _docker("stop", service)
     try:
-        entries = _example_run(run_id, topic, tmp_path)
+        entries = _example_run(run_id, question, tmp_path)
         recalls = [e for e in entries if e["kind"] == "gateway_call" and e.get("tool") == RECALL]
         assert all(e["status"] != "ok" for e in recalls), recalls
     finally:
         _docker("start", service)
     [stored] = _stored_memories(f"{run_id}/run/", timeout=420)
-    assert stored["item"]["scope"] == "example:" + memory_scope(topic, "unused").key
+    assert stored["item"]["scope"] == "example:" + memory_scope("harbour-town", question, "u").key
 
 
 def _wait_for_model_calls(count: int, timeout: float = 120.0) -> None:
@@ -927,7 +932,7 @@ def _wait_for_model_calls(count: int, timeout: float = 120.0) -> None:
 
 def _recall_results(run_id: str) -> list[str]:
     """The worker's ``recall_memory`` tool spans' outputs, in order."""
-    spans = _spans(run_id, {"recall_memory", "phase.Write"})
+    spans = _spans(run_id, {"recall_memory", "phase.Review"})
     recalls = sorted(
         (s for s in spans if s["name"] == "recall_memory"), key=lambda s: s["start_time"]
     )
@@ -941,21 +946,21 @@ def test_an_agent_recalls_and_a_memory_outage_mid_run_fails_only_the_memory_call
     """Plan 4.4, Phase 4's agent-recall exit, and the 4.3 open problem.
 
     memory-service is a shared target of every run's endpoint (the launcher's
-    shared_targets), so the Collect agent calls memory/recall_memory there
+    shared_targets), so the Gather agent calls memory/recall_memory there
     under its own phase token and recalls run 1's fact. memory-service is then
     stopped mid-run, while the mock holds the next model answer: the agent's
     second recall fails, but the gateway (failureMode: failOpen) keeps the run
-    endpoint serving, so the notes tool still works, the Write visit's session
+    endpoint serving, so the library still works, the Draft visit's session
     opens without memory, and the run succeeds. Before 4.4 a stopped target
     made agentgateway answer 500 for the whole endpoint (record 0024).
     """
-    topic = f"Tides {time.time_ns()}"
+    question = _own_question()
     first, second = _run_id("recall-one"), _run_id("recall-two")
-    _example_run(first, topic, tmp_path)
+    _example_run(first, question, tmp_path)
     assert _stored_memories(f"{first}/run/"), "run 1's fact was never delivered"
 
     _load_script("example-recall.json")
-    launch = {"topic": topic, "facts": ["The moon pulls the sea.", "Tides come twice a day."]}
+    launch = {**EXAMPLE_LAUNCH, "question": question}
     service = f"{STACK}-memory-service-1"
     with ThreadPoolExecutor(max_workers=1) as pool:
         running = pool.submit(
@@ -979,8 +984,8 @@ def test_an_agent_recalls_and_a_memory_outage_mid_run_fails_only_the_memory_call
     assert code == 0, out
     assert f"run {second}: terminal_success" in out
 
-    _check_model_calls(turns=8)
-    # Collect was offered recall_memory while memory-service was up, and Write
+    _check_model_calls(turns=10)
+    # Gather was offered recall_memory while memory-service was up, and Review
     # (whose role does not hold it) never was.
     calls = _http(f"{MOCK}/_mock/state")["calls"]
     assert any(name.endswith("recall_memory") for name in calls[0]["tools"])
@@ -1008,9 +1013,9 @@ def test_an_agent_recalls_and_a_memory_outage_mid_run_fails_only_the_memory_call
     outputs = _recall_results(second)
     assert first in outputs[0], outputs
     assert first not in outputs[1], outputs
-    # The notes the agent took after the outage were written.
-    names = {s["name"] for s in _spans(second, {"add_note", "write_draft"})}
-    assert {"add_note", "write_draft", "score_draft"} <= names
+    # The evidence the agent saved after the outage, and the answer, were written.
+    names = {s["name"] for s in _spans(second, {"save_evidence", "write_answer"})}
+    assert {"save_evidence", "write_answer", "check_answer"} <= names
 
 
 @pytest.mark.skipif(DOMAIN != "data-science", reason="the stack serves another domain")
@@ -1308,7 +1313,7 @@ def _check_isolation(tool: str) -> None:
 
 CATALOG = ROOT / "infra" / "compose" / "catalog" / STACK / "catalog.json"
 LAUNCH = {
-    "example": {"topic": "Tides", "facts": ["The moon pulls the sea."]},
+    "example": EXAMPLE_LAUNCH,
     "data-science": {"data_path": "/datasets/sample-classification"},
 }
 

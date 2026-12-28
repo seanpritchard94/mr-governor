@@ -35,8 +35,8 @@ from governor_core.ports.launcher import ImageRef
 from governor_core.questions import core_question_catalog, question_digest
 from governor_engine.settings import EngineSettings, TransitionCheckSettings
 from governor_engine.wiring import Registries, build_transition_check, wire
-from governor_example.pack import ExamplePack
 from governor_example.catalog import listing_server
+from governor_example.pack import ExamplePack
 from governor_testkit.catalog import approve_kits, write_catalog
 from governor_testkit.decisions import ScriptedDecisionClient
 from governor_testkit.monitor import InMemoryMonitor

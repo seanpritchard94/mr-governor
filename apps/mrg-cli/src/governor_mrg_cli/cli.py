@@ -4,7 +4,7 @@ It replaces the ``governor`` command in GOVERNOR's ``runner.py``. The run
 itself happens in the engine (``services/engine``); ``mrg`` only talks to the
 run API over HTTPS::
 
-    mrg submit --launch '{"topic": "Tides", "facts": ["..."]}' --follow
+    mrg submit --launch '{"corpus": "harbour-town", "question": "..."}' --follow
     mrg submit --launch '{"data_path": "/datasets/sample-classification"}' \\
         --param target_col=churned --no-resume --follow
     mrg status RUN_ID

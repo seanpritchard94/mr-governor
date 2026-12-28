@@ -65,7 +65,6 @@ from governor_example.library import (
     TARGET_SCORE_KEY,
     WRITE_ANSWER,
     build_library,
-    run_fingerprint,
 )
 from governor_example.memory import memory_scope
 from governor_example.pack import ExamplePack
@@ -406,7 +405,7 @@ def test_phase_tokens_carry_the_memory_policys_scope(world: World) -> None:
     """Plan 4.2 on the real path: preflight's scope reaches every phase token's ``mem_scope``."""
     world.run([*FULL_GATHER, *draft(CAUSE, PRICE), *review()])
 
-    expected = memory_scope(CORPUS.fingerprint, run_fingerprint(CORPUS, OPTIONS)).claim("example")
+    expected = memory_scope(CORPUS.name, OPTIONS.question, CORPUS.fingerprint).claim("example")
     claims = [world.issuer.claims(spec.token) for spec in world.specs]
     assert claims and all(c is not None and c.mem_scope == expected for c in claims)
 
