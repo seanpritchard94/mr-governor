@@ -2,18 +2,18 @@
 
 The `ToolServerLauncher` port (architecture 7.1; plan 1.9; [decision record 0007](../../docs/decisions/0007-run-store-layout-and-launcher.md)) on the Docker Engine API. Entry point `governor.tool_server_launcher: docker`.
 
-`launch` starts the run's tool server as its own container, `mrg-<target>-<run_id>`:
+`launch` starts the run's tool server as its own container, `mrg-<target>-<run_id>`, on a bridge network of its own, named as the container and internal by default, which the gateway container (`network.gateway_container`) is attached to and nothing else joins (plan 2.5, [decision record 0011](../../docs/decisions/0011-network-isolation.md)):
 
 1. from the image pinned by digest (a repo digest, or a local build's image id), which the daemon must already hold: it never pulls and never starts a tag;
 2. with the launch options as `MRG_LAUNCH_OPTIONS` (JSON), plus `MRG_RUN_ID`, `MRG_TARGET` and `MRG_RUN_STORE_ROOT`, the static `env` and `mounts` from its options, and the run store mounts: `results/` and `checkpoints/` read-only, the run's own subdirectories read-write, never `runs/`;
 3. waits for the image's `HEALTHCHECK` (an image without one is refused);
 4. registers the target on agentgateway's per-run endpoint `/runs/<run_id>/mcp` through the admin API, and polls `initialize` there until it answers 200 ([decision record 0001](../../docs/decisions/0001-spike-s1-agentgateway-mcp.md)).
 
-`remove` deregisters, then stops and removes the container, and is idempotent. A failed launch undoes what it did.
+`remove` deregisters, then stops and removes the container, then detaches the gateway and removes the network, and is idempotent. A failed launch undoes what it did.
 
-Options (`DockerLauncherOptions`): `network` (where the gateway reaches the container), `run_store` (`volume`, the engine's own mount of it as `local_root`, and `container_root`), `gateway` (`admin_url`, `mcp_url`, `ca_file`, `target_policies`), plus the socket, API version (1.45 or later, for volume subpaths), the container's `scheme`, `port`, `mcp_path`, and the timeouts.
+Options (`DockerLauncherOptions`): `network` (`gateway_container`, and `internal`, default true), `run_store` (`volume`, the engine's own mount of it as `local_root`, and `container_root`), `gateway` (`admin_url`, `admin_socket` for an admin API on a Unix socket, `mcp_url`, `ca_file`, `target_policies`), plus the socket, API version (1.45 or later, for volume subpaths), the container's `scheme`, `port`, `mcp_path`, and the timeouts.
 
-The container's DNS alias on `network` is derived, not configured (`network_alias`): one DNS label of at most 63 characters, a readable prefix from `<target>-<run_id>` and 16 hex characters of SHA-256 over the exact target and run id. Every run id the core accepts (up to 128 characters, with `.`, `_` and capitals) gets its own resolvable alias, and the gateway is registered against that same alias. TLS does not depend on it: the gateway verifies tool servers against one fixed name (`backendTLS.hostname`, decision record 0009).
+The container's DNS alias on its network is derived, not configured (`network_alias`): one DNS label of at most 63 characters, a readable prefix from `<target>-<run_id>` and 16 hex characters of SHA-256 over the exact target and run id. Every run id the core accepts (up to 128 characters, with `.`, `_` and capitals) gets its own resolvable alias, and the gateway is registered against that same alias. TLS does not depend on it: the gateway verifies tool servers against one fixed name (`backendTLS.hostname`, decision record 0009).
 
 Phase 1's gateway checks no tokens, so the run's endpoint has no binding policy yet; 2.3 adds it.
 

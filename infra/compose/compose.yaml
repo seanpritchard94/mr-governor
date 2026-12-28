@@ -20,7 +20,7 @@
 #
 # MRG_STACK (default mrg) names the project and the volumes the launcher
 # mounts by name, so two stacks can share a Docker host when each has its
-# own MRG_STACK, MRG_NET_PREFIX and host ports.
+# own MRG_STACK, MRG_TAG, MRG_NET_PREFIX and host ports.
 name: ${MRG_STACK:-mrg}
 
 include:
@@ -77,7 +77,7 @@ services:
     build:
       context: ../..
       dockerfile: infra/mock-llm/Dockerfile
-    image: mr-governor/mock-llm:dev
+    image: mr-governor/mock-llm:${MRG_TAG:-dev}
     environment:
       MRG_MOCK_LLM_API_KEY: ${MRG_PROVIDER_KEY:-mock-provider-key}
       MRG_MOCK_LLM_TLS_CERT_FILE: /certs/self/tls.crt
@@ -93,7 +93,7 @@ services:
   agentgateway:
     build:
       context: ../agentgateway
-    image: mr-governor/agentgateway:dev
+    image: mr-governor/agentgateway:${MRG_TAG:-dev}
     environment:
       # The provider key lives here and nowhere else. A dummy for the mock;
       # a live run (2.6) sets a real one.
@@ -119,7 +119,7 @@ services:
     build:
       context: ../..
       dockerfile: services/agent-worker/Dockerfile
-    image: mr-governor/agent-worker:dev
+    image: mr-governor/agent-worker:${MRG_TAG:-dev}
     environment:
       GOVERNOR_PORT: "8443"
       GOVERNOR_TLS__CERTFILE: /certs/self/tls.crt
@@ -145,7 +145,7 @@ services:
     build:
       context: ../..
       dockerfile: services/engine/Dockerfile
-    image: mr-governor/engine:dev
+    image: mr-governor/engine:${MRG_TAG:-dev}
     # The launcher's Docker Engine API socket belongs to this group (0 on
     # Docker Desktop; `make stack-up` reads it from the socket).
     group_add:
@@ -205,13 +205,13 @@ services:
     build:
       context: ../..
       dockerfile: domains/ds-tools/Dockerfile
-    image: mr-governor/ds-tools:dev
+    image: mr-governor/ds-tools:${MRG_TAG:-dev}
   notes-image:
     profiles: [tools]
     build:
       context: ../..
       dockerfile: domains/example/Dockerfile
-    image: mr-governor/example:dev
+    image: mr-governor/example:${MRG_TAG:-dev}
 
 networks:
   # The engine, the worker and the gateway's MCP and LLM listeners. The

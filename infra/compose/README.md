@@ -77,7 +77,7 @@ The gateway's admin API has no authentication, so no network reaches it: it is a
 
 What the networks do not separate: the worker reaches all of Phoenix's port 6006 (UI and REST API as well as OTLP), because Phoenix serves them on one port, and the engine as a whole, not only the routes the worker needs.
 
-Volumes: `mrg-certs` (the CA and one directory per service; each service mounts only its own and `ca/`), `mrg-runstore` (`runstore-fs`'s three trees, owned by uid 10001), `mrg-datasets` (a copy of `datasets/`, mounted read-only at `/datasets` in each ds-tools container), the gateway's writable configuration, the gateway's admin socket, and Phoenix's data. The launcher mounts the first three into launched containers by name, so they are named after the stack (`MRG_STACK`, default `mrg`): two stacks can share a Docker host when each has its own `MRG_STACK`, `MRG_NET_PREFIX` and host ports.
+Volumes: `mrg-certs` (the CA and one directory per service; each service mounts only its own and `ca/`), `mrg-runstore` (`runstore-fs`'s three trees, owned by uid 10001), `mrg-datasets` (a copy of `datasets/`, mounted read-only at `/datasets` in each ds-tools container), the gateway's writable configuration, the gateway's admin socket, and Phoenix's data. The launcher mounts the first three into launched containers by name, so they are named after the stack (`MRG_STACK`, default `mrg`): two stacks can share a Docker host when each has its own `MRG_STACK`, `MRG_TAG`, `MRG_NET_PREFIX` and host ports.
 
 ## TLS
 
@@ -95,6 +95,7 @@ Every hop between containers is HTTPS and verified against the development CA. T
 | `PHOENIX_HOST_PORT` | `6006` | Phoenix's port on the host's loopback. |
 | `MRG_DOCKER_GID` | read from the socket | The group the engine joins to use the Docker socket. |
 | `MRG_STACK` | `mrg` | The compose project, and the prefix of the volumes the launcher mounts by name. |
+| `MRG_TAG` | `dev` | The tag of the stack's images (`mr-governor/<name>:<tag>`). |
 | `MRG_NET_PREFIX` | `10.231.0` | The first three octets of the `control` network's /24; the gateway is `.10` on it. Change it if the subnet is taken on your machine. |
 
 ## Runs

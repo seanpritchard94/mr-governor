@@ -212,7 +212,7 @@ def test_a_data_science_run_passes_through_compose(tmp_path: Path) -> None:
 
 # Its static busybox has nc. The probe shares the network namespace of the
 # container it probes from, so it sees exactly the routes that container has.
-PROBE_IMAGE = "mr-governor/agentgateway:dev"
+PROBE_IMAGE = f"mr-governor/agentgateway:{os.environ.get('MRG_TAG', 'dev')}"
 GATEWAY_PORTS = (3443, 4443, 15000, 15020, 15021)
 """The gateway's MCP and LLM listeners, and the admin, metrics and readiness ports."""
 INTERNET = ("1.1.1.1", 443)
@@ -259,16 +259,22 @@ def _held_run() -> tuple[str, list[str]]:
 
 
 def _tool_server(run_id: str, timeout: float = 60.0) -> str:
-    """The name of the run's tool-server container, once it is running."""
+    """The name of the run's tool-server container, once it is healthy (listening)."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         names = _docker(
-            "ps", "--filter", f"label=dev.mr-governor.run-id={run_id}", "--format", "{{.Names}}"
+            "ps",
+            "--filter",
+            f"label=dev.mr-governor.run-id={run_id}",
+            "--filter",
+            "health=healthy",
+            "--format",
+            "{{.Names}}",
         ).split()
         if names:
             return names[0]
         time.sleep(0.5)
-    raise AssertionError(f"run {run_id} launched no tool server in {timeout:g}s")
+    raise AssertionError(f"run {run_id} had no healthy tool server after {timeout:g}s")
 
 
 def test_the_networks_deny_every_path_but_the_gateways() -> None:
