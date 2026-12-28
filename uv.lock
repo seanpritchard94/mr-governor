@@ -16,6 +16,7 @@ members = [
     "governor-core",
     "governor-data-science",
     "governor-decisions-api",
+    "governor-decisions-llm-judge",
     "governor-ds-tools",
     "governor-engine",
     "governor-example",
@@ -992,6 +993,35 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [{ name = "governor-testkit", editable = "packages/governor-testkit" }]
+
+[[package]]
+name = "governor-decisions-llm-judge"
+version = "0.1.0"
+source = { editable = "adapters/decisions-llm-judge" }
+dependencies = [
+    { name = "governor-core" },
+    { name = "pydantic" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "governor-decisions-api" },
+    { name = "governor-llm-anthropic" },
+    { name = "governor-testkit" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "governor-core", editable = "packages/governor-core" },
+    { name = "pydantic", specifier = ">=2.14.4" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "governor-decisions-api", editable = "adapters/decisions-api" },
+    { name = "governor-llm-anthropic", editable = "adapters/llm-anthropic" },
+    { name = "governor-testkit", editable = "packages/governor-testkit" },
+]
 
 [[package]]
 name = "governor-ds-tools"
