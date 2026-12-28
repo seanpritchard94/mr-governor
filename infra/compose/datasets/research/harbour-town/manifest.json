@@ -1,0 +1,45 @@
+{
+  "corpus": "harbour-town",
+  "documents": [
+    {
+      "id": "council-minutes-2019-03",
+      "title": "Council minutes, 14 March 2019",
+      "path": "council-minutes-2019-03.md"
+    },
+    {
+      "id": "budget-2019",
+      "title": "Budget for 2019",
+      "path": "budget-2019.md"
+    },
+    {
+      "id": "harbour-gazette-0612",
+      "title": "The Harbour Gazette, 12 June 2019",
+      "path": "harbour-gazette-0612.md"
+    },
+    {
+      "id": "water-quality-2018",
+      "title": "Water quality report 2018",
+      "path": "water-quality-report-2018.md"
+    },
+    {
+      "id": "engineering-survey-2017",
+      "title": "Engineering survey of supply options, 2017",
+      "path": "engineering-survey-2017.md"
+    },
+    {
+      "id": "tidewatcher-blog",
+      "title": "The Tidewatcher blog, 3 July 2019",
+      "path": "tidewatcher-blog.md"
+    },
+    {
+      "id": "utility-faq",
+      "title": "Water utility questions and answers",
+      "path": "utility-faq.md"
+    },
+    {
+      "id": "residents-forum",
+      "title": "Residents' forum notice board",
+      "path": "residents-forum-notice.md"
+    }
+  ]
+}

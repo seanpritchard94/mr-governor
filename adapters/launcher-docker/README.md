@@ -9,9 +9,11 @@ The `ToolServerLauncher` port (architecture 7.1; plan 1.9; [decision record 0007
 3. waits for the image's `HEALTHCHECK` (an image without one is refused);
 4. registers the target on agentgateway's per-run endpoint `/runs/<run_id>/mcp` through the admin API, and polls `initialize` there until it answers 200 ([decision record 0001](../../docs/decisions/0001-spike-s1-agentgateway-mcp.md)).
 
+**Shared targets** (`gateway.shared_targets`, plan 8.2, [decision record 0019](../../docs/decisions/0019-research-tool-servers.md)): long-lived MCP targets the deployment runs, such as the research domain's `fetch`, each a `name`, a `url` and its own agentgateway `policies` (for example a `backendAuth` that brokers its key from a file the gateway mounts). They join a run's endpoint in the same admin write as its first launched target and leave with its last. The launcher starts nothing for them, and nothing about them is domain- or memory-specific.
+
 `remove` deregisters, then stops and removes the container, then detaches the gateway and removes the network, and is idempotent. A failed launch undoes what it did.
 
-Options (`DockerLauncherOptions`): `network` (`gateway_container`, and `internal`, default true), `run_store` (`volume`, the engine's own mount of it as `local_root`, and `container_root`), `gateway` (`admin_url`, `admin_socket` for an admin API on a Unix socket, `mcp_url`, `ca_file`, `target_policies`), plus the socket, API version (1.45 or later, for volume subpaths), the container's `scheme`, `port`, `mcp_path`, and the timeouts.
+Options (`DockerLauncherOptions`): `network` (`gateway_container`, and `internal`, default true), `run_store` (`volume`, the engine's own mount of it as `local_root`, and `container_root`), `gateway` (`admin_url`, `admin_socket` for an admin API on a Unix socket, `mcp_url`, `ca_file`, `target_policies`, `shared_targets`), plus the socket, API version (1.45 or later, for volume subpaths), the container's `scheme`, `port`, `mcp_path`, and the timeouts.
 
 The container's DNS alias on its network is derived, not configured (`network_alias`): one DNS label of at most 63 characters, a readable prefix from `<target>-<run_id>` and 16 hex characters of SHA-256 over the exact target and run id. Every run id the core accepts (up to 128 characters, with `.`, `_` and capitals) gets its own resolvable alias, and the gateway is registered against that same alias. TLS does not depend on it: the gateway verifies tool servers against one fixed name (`backendTLS.hostname`, decision record 0009).
 

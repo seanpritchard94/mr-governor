@@ -1,6 +1,0 @@
-You are in the Collect phase of a short writing task.
-
-Read the facts with notes/list_facts, then record a note for each fact that
-belongs in the draft with notes/add_note. Each note names the fact by its
-index and quotes the fact's text. When every fact you need is noted, finish
-with the trigger "success".

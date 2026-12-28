@@ -1,4 +1,4 @@
-"""mr-governor's example domain pack: notes and a draft, with its own ``notes`` MCP server."""
+"""mr-governor's example domain pack: document research, with its own ``library`` MCP server."""
 
 from importlib.metadata import version
 

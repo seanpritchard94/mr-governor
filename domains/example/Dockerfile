@@ -1,7 +1,9 @@
 # syntax=docker/dockerfile:1
 #
-# The example domain's tool-server image (``notes``), one container per run,
-# started by the engine's launcher (plan 1.9). Build it from the repository
+# The example domain's tool-server image, one container per run, started by
+# the engine's launcher (plan 1.9). It serves ``library``, the research
+# domain's server (plan 8.2; ``notes`` left the image in 8.3), which reads
+# its corpus from the datasets mount (MRG_CORPUS_ROOT). Build it from the repository
 # root, so uv can install the pack and its workspace dependencies from the
 # lockfile:
 #

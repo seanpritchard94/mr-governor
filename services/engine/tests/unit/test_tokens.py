@@ -315,7 +315,7 @@ def test_the_engine_finds_the_local_issuer_and_serves_its_jwks(tmp_path: Path) -
             "worker_url": "https://worker.invalid",
             "public_url": "https://engine.invalid:8443/",
             "images": {
-                "notes": {"repository": "mr-governor/example", "digest": "sha256:" + "0" * 64}
+                "library": {"repository": "mr-governor/example", "digest": "sha256:" + "0" * 64}
             },
             "credential_issuer": {
                 "adapter": "local",

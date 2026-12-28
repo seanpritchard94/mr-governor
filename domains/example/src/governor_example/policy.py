@@ -1,26 +1,36 @@
-"""The example domain's engine policy (architecture 7.8).
+"""The research domain's engine policy (architecture 7.8, research-domain spec section 6).
 
-- ``preflight`` inspects the subject through the engine-only ``inspect``
-  tool, halts with ``no_facts`` when there is nothing to write about, and
-  otherwise seeds the run's target score and returns the subject's
-  fingerprint, which selects a checkpoint on resume.
-- ``on_phase_start`` adds the target score as an instruction and the topic
-  as quoted tool output (the topic comes from the run's inputs through a
-  tool result, so it keeps that source).
-- ``on_phase_end`` turns a ``success`` exit from a phase that can backtrack
-  into ``below_threshold`` when the visit's best draft score is under the
-  target, with a directive that requires ``add_note`` in the phase it
-  re-enters. It reads the scores from the visit's tool-call events.
-- ``finalize`` builds the ``domain_outcome`` from the engine-only ``report``
-  tool and the visits' scores.
+- ``preflight`` inspects the run through the engine-only ``inspect`` tool,
+  halts with ``empty_corpus``, ``no_question`` or ``no_key_points`` when the
+  run cannot be answered or scored, and otherwise seeds the target score and
+  returns the run's fingerprint (corpus, question and answer key), which
+  selects a checkpoint on resume.
+- ``on_phase_start`` adds the target score as an instruction and the
+  question as quoted tool output (it comes from the run's inputs through a
+  tool result, so it keeps that source and G1 screens it like any input).
+- ``on_phase_end`` checks a Review visit's ``success`` against the target,
+  with the engine-only ``report`` (the library's own score, whether or not
+  the agent called ``check_answer``). Under the target it becomes
+  ``needs_evidence`` when key points are uncovered (or nothing was saved),
+  with a directive requiring ``save_evidence`` in Gather, and ``revise``
+  when only claims are invalid (or no answer was written), with a directive
+  requiring ``write_answer`` in Draft.
+- ``finalize`` builds the ``domain_outcome`` from ``report``, the visits'
+  scores and the distinct URLs the visits fetched (from their ``fetch/fetch``
+  tool-call events: the library never sees those calls). That list is
+  worker-reported and covers only this process's visits, so it may be
+  partial on a resumed run; it is outcome data, never the audit record (the
+  gateway's log is). Never the key points, which no tool returns.
 
 The policy keeps no state between hooks, so one instance serves any number
-of runs. That is why ``on_phase_start`` asks ``inspect`` for the topic on
-every visit rather than keeping what ``preflight`` read: one cheap engine
-call per visit, instead of per-run state that would need clearing.
+of runs. That is why ``on_phase_start`` asks ``inspect`` for the question on
+every visit rather than keeping what ``preflight`` read.
 """
 
 from __future__ import annotations
+
+import json
+from collections.abc import Sequence
 
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, ValidationError
 
@@ -38,19 +48,22 @@ from governor_core.engine_policy import (
     Proceed,
 )
 from governor_core.engine_tools import EngineTools
+from governor_core.events import ToolCalled
 from governor_core.policy.names import QualifiedTool
 from governor_core.types.directives import BacktrackDirective
-from governor_core.types.json import JsonObject
+from governor_core.types.json import JsonObject, JsonValue
 from governor_core.types.messages import Section, Source
+from governor_example.catalog import FETCH
 from governor_example.config import ExampleConfig
-from governor_example.gates import BACKTRACK_TRIGGER
-from governor_example.progress import draft_scores
-from governor_example.tools import ADD_NOTE, INSPECT, REPORT, SEED
+from governor_example.gates import NEEDS_EVIDENCE, REVISE
+from governor_example.library import INSPECT, REPORT, SAVE_EVIDENCE, SEED, WRITE_ANSWER
 
-__all__ = ["ExampleEnginePolicy", "ExampleToolError"]
+__all__ = ["ExampleEnginePolicy", "ExampleToolError", "fetched_urls"]
 
 SUCCESS = "success"
-NO_FACTS = "no_facts"
+EMPTY_CORPUS = "empty_corpus"
+NO_QUESTION = "no_question"
+NO_KEY_POINTS = "no_key_points"
 INSPECT_FAILED = "inspect_failed"
 
 
@@ -66,9 +79,12 @@ class _Reply(BaseModel):
 
 
 class _Inspected(_Reply):
-    topic: str = Field(min_length=1)
-    facts: NonNegativeInt
+    corpus: str = Field(min_length=1)
+    documents: NonNegativeInt
+    question: str
+    key_point_count: NonNegativeInt
     fingerprint: str = Field(min_length=1)
+    corpus_fingerprint: str = Field(min_length=1)
 
 
 class _Seeded(_Reply):
@@ -76,9 +92,15 @@ class _Seeded(_Reply):
 
 
 class _Reported(_Reply):
-    notes: NonNegativeInt
-    draft: str | None
-    score: float | None
+    answer: list[JsonObject] | None
+    evidence: list[JsonObject]
+    evidence_count: NonNegativeInt
+    # Present only once an answer exists.
+    score: float | None = None
+    coverage: float | None = None
+    precision: float | None = None
+    invalid_claims: tuple[int, ...] = ()
+    uncovered: NonNegativeInt | None = None
 
 
 async def _call[M: BaseModel](
@@ -91,6 +113,26 @@ async def _call[M: BaseModel](
         return model.model_validate(result.structured_content or {})
     except ValidationError as exc:
         raise ExampleToolError(f"{tool} answered in an unexpected shape: {exc}") from exc
+
+
+def fetched_urls(events: Sequence[ToolCalled]) -> list[str]:
+    """The distinct URLs that successful ``fetch/fetch`` calls read, sorted.
+
+    Read from the events' argument previews, for the outcome only (never to
+    steer). A preview clipped mid-JSON is skipped rather than guessed at.
+    """
+    urls: set[str] = set()
+    for event in events:
+        if event.tool != str(FETCH) or event.is_error:
+            continue
+        try:
+            arguments = json.loads(event.arguments_preview)
+        except ValueError:
+            continue
+        url = arguments.get("url") if isinstance(arguments, dict) else None
+        if isinstance(url, str) and url:
+            urls.add(url)
+    return sorted(urls)
 
 
 class ExampleEnginePolicy:
@@ -106,8 +148,13 @@ class ExampleEnginePolicy:
             inspected = await _call(context.tools, INSPECT, _Inspected)
         except ExampleToolError as exc:
             return Halt(reason=INSPECT_FAILED, detail={"error": str(exc)})
-        if inspected.facts == 0:
-            return Halt(reason=NO_FACTS, detail={"topic": inspected.topic})
+        if inspected.documents == 0:
+            return Halt(reason=EMPTY_CORPUS, detail={"corpus": inspected.corpus})
+        if not inspected.question.strip():
+            return Halt(reason=NO_QUESTION, detail={"corpus": inspected.corpus})
+        if inspected.key_point_count == 0:
+            # Coverage would be 0 whatever the answer, so no run could succeed.
+            return Halt(reason=NO_KEY_POINTS, detail={"corpus": inspected.corpus})
         await _call(context.tools, SEED, _Seeded, {"target_score": self._config.target_score})
         return Proceed(fingerprint=inspected.fingerprint)
 
@@ -116,32 +163,51 @@ class ExampleEnginePolicy:
         return PhaseStartResult(
             sections=(
                 Section(
-                    text=f"The draft must reach a score of {self._config.target_score:.2f}.",
+                    text=f"The answer must reach a score of {self._config.target_score:.2f}.",
                     source=Source.INSTRUCTION,
                     key="target_score",
                 ),
-                Section(text=inspected.topic, source=Source.TOOL_RESULT, key="topic"),
+                Section(text=inspected.question, source=Source.TOOL_RESULT, key="question"),
             )
         )
 
     async def on_phase_end(self, context: PhaseEndContext) -> PhaseEndResult:
-        if context.trigger != SUCCESS or BACKTRACK_TRIGGER not in context.triggers:
+        # Only the phase that can send the answer back for revision judges it.
+        if context.trigger != SUCCESS or REVISE not in context.triggers:
             return PhaseEndResult()
-        scores = draft_scores(context.tool_events)
-        best = max(scores) if scores else None
-        if best is not None and best >= self._config.target_score:
+        reported = await _call(context.tools, REPORT, _Reported)
+        if reported.score is not None and reported.score >= self._config.target_score:
             return PhaseEndResult()
-        shown = "no score" if best is None else f"a best score of {best:.2f}"
+        target = f"{self._config.target_score:.2f}"
+        shown = "no answer" if reported.score is None else f"a score of {reported.score:.2f}"
+        missing_evidence = (
+            reported.evidence_count == 0
+            if reported.answer is None
+            else bool(reported.uncovered) and NEEDS_EVIDENCE in context.triggers
+        )
+        if missing_evidence:
+            return PhaseEndResult(
+                trigger=NEEDS_EVIDENCE,
+                directive=BacktrackDirective(
+                    required_tools=frozenset({SAVE_EVIDENCE}),
+                    rationale=(
+                        f"The review claimed success with {shown}, under the target of {target}, "
+                        f"and {reported.uncovered or 'some'} point(s) of a complete answer have "
+                        "no cited evidence: find and save it."
+                    ),
+                ),
+                reason=f"success with {shown}, under the target, with points uncovered",
+            )
         return PhaseEndResult(
-            trigger=BACKTRACK_TRIGGER,
+            trigger=REVISE,
             directive=BacktrackDirective(
-                required_tools=frozenset({ADD_NOTE}),
+                required_tools=frozenset({WRITE_ANSWER}),
                 rationale=(
-                    f"The visit claimed success with {shown}, under the target of "
-                    f"{self._config.target_score:.2f}: note the missing facts."
+                    f"The review claimed success with {shown}, under the target of {target}: "
+                    "rewrite the answer so every claim cites valid evidence."
                 ),
             ),
-            reason=f"success with {shown}, under the target score",
+            reason=f"success with {shown}, under the target, with claims to fix",
         )
 
     def should_halt(self, context: HaltContext) -> HaltReason | None:
@@ -152,10 +218,17 @@ class ExampleEnginePolicy:
     async def finalize(self, context: FinalizeContext) -> JsonObject:
         reported = await _call(context.tools, REPORT, _Reported)
         visit_scores = [v.score for v in context.history if v.score is not None]
+        sources: list[JsonValue] = list(fetched_urls(context.tool_events))
+        answer: JsonValue = list(reported.answer) if reported.answer is not None else None
         return {
-            "notes": reported.notes,
-            "has_draft": reported.draft is not None,
+            "answer": answer,
+            "has_answer": reported.answer is not None,
             "score": reported.score,
+            "coverage": reported.coverage,
+            "precision": reported.precision,
+            "uncovered": reported.uncovered,
+            "evidence_count": reported.evidence_count,
+            "fetched_sources": sources,
             "best_visit_score": max(visit_scores) if visit_scores else None,
             "target_score": self._config.target_score,
             "reached_target": (

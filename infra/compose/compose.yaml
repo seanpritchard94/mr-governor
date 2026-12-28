@@ -13,7 +13,15 @@
 # Bring it up with `make stack-up` (README.md): it builds the images, then
 # passes the tool-server images' ids to the engine, which starts only those
 # images (review queue, 1.9 item 5). `docker compose up` on its own needs
-# MRG_DS_TOOLS_IMAGE and MRG_NOTES_IMAGE set to those ids.
+# MRG_DS_TOOLS_IMAGE and MRG_NOTES_IMAGE set to those ids, and MRG_MODELS set
+# to the domain's tier binding.
+#
+# The research domain's third-party target (plan 8.2, decision record 0019):
+# the MCP project's fetch server in its own container, shared by every run
+# and joined to each run's gateway endpoint by the launcher (shared_targets),
+# with its key brokered by the gateway's backendAuth; and corpus-web, the
+# static server it reads the corpora from. fetch is on two internal networks
+# only (the gateway's and corpus-web's), so it has no route out.
 #
 # MRG_DOMAIN picks the domain pack the engine and worker serve: example (the
 # default) or data-science. One stack serves one domain.
@@ -70,6 +78,7 @@ services:
       - gateway-admin:/gateway-admin
       - engine-keys:/engine-keys
       - memory:/memory
+      - fetch-key:/fetch-key
     environment:
       MRG_GATEWAY_CONTROL_IP: *gateway-control-ip
     restart: "no"
@@ -110,6 +119,9 @@ services:
       - gateway-admin:/gateway-admin
       - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: agentgateway}}
       - *ca-cert
+      # The fetch target's key, which its backendAuth sends (a file reference
+      # in the target's policies, so the engine never holds the value).
+      - {type: volume, source: fetch-key, target: /secrets/fetch, read_only: true}
     # The launcher also attaches it to each run's tool-server network.
     networks:
       control:
@@ -119,6 +131,8 @@ services:
       guard: {}
       # memory-service's upstream network: the gateway binds no listener here.
       memory: {}
+      # fetch's upstream network: the gateway binds no listener here.
+      fetch: {}
     depends_on:
       <<: *after-init
       mock-llm:
@@ -221,9 +235,11 @@ services:
       # The only images the launcher starts: the ids of the images just built.
       GOVERNOR_IMAGES: >-
         {"ds-tools": {"repository": "mr-governor/ds-tools", "digest": "${MRG_DS_TOOLS_IMAGE:?run make stack-up, or set MRG_DS_TOOLS_IMAGE to the ds-tools image id}"},
-         "notes": {"repository": "mr-governor/example", "digest": "${MRG_NOTES_IMAGE:?run make stack-up, or set MRG_NOTES_IMAGE to the example image id}"}}
-      # Prices come from the core's model catalog, the only price list (3.2).
-      GOVERNOR_MODELS: '{"standard": "${MRG_MODEL:-claude-haiku-5-5}"}'
+         "library": {"repository": "mr-governor/example", "digest": "${MRG_NOTES_IMAGE:?run make stack-up, or set MRG_NOTES_IMAGE to the example image id}"}}
+      # Each tier the domain's lifecycle declares, bound to a model (a tier the
+      # lifecycle does not declare is refused, so `make stack-up` sets it per
+      # domain). Prices come from the core's model catalog, the only price list (3.2).
+      GOVERNOR_MODELS: '${MRG_MODELS:?run make stack-up, or set MRG_MODELS to the tier binding}'
       GOVERNOR_LAUNCHER: >-
         {"adapter": "docker", "options": {
           "network": {"gateway_container": "${MRG_STACK:-mrg}-agentgateway-1"},
@@ -237,7 +253,11 @@ services:
             "admin_socket": "/gateway-admin/admin.sock",
             "mcp_url": "https://agentgateway:3443",
             "ca_file": "/certs/ca/ca.crt",
-            "target_policies": {"backendTLS": {"root": "/certs/ca/ca.crt", "hostname": "tool-server.mrg.internal"}}}}}
+            "target_policies": {"backendTLS": {"root": "/certs/ca/ca.crt", "hostname": "tool-server.mrg.internal"}},
+            "shared_targets": [
+              {"name": "fetch", "url": "https://fetch:8443/mcp", "policies": {
+                "backendTLS": {"root": "/certs/ca/ca.crt", "hostname": "fetch"},
+                "backendAuth": {"key": {"value": {"file": "/secrets/fetch/key"}}}}}]}}}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - gateway-admin:/gateway-admin
@@ -290,6 +310,52 @@ services:
     networks: [memory]
     depends_on: *after-init
 
+  # The MCP project's fetch server, unmodified, behind a TLS proxy that checks
+  # the key the gateway brokers (infra/mcp-fetch). Only the gateway reaches
+  # it, and it reaches only corpus-web: both networks are internal.
+  fetch:
+    build:
+      context: ../mcp-fetch
+    image: mr-governor/mcp-fetch:${MRG_TAG:-dev}
+    environment:
+      # corpus-web's certificate is from the development CA.
+      SSL_CERT_FILE: /certs/ca/ca.crt
+      # --allow-private-ips: Docker's addresses are private; the internal
+      # networks and the host allowlist confine it instead (record 0018).
+      MRG_FETCH_ARGS: --allowed-hosts corpus-web --allow-private-ips --timeout-ms 10000
+    volumes:
+      - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: fetch}}
+      - *ca-cert
+      - {type: volume, source: fetch-key, target: /run/mcp-fetch, read_only: true}
+    networks: [fetch, sources]
+    depends_on:
+      <<: *after-init
+      corpus-web:
+        condition: service_healthy
+
+  # The research domain's "outside world": the corpora over HTTPS, read-only
+  # (infra/corpus-web). It mounts only the datasets volume's research/
+  # directory: documents and manifests, never an answer key.
+  corpus-web:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    user: "10001:10001"
+    environment:
+      XDG_CONFIG_HOME: /tmp/caddy
+      XDG_DATA_HOME: /tmp/caddy
+    volumes:
+      - ../corpus-web/Caddyfile:/etc/caddy/Caddyfile:ro
+      - {type: volume, source: datasets, target: /srv/research, read_only: true, volume: {subpath: research}}
+      - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: corpus-web}}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "--no-check-certificate", "https://127.0.0.1:8443/healthz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      start_interval: 1s
+      retries: 3
+    networks: [sources]
+    depends_on: *after-init
+
   # The tool-server images. The engine's launcher starts one container per
   # run from them; compose only builds them (`--profile tools build`).
   ds-tools-image:
@@ -327,6 +393,12 @@ networks:
   # it reads). Internal: no route out.
   memory:
     internal: true
+  # The gateway and fetch, its only caller. Internal: no route out.
+  fetch:
+    internal: true
+  # fetch and corpus-web, the only host it may fetch from. Internal.
+  sources:
+    internal: true
   # Each run's tool server gets a network of its own, which the launcher
   # makes and removes (mrg-<target>-<run_id>, internal): there is no shared
   # tools network.
@@ -345,3 +417,5 @@ volumes:
   engine-keys:
   # memory-service's store (memory-fs), its alone.
   memory:
+  # The fetch target's brokered key: init, the gateway and fetch only.
+  fetch-key:

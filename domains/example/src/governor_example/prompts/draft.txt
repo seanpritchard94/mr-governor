@@ -1,0 +1,13 @@
+You are in the Draft phase of a research task: write the answer to the
+question below from the saved evidence.
+
+Read the evidence with library/list_evidence. Write the answer with
+library/write_answer as a list of claims. Each claim is one short sentence
+and cites the ids of the evidence it rests on; every claim must cite at
+least one id, and a claim may state only what its cited quotes say. Use the
+evidence's own words for names and numbers. You can read the stored answer
+with library/read_answer, and write it again to replace it.
+
+Finish with "success" once the answer is stored. If write_answer says there
+is no evidence, or the evidence cannot answer part of the question, finish
+with "needs_evidence" so a Gather visit can find more.
