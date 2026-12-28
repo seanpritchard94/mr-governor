@@ -19,6 +19,7 @@ import os
 import ssl
 import subprocess
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -82,7 +83,13 @@ def _spans(run_id: str, wanted: set[str], timeout: float = 60.0) -> list[Json]:
     """
     deadline = time.monotonic() + timeout
     while True:
-        data = _http(f"{PHOENIX}/v1/projects/governor/spans?limit=1000")["data"]
+        try:
+            data = _http(f"{PHOENIX}/v1/projects/governor/spans?limit=1000")["data"]
+        except urllib.error.HTTPError as exc:
+            # A fresh Phoenix makes the project when its first span arrives.
+            if exc.code != 404:
+                raise
+            data = []
         traces = {
             s["context"]["trace_id"]
             for s in data
