@@ -11,13 +11,58 @@ models:
       apiKey: $ANTHROPIC_API_KEY
     backendTLS:
       root: /certs/ca/ca.crt
-  # OpenAI's Chat Completions protocol (plan 3.6): the mock answers it from
-  # the same script. The gateway sends this key as a bearer token, so it is
-  # a separate variable from the Anthropic key.
-  - name: "gpt-*"
+    # guard-service's webhook (plan 6.4): G1 and G2 on the request, G3 on
+    # the answer, with sub from the verified token. It rejects rather than
+    # masks (record 0018), so it never rewrites a streamed answer.
+    guardrails:
+      request:
+        - webhook:
+            target:
+              host: guard-service:8443
+              policies:
+                backendTLS:
+                  root: /certs/ca/ca.crt
+            headers:
+              x-mrg-sub: jwt.sub
+      response:
+        - webhook:
+            target:
+              host: guard-service:8443
+              policies:
+                backendTLS:
+                  root: /certs/ca/ca.crt
+            headers:
+              x-mrg-sub: jwt.sub
+  # OpenAI's Chat Completions protocol (plans 3.1 and 3.6): OpenRouter's
+  # model ids (`anthropic/claude-haiku-5.5` in the core's catalog), which the
+  # mock answers from the same script. The gateway sends this key as a bearer
+  # token, so it is a separate variable from the Anthropic key.
+  - name: "anthropic/*"
     provider: openai
     params:
       baseUrl: https://mock-llm:8443/v1
       apiKey: $OPENAI_API_KEY
     backendTLS:
       root: /certs/ca/ca.crt
+    # guard-service's webhook (plan 6.4): G1 and G2 on the request, G3 on
+    # the answer, with sub from the verified token. It rejects rather than
+    # masks (record 0018), so it never rewrites a streamed answer.
+    guardrails:
+      request:
+        - webhook:
+            target:
+              host: guard-service:8443
+              policies:
+                backendTLS:
+                  root: /certs/ca/ca.crt
+            headers:
+              x-mrg-sub: jwt.sub
+      response:
+        - webhook:
+            target:
+              host: guard-service:8443
+              policies:
+                backendTLS:
+                  root: /certs/ca/ca.crt
+            headers:
+              x-mrg-sub: jwt.sub

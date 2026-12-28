@@ -1,0 +1,26 @@
+# Every guard link in shadow mode (plan 6.4, record 0028): the stack's chains
+# as compose.yaml configures them, with no link enforcing, for measuring what
+# each link would do on ordinary runs before it enforces. guard-service
+# records each verdict as a span event in Phoenix and a log line.
+#
+#   docker compose -f infra/compose/compose.yaml -f infra/compose/shadow.override.yaml up --detach --wait
+#
+# guard-service's unit tests check that this keeps compose.yaml's links, in
+# order, and changes only their modes.
+services:
+  guard-service:
+    environment:
+      GOVERNOR_CHAINS: >-
+        {"g1": [
+          {"name": "size", "guard": {"adapter": "size-limit", "options": {"max_chars": 200000}}},
+          {"name": "injection-markers", "guard": {"adapter": "regex", "options": {"rule_sets": ["injection-markers"]}}}
+        ],
+        "g2": [
+          {"name": "size", "guard": {"adapter": "size-limit", "options": {"max_chars": 200000}}},
+          {"name": "secrets", "guard": {"adapter": "regex", "options": {"rule_sets": ["secrets"]}}},
+          {"name": "pii", "guard": {"adapter": "presidio"}, "timeout_seconds": 2.0}
+        ],
+        "g3": [
+          {"name": "size", "guard": {"adapter": "size-limit", "options": {"max_chars": 100000}}},
+          {"name": "secrets", "guard": {"adapter": "regex", "options": {"rule_sets": ["secrets"]}}}
+        ]}

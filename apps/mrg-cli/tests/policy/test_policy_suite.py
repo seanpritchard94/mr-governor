@@ -87,7 +87,14 @@ from governor_core.ports.domain import DOMAIN_PORT
 from governor_core.registry import Registry
 from governor_engine.api import build_app
 from governor_engine.wiring import access_log_receiver
-from governor_gateway_agentgateway import POLICIES_FILE, AgentgatewayPolicyCompiler
+from governor_gateway_agentgateway import (
+    AGENTGATEWAY_MODEL_LIMIT,
+    COST_CATALOG_FILE,
+    GATEWAY_PROVIDERS,
+    LLM_POLICIES_FILE,
+    POLICIES_FILE,
+    AgentgatewayPolicyCompiler,
+)
 from governor_gateway_agentgateway.call_log import AccessLogCallLog
 from governor_identity_local.issuer import LocalCredentialIssuer
 from governor_identity_local.rotation import RotationPolicy
@@ -107,6 +114,8 @@ from governor_testkit.gateway.agreement import (
     served_answer,
 )
 from governor_testkit.gateway.http import serve_asgi
+from governor_testkit.mock_llm.script import MockError, MockScript, MockTurn
+from governor_testkit.mock_llm.server import MockLlm, provider_app
 
 pytestmark = [
     pytest.mark.policy,
@@ -469,9 +478,20 @@ def _serve_shared(stack: ExitStack) -> str:
 
 
 def _start_gateway(
-    stack: ExitStack, image: str, work: Path, config: Json, files: dict[str, str]
+    stack: ExitStack,
+    image: str,
+    work: Path,
+    config: Json,
+    files: dict[str, str],
+    *,
+    env: dict[str, str] | None = None,
+    llm: bool = False,
 ) -> tuple[str, httpx2.Client]:
-    """Run agentgateway on ``config`` with ``files`` beside it; its MCP base URL and a client."""
+    """Run agentgateway on ``config`` with ``files`` beside it; its MCP base URL and a client.
+
+    With ``llm`` the LLM listener's port (4000) is published too
+    (:func:`_llm_base` finds it).
+    """
     (work / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
     for name, text in files.items():
         (work / name).write_text(text)
@@ -480,6 +500,11 @@ def _start_gateway(
     work.chmod(0o755)
     for name in ("config.yaml", *files):
         (work / name).chmod(0o644)
+    extra: list[str] = []
+    for name, value in sorted((env or {}).items()):
+        extra += ["--env", f"{name}={value}"]
+    if llm:
+        extra += ["--publish", "127.0.0.1::4000"]
     container = _docker(
         "run",
         "--detach",
@@ -491,9 +516,11 @@ def _start_gateway(
         "127.0.0.1::3000",
         "--publish",
         "127.0.0.1::15021",
+        *extra,
         image,
     )
     stack.callback(_docker, "rm", "--force", container)
+    _CONTAINERS[work] = container
     http = stack.enter_context(httpx2.Client(timeout=20))
     _wait_ready(http, container)
     return f"http://127.0.0.1:{_published(container, 3000)}", http
@@ -514,6 +541,10 @@ def gw(
             stack, gateway_image, work, config, {"jwks.json": signer.jwks()}
         )
         yield Gateway(domain_name, resolved, signer, base, http)
+
+
+_CONTAINERS: dict[Path, str] = {}
+"""Each started gateway's container, by its work directory."""
 
 
 def _container_url(host_url: str) -> str:
@@ -799,15 +830,28 @@ ACCESS_LOG_KEY = secrets.token_hex(32)
 
 @dataclass
 class EngineGateway:
-    """The real gateway exporting its access log to the engine's real run API, in process."""
+    """The real gateway exporting its access log to the engine's real run API, in process.
+
+    From 3.3 its LLM listener is on too (``llm``), with the deployed
+    configuration's token check, the domain's compiled LLM policy and the
+    compiled cost catalog, in front of the mock provider (``mock``).
+    """
 
     gateway: Gateway
     tokens: VisitTokens
     call_log: AccessLogCallLog
     engine: str
+    llm: str
+    mock: MockLlm
+    container: str
 
     def open_visit(
-        self, role: str, *, budgets: Budgets, deadline_in: float | None = None
+        self,
+        role: str,
+        *,
+        budgets: Budgets,
+        deadline_in: float | None = None,
+        models: frozenset[str] = frozenset(),
     ) -> tuple[str, str]:
         """Open a visit as the engine does; its ``sub`` and first token."""
         sub = f"run-a/phase-{uuid.uuid4().hex[:8]}"
@@ -823,6 +867,7 @@ class EngineGateway:
                 mem_scope=None,
                 deadline=deadline,
                 budgets=budgets,
+                models=models,
             )
         )
         return sub, issued.token.get_secret_value()
@@ -854,6 +899,43 @@ def _access_log_policy(engine_port: int) -> Json:
     return {"accessLog": access_log}
 
 
+LLM_MOCK_KEY = "policy-suite-anthropic-key"
+LLM_MOCK_OPENAI_KEY = "policy-suite-openai-key"
+TYPESAFE_MODEL = "jev-1.16.0"
+
+
+def _llm_config(mock_url: str, llm_policies: Json) -> Json:
+    """The deployed LLM listener (infra/agentgateway/config.yaml) on plain HTTP, its
+    jwtAuth against the JWKS file, and the mock upstream for both wire protocols."""
+    deployed = yaml.safe_load((GATEWAY_BUILD / "config.yaml").read_text("utf-8"))
+    policies = deployed["llm"]["policies"]
+    policies["jwtAuth"]["jwks"] = {"file": "/gateway/jwks.json"}
+    assert policies["jwtAuth"]["issuer"] == ISSUER
+    policies.update(llm_policies)
+    upstream = {"baseUrl": mock_url}
+    return {
+        "gateways": "llm",
+        "policies": policies,
+        "models": [
+            {
+                "name": "claude-*",
+                "provider": "anthropic",
+                "params": {**upstream, "apiKey": "$ANTHROPIC_API_KEY"},
+            },
+            {
+                "name": "anthropic/*",
+                "provider": "openai",
+                "params": {**upstream, "apiKey": "$OPENAI_API_KEY"},
+            },
+            {
+                "name": TYPESAFE_MODEL,
+                "provider": "typesafe",
+                "params": {**upstream, "apiKey": "$OPENAI_API_KEY"},
+            },
+        ],
+    }
+
+
 @pytest.fixture(scope="module")
 def engine_gw(
     gateway_image: str, tmp_path_factory: pytest.TempPathFactory
@@ -871,20 +953,40 @@ def engine_gw(
         tokens=tokens,
         access_log=access_log_receiver(str(key_file), call_log),
     )
+    llm_policies = yaml.safe_load(
+        (POLICY_DIR / REFRESH_DOMAIN / LLM_POLICIES_FILE).read_text("utf-8")
+    )
+    mock = MockLlm(api_key=LLM_MOCK_KEY, openai_api_key=LLM_MOCK_OPENAI_KEY)
     with ExitStack() as stack:
         stack.callback(call_log.close)
         engine = stack.enter_context(serve_asgi(app, name="engine run API", host="0.0.0.0"))
+        provider = stack.enter_context(
+            serve_asgi(provider_app(mock), name="mock provider", host="0.0.0.0")
+        )
         config = gateway_config(policies, _serve_stubs(stack, resolved), _serve_shared(stack))
         config["frontendPolicies"] = _access_log_policy(int(engine.rsplit(":", 1)[1]))
+        config["config"]["modelCatalog"] = [{"file": f"/gateway/{COST_CATALOG_FILE}"}]
+        config["gateways"]["llm"] = {"port": 4000}
+        config["llm"] = _llm_config(
+            f"http://{HOST_ALIAS}:{provider.rsplit(':', 1)[1]}/v1", llm_policies
+        )
         base, http = _start_gateway(
             stack,
             gateway_image,
             work,
             config,
-            {"jwks.json": signer.jwks(), "access-log.key": ACCESS_LOG_KEY},
+            {
+                "jwks.json": signer.jwks(),
+                "access-log.key": ACCESS_LOG_KEY,
+                COST_CATALOG_FILE: (POLICY_DIR / COST_CATALOG_FILE).read_text("utf-8"),
+            },
+            env={"ANTHROPIC_API_KEY": LLM_MOCK_KEY, "OPENAI_API_KEY": LLM_MOCK_OPENAI_KEY},
+            llm=True,
         )
+        container = _CONTAINERS[work]
+        llm = f"http://127.0.0.1:{_published(container, 4000)}"
         gateway = Gateway(REFRESH_DOMAIN, resolved, signer, base, http)
-        yield EngineGateway(gateway, tokens, call_log, engine)
+        yield EngineGateway(gateway, tokens, call_log, engine, llm, mock, container)
 
 
 def _collect_tool(eg: EngineGateway) -> tuple[str, QualifiedTool]:
@@ -945,3 +1047,194 @@ def test_a_finished_visits_token_is_never_renewed(engine_gw: EngineGateway) -> N
     # state. The tool server's visit fence is what refuses it (the compose
     # layer's security tests show that through the deployed stack).
     assert _served(engine_gw.gateway.session(token).call(wire(tool)), engine_gw.gateway, tool)
+
+
+# ----- the LLM listener (plan 3.3) ---------------------------------------------------
+
+
+HAIKU = "claude-haiku-5-5"
+
+
+def _ask(eg: EngineGateway, token: str | None, model: str = HAIKU) -> httpx2.Response:
+    """One Anthropic Messages call to the LLM listener with ``token`` as the caller's."""
+    headers = {"content-type": "application/json", "anthropic-version": "2023-06-01"}
+    if token is not None:
+        headers["authorization"] = f"Bearer {token}"
+    body = {"model": model, "max_tokens": 16, "messages": [{"role": "user", "content": "hi"}]}
+    return eg.gateway.http.post(f"{eg.llm}/v1/messages", headers=headers, json=body)
+
+
+def _agent_role(eg: EngineGateway) -> str:
+    return _collect_tool(eg)[0]
+
+
+def _script(eg: EngineGateway, *turns: MockTurn) -> None:
+    eg.mock.load(MockScript(turns=turns or tuple(MockTurn(text="ok") for _ in range(50))))
+
+
+def test_the_llm_listener_needs_the_engines_token_for_its_audience(
+    engine_gw: EngineGateway,
+) -> None:
+    """No token, an MCP-only token (the engine's), an expired one and a forged one get 401."""
+    _script(engine_gw)
+    signer = engine_gw.gateway.signer
+    engine_only = signer.forge("x", aud=list(ENGINE_AUDIENCE), models=[HAIKU])
+    expired = signer.forge("x", exp=int(time.time()) - 120, models=[HAIKU])
+    forged = signer.forge(
+        "x", key=rsa.generate_private_key(public_exponent=65537, key_size=2048), models=[HAIKU]
+    )
+    for token in (None, engine_only, expired, forged):
+        reply = _ask(engine_gw, token)
+        assert reply.status_code == 401, reply.text
+    assert engine_gw.mock.state().calls == (), "no refused call reached the provider"
+
+
+def test_a_phase_token_calls_only_the_model_its_claim_names(engine_gw: EngineGateway) -> None:
+    _script(engine_gw)
+    role = _agent_role(engine_gw)
+    _, token = engine_gw.open_visit(role, budgets=Budgets(), models=frozenset({HAIKU}))
+    served = _ask(engine_gw, token)
+    assert served.status_code == 200, served.text
+    # Another catalog model, and a token minted with no models, are refused.
+    assert _ask(engine_gw, token, model="claude-sonnet-5-6").status_code == 403
+    _, bare = engine_gw.open_visit(role, budgets=Budgets())
+    assert _ask(engine_gw, bare).status_code == 403
+    (call,) = engine_gw.mock.state().calls
+    # The provider sees the gateway's key, never the caller's token.
+    assert call.had_provider_key and not call.had_caller_token
+
+
+def test_the_decisions_route_needs_a_token_naming_the_decision_model(
+    engine_gw: EngineGateway,
+) -> None:
+    role = _agent_role(engine_gw)
+    body = {"model": TYPESAFE_MODEL, "input": "x", "questions": []}
+    url = f"{engine_gw.llm}/v1/decisions"
+    assert engine_gw.gateway.http.post(url, json=body).status_code == 401
+    _, chat_only = engine_gw.open_visit(role, budgets=Budgets(), models=frozenset({HAIKU}))
+    refused = engine_gw.gateway.http.post(
+        url, json=body, headers={"authorization": f"Bearer {chat_only}"}
+    )
+    assert refused.status_code == 403
+    _, decider = engine_gw.open_visit(role, budgets=Budgets(), models=frozenset({TYPESAFE_MODEL}))
+    passed = engine_gw.gateway.http.post(
+        url, json=body, headers={"authorization": f"Bearer {decider}"}
+    )
+    # Past the token check; the mock serves no TypeSafe route, so the upstream answers 404.
+    assert passed.status_code not in (401, 403), passed.text
+
+
+def test_a_visit_gets_its_model_call_limit_and_the_refusal_is_the_gateways_own(
+    engine_gw: EngineGateway,
+) -> None:
+    """The example's phases allow 30 turns: the 31st model call on one ``sub`` is
+    the gateway's 429, which the worker's client tells from a provider's."""
+    from governor_core.model_bridge import HttpReply
+
+    _script(engine_gw)
+    role = _agent_role(engine_gw)
+    limit = yaml.safe_load((POLICY_DIR / REFRESH_DOMAIN / LLM_POLICIES_FILE).read_text("utf-8"))
+    allowed = limit["localRateLimit"][0]["maxTokens"]
+    _, token = engine_gw.open_visit(role, budgets=Budgets(), models=frozenset({HAIKU}))
+    for _ in range(allowed):
+        assert _ask(engine_gw, token).status_code == 200
+    refused = _ask(engine_gw, token)
+    reply = HttpReply(
+        status=refused.status_code, content=refused.content, headers=dict(refused.headers)
+    )
+    assert AGENTGATEWAY_MODEL_LIMIT.matches(reply), (
+        refused.status_code,
+        refused.text,
+        refused.headers,
+    )
+    # Another visit has its own limit.
+    _, other = engine_gw.open_visit(role, budgets=Budgets(), models=frozenset({HAIKU}))
+    assert _ask(engine_gw, other).status_code == 200
+    # A provider's 429 passes through, and is not the gateway's refusal.
+    _script(
+        engine_gw,
+        MockTurn(error=MockError(status=429, kind="rate_limit_error", message="slow down")),
+    )
+    _, third = engine_gw.open_visit(role, budgets=Budgets(), models=frozenset({HAIKU}))
+    provider = _ask(engine_gw, third)
+    assert provider.status_code == 429
+    passed = HttpReply(status=429, content=provider.content, headers=dict(provider.headers))
+    assert not AGENTGATEWAY_MODEL_LIMIT.matches(passed)
+
+
+def test_the_gateway_meters_every_chat_model_at_the_core_catalogs_price(
+    engine_gw: EngineGateway,
+) -> None:
+    """The compiled cost catalog (plan 3.3): for every chat model the default catalog
+    lists, a short and a long-context call cost what the core's catalog says, as the
+    gateway's access log brings it to the engine's call log."""
+    from decimal import Decimal
+
+    from governor_core.model_catalog import ModelKind, default_model_catalog
+    from governor_core.types.cost import Usage
+
+    catalog = default_model_catalog()
+    role = _agent_role(engine_gw)
+    usages = (
+        Usage(input_tokens=1000, output_tokens=200),
+        Usage(input_tokens=150_000, output_tokens=1000),
+    )
+    expected: dict[str, tuple[str, Decimal]] = {}
+    for entry in (m for m in catalog.models if m.kind is ModelKind.CHAT):
+        for usage in usages:
+            _script(
+                engine_gw,
+                MockTurn(
+                    text="ok", input_tokens=usage.input_tokens, output_tokens=usage.output_tokens
+                ),
+            )
+            sub, token = engine_gw.open_visit(role, budgets=Budgets(), models=frozenset({entry.id}))
+            if GATEWAY_PROVIDERS[entry.provider] == "openai":
+                reply = engine_gw.gateway.http.post(
+                    f"{engine_gw.llm}/v1/chat/completions",
+                    headers={"authorization": f"Bearer {token}"},
+                    json={"model": entry.id, "messages": [{"role": "user", "content": "hi"}]},
+                )
+            else:
+                reply = _ask(engine_gw, token, model=entry.id)
+            assert reply.status_code == 200, (entry.id, reply.text)
+            expected[sub] = (entry.id, entry.cost_usd(usage))
+    wrong = {}
+    for sub, (model, price) in expected.items():
+        engine_gw.wait_for_records(sub, 1)
+        (record,) = asyncio.run(engine_gw.call_log.records(sub))
+        if (record.model, record.cost.usd) != (model, price):
+            wrong[sub] = (record.model, str(record.cost.usd), model, str(price))
+    assert wrong == {}
+
+
+def test_model_calls_reach_the_engines_call_log_and_bind_the_refresh(
+    engine_gw: EngineGateway,
+) -> None:
+    """The gateway's record of a visit's model calls, with the cost it metered, reaches
+    the engine's call log, so the refresh check covers model spend (plan 3.3)."""
+    from decimal import Decimal
+
+    from governor_core.ports.call_log import CallKind, CallStatus
+
+    _script(
+        engine_gw, *(MockTurn(text="ok", input_tokens=1000, output_tokens=100) for _ in range(3))
+    )
+    role = _agent_role(engine_gw)
+    sub, token = engine_gw.open_visit(role, budgets=Budgets(turns=2), models=frozenset({HAIKU}))
+    assert _ask(engine_gw, token).status_code == 200
+    assert _ask(engine_gw, token).status_code == 200
+    assert _ask(engine_gw, token, model="claude-sonnet-5-6").status_code == 403
+    engine_gw.wait_for_records(sub, 3)
+    records = asyncio.run(engine_gw.call_log.records(sub))
+    models = [r for r in records if r.kind is CallKind.MODEL]
+    assert [r.status for r in models] == [CallStatus.OK, CallStatus.OK, CallStatus.DENIED]
+    assert all(r.role == role for r in models)
+    assert models[0].model == HAIKU
+    assert models[0].cost.usd == Decimal("0.00015")  # 1000 x 0.10 + 100 x 0.50, per million
+    # Two turns were the visit's budget, and the gateway recorded three model calls.
+    refused = engine_gw.refresh(token)
+    assert refused.status_code == 403, refused.text
+    assert refused.json() == {"reason": "budget_spent", "dimension": "turns"} | {
+        k: v for k, v in refused.json().items() if k not in ("reason", "dimension")
+    }

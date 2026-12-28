@@ -22,6 +22,13 @@ the visit's token, tool by tool:
   call), and a call the worker refused itself (``reached_gateway`` false)
   is not looked for.
 
+From plan 3.3 the LLM listener checks each model call's token too, so the
+gateway's records include the run's model calls, with the cost the gateway
+metered. They are written as ``gateway_call`` entries like tool calls, and
+the summary gives their count and cost, in all and by role: the cost of
+record for the run. The worker publishes no event per model call, so they
+are not reconciled one by one.
+
 Each mismatch is an ``audit_mismatch`` entry, and an ``audit_reconciliation``
 entry sums the run up (with ``call_log_error`` set, and nothing
 reconciled, when the call log could not be read: the events are written
@@ -43,6 +50,7 @@ from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
+from decimal import Decimal
 
 from governor_core.engine import catalog_sub, engine_sub, phase_sub
 from governor_core.events import (
@@ -55,7 +63,7 @@ from governor_core.events import (
 )
 from governor_core.fail_mode import FailMode
 from governor_core.policy.names import QualifiedTool
-from governor_core.ports.call_log import CallLog, CallRecord, CallStatus
+from governor_core.ports.call_log import CallKind, CallLog, CallRecord, CallStatus
 from governor_core.ports.run_store import RunStore, StoredRef, StoreTree
 from governor_core.types.json import JsonObject
 from governor_runtime.jobs import JOB_STATUS_TOOL
@@ -86,6 +94,11 @@ class Reconciliation:
     unrouted_calls: int = 0
     worker_calls: int = 0
     local_refusals: int = 0
+    model_calls: int = 0
+    """The gateway's model calls (plan 3.3): every one it logged, refused ones included."""
+    model_cost_usd: Decimal = Decimal(0)
+    """What the gateway metered for the run's model calls (the budget of record)."""
+    model_cost_by_role: dict[str, Decimal] = field(default_factory=dict)
 
     def summary(self, run_id: str, *, settled: bool, error: str | None = None) -> JsonObject:
         return {
@@ -98,6 +111,11 @@ class Reconciliation:
             "unrouted_calls": self.unrouted_calls,
             "worker_calls": self.worker_calls,
             "local_refusals": self.local_refusals,
+            "model_calls": self.model_calls,
+            "model_cost_usd": str(self.model_cost_usd),
+            "model_cost_by_role": {
+                role: str(usd) for role, usd in sorted(self.model_cost_by_role.items())
+            },
             "omitted": len(self.omitted),
             "invented": len(self.invented),
             "settled": settled,
@@ -126,7 +144,14 @@ def reconcile(
     out = Reconciliation()
     for sub_records in records.values():
         for record in sub_records:
-            if record.status is CallStatus.LIMITED:
+            if record.kind is CallKind.MODEL:
+                out.model_calls += 1
+                out.model_cost_usd += record.cost.usd
+                role = record.role or "unknown"
+                out.model_cost_by_role[role] = (
+                    out.model_cost_by_role.get(role, Decimal(0)) + record.cost.usd
+                )
+            elif record.status is CallStatus.LIMITED:
                 out.limit_refusals += 1
             elif record.status is CallStatus.UNROUTED:
                 out.unrouted_calls += 1
@@ -148,7 +173,7 @@ def reconcile(
                 by_visit[event.visit].append((index, event))
     for visit in sorted(visits):
         sub = phase_sub(run_id, visit)
-        recorded = records.get(sub, ())
+        recorded = [r for r in records.get(sub, ()) if r.kind is CallKind.TOOL]
         unmatched: Counter[str] = Counter(
             str(r.tool) for r in recorded if r.tool is not None and not r.job_status
         )

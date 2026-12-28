@@ -218,7 +218,8 @@ class GatewayLauncher:
 
 
 class GatewaySessions:
-    """Opens fake-gateway sessions; the endpoint's run comes from its ``/runs/<run>/`` path."""
+    """Opens fake-gateway sessions; the endpoint's run comes from its ``/runs/<run>/`` path,
+    and any other path is the shared endpoint."""
 
     def __init__(self, gateway: FakeGateway) -> None:
         self._gateway = gateway
@@ -230,7 +231,8 @@ class GatewaySessions:
     async def _open(self, endpoint: HttpUrl, token: SecretStr) -> AsyncIterator[ToolSession]:
         parts = (endpoint.path or "").strip("/").split("/")
         run = parts[1] if len(parts) >= 2 and parts[0] == "runs" else None
-        async with self._gateway.session(token, endpoint=run) as session:
+        # A URL that names no run is the shared endpoint (``/mcp``).
+        async with self._gateway.session(token, endpoint=run, shared=run is None) as session:
             yield session
 
 

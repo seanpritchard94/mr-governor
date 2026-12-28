@@ -31,16 +31,23 @@ from governor_core.policy.model import CATALOG_ROLE
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.call_log import CallKind, CallRecord, CallStatus
 from governor_core.ports.credentials import JWKS_MAX_AGE_SECONDS
+from governor_core.ports.launcher import ImageRef
 from governor_engine.api import build_app
 from governor_engine.settings import EngineSettings
 from governor_engine.wiring import Registries, wire
+from governor_example.tools import listing_server
 from governor_identity_local import LocalCredentialIssuer, RotationPolicy
+from governor_testkit.catalog import approve_kits, write_catalog
 from governor_testkit.credentials import FakeCredentialIssuer
 from governor_testkit.stores import FakeCallLog
 
 T0 = datetime(2026, 12, 27, 12, tzinfo=UTC)
 SUB = "run-1/phase-3"
 RESAMPLE = QualifiedTool.parse("ds-tools/resample")
+
+NOTES = ImageRef(repository="mr-governor/example", digest="sha256:" + "0" * 64)
+NOTES_CATALOG = approve_kits({"notes": (listing_server(), NOTES)}).catalog
+"""The example domain's catalog, approved from its server's offline listing."""
 
 
 class Clock:
@@ -309,14 +316,16 @@ def test_the_engine_finds_the_local_issuer_and_serves_its_jwks(tmp_path: Path) -
     assert type(issuer.instance).__name__ == "LocalCredentialIssuer" and not issuer.degraded
     assert type(call_log.instance).__name__ == "InMemoryCallLog"
 
+    operator_key = tmp_path / "operator" / "operator.key"
+    operator_key.parent.mkdir()
+    operator_key.write_text("operator-test-key\n")
     settings = EngineSettings.model_validate(
         {
             "domain": {"adapter": "example"},
             "worker_url": "https://worker.invalid",
             "public_url": "https://engine.invalid:8443/",
-            "images": {
-                "notes": {"repository": "mr-governor/example", "digest": "sha256:" + "0" * 64}
-            },
+            "tool_catalog": write_catalog(tmp_path / "catalog" / "catalog.json", NOTES_CATALOG),
+            "operator_key_file": str(operator_key),
             "credential_issuer": {
                 "adapter": "local",
                 "options": {"key_dir": str(tmp_path), "issuer": ISS},

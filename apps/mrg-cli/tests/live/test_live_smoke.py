@@ -26,6 +26,13 @@ calls come from the gateway and reconcile with the worker's events, every
 model call went through the gateway on the stack's model, and the mock
 provider saw none. (That the model is offered only its phase's tools is
 checked on every compose run against the mock, which records them.)
+
+From plan 6.4 guard-service asks Jev about each G1 item, in shadow mode,
+through the gateway's decisions listener (record 0028). Those calls are in
+the gateway's log too, under guard-service's own subject: the run's meter
+and model checks read the worker's calls only, and with TypeSafe's key in
+the stack the test checks that guard-service's classifier was answered by
+Jev through the gateway, and enforced nothing.
 """
 
 from __future__ import annotations
@@ -63,6 +70,9 @@ ENGINE = f"https://localhost:{os.environ.get('MRG_ENGINE_PORT', '8443')}"
 MOCK = f"http://127.0.0.1:{os.environ.get('MRG_MOCK_LLM_CONTROL_PORT', '18080')}"
 STACK = os.environ.get("MRG_STACK", "mrg")
 MODEL = os.environ.get("MRG_MODEL", "claude-haiku-5-5")
+DECISION_MODEL = "jev-1.16.0"
+DECISION_SUB = "guard-service/decisions"
+"""guard-service's classifier: its model and token subject (live.override.yaml)."""
 MAX_USD = Decimal(os.environ.get("MRG_LIVE_MAX_USD", "0.75"))
 RUN_TIMEOUT = float(os.environ.get("MRG_LIVE_TIMEOUT_SECONDS", "2400"))
 RUNTIME = os.environ.get("MRG_RUNTIME", "reference")
@@ -74,7 +84,12 @@ type Json = Any
 
 def _mrg(*argv: str) -> tuple[int, str]:
     out, err = io.StringIO(), io.StringIO()
-    settings = CliSettings(engine_url=ENGINE, ca_file=str(CA_FILE))
+    settings = CliSettings(
+        engine_url=ENGINE,
+        ca_file=str(CA_FILE),
+        # The stack's operator key, which init copies out: the run API answers no one else.
+        operator_key_file=str(ROOT / "infra" / "compose" / "operator" / STACK / "operator.key"),
+    )
     code = run(argv, out=out, err=err, settings=settings)
     return code, out.getvalue() + err.getvalue()
 
@@ -94,6 +109,9 @@ class Meter:
 
     since: str
     calls: list[Json] = field(default_factory=list)
+    """The worker's model calls: every logged call but guard-service's."""
+    decisions: list[Json] = field(default_factory=list)
+    """guard-service's calls to the decision model (plan 6.4)."""
 
     def read(self) -> None:
         done = subprocess.run(
@@ -111,7 +129,8 @@ class Meter:
                 continue
             if isinstance(entry, dict) and "gen_ai.usage.input_tokens" in entry:
                 calls.append(entry)
-        self.calls = calls
+        self.decisions = [c for c in calls if c.get("jwt_sub") == DECISION_SUB]
+        self.calls = [c for c in calls if c.get("jwt_sub") != DECISION_SUB]
 
     def usage(self) -> Usage:
         total = Usage()
@@ -162,22 +181,28 @@ def _watch(meter: Meter, run_id: str, stop: threading.Event, tripped: list[Decim
 # ----- checks ----------------------------------------------------------------------------
 
 
+PROVIDER_KEYS = ("ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "TYPESAFE_API_KEY")
+"""The provider keys only the gateway may hold (plan 3.3 adds OpenRouter's and TypeSafe's)."""
+
+
 def _check_no_key_outside_the_gateway() -> None:
-    assert "ANTHROPIC_API_KEY" not in os.environ, "the test process must not hold the key"
-    for service in ("agent-worker", "engine", "mock-llm"):
+    held = [name for name in PROVIDER_KEYS if name in os.environ]
+    assert not held, f"the test process must not hold {held}"
+    for service in ("agent-worker", "engine", "mock-llm", "guard-service"):
         env = json.loads(
             _docker("inspect", "--format", "{{json .Config.Env}}", f"{STACK}-{service}-1")
         )
         names = {item.partition("=")[0] for item in env}
-        assert "ANTHROPIC_API_KEY" not in names, service
+        assert not names & set(PROVIDER_KEYS), service
     gateway = json.loads(
         _docker("inspect", "--format", "{{json .Config.Env}}", f"{STACK}-agentgateway-1")
     )
     key = next(i.partition("=")[2] for i in gateway if i.startswith("ANTHROPIC_API_KEY="))
     assert key and key != "mock-provider-key", "the gateway holds no live key"
-    for service in ("agent-worker", "engine", "mock-llm"):
+    values = [i.partition("=")[2] for i in gateway if i.partition("=")[0] in PROVIDER_KEYS]
+    for service in ("agent-worker", "engine", "mock-llm", "guard-service"):
         env = _docker("inspect", "--format", "{{json .Config.Env}}", f"{STACK}-{service}-1")
-        assert key not in env, service
+        assert not any(value and value in env for value in values), service
 
 
 def _check_runtime() -> None:
@@ -206,29 +231,52 @@ def _reconciliation(entries: list[Json]) -> Json:
     return summary
 
 
-def _check_audit(entries: list[Json]) -> None:
+def _check_guard_classifier(meter: Meter) -> None:
+    """guard-service asked Jev through the decisions listener, and enforced nothing."""
+    gateway = json.loads(
+        _docker("inspect", "--format", "{{json .Config.Env}}", f"{STACK}-agentgateway-1")
+    )
+    if not any(i.startswith("TYPESAFE_API_KEY=") and i.partition("=")[2] for i in gateway):
+        print("LIVE NOTE no TypeSafe key in the stack: the classifier check is skipped")  # noqa: T201
+        return
+    assert meter.decisions, "guard-service made no decision call through the gateway"
+    models = {
+        c.get("gen_ai.request.model") or c.get("agw.ai.original_model") for c in meter.decisions
+    }
+    assert models == {DECISION_MODEL}, models
+    logs = subprocess.run(
+        ["docker", "logs", f"{STACK}-guard-service-1"], capture_output=True, text=True, timeout=120
+    )
+    text = logs.stdout + logs.stderr
+    # Shadow mode: a verdict the classifier gave is logged, never acted on.
+    assert not [
+        line for line in text.splitlines() if "guard injection at g1" in line and "acted" in line
+    ]
+    print("LIVE DECISIONS", json.dumps({"calls": len(meter.decisions)}))  # noqa: T201
+
+
+def _check_audit(entries: list[Json]) -> Json:
     gateway = [e for e in entries if e["kind"] == "gateway_call"]
     assert gateway and all(e["source"] == "gateway" for e in gateway)
     summary = _reconciliation(entries)
     assert (summary["omitted"], summary["invented"], summary["settled"]) == (0, 0, True), summary
+    # Plan 3.3: the model calls are in the audit from the gateway's record, priced there.
+    models = [e for e in gateway if e["call_kind"] == "model"]
+    assert models and all(e["model"] == MODEL for e in models if e["status"] == "ok")
+    assert summary["model_calls"] == len(models) > 0
+    assert Decimal(summary["model_cost_usd"]) > 0
+    return summary
 
 
-def _fetch_records(run_id: str, out: Path, timeout: float = 90.0) -> Path:
-    """The run's records tree, once its audit log is written.
-
-    The run's result is visible before the engine has written the audit log:
-    the audit first waits for the gateway's last access-log export (up to
-    15 s, ``GOVERNOR_AUDIT_SETTLE_SECONDS``). ``mrg results`` exits non-zero
-    for a run that did not succeed, but fetches its files anyway.
+def _fetch_records(run_id: str, out: Path) -> Path:
+    """The run's records tree. The run is finished only once its audit log is
+    written (record 0031), so one ``mrg results`` finds it. ``mrg results``
+    exits non-zero for a run that did not succeed, but fetches its files anyway.
     """
     records = out / run_id / "records"
-    deadline = time.monotonic() + timeout
-    while True:
-        _, text = _mrg("results", run_id, "--output", str(out))
-        if (records / "audit.jsonl").is_file():
-            return records
-        assert time.monotonic() < deadline, f"no audit log for {run_id}: {text[-2000:]}"
-        time.sleep(3)
+    _, text = _mrg("results", run_id, "--output", str(out))
+    assert (records / "audit.jsonl").is_file(), f"no audit log for {run_id}: {text[-2000:]}"
+    return records
 
 
 def _mock_calls() -> int:
@@ -421,6 +469,7 @@ def test_one_run_on_a_live_model(tmp_path: Path) -> None:
     assert summary["termination_reason"] not in (CANCELLED, FAILED), (summary, out)
     assert _mock_calls() == mock_before, "a model call reached the mock provider"
     _check_model_calls(meter)
+    _check_guard_classifier(meter)
     assert Decimal(report["cost_usd_from_gateway_usage"]) > 0
     # The gateway's own price agrees with the core's catalog, the only price list.
     gateway_cost = meter.gateway_cost_usd()

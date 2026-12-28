@@ -22,6 +22,7 @@ from governor_core.policy.names import QualifiedTool
 from governor_core.ports.call_log import CallKind, CallStatus
 from governor_gateway_agentgateway import (
     ACCESS_LOG_FIELDS,
+    LLM_LISTENERS,
     AccessLogDecodeError,
     call_record,
     decode_export,
@@ -175,7 +176,6 @@ def test_a_call_no_target_serves_is_unrouted_and_names_no_tool() -> None:
         INITIALIZE,
         MODEL,
         {**ALLOWED, "mcp_tool": "no-slash"},
-        {**RATE_LIMITED, "listener": "llm"},
         {key: value for key, value in RATE_LIMITED.items() if key != "jwt_sub"},
         {key: value for key, value in UNROUTED.items() if key != "jwt_jti"},
     ],
@@ -185,13 +185,90 @@ def test_a_call_no_target_serves_is_unrouted_and_names_no_tool() -> None:
         "initialize",
         "model",
         "unqualified",
-        "llm-rate-limited",
         "rate-limited-without-sub",
         "unrouted-without-jti",
     ],
 )
 def test_other_requests_are_not_calls(attrs: Mapping[str, str | int]) -> None:
     (entry,) = decode_export(_export(_record(0, attrs)))
+    assert call_record(entry) is None
+
+
+# The LLM listener's records (plan 3.3), with the attributes the deployed
+# configuration adds, as agentgateway v1.8.1 logged them when measured.
+LLM: dict[str, str | int] = {"listener": "llm", **TOKEN}
+MODEL_OK: dict[str, str | int] = {
+    **LLM,
+    "http.response.status_code": "200",
+    "llm_model": "claude-haiku-5-5",
+    "llm_input_tokens": 150_000,
+    "llm_cache_read_tokens": 40_000,
+    "llm_cache_write_tokens": 10_000,
+    "llm_output_tokens": 1000,
+    "llm_cost_usd": "0.0775",
+}
+
+
+def test_a_call_on_the_decisions_listener_is_a_model_record() -> None:
+    """Measured on v1.8.1 (plan 6.4): a request on the decisions listener is logged
+    with ``listener: decisions``."""
+    decision = {**MODEL_OK, "listener": "decisions", "llm_model": "jev-1.16.0"}
+    (entry,) = decode_export(_export(_record(0, decision)))
+    record = call_record(entry)
+    assert record is not None
+    assert (record.kind, record.model) == (CallKind.MODEL, "jev-1.16.0")
+
+
+def test_a_model_call_is_a_model_record_with_the_gateways_usage_and_cost() -> None:
+    (entry,) = decode_export(_export(_record(0, MODEL_OK)))
+    record = call_record(entry)
+    assert record is not None
+    assert (record.kind, record.status, record.model, record.role) == (
+        CallKind.MODEL,
+        CallStatus.OK,
+        "claude-haiku-5-5",
+        "r1",
+    )
+    assert str(record.cost.usd) == "0.0775"
+    usage = record.cost.usage
+    # llm.inputTokens counts the cache too; the core's buckets are disjoint.
+    assert (usage.input_tokens, usage.cache_read_tokens, usage.cache_write_tokens) == (
+        100_000,
+        40_000,
+        10_000,
+    )
+    assert usage.output_tokens == 1000
+
+
+@pytest.mark.parametrize(
+    ("attrs", "status"),
+    [
+        ({**LLM, "http.response.status_code": "403", "reason": "Authorization"}, CallStatus.DENIED),
+        ({**LLM, "http.response.status_code": "429", "reason": "RateLimit"}, CallStatus.LIMITED),
+        (
+            {**LLM, "http.response.status_code": "429", "llm_model": "claude-haiku-5-5"},
+            CallStatus.ERROR,
+        ),
+        (
+            {**LLM, "http.response.status_code": "503", "reason": "UpstreamFailure"},
+            CallStatus.ERROR,
+        ),
+    ],
+    ids=["models-claim", "model-call-limit", "provider-429", "upstream-down"],
+)
+def test_a_refused_or_failed_model_call_is_recorded_at_no_cost(
+    attrs: Mapping[str, str | int], status: CallStatus
+) -> None:
+    (entry,) = decode_export(_export(_record(0, attrs)))
+    record = call_record(entry)
+    assert record is not None
+    assert (record.kind, record.status) == (CallKind.MODEL, status)
+    assert record.cost.usd == 0
+    assert record.tool is None
+
+
+def test_an_llm_request_that_routed_no_model_and_succeeded_is_not_a_call() -> None:
+    (entry,) = decode_export(_export(_record(0, {**LLM, "http.response.status_code": "200"})))
     assert call_record(entry) is None
 
 
@@ -207,3 +284,10 @@ def test_a_body_that_is_not_an_export_is_refused() -> None:
 def test_the_deployed_config_adds_every_field_the_decoder_reads() -> None:
     config = yaml.safe_load((ROOT / "infra/agentgateway/config.yaml").read_text("utf-8"))
     assert config["frontendPolicies"]["accessLog"]["add"] == ACCESS_LOG_FIELDS
+
+
+def test_every_listener_serving_the_llm_routes_is_read_for_model_calls() -> None:
+    """The decisions listener (plan 6.4) serves the same routes as the worker's, so
+    guard-service's calls on it are model calls in the call log, not dropped."""
+    config = yaml.safe_load((ROOT / "infra/agentgateway/config.yaml").read_text("utf-8"))
+    assert set(config["llm"]["gateways"]) == LLM_LISTENERS

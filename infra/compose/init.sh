@@ -17,7 +17,9 @@
 #    to (MRG_GATEWAY_CONTROL_IP, plan 2.5) and the compiled policy of the
 #    stack's domain (MRG_DOMAIN, plan 2.3; infra/agentgateway/render-config.sh),
 #    and the LLM listener's upstream (MRG_LLM_UPSTREAM: mock, the default, or
-#    live for the live smoke test of plan 2.6).
+#    live for the live smoke test of plan 2.6), with the domain's compiled
+#    LLM policy and the cost catalog compiled from the core's model catalog
+#    (plan 3.3), which the gateway reloads when it changes.
 #    Registrations of an earlier stack are dropped with it;
 # 5. prepares the admin API's socket directory: the gateway's (65532), with
 #    the engine's group (10001) inherited by the socket (setgid), and nothing
@@ -32,7 +34,17 @@
 #    live provider's public certificate still verifies;
 # 8. prepares the engine's call-log volume (plan 2.4): the gateway's record
 #    of every tool call, which the engine keeps across restarts, owned by the
-#    engine's user and closed to everyone else.
+#    engine's user and closed to everyone else;
+# 9. prepares memory-service's store volume (memory-fs, plan 4.1), owned by
+#    its user and closed to everyone else. Memories persist across `up`s.
+# 10. prepares the decision-token volume (plan 6.4): the engine writes
+#    guard-service's token for the gateway's decisions listener there, and
+#    guard-service (the same user) reads it; closed to everyone else. Only
+#    the live stack (live.override.yaml) mounts it into either;
+# 11. makes the operator's key once per volume (record 0028), which the
+#    engine's GET /catalog/tools requires and the worker never holds, and
+#    copies it to infra/compose/operator/<stack>/ on the host for mrg-cli
+#    (MRG_OPERATOR_KEY_FILE). Remove the operator-key volume to rotate it.
 set -eu
 
 /seed/certs/generate.sh /certs /host-ca
@@ -54,6 +66,7 @@ ip=${MRG_GATEWAY_CONTROL_IP:?set it to the address of the gateway on the control
 case $ip in
   *[!0-9.]* | "") echo "init: MRG_GATEWAY_CONTROL_IP is not an IPv4 address: $ip" >&2; exit 1 ;;
 esac
+guard_ip=${MRG_GATEWAY_GUARD_IP:?set it to the address of the gateway on the guard network}
 domain=${MRG_DOMAIN:?set it to the domain the stack serves}
 case $domain in
   *[!a-z0-9-]* | "") echo "init: MRG_DOMAIN is not a domain name: $domain" >&2; exit 1 ;;
@@ -67,9 +80,12 @@ case $upstream in
 esac
 /seed/agentgateway/render-config.sh /seed/agentgateway/config.yaml \
   "/seed/agentgateway/policy/$domain/mcp-policies.yaml" "$ip" "$key" \
-  "/seed/agentgateway/models/$upstream.yaml" >/gateway/config.yaml
-chown 65532:65532 /gateway /gateway/config.yaml
-chmod 600 /gateway/config.yaml
+  "/seed/agentgateway/models/$upstream.yaml" \
+  "/seed/agentgateway/policy/$domain/llm-policies.yaml" "$guard_ip" >/gateway/config.yaml
+# In place too: the gateway watches the cost catalog file.
+cat /seed/agentgateway/policy/model-catalog.json >/gateway/model-catalog.json
+chown 65532:65532 /gateway /gateway/config.yaml /gateway/model-catalog.json
+chmod 600 /gateway/config.yaml /gateway/model-catalog.json
 
 mkdir -p /gateway-admin
 chown 65532:10001 /gateway-admin
@@ -84,12 +100,28 @@ chmod 440 /gateway-admin/access-log.key
 mkdir -p /engine-keys
 chown 10001:10001 /engine-keys
 chmod 700 /engine-keys
+mkdir -p /memory
+chown 10001:10001 /memory
+chmod 700 /memory
 
 # The engine's call log (plan 2.4): the gateway's record of every tool call,
 # the engine's alone.
 mkdir -p /call-log
 chown 10001:10001 /call-log
 chmod 700 /call-log
+# guard-service's token for the decisions listener (plan 6.4).
+mkdir -p /decision-token
+chown 10001:10001 /decision-token
+chmod 700 /decision-token
+# The operator's key (record 0028): once per volume, like the access-log
+# key, since the engine reads it at start.
+[ -s /operator-key/operator.key ] || openssl rand -hex 32 >/operator-key/operator.key
+chown 10001:10001 /operator-key /operator-key/operator.key
+chmod 700 /operator-key
+chmod 400 /operator-key/operator.key
+cp /operator-key/operator.key /host-operator/operator.key
+# Readable on the host, which no container but init reaches.
+chmod 644 /host-operator/operator.key
 mkdir -p /certs/gateway-trust
 cat /etc/ssl/certs/ca-certificates.crt /certs/ca/ca.crt >/certs/gateway-trust/bundle.pem
 chmod 644 /certs/gateway-trust/bundle.pem

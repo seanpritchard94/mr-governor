@@ -104,7 +104,7 @@ from governor_data_science.pack.results import REFUSAL_STACK_ON_RESAMPLED
 from governor_data_science.pack.tools import TARGET
 from governor_ds_tools.registry import TOOLS as DS_TOOLS
 from governor_ds_tools.registry import DsTool
-from governor_ds_tools.server import build_server, load
+from governor_ds_tools.server import build_server, listing_server, load
 from governor_ds_tools.settings import LaunchOptions, LaunchSettings
 from governor_engine.dispatcher import HttpPhaseDispatcher
 from governor_engine.records import AUDIT_ENTRY, AuditRecorder
@@ -119,6 +119,7 @@ from governor_runtime.jobs import JobPolling
 from governor_runtime.mcp_session import open_mcp_session
 from governor_runtime.runtime import ReferenceRuntime
 from governor_runtime_pydantic_ai import PydanticAIRuntime, client_models
+from governor_testkit.catalog import approve_kits
 from governor_testkit.credentials import FakeCredentialIssuer
 from governor_testkit.engine import GatewayLauncher, GatewaySessions
 from governor_testkit.gateway import FakeGateway, JobProtocol
@@ -500,7 +501,8 @@ class World:
             pricing=SCENARIO_CATALOG,
             monitor=InMemoryMonitor(),
             bus=bus,
-            images={TARGET: IMAGE},
+            # Approved from the image's offline listing, as mrg catalog approve does.
+            catalog=approve_kits({TARGET: (listing_server(), IMAGE)}),
             default_models={"standard": MODEL},
         )
         manager = RunManager(engine, bus, recorder, self.store)
@@ -1198,6 +1200,12 @@ def _through_compose(name: str, run_id: str, tmp_path: Path) -> RunResult:
     assert_run(scenario, result, records)
     state = _mock("GET", "/_mock/state")
     assert state["remaining"] == 0, f"[{name}] the mock has turns left: {state['remaining']}"
+    # Any model call came over the wire the worker was configured for (Makefile
+    # MRG_WIRE, plan 3.1). A run that fails preflight makes none.
+    wire = {"anthropic": "anthropic-messages", "openai": "openai-chat"}[
+        os.environ.get("MRG_WIRE", "anthropic")
+    ]
+    assert {c["protocol"] for c in state["calls"]} <= {wire}, name
     return result
 
 
@@ -1213,7 +1221,13 @@ def _mock(method: str, path: str, body: bytes | None = None) -> Any:
 def _mrg(*argv: str) -> tuple[int, str]:
     root = Path(__file__).parents[4]
     engine = f"https://localhost:{os.environ.get('MRG_ENGINE_PORT', '8443')}"
-    settings = CliSettings(engine_url=engine, ca_file=str(root / "infra/certs/out/ca.crt"))
+    stack = os.environ.get("MRG_STACK", "mrg")
+    settings = CliSettings(
+        engine_url=engine,
+        ca_file=str(root / "infra/certs/out/ca.crt"),
+        # The run API answers only the operator's key, which init copies out (record 0030).
+        operator_key_file=str(root / "infra/compose/operator" / stack / "operator.key"),
+    )
     out, err = io.StringIO(), io.StringIO()
     code = mrg(argv, out=out, err=err, settings=settings)
     return code, out.getvalue() + err.getvalue()

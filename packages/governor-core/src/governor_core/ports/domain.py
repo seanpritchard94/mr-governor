@@ -7,6 +7,10 @@ list, the prompts and the progress signal. Phase 1 adds the rest (context
 providers, memory policy, output guard and outcome builder), so this protocol
 is **not** frozen yet.
 
+5.3 adds :meth:`DomainPack.questions`: the domain's own decision-model
+questions, as a catalog named ``<domain>.<question>``
+(``governor_core.questions``). A caller merges it with the core's catalog.
+
 ``phase_gates`` returns new gate instances on every call: domain gates may
 keep state across one visit (a scorecard, a baseline shape), so a worker calls
 it once per visit and never shares the gates between visits.
@@ -25,6 +29,7 @@ from governor_core.hooks import PhaseGate
 from governor_core.lifecycle.loader import GoalToolLists
 from governor_core.lifecycle.schema import LifecycleSchema
 from governor_core.policy.catalog import ToolCatalog
+from governor_core.questions import QuestionCatalog
 from governor_core.registry import Port
 from governor_core.telemetry import NoOutcomeTelemetry, OutcomeTelemetry
 
@@ -60,6 +65,10 @@ class DomainPack(Protocol):
         """The run-span attributes mapped from the domain's outcome (plan 1.6)."""
         ...
 
+    def questions(self) -> QuestionCatalog:
+        """The domain's decision-model questions, each named ``<domain>.<question>`` (plan 5.3)."""
+        ...
+
 
 class StubDomainPack:
     """A domain pack assembled from given parts. ``phase_gates`` returns copies of the given gates."""
@@ -73,6 +82,7 @@ class StubDomainPack:
         goal_tools: GoalToolLists | None = None,
         profile: EngineProfile | None = None,
         telemetry: OutcomeTelemetry | None = None,
+        questions: QuestionCatalog | None = None,
     ) -> None:
         self._schema = schema
         self._policy = policy or NullEnginePolicy()
@@ -80,6 +90,7 @@ class StubDomainPack:
         self._goal_tools = goal_tools or {}
         self._profile = profile or EngineProfile(tool_catalog=ToolCatalog(tools=()))
         self._telemetry = telemetry or NoOutcomeTelemetry()
+        self._questions = questions or QuestionCatalog()
 
     @property
     def name(self) -> str:
@@ -102,6 +113,9 @@ class StubDomainPack:
 
     def outcome_telemetry(self) -> OutcomeTelemetry:
         return self._telemetry
+
+    def questions(self) -> QuestionCatalog:
+        return self._questions
 
 
 DOMAIN_PORT = Port[DomainPack](name="domain", fail_mode=FailMode.CLOSED)

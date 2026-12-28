@@ -1,0 +1,50 @@
+"""memory-service's settings, read once by its composition root (``GOVERNOR_`` variables)."""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt
+
+from governor_core.config import AdapterSelection, GovernorSettings
+
+__all__ = ["MemoryServiceSettings", "TlsSettings", "TokenSettings"]
+
+
+class TlsSettings(BaseModel):
+    """The service's certificate (from the compose stack's development CA, plan 1.7)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    certfile: str = Field(min_length=1)
+    keyfile: str = Field(min_length=1)
+
+
+class TokenSettings(BaseModel):
+    """How forwarded tokens are verified: the engine's JWKS and the claims it signs.
+
+    ``audience`` is the MCP gateway's: the token was minted for the gateway,
+    which forwards it unchanged (decision record 0001, token forwarding).
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    jwks_url: str = Field(pattern=r"^https://")
+    issuer: str = Field(min_length=1)
+    audience: str = Field(default="mcp-gateway", min_length=1)
+    ca_file: str | None = Field(default=None, min_length=1)
+    """The CA bundle that verifies the engine; the system store if unset."""
+
+
+class MemoryServiceSettings(GovernorSettings):
+    """``store`` is the ``MemoryStore`` (``governor.memory``, the filesystem store in
+    compose); ``guard`` redacts every write (``governor.guard``, Presidio). The
+    guard fails closed, so the service does not start without it."""
+
+    store: AdapterSelection
+    guard: AdapterSelection = AdapterSelection(adapter="presidio")
+    tokens: TokenSettings
+    host: str = "0.0.0.0"  # a container listens on all interfaces
+    port: PositiveInt = 8443
+    mcp_path: str = Field(default="/mcp", pattern=r"^/[A-Za-z0-9/_-]*$")
+    tls: TlsSettings | None = None
+    """Serve HTTPS with this certificate. Without it the service serves plain HTTP,
+    for tests only: every hop in compose is HTTPS."""

@@ -303,7 +303,7 @@ def _no_session(spec: PhaseSpec) -> AbstractAsyncContextManager[ToolSession]:
 
 
 def _declaring(capabilities: frozenset[RuntimeCapability]) -> VisitWiring:
-    def build(open_session: object, bus: EventBus, success: str) -> AgentRuntime:
+    def build(open_session: object, bus: EventBus, success: str, caller: object) -> AgentRuntime:
         return StubAgentRuntime(PhaseOutcome(trigger=success), capabilities=capabilities)
 
     return VisitWiring(build, _domain(), open_session=_no_session)
