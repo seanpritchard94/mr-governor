@@ -8,6 +8,7 @@ for every name the service is reached by.
 
 from __future__ import annotations
 
+import os
 import shutil
 import socket
 import ssl
@@ -110,3 +111,17 @@ def test_a_missing_certificate_is_made_again_under_the_same_ca(tmp_path: Path) -
     assert "making the development CA" not in output
     assert (tmp_path / "ca" / "ca.crt").read_bytes() == ca
     _handshake(tmp_path, "engine", "engine")
+
+
+def test_a_certificate_whose_names_changed_is_made_again(tmp_path: Path) -> None:
+    _generate(tmp_path)
+    env = {
+        **os.environ,
+        "MRG_CERT_SERVICES": "engine|10001|DNS:engine,DNS:engine.mrg.internal",
+    }
+    args = ["sh", str(SCRIPT), str(tmp_path)]
+    output = subprocess.run(
+        args, check=True, capture_output=True, text=True, timeout=120, env=env
+    ).stdout
+    assert "making the certificate for engine" in output
+    _handshake(tmp_path, "engine", "engine.mrg.internal")

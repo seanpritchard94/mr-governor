@@ -68,7 +68,8 @@ for entry in $SERVICES; do
   mkdir -p "$dir"
   if [ -s "$dir/tls.crt" ] && [ -s "$dir/tls.key" ] \
     && openssl verify -CAfile "$CA_CRT" "$dir/tls.crt" >/dev/null 2>&1 \
-    && openssl x509 -checkend 86400 -noout -in "$dir/tls.crt" >/dev/null; then
+    && openssl x509 -checkend 86400 -noout -in "$dir/tls.crt" >/dev/null \
+    && [ "$(cat "$dir/sans" 2>/dev/null)" = "$sans" ]; then
     continue
   fi
   echo "certs: making the certificate for $name ($sans)"
@@ -93,6 +94,9 @@ EOF
   if [ "$(id -u)" = 0 ]; then
     chown "$owner:$owner" "$dir/tls.key"
   fi
+  # The names it was made for, so a changed service list makes it again.
+  printf '%s\n' "$sans" >"$dir/sans"
+  chmod 644 "$dir/sans"
   chmod 755 "$dir"
 done
 
