@@ -2,7 +2,8 @@
 
 ``DataSciencePack`` is the ``DomainPack`` for GOVERNOR's data-science
 workflow: the lifecycle (``lifecycle.yaml``), its prompts, the DS gates, the
-engine policy, the progress signal, the memory policy and the ds-tools catalog. Engines and
+engine policy, the progress signal, the memory policy, the ds-tools catalog
+and its decision-model questions (``questions.yaml``). Engines and
 workers load it through the ``governor.domain`` entry point ``data-science``.
 
 ds-tools, the MCP server, lives beside the pack in this project (plan 1.2);
@@ -23,6 +24,7 @@ from governor_core.hooks import PhaseGate
 from governor_core.lifecycle import GoalToolLists, LifecycleSchema, parse_lifecycle
 from governor_core.memory import with_memory
 from governor_core.memory_policy import MemoryPolicy
+from governor_core.questions import QuestionCatalog, parse_question_catalog
 from governor_core.registry import AdapterOptions, parse_options
 from governor_core.telemetry import OutcomeTelemetry
 from governor_data_science.pack.config import DsDomainConfig
@@ -68,6 +70,11 @@ def _schema() -> LifecycleSchema:
     return parse_lifecycle(_read("lifecycle.yaml"))
 
 
+@cache
+def _questions() -> QuestionCatalog:
+    return parse_question_catalog(_read("questions.yaml"), namespace=DOMAIN)
+
+
 def _prompt_names(schema: LifecycleSchema, config: DsDomainConfig) -> set[str]:
     names = {phase.prompt for phase in schema.phases}
     for goal in config.goals.values():
@@ -89,6 +96,8 @@ class DataSciencePack:
             goal_prompts={goal: dict(c.prompts) for goal, c in self._config.goals.items()},
             progress_signal=DsProgressSignal(),
         )
+        # Read now, so a broken or re-edited questions file fails at load.
+        self._questions = _questions()
 
     @property
     def name(self) -> str:
@@ -118,6 +127,9 @@ class DataSciencePack:
 
     def memory_policy(self) -> MemoryPolicy:
         return DsMemoryPolicy()
+    def questions(self) -> QuestionCatalog:
+        """GOVERNOR's ``transition-justified`` and ``directive-applied`` judges as questions."""
+        return self._questions
 
     def prompt(self, phase: str, goal: str | None = None) -> str:
         """The phase's prompt, or the goal's override for it (GOVERNOR's ``specialist_prompts``).

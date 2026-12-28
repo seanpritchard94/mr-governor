@@ -7,6 +7,10 @@ list, the prompts and the progress signal. 4.2 adds
 :meth:`DomainPack.memory_policy`. Later phases add the rest (output guard and
 the like), so this protocol is **not** frozen yet.
 
+5.3 adds :meth:`DomainPack.questions`: the domain's own decision-model
+questions, as a catalog named ``<domain>.<question>``
+(``governor_core.questions``). A caller merges it with the core's catalog.
+
 ``phase_gates`` returns new gate instances on every call: domain gates may
 keep state across one visit (a scorecard, a baseline shape), so a worker calls
 it once per visit and never shares the gates between visits.
@@ -26,6 +30,7 @@ from governor_core.lifecycle.loader import GoalToolLists
 from governor_core.lifecycle.schema import LifecycleSchema
 from governor_core.memory_policy import MemoryPolicy, NullMemoryPolicy
 from governor_core.policy.catalog import ToolCatalog
+from governor_core.questions import QuestionCatalog
 from governor_core.registry import Port
 from governor_core.telemetry import NoOutcomeTelemetry, OutcomeTelemetry
 
@@ -63,6 +68,8 @@ class DomainPack(Protocol):
 
     def memory_policy(self) -> MemoryPolicy:
         """What the domain remembers across runs and how it reads it back (plan 4.2)."""
+    def questions(self) -> QuestionCatalog:
+        """The domain's decision-model questions, each named ``<domain>.<question>`` (plan 5.3)."""
         ...
 
 
@@ -79,6 +86,7 @@ class StubDomainPack:
         profile: EngineProfile | None = None,
         telemetry: OutcomeTelemetry | None = None,
         memory: MemoryPolicy | None = None,
+        questions: QuestionCatalog | None = None,
     ) -> None:
         self._schema = schema
         self._policy = policy or NullEnginePolicy()
@@ -87,6 +95,7 @@ class StubDomainPack:
         self._profile = profile or EngineProfile(tool_catalog=ToolCatalog(tools=()))
         self._telemetry = telemetry or NoOutcomeTelemetry()
         self._memory = memory or NullMemoryPolicy()
+        self._questions = questions or QuestionCatalog()
 
     @property
     def name(self) -> str:
@@ -112,6 +121,8 @@ class StubDomainPack:
 
     def memory_policy(self) -> MemoryPolicy:
         return self._memory
+    def questions(self) -> QuestionCatalog:
+        return self._questions
 
 
 DOMAIN_PORT = Port[DomainPack](name="domain", fail_mode=FailMode.CLOSED)

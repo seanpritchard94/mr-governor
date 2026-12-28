@@ -33,6 +33,7 @@ from governor_core.policy.model import RoleKind
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.domain import DomainPack
 from governor_core.ports.runtime import PhaseOutcome
+from governor_core.questions import QuestionCatalog, core_question_catalog
 from governor_core.telemetry import OutcomeTelemetry
 
 __all__ = ["DomainPackContract"]
@@ -185,3 +186,12 @@ class DomainPackContract:
             assert policy.render(phase.id, (), scope) == ()
             sections = policy.render(phase.id, recalled, scope)
             check_rendered(sections, recalled)
+    def test_questions_are_the_domains_own(self, domain_pack: DomainPack) -> None:
+        """Every question is named ``<domain>.<question>`` and merges with the core's."""
+        catalog = domain_pack.questions()
+        assert isinstance(catalog, QuestionCatalog)
+        prefix = f"{domain_pack.name}."
+        assert all(name.startswith(prefix) for name in catalog.names()), catalog.names()
+        merged = core_question_catalog().merge(catalog)
+        for question in catalog.questions:
+            assert merged.resolve(question.ref) == question
