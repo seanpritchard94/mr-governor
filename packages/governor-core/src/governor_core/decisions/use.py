@@ -18,7 +18,7 @@ so a use with a missing or unfitting record stops the service at startup.
 
 A fail-closed chain that no source could answer raises
 ``DecisionFallbackExhaustedError``, as in 5.2, and so does a fail-closed use
-whose escalation source is down (a fail-open use takes
+that can block when its escalation source is down (any other use takes
 ``escalation.unresolved``). A ``DecisionRequestError`` propagates. All are the
 caller's to handle, and a guard blocks on either. When the chain fell back to
 the escalation source itself, its answer counts as the escalation's: it is
@@ -203,19 +203,11 @@ class DecisionUse:
             # The chain fell back to the escalation source itself (same name,
             # same model, checked by bind_policy): its answer is already the
             # escalation's, and asking again would only repeat it.
+            span.set_attributes(self._escalation_attributes(escalation, first, record))
             action = policy.action_for(first.outcome, escalated=True)
             return self._result(action, first, sourced.source, record, escalated=True)
         reading, escalation_record = await self._escalate(input, escalation)
-        span.set_attributes(
-            {
-                DecisionAttr.ESCALATION_MODEL: escalation.model,
-                DecisionAttr.ESCALATION_OUTCOME: reading.outcome.value,
-                **(
-                    {DecisionAttr.ESCALATION_RISK: reading.risk} if reading.risk is not None else {}
-                ),
-                **self._escalation_record_attributes(escalation_record),
-            }
-        )
+        span.set_attributes(self._escalation_attributes(escalation, reading, escalation_record))
         action = policy.action_for(reading.outcome, escalated=True)
         return self._result(action, reading, escalation.name, escalation_record, escalated=True)
 
@@ -228,9 +220,11 @@ class DecisionUse:
         except Exception as exc:
             if not falls_back(exc):
                 raise  # a request error, or a bug: not the escalation being down
-            if self._fail_mode is FailMode.CLOSED:
-                # A fail-closed use blocks when nothing can settle it, as the
-                # chain does when nothing answers at all.
+            if self._fail_mode is FailMode.CLOSED and self._bound.policy.can_block:
+                # A fail-closed use that can block blocks when nothing can
+                # settle it, as the chain does when nothing answers at all. A
+                # use that cannot block (advisory, shadow, flag-only) keeps
+                # its mode's promise and takes ``escalation.unresolved``.
                 raise DecisionFallbackExhaustedError([(escalation.name, exc)]) from exc
             return Reading(outcome=Outcome.UNAVAILABLE), record
         return self._read(answer, record), record
@@ -240,10 +234,18 @@ class DecisionUse:
         return read_answer(answer, self._bound.policy.adverse, thresholds)
 
     @staticmethod
-    def _escalation_record_attributes(record: CalibrationRecord | None) -> dict[str, JsonValue]:
+    def _escalation_attributes(
+        escalation: DecisionSource, reading: Reading, record: CalibrationRecord | None
+    ) -> dict[str, JsonValue]:
+        attributes: dict[str, JsonValue] = {
+            DecisionAttr.ESCALATION_MODEL: escalation.model,
+            DecisionAttr.ESCALATION_OUTCOME: reading.outcome.value,
+        }
+        if reading.risk is not None:
+            attributes[DecisionAttr.ESCALATION_RISK] = reading.risk
         if record is None:
-            return {}
-        return {
+            return attributes
+        return attributes | {
             DecisionAttr.ESCALATION_CALIBRATION: record.id,
             DecisionAttr.ESCALATION_CALIBRATION_STATUS: record.status.value,
             DecisionAttr.ESCALATION_THRESHOLD_LOWER: record.thresholds.lower,

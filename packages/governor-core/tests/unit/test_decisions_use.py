@@ -402,23 +402,57 @@ def test_a_judge_that_answered_by_fallback_is_not_asked_again() -> None:
     # The judge answers p 0.3 (risk 0.7), uncertain under its own band: that
     # answer is already the escalation's, so it settles as unresolved.
     escalation = _Failing(AssertionError("asked twice"))
+    monitor = _Monitor()
     result = _decide(
         _use(
             _Failing(DecisionUnavailableError("down")),
             judge=escalation,
             fallback_judge=_p(0.3),
+            monitor=monitor,
         )
     )
     assert escalation.calls == 0
     assert result.escalated
+    [span] = monitor.spans
+    assert span.attributes[DecisionAttr.ESCALATION_MODEL] == "claude-haiku-5-5"
+    assert span.attributes[DecisionAttr.ESCALATION_OUTCOME] == "uncertain"
+    assert span.attributes[DecisionAttr.ESCALATION_RISK] == pytest.approx(0.7)
     assert result.outcome is Outcome.UNCERTAIN
     assert result.action is Action.FLAG
 
 
-def test_a_fail_closed_use_raises_when_its_escalation_is_down() -> None:
-    down = _Failing(DecisionUnavailableError("down"))
+def test_a_fail_closed_use_that_can_block_raises_when_its_escalation_is_down() -> None:
+    calibrated = CalibrationCatalog(
+        records=(
+            _record("jev-1.16.0", 0.3, 0.6, **CALIBRATED),
+            _record("claude-haiku-5-5", 0.4, 0.8, **CALIBRATED),
+        )
+    )
+    use = DecisionUse(
+        _policy(mode=DecisionMode.ENFORCE),
+        sources=[DecisionSource(JEV.name, JEV.model, _p(0.5))],
+        fail_mode=FailMode.CLOSED,
+        questions=QUESTIONS,
+        calibration=calibrated,
+        escalation=DecisionSource(
+            JUDGE.name, JUDGE.model, _Failing(DecisionUnavailableError("down"))
+        ),
+    )
     with pytest.raises(DecisionFallbackExhaustedError):
-        _decide(_use(_p(0.5), judge=down, fail_mode=FailMode.CLOSED))
+        asyncio.run(use.decide(INPUT))
+
+
+def test_a_fail_closed_use_that_cannot_block_keeps_its_mode_when_escalation_is_down() -> None:
+    down = _Failing(DecisionUnavailableError("down"))
+    for mode, action in (
+        (DecisionMode.ADVISORY, Action.FLAG),
+        (DecisionMode.SHADOW, Action.PROCEED),
+    ):
+        result = _decide(
+            _use(_p(0.5), judge=down, fail_mode=FailMode.CLOSED, policy=_policy(mode=mode))
+        )
+        assert result.outcome is Outcome.UNAVAILABLE
+        assert result.action is action
 
 
 def test_refusal_and_fail_open_take_their_own_actions() -> None:
