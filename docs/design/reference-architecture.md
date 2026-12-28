@@ -319,7 +319,7 @@ There are three kinds of state. Only the third one is new:
 **memory-service** is its own container. It is an MCP server behind the gateway, with a stable tool contract that mr-governor defines:
 
 - `recall_memory(query, kinds?, k?)` returns relevant items. Most agent roles get it.
-- `remember(content, kind, evidence, idempotency_key, source_hash?)` stores an item. Only the engine role holds it, because writes are riskier than reads, so every write goes through the engine's distillation and outbox. The idempotency key is the outbox's (`run_id/phase/seq`), and memory-service accepts only keys under the token's own run (decision record 0017).
+- `remember(content, kind, evidence, idempotency_key, source_hash?)` stores an item. Only the engine role holds it, because writes are riskier than reads, so every write goes through the engine's distillation and outbox. The idempotency key is the outbox's (`run_id/phase/seq`), and memory-service accepts only keys under the token's own run (decision record 0018).
 
 Inside the service, a `MemoryStore` strategy talks to the backing store: filesystem first, then Mem0, then Zep/Graphiti. A `CompositeMemoryStore` dual-writes during migration. The service validates the forwarded phase token itself and takes the scope from the token's `mem_scope` claim, ignoring any scope the agent tries to pass. An agent can therefore only read memories in its own scope. For data science, the scope is the dataset's schema hash, as in GOVERNOR's `designs/cross-run-memory.md`:
 
@@ -336,7 +336,7 @@ Inside the service, a `MemoryStore` strategy talks to the backing store: filesys
 
 **Write path.** After each phase and each run, the engine distills facts (by way of the domain's `MemoryPolicy`) and writes them through a local outbox (SQLite on a volume). A background publisher retries with idempotency keys (`run_id/phase/seq`), so a memory outage never fails a run. The memory service writes to its backing store synchronously and returns an error when the store is unavailable, so the engine's outbox is the only queue and retry loop.
 
-**Domain policy.** The domain's `MemoryPolicy` decides what to distill, how to derive the memory scope and how recalled items render in a prompt. The core owns storage and timing, and the domain owns meaning.
+**Domain policy.** The domain's `MemoryPolicy` decides what to distill, how to derive the memory scope and how recalled items render in a prompt. The core owns storage and timing, and the domain owns meaning. The policy's methods are pure; the scope comes back from the engine policy's preflight on `Proceed.memory_scope`, because only preflight sees the run's inputs, and a run with no scope gets no memory (decision record 0019).
 
 **Safety.** Memories are untrusted input, because earlier model output produced them. On write (G5), deterministic rules (Presidio) redact personal data, and then a classifier screens the item for poisoning. On read they are screened as part of the LLM request (G1), and prompts present them as data, never as instructions. After G5, the service triages each write with a decision-model question (is it durable and specific), as described in section 7.3.
 

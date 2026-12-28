@@ -46,9 +46,7 @@ Every outcome is a tool result: an error result carries a ``refusal_code``.
 
 from __future__ import annotations
 
-import json
 import logging
-import re
 from collections.abc import Mapping
 from enum import StrEnum
 from typing import Any
@@ -57,8 +55,16 @@ import mcp_types as types
 from pydantic import Field, ValidationError
 
 from governor_core.decisions import DecisionResult
-from governor_core.engine.tokens import engine_subject
-from governor_core.memory import RECALL_MEMORY, REMEMBER
+from governor_core.engine.tokens import engine_sub
+from governor_core.memory import (
+    MAX_EVIDENCE_BYTES,
+    MAX_MEMORY_CONTENT,
+    MEMORY_KIND_PATTERN,
+    RECALL_MEMORY,
+    REMEMBER,
+    SOURCE_HASH_PATTERN,
+    check_evidence,
+)
 from governor_core.ports.decisions import DecisionInput
 from governor_core.ports.guard import Allow, Block, Guard, GuardInput, GuardPoint, Redact
 from governor_core.ports.memory import (
@@ -94,9 +100,6 @@ __all__ = [
 
 RECALL_TOOL = RECALL_MEMORY.tool
 REMEMBER_TOOL = REMEMBER.tool
-MAX_EVIDENCE_BYTES = 16_384
-"""The largest evidence object a write may carry, as JSON."""
-
 REMEMBER_SPAN = "memory.remember"
 """The span around each write; triage's ``decision.memory-triage`` span nests in it."""
 
@@ -116,8 +119,6 @@ class MemoryAttr(StrEnum):
 
 
 _log = logging.getLogger(__name__)
-
-_EVIDENCE_KEY = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 
 
 class MemoryRefusal(StrEnum):
@@ -147,9 +148,11 @@ class RecallParams(ToolParams):
 
 
 class RememberParams(ToolParams):
-    content: str = Field(min_length=1, max_length=4000, description="The fact to keep.")
+    content: str = Field(
+        min_length=1, max_length=MAX_MEMORY_CONTENT, description="The fact to keep."
+    )
     kind: str = Field(
-        pattern=r"^[a-z][a-z0-9_.-]{0,63}$", description="What sort of fact (lesson, warning)."
+        pattern=MEMORY_KIND_PATTERN, description="What sort of fact (lesson, warning)."
     )
     evidence: JsonObject = Field(
         default_factory=dict,
@@ -161,7 +164,7 @@ class RememberParams(ToolParams):
     )
     source_hash: str | None = Field(
         default=None,
-        pattern=r"^[A-Za-z0-9:_-]{1,128}$",
+        pattern=SOURCE_HASH_PATTERN,
         description="The content hash of the dataset the fact came from.",
     )
 
@@ -294,7 +297,7 @@ class MemoryTools:
     async def _remember(
         self, claims: MemoryClaims, scope: str, params: RememberParams
     ) -> ToolOutput:
-        if claims.sub != engine_subject(claims.run_id):
+        if claims.sub != engine_sub(claims.run_id):
             raise _Refused("Only the engine may write memories.", MemoryRefusal.FORBIDDEN)
         if not params.idempotency_key.startswith(f"{claims.run_id}/"):
             raise _Refused(
@@ -381,26 +384,10 @@ class MemoryTools:
 
     @staticmethod
     def _check_evidence(evidence: JsonObject) -> None:
-        if len(json.dumps(evidence)) > MAX_EVIDENCE_BYTES:
-            raise _Refused(
-                f"The evidence is larger than {MAX_EVIDENCE_BYTES} bytes as JSON.",
-                MemoryRefusal.INVALID_PARAMS,
-            )
-
-        def walk(value: JsonValue) -> None:
-            if isinstance(value, dict):
-                for name, inner in value.items():
-                    if not _EVIDENCE_KEY.fullmatch(name):
-                        raise _Refused(
-                            f"Evidence key {name[:40]!r} is not a short identifier.",
-                            MemoryRefusal.INVALID_PARAMS,
-                        )
-                    walk(inner)
-            elif isinstance(value, list):
-                for inner in value:
-                    walk(inner)
-
-        walk(evidence)
+        try:
+            check_evidence(evidence)
+        except ValueError as exc:
+            raise _Refused(f"Invalid evidence: {exc}.", MemoryRefusal.INVALID_PARAMS) from exc
 
     async def _redact(self, text: str, sub: str) -> tuple[str, int]:
         """``text`` as the guard lets it be stored, and 1 if it changed it."""

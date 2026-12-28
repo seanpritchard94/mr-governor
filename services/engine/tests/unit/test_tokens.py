@@ -373,6 +373,58 @@ def test_expired_tokens_are_forgotten_without_any_refresh() -> None:
     assert len(world.tokens._minted) == 1  # the first visit's token is gone
 
 
+def _example_settings(tmp_path: Path, **extra: object) -> EngineSettings:
+    (tmp_path / "operator.key").write_text("operator-test-key\n")
+    return EngineSettings.model_validate(
+        {
+            "domain": {"adapter": "example"},
+            "worker_url": "https://worker.invalid",
+            "tool_catalog": write_catalog(tmp_path / "catalog.json", NOTES_CATALOG),
+            "operator_key_file": str(tmp_path / "operator.key"),
+            # G6 (plan 6.5): a domain needs its output guard; never called here.
+            "output_guard": {
+                "adapter": "guard-service",
+                "options": {"url": "https://guard-service.invalid:8443"},
+            },
+            **extra,
+        }
+    )
+
+
+def test_the_outbox_publisher_runs_for_the_apps_lifetime(tmp_path: Path) -> None:
+    """Plan 4.3: with an outbox file the engine delivers in the background while it serves."""
+    settings = _example_settings(
+        tmp_path,
+        outbox_path=str(tmp_path / "outbox.sqlite3"),
+        gateway_mcp_url="https://gateway.invalid:3443/mcp",
+    )
+    service = wire(settings, Resolver(), Registries())
+
+    async def scenario() -> list[str]:
+        async with service.app.router.lifespan_context(service.app):
+            await asyncio.sleep(0.05)
+            return [t.get_name() for t in asyncio.all_tasks()]
+
+    assert "memory-outbox" in asyncio.run(scenario())
+    assert (tmp_path / "outbox.sqlite3").exists()
+
+
+def test_an_outbox_without_the_gateways_shared_endpoint_is_refused(tmp_path: Path) -> None:
+    settings = _example_settings(tmp_path, outbox_path=str(tmp_path / "outbox.sqlite3"))
+    with pytest.raises(ConfigurationError, match="shared MCP endpoint"):
+        wire(settings, Resolver(), Registries())
+
+
+def test_an_outbox_that_cannot_be_opened_is_a_configuration_error(tmp_path: Path) -> None:
+    settings = _example_settings(
+        tmp_path,
+        outbox_path=str(tmp_path / "missing" / "outbox.sqlite3"),
+        gateway_mcp_url="https://gateway.invalid:3443/mcp",
+    )
+    with pytest.raises(ConfigurationError, match="memory outbox"):
+        wire(settings, Resolver(), Registries())
+
+
 def test_with_a_domain_the_engine_refuses_to_start_without_an_output_guard() -> None:
     """G6 (plan 6.5): every domain declares an output guard; a guard port has no off mode."""
     settings = EngineSettings.model_validate(

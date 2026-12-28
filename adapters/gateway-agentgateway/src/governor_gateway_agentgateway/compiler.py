@@ -8,8 +8,10 @@ policy. The file holds:
 
 - ``authorization``: the **run binding**. A token reaches only its own run's
   endpoint, ``/runs/<run_id>/mcp``, because the request path must be the one
-  its ``run_id`` claim names; only the ``catalog`` role may also use the
-  shared endpoint, ``/mcp``. The rule is static, so it binds every endpoint
+  its ``run_id`` claim names; only the ``catalog`` role and the domain's
+  engine roles may also use the shared endpoint, ``/mcp``, which serves only
+  the long-lived targets (memory-service, where the engine's outbox delivers
+  after a run's endpoint is gone, plan 4.3). The rule is static, so it binds every endpoint
   the launcher registers from the moment it exists, and a rule an endpoint
   adds can only narrow it (both must hold). Anything else, a missing
   ``run_id`` included, gets HTTP 403.
@@ -91,7 +93,7 @@ RUN_ENDPOINT_SUFFIX = "/mcp"
 """A run's endpoint is ``/runs/<run_id>/mcp``, as the launcher registers it (decision record 0001)."""
 
 SHARED_ENDPOINT = "/mcp"
-"""The endpoint of the long-lived targets, for the catalog token only (architecture 6.6)."""
+"""The endpoint of the long-lived targets: the catalog token (architecture 6.6) and engine roles (plan 4.3)."""
 
 NEVER_REFILL = "8760h"
 """A budget is per phase visit, and a visit's token lives minutes, so its bucket never refills."""
@@ -137,7 +139,7 @@ class AgentgatewayPolicyCompiler:
         if unknown:
             raise PolicyCompileError(f"budgets name roles the policy does not hold: {unknown}")
         policies: dict[str, Any] = {
-            "authorization": {"rules": [{"require": run_binding()}]},
+            "authorization": {"rules": [{"require": run_binding(_engine_roles(policy))}]},
             "mcpAuthorization": {"rules": self._tool_rules(policy)},
         }
         limits = self._budget_entries(budgets)
@@ -214,10 +216,19 @@ class AgentgatewayPolicyCompiler:
         ]
 
 
-def run_binding() -> str:
-    """The rule that keeps a token on its own run's endpoint."""
+def _engine_roles(policy: PolicyModel) -> list[str]:
+    return sorted(name for name, role in policy.roles.items() if role.kind is RoleKind.ENGINE)
+
+
+def run_binding(engine_roles: Iterable[str] = ()) -> str:
+    """The rule that keeps a token on its own run's endpoint.
+
+    The shared endpoint admits the ``catalog`` role and ``engine_roles``. An
+    engine token there still reaches only what its role allows, and only the
+    shared targets: the run binding is the path, and no run's tool server is
+    mounted on ``/mcp``.
+    """
     run_path = f"{cel.string(RUN_ENDPOINT_PREFIX)} + jwt.run_id + {cel.string(RUN_ENDPOINT_SUFFIX)}"
-    shared = (
-        f"jwt.role == {cel.string(CATALOG_ROLE)} && request.path == {cel.string(SHARED_ENDPOINT)}"
-    )
+    roles = cel.list_of(sorted({CATALOG_ROLE, *engine_roles}))
+    shared = f"jwt.role in {roles} && request.path == {cel.string(SHARED_ENDPOINT)}"
     return f"request.path == {run_path} || ({shared})"

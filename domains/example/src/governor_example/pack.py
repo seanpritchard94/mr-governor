@@ -2,8 +2,9 @@
 
 The reference :class:`~governor_core.ports.domain.DomainPack` for the
 contract suite (plan 1.10): a two-phase lifecycle, one MCP server of its own
-(``notes``), prompts, one gate, a progress signal, an engine policy and the
-run-span attributes of its outcome, and one decision-model question. It is also the core's fitness function (architecture 7.8): if the core must change
+(``notes``), prompts, one gate, a progress signal, an engine policy, a
+memory policy, the run-span attributes of its outcome, and one decision-model
+question. It is also the core's fitness function (architecture 7.8): if the core must change
 to support it, the core has a domain leak.
 """
 
@@ -26,6 +27,7 @@ from governor_core.questions import QuestionCatalog, parse_question_catalog
 from governor_core.registry import AdapterOptions, parse_options
 from governor_example.config import ExampleConfig, LaunchOptions
 from governor_example.gates import NoNotesGate
+from governor_example.memory import ExampleMemoryPolicy
 from governor_example.policy import ExampleEnginePolicy
 from governor_example.progress import DraftScoreSignal
 from governor_example.telemetry import ExampleOutcomeTelemetry
@@ -133,6 +135,9 @@ class ExamplePack:
 
     def outcome_telemetry(self) -> ExampleOutcomeTelemetry:
         return self._telemetry
+
+    def memory_policy(self) -> ExampleMemoryPolicy:
+        return ExampleMemoryPolicy()
 
     def questions(self) -> QuestionCatalog:
         return self._questions

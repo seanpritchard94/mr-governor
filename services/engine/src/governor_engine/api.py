@@ -140,8 +140,8 @@ def build_app(
     manager: RunManager | None,
     *,
     unavailable: str = "",
-    on_shutdown: Callable[[], Awaitable[None]] | None = None,
     on_startup: Callable[[], Awaitable[None]] | None = None,
+    on_shutdown: Callable[[], Awaitable[None]] | None = None,
     issuer: CredentialIssuer | None = None,
     tokens: VisitTokens | None = None,
     access_log: AccessLogReceiver | None = None,
@@ -150,6 +150,8 @@ def build_app(
 ) -> Starlette:
     """The API over ``manager``; ``None`` serves only health and answers 503 elsewhere.
 
+    ``on_startup`` runs as the app starts (the composition root starts the
+    memory outbox's publisher there), ``on_shutdown`` as it stops.
     ``issuer`` serves the JWKS, ``tokens`` the refresh endpoint and
     ``shared_tools`` the catalog listing; each answers 503 without one.
     Every route outside :data:`PUBLIC_ROUTES` needs ``operator_key`` as the
@@ -373,9 +375,9 @@ def build_app(
 
     @asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncIterator[None]:
-        if on_startup is not None:
-            await on_startup()
         try:
+            if on_startup is not None:
+                await on_startup()
             yield
         finally:
             if on_shutdown is not None:

@@ -51,7 +51,13 @@ engine as the worker reaches it, so phase specs can name the refresh
 endpoint; `GOVERNOR_TOKEN_TTL_SECONDS` (300) is a phase token's lifetime and
 `GOVERNOR_ENGINE_TOKEN_TTL_SECONDS` (12 hours) the engine token's. Tool sessions use MCP streamable HTTP
 (`governor-runtime`'s adapter; option `ca_file` for a private CA). `GOVERNOR_WORKER_URL` is the agent-worker's phase-run API and
-`GOVERNOR_GATEWAY_MCP_URL` the gateway's shared MCP endpoint.
+`GOVERNOR_GATEWAY_MCP_URL` the gateway's shared MCP endpoint (`/mcp`), where
+the engine primes each phase from memory-service and delivers memories.
+`GOVERNOR_OUTBOX_PATH` names the SQLite file of the memory outbox (plan 4.3,
+decision record 0024, engine priming): distilled facts wait there until a
+background publisher has delivered them, with backoff; without it the engine
+primes but writes no memories, and a file that cannot be opened stops the
+engine at start-up.
 `GOVERNOR_TOOL_CATALOG` names the pinned tool catalog that `mrg catalog
 approve` writes (plan 6.6): the launcher starts each tool server only from
 the image digest it approves, preflight fails a run whose listed tools differ

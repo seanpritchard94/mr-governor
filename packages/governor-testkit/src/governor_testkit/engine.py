@@ -229,7 +229,8 @@ class GatewaySessions:
 
     @asynccontextmanager
     async def _open(self, endpoint: HttpUrl, token: SecretStr) -> AsyncIterator[ToolSession]:
-        parts = (endpoint.path or "").strip("/").split("/")
+        path = (endpoint.path or "").rstrip("/")
+        parts = path.strip("/").split("/")
         run = parts[1] if len(parts) >= 2 and parts[0] == "runs" else None
         # A URL that names no run is the shared endpoint (``/mcp``).
         async with self._gateway.session(token, endpoint=run, shared=run is None) as session:

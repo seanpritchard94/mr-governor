@@ -170,6 +170,23 @@ mcp:
   # Tool names are <target>_<tool> even with one target, so adding a target
   # never renames tools (decision record 0001).
   prefixMode: always
+  # The shared endpoint, /mcp: the long-lived targets, for the catalog token
+  # and the engine's roles only (the compiled run binding). memory-service is
+  # here, and only here, so the engine primes and its outbox delivers
+  # whether or not a run's endpoint still exists, and a memory outage never
+  # fails a run's endpoint (plan 4.3, record 0024). The caller's token, which
+  # jwtAuth has verified, is passed through to memory-service alone, which
+  # verifies it again and takes the memory scope from it (record 0018).
+  targets:
+  - name: memory
+    mcp:
+      host: https://memory-service:8443/mcp
+    policies:
+      backendTLS:
+        root: /certs/ca/ca.crt
+        hostname: memory-service
+      backendAuth:
+        passthrough: {}
   policies:
     # Every request needs a token the engine signed. The engine serves its
     # JWKS with a short max-age, and publishes a new key before it signs with

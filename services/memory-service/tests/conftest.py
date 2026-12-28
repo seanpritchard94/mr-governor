@@ -18,7 +18,7 @@ import httpx2
 import pytest
 
 from governor_core.budget import utc_now
-from governor_core.engine.tokens import ENGINE_AUDIENCE, PHASE_AUDIENCE, engine_subject
+from governor_core.engine.tokens import ENGINE_AUDIENCE, PHASE_AUDIENCE, engine_sub
 from governor_core.ports.credentials import TokenRequest
 from governor_identity_local import LocalCredentialIssuer, RotationPolicy
 from governor_memory_service.auth import JwksVerifier
@@ -58,7 +58,7 @@ class Tokens:
     ) -> str:
         request = TokenRequest(
             run_id=run_id,
-            sub=sub if sub is not None else engine_subject(run_id),
+            sub=sub if sub is not None else engine_sub(run_id),
             role=role,
             mem_scope=mem_scope,
             audience=audience,

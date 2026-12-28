@@ -26,6 +26,7 @@ import httpx2
 import jwt
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
+from governor_core.memory import MAX_MEM_SCOPE
 from governor_core.ports.credentials import JWKS_MAX_AGE_SECONDS
 from governor_core.types.ids import RunId
 
@@ -45,7 +46,7 @@ _MAX_AGE = re.compile(r"max-age=(\d+)")
 _BEARER = re.compile(r"Bearer ([A-Za-z0-9._~+/=-]+)")
 
 type Clock = Callable[[], float]
-type MemScope = Annotated[str, StringConstraints(min_length=1, max_length=256)]
+type MemScope = Annotated[str, StringConstraints(min_length=1, max_length=MAX_MEM_SCOPE)]
 
 
 class TokenError(Exception):

@@ -117,6 +117,8 @@ class PhaseAttr:
     HAS_INBOUND_DIRECTIVE: Final = "governor.phase.has_inbound_directive"
     OPEN_FINDINGS: Final = "governor.phase.open_findings"
     PRIOR_ATTEMPTS: Final = "governor.phase.prior_attempts"
+    RECALLED_MEMORIES: Final = "governor.phase.recalled_memories"
+    """How many items engine priming recalled for the visit (plan 4.3)."""
     VISIT: Final = "governor.phase.visit"
 
     TRANSITION_TRIGGER: Final = "governor.phase.transition_trigger"
@@ -353,8 +355,12 @@ def phase_start_telemetry(
     directive_origin: str | None = None,
     open_findings: Sequence[OpenFinding] = (),
     prior_attempts: int = 0,
+    recalled_memories: Sequence[JsonValue] = (),
 ) -> SpanTelemetry:
     """The phase span's opening attributes and its input.
+
+    ``recalled_memories`` are the items engine priming recalled for the
+    visit (plan 4.3), recorded in the input so priming stays inspectable.
 
     The input is everything a judge needs about the visit's starting
     conditions, because evaluators read one span, not its children. GOVERNOR
@@ -373,6 +379,7 @@ def phase_start_telemetry(
         PhaseAttr.HAS_INBOUND_DIRECTIVE: directive is not None,
         PhaseAttr.OPEN_FINDINGS: len(open_findings),
         PhaseAttr.PRIOR_ATTEMPTS: prior_attempts,
+        PhaseAttr.RECALLED_MEMORIES: len(recalled_memories),
     }
     payload: JsonObject = {
         "phase": phase,
@@ -388,6 +395,8 @@ def phase_start_telemetry(
         ],
         "prior_attempts": prior_attempts,
     }
+    if recalled_memories:
+        payload["recalled_memories"] = list(recalled_memories)
     return SpanTelemetry(attributes, payload)
 
 

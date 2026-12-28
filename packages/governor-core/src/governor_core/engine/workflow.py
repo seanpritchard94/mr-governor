@@ -56,6 +56,8 @@ from governor_core.engine.checkpoints import (
     plan_start,
 )
 from governor_core.engine.dispatch import PhaseDispatcher
+from governor_core.engine.memory import EngineMemory, Priming
+from governor_core.engine.outbox import MemoryOutbox, MemoryPublisher, memory_seq_base
 from governor_core.engine.pricing import bind_models
 from governor_core.engine.profile import (
     CANCEL_JOBS,
@@ -126,6 +128,8 @@ from governor_core.events import (
     ToolCalled,
 )
 from governor_core.lifecycle.loader import EngineGrants, ResolvedLifecycle, resolve_lifecycle
+from governor_core.memory import MemoryScope, check_scope_domain
+from governor_core.memory_policy import PhaseMemoryContext, RunMemoryContext
 from governor_core.model_catalog import ModelCatalog
 from governor_core.output_guard import OutputGuardReport, OutputScreen
 from governor_core.policy.model import RoleKind
@@ -164,11 +168,6 @@ from governor_core.telemetry import (
     run_start_attributes,
 )
 from governor_core.telemetry import OpenFinding as FindingView
-
-if TYPE_CHECKING:
-    # Annotations only: ``ports.domain`` imports ``engine.profile``, which
-    # loads this package, so a runtime import here is circular.
-    from governor_core.ports.domain import DomainPack
 from governor_core.types.cost import Cost
 from governor_core.types.directives import BacktrackDirective
 from governor_core.types.json import JsonObject, JsonValue
@@ -280,6 +279,14 @@ class _RunState:
     """The pinned tool catalog, read at the start of the run."""
     goal: str | None = None
     fingerprint: str | None = None
+    memory_scope: MemoryScope | None = None
+    memory_seq: int = 0
+    """The ``seq`` of the run's next memory (its idempotency key's last part).
+
+    It starts at the attempt's start time in microseconds, so a run id
+    submitted again (a resume) never reuses an earlier attempt's keys, which
+    the outbox and memory-service would both take as already written.
+    """
     start: StartPoint | None = None
     others: dict[str, CheckpointIndex] = field(default_factory=dict)
     """Other runs' checkpoint indexes, read at the start and kept current by pruning."""
@@ -335,6 +342,10 @@ class WorkflowEngine:
         # refresh_url (the engine's refresh endpoint) until the visit ends.
         engine_token_ttl: timedelta = timedelta(hours=12),
         transition_check: TransitionCheck | None = None,
+        outbox: MemoryOutbox | None = None,
+        # The outbox's facts are delivered on gateway_mcp_url (the shared
+        # /mcp endpoint, which outlives each run's); without an outbox the
+        # engine still primes, but distills and writes nothing (plan 4.3).
         provenance: ProvenanceRegistrar | None = None,
         clock: Callable[[], datetime] = utc_now,
         sleep: Sleep = asyncio.sleep,
@@ -354,6 +365,10 @@ class WorkflowEngine:
                 f"the lifecycle must declare exactly one engine role, found {engine_roles}"
             )
         self._engine_role = engine_roles[0]
+        try:
+            check_scope_domain(domain.name)
+        except ValueError as exc:
+            raise ConfigurationError(str(exc)) from exc
         # The agent roles' tools; the engine role's are checked with the engine token.
         self._role_tools: frozenset[QualifiedTool] = frozenset().union(
             *(r.tools for r in self._resolved.policy.roles.values() if r.kind is RoleKind.AGENT)
@@ -397,6 +412,26 @@ class WorkflowEngine:
         self._sleep = sleep
         signal = self._profile.progress_signal
         self._stagnation = signal.stagnation if signal is not None else StagnationRule()
+        self._publisher: MemoryPublisher | None = None
+        if outbox is not None:
+            if gateway_mcp_url is None:
+                raise ConfigurationError(
+                    "the memory outbox delivers on the gateway's shared MCP endpoint; "
+                    "set a gateway MCP URL"
+                )
+            self._publisher = MemoryPublisher(
+                outbox, self._tokens, sessions, gateway_mcp_url, clock=clock, sleep=sleep
+            )
+        self._memory = EngineMemory(
+            policy=domain.memory_policy(),
+            domain=domain.name,
+            role=self._engine_role,
+            tokens=self._tokens,
+            sessions=sessions,
+            outbox=outbox,
+            publisher=self._publisher,
+            clock=clock,
+        )
 
     @property
     def lifecycle(self) -> ResolvedLifecycle:
@@ -406,6 +441,11 @@ class WorkflowEngine:
     def tokens(self) -> VisitTokens:
         """The engine's tokens; the refresh endpoint renews phase tokens through it."""
         return self._tokens
+
+    @property
+    def memory_publisher(self) -> MemoryPublisher | None:
+        """The outbox's publisher, which the service runs in the background; ``None`` without an outbox."""
+        return self._publisher
 
     async def list_shared_tools(self) -> tuple[ToolSpec, ...]:
         """Every tool the gateway's shared endpoint lists, for catalog approval (plan 6.6).
@@ -434,7 +474,8 @@ class WorkflowEngine:
         is cancelled on the worker and closed first.
         """
         cancel = cancel or asyncio.Event()
-        state = _RunState(request=request, started_at=self._clock())
+        started = self._clock()
+        state = _RunState(request=request, started_at=started, memory_seq=memory_seq_base(started))
         with self._monitor.span(
             RUN_SPAN_NAME, SpanKind.RUN, attributes=run_start_attributes(request.run_id)
         ) as span:
@@ -528,6 +569,7 @@ class WorkflowEngine:
                 state.detail = dict(preflight.detail)
                 return
             state.goal, state.fingerprint = preflight.goal, preflight.fingerprint
+            state.memory_scope = preflight.memory_scope
             await self._start(state, tools)
             try:
                 await self._visits(state, tools, endpoint, models, cancel)
@@ -546,6 +588,18 @@ class WorkflowEngine:
                                 tuple(state.tool_events),
                             )
                         ),
+                    )
+                    state.memory_seq = await self._memory.remember_run(
+                        RunMemoryContext(
+                            run_id=request.run_id,
+                            goal=state.goal,
+                            termination_reason=termination,
+                            history=tuple(state.history),
+                            domain_outcome=state.domain_outcome,
+                            tool_events=tuple(state.tool_events),
+                        ),
+                        state.memory_scope,
+                        state.memory_seq,
                     )
 
     def check_catalog(self, catalog: PinnedCatalog) -> None:
@@ -862,6 +916,17 @@ class WorkflowEngine:
                 PhaseStartContext(run_id, phase, visit, inbound, tuple(state.history), tools)
             ),
         )
+        # Priming recalls on the shared endpoint when there is one, as the
+        # outbox writes: memory-service is not a target of the run's own
+        # endpoint, so an outage of it cannot fail the run's tool calls (the
+        # gateway answers 500 for a whole endpoint when one target is down).
+        priming: Priming = await self._memory.prime(
+            run_id=run_id,
+            endpoint=self._gateway_mcp_url or endpoint,
+            phase=phase,
+            goal=state.goal,
+            scope=state.memory_scope,
+        )
         system: tuple[Section, ...] = (
             Section(
                 text=self._profile.prompt_text(
@@ -874,6 +939,8 @@ class WorkflowEngine:
             *finding_sections(state.findings),
             *attempt_sections(phase, state.attempts),
             *start.sections,
+            # Last, and framed as data: what earlier runs learned (plan 4.3).
+            *priming.sections,
         )
         sub = phase_sub(run_id, visit)
         role = self._resolved.phase_role(phase, state.goal)
@@ -902,6 +969,7 @@ class WorkflowEngine:
                 for f in state.findings
             ],
             prior_attempts=len(state.attempts),
+            recalled_memories=priming.span_view(),
         )
         with self._monitor.span(
             phase_span_name(phase), SpanKind.PHASE, attributes=opening.attributes
@@ -1002,6 +1070,22 @@ class WorkflowEngine:
                 cost=outcome.cost,
             )
         )
+        state.memory_seq = await self._memory.remember_phase(
+            PhaseMemoryContext(
+                run_id=run_id,
+                phase=phase,
+                visit=visit,
+                goal=state.goal,
+                outcome=outcome,
+                trigger=end.trigger,
+                directive=end.directive,
+                success_trigger=self._schema.success_trigger,
+                tool_events=tuple(events),
+                history=tuple(state.history),
+            ),
+            state.memory_scope,
+            state.memory_seq,
+        )
         return _Visit(record, frozenset(e.tool for e in events), score)
 
     async def _register_provenance(
@@ -1024,10 +1108,13 @@ class WorkflowEngine:
             _log.warning("Could not release provenance for %s", sub, exc_info=True)
 
     def _mem_scope(self, state: _RunState) -> str | None:
-        """The run's memory scope, ``<domain>:<fingerprint>``, once preflight found one."""
-        if state.fingerprint is None:
+        """The ``mem_scope`` claim, ``<domain>:<key>``, from the domain's memory scope (plan 4.2).
+
+        ``None`` (no memory for the run) when preflight returned no scope.
+        """
+        if state.memory_scope is None:
             return None
-        return f"{self._domain.name}:{state.fingerprint}"
+        return state.memory_scope.claim(self._domain.name)
 
     async def _dispatch(
         self,

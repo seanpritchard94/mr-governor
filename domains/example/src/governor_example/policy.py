@@ -3,7 +3,8 @@
 - ``preflight`` inspects the subject through the engine-only ``inspect``
   tool, halts with ``no_facts`` when there is nothing to write about, and
   otherwise seeds the run's target score and returns the subject's
-  fingerprint, which selects a checkpoint on resume.
+  fingerprint, which selects a checkpoint on resume, and the memory scope
+  (:func:`governor_example.memory.memory_scope`).
 - ``on_phase_start`` adds the target score as an instruction and the topic
   as quoted tool output (the topic comes from the run's inputs through a
   tool result, so it keeps that source).
@@ -44,6 +45,7 @@ from governor_core.types.json import JsonObject
 from governor_core.types.messages import Section, Source
 from governor_example.config import ExampleConfig
 from governor_example.gates import BACKTRACK_TRIGGER
+from governor_example.memory import memory_scope
 from governor_example.progress import draft_scores
 from governor_example.tools import ADD_NOTE, INSPECT, REPORT, SEED
 
@@ -109,7 +111,10 @@ class ExampleEnginePolicy:
         if inspected.facts == 0:
             return Halt(reason=NO_FACTS, detail={"topic": inspected.topic})
         await _call(context.tools, SEED, _Seeded, {"target_score": self._config.target_score})
-        return Proceed(fingerprint=inspected.fingerprint)
+        return Proceed(
+            fingerprint=inspected.fingerprint,
+            memory_scope=memory_scope(inspected.topic, inspected.fingerprint),
+        )
 
     async def on_phase_start(self, context: PhaseStartContext) -> PhaseStartResult:
         inspected = await _call(context.tools, INSPECT, _Inspected)

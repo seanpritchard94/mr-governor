@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import ssl
 from collections.abc import Awaitable, Callable
@@ -35,6 +36,7 @@ from governor_core.engine import (
     WorkflowEngine,
     advisory_policy,
 )
+from governor_core.engine.outbox import OutboxError
 from governor_core.errors import ConfigurationError
 from governor_core.events import EventBus
 from governor_core.fail_mode import FailMode
@@ -77,6 +79,7 @@ from governor_engine.api import AccessLogReceiver, build_app
 from governor_engine.catalog import FilePinnedCatalog
 from governor_engine.decision_tokens import DecisionTokenWriter
 from governor_engine.dispatcher import HttpPhaseDispatcher
+from governor_engine.outbox import SqliteOutbox
 from governor_engine.provenance import HttpProvenanceRegistrar
 from governor_engine.records import AuditRecorder
 from governor_engine.runs import RunManager
@@ -354,6 +357,16 @@ def read_key(path: str, what: str) -> SecretStr:
     return SecretStr(key)
 
 
+def _outbox(settings: EngineSettings) -> SqliteOutbox | None:
+    """The memory outbox the settings name (plan 4.3); a file it cannot open stops the engine."""
+    if settings.outbox_path is None:
+        return None
+    try:
+        return SqliteOutbox(settings.outbox_path)
+    except OutboxError as exc:
+        raise ConfigurationError(f"cannot open the memory outbox: {exc}") from exc
+
+
 def wire(
     settings: EngineSettings, adapters: Resolver, registries: Registries | None = None
 ) -> EngineService:
@@ -408,6 +421,7 @@ def wire(
     client = httpx2.AsyncClient(
         base_url=str(settings.worker_url).rstrip("/"), verify=_ssl_context(settings)
     )
+    outbox = _outbox(settings)
     guard_client = (
         httpx2.AsyncClient(
             base_url=str(settings.guard_service_url).rstrip("/"),
@@ -436,6 +450,7 @@ def wire(
         max_iterations=settings.max_iterations,
         token_ttl=timedelta(seconds=settings.token_ttl_seconds),
         engine_token_ttl=timedelta(seconds=settings.engine_token_ttl_seconds),
+        outbox=outbox,
         transition_check=transition_check,
         provenance=HttpProvenanceRegistrar(guard_client) if guard_client is not None else None,
         output_guard=output_guard,
@@ -444,6 +459,8 @@ def wire(
     # domain, stops the engine at start rather than failing every run.
     engine.check_catalog(catalog.read())
     manager = RunManager(engine, bus, recorder, run_store)
+    publisher = engine.memory_publisher
+    background: list[asyncio.Task[None]] = []
     writer = (
         DecisionTokenWriter(issuer, settings.decision_tokens)
         if settings.decision_tokens is not None
@@ -454,11 +471,17 @@ def wire(
     async def startup() -> None:
         if writer is not None:
             stops.append(writer.start())
+        if publisher is not None:
+            # Delivers what an earlier engine left in the outbox, then new facts.
+            background.append(asyncio.create_task(publisher.run(), name="memory-outbox"))
 
     async def shutdown() -> None:
         for stop in stops:
             await stop()
         try:
+            for task in background:
+                task.cancel()
+            await asyncio.gather(*background, return_exceptions=True)
             await client.aclose()
             if guard_client is not None:
                 await guard_client.aclose()

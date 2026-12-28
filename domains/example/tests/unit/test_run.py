@@ -49,8 +49,16 @@ from governor_core.ports.runtime import PhaseSpec
 from governor_core.ports.tools import ToolSession
 from governor_core.types.json import JsonObject
 from governor_example.config import LaunchOptions
+from governor_example.memory import memory_scope
 from governor_example.pack import ExamplePack
-from governor_example.tools import ADD_NOTE, TARGET, TARGET_SCORE_KEY, build_server, listing_server
+from governor_example.tools import (
+    ADD_NOTE,
+    TARGET,
+    TARGET_SCORE_KEY,
+    build_server,
+    fingerprint,
+    listing_server,
+)
 from governor_llm_anthropic.client import AnthropicMessagesClient
 from governor_mcp_kit.run_files import RunFiles
 from governor_mcp_kit.server import KitServer
@@ -269,6 +277,15 @@ def test_the_engine_seeds_the_run_and_prompts_with_the_profile(world: World) -> 
     assert keys["target_score"].source == "instruction"
     assert keys["topic"].source == "tool_result"
     assert keys["topic"].text == "Tides"
+
+
+def test_phase_tokens_carry_the_memory_policys_scope(world: World) -> None:
+    """Plan 4.2 on the real path: preflight's scope reaches every phase token's ``mem_scope``."""
+    world.run([*collect(0, 1), *write(FULL_DRAFT)])
+
+    expected = memory_scope("Tides", fingerprint(OPTIONS)).claim("example")
+    claims = [world.issuer.claims(spec.token) for spec in world.specs]
+    assert claims and all(c is not None and c.mem_scope == expected for c in claims)
 
 
 def test_the_gate_backtracks_when_there_are_no_notes(any_world: World) -> None:

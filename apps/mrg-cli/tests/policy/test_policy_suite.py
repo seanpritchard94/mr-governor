@@ -16,7 +16,8 @@ the gateway does with what the domain's resolved policy model says:
 - the ``deny`` overlay: it removes a tool from the list and refuses its call;
 - the run binding: a token reaches its own run's endpoint and its own run's
   stub, and gets HTTP 403 on another run's endpoint, without a ``run_id``,
-  and on the shared endpoint (which only the ``catalog`` role may use);
+  and on the shared endpoint (which only the ``catalog`` role and the engine
+  roles may use, plan 4.3);
 - the tool-call budget: a visit's ``sub`` gets its budget of calls and no
   more, and job-status calls are not counted.
 
@@ -679,13 +680,26 @@ def test_a_token_reaches_only_its_own_runs_endpoint(gw: Gateway) -> None:
         assert Session(gw.http, gw.base + path, token).initialize().status == 403, path
 
 
-def test_only_the_catalog_role_may_use_the_shared_endpoint(gw: Gateway) -> None:
+def test_only_the_catalog_and_engine_roles_may_use_the_shared_endpoint(gw: Gateway) -> None:
+    """Plan 4.3: the engine's outbox delivers on ``/mcp``, so engine roles may use it too."""
     catalog = gw.session(gw.signer.token(CATALOG_ROLE, "run-a"), "/mcp")
     assert catalog.list_tools() == {wire(SHARED_TOOL)}
     assert _refused_by_role(catalog.call(wire(SHARED_TOOL)))
-    for role in sorted(gw.policy.roles):
-        token = gw.signer.token(role, "run-a")
-        assert Session(gw.http, gw.base + "/mcp", token).initialize().status == 403, role
+    engine_roles = 0
+    for name, role in sorted(gw.policy.roles.items()):
+        token = gw.signer.token(name, "run-a")
+        status = Session(gw.http, gw.base + "/mcp", token).initialize().status
+        if role.kind is RoleKind.ENGINE:
+            engine_roles += 1
+            assert status == 200, name
+            # Only the shared targets are there, and only what the role holds:
+            # none of a run's tool servers, so not its control-plane tools.
+            engine = gw.session(token, "/mcp")
+            assert engine.list_tools() == set(), name
+            assert _refused_by_role(engine.call(wire(SHARED_TOOL))), name
+        else:
+            assert status == 403, name
+    assert engine_roles == 1
 
 
 def test_a_visit_gets_its_tool_call_budget_and_no_more(gw: Gateway) -> None:

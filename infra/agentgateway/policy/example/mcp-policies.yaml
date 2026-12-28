@@ -6,7 +6,7 @@
 # `mcp.policies`, beside the deployment's `jwtAuth`.
 authorization:
   rules:
-  - require: request.path == "/runs/" + jwt.run_id + "/mcp" || (jwt.role == "catalog" && request.path == "/mcp")
+  - require: request.path == "/runs/" + jwt.run_id + "/mcp" || (jwt.role in ["catalog", "example.engine"] && request.path == "/mcp")
 mcpAuthorization:
   rules:
   - allow: jwt.role == "example.collect" && (mcp.tool.target + "/" + mcp.tool.name) in ["notes/add_note", "notes/list_facts", "notes/list_notes"]

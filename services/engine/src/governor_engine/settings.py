@@ -160,6 +160,15 @@ class EngineSettings(GovernorSettings):
     endpoint is not served.
     """
 
+    outbox_path: str | None = Field(default=None, min_length=1)
+    """The memory outbox's SQLite file, on the engine's own volume (plan 4.3).
+
+    With it, the facts the domain's memory policy distills are stored there
+    and delivered to memory-service on ``gateway_mcp_url`` (the gateway's
+    shared ``/mcp`` endpoint), which must then be set. Without it the engine
+    still primes each phase from memory, but writes nothing.
+    """
+
     operator_key_file: str | None = Field(default=None, min_length=1)
     """The operator's key, which every route of the run API requires but health,
     the JWKS, token refresh and the access log (``mrg`` presents it, records 0028

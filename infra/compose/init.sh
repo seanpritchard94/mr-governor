@@ -45,6 +45,8 @@
 #    engine's GET /catalog/tools requires and the worker never holds, and
 #    copies it to infra/compose/operator/<stack>/ on the host for mrg-cli
 #    (MRG_OPERATOR_KEY_FILE). Remove the operator-key volume to rotate it.
+# 12. prepares the engine's memory-outbox volume (plan 4.3) the same way as
+#    the call log: facts waiting for memory-service survive an engine restart.
 set -eu
 
 /seed/certs/generate.sh /certs /host-ca
@@ -122,6 +124,11 @@ chmod 400 /operator-key/operator.key
 cp /operator-key/operator.key /host-operator/operator.key
 # Readable on the host, which no container but init reaches.
 chmod 644 /host-operator/operator.key
+
+# The engine's memory outbox (plan 4.3), the engine's alone.
+mkdir -p /outbox
+chown 10001:10001 /outbox
+chmod 700 /outbox
 mkdir -p /certs/gateway-trust
 cat /etc/ssl/certs/ca-certificates.crt /certs/ca/ca.crt >/certs/gateway-trust/bundle.pem
 chmod 644 /certs/gateway-trust/bundle.pem

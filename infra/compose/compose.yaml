@@ -84,6 +84,7 @@ services:
       - engine-keys:/engine-keys
       - memory:/memory
       - call-log:/call-log
+      - outbox:/outbox
       - decision-token:/decision-token
     environment:
       MRG_GATEWAY_CONTROL_IP: *gateway-control-ip
@@ -298,6 +299,11 @@ services:
       # The audit log takes its tool calls from it.
       GOVERNOR_CALL_LOG: '{"adapter": "agentgateway", "options": {"path": "/call-log/calls.jsonl"}}'
       GOVERNOR_RUN_STORE: '{"adapter": "fs", "options": {"root": "/runstore"}}'
+      # The memory outbox (plan 4.3): distilled facts wait here, on the
+      # engine's own volume, until memory-service has them. They are
+      # delivered on the gateway's shared endpoint, which outlives each run's.
+      GOVERNOR_OUTBOX_PATH: /outbox/outbox.sqlite3
+      GOVERNOR_GATEWAY_MCP_URL: https://agentgateway:3443/mcp
       GOVERNOR_TOOL_SESSIONS: '{"adapter": "mcp", "options": {"ca_file": "/certs/ca/ca.crt"}}'
       GOVERNOR_MONITOR: '{"adapter": "phoenix", "options": {"endpoint": "https://phoenix:6006/v1/traces", "ca_file": "/certs/ca/ca.crt"}}'
       # The pinned tool catalog (plan 6.6): the only images the launcher
@@ -334,6 +340,8 @@ services:
       - engine-keys:/keys
       # The gateway's call records (the CallLog): the engine's alone too.
       - call-log:/call-log
+      # The memory outbox (plan 4.3): the engine's alone.
+      - outbox:/outbox
       # The operator's key, which GET /catalog/tools requires (record 0028):
       # mounted nowhere else, so the worker never holds it.
       - {type: volume, source: operator-key, target: /operator-key, read_only: true}
@@ -461,6 +469,8 @@ volumes:
   # memory-service's store (memory-fs), its alone.
   memory:
   call-log:
+  # The engine's memory outbox (SQLite, plan 4.3).
+  outbox:
   # guard-service's token for the decisions listener, which the engine writes
   # (plan 6.4). Only live.override.yaml mounts it into them.
   decision-token:
