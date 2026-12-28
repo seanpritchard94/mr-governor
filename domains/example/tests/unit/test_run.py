@@ -346,9 +346,10 @@ def test_a_run_gathers_drafts_reviews_and_reaches_the_target(any_world: World) -
     assert outcome["evidence_count"] == 2
     assert outcome["fetched_sources"] == [BUDGET, MINUTES]
     assert outcome["answer"] == [CAUSE, PRICE]
-    # The launch names fetch, the target the domain calls but does not launch,
-    # so the launcher joins it to this run's endpoint (record 0026, leak 2).
-    assert [r.shared_targets for r in any_world.launches] == [frozenset({"fetch"})]
+    # The launch names fetch and memory, the targets the domain calls but does
+    # not launch, so the launcher joins them to this run's endpoint (record
+    # 0026, leak 2).
+    assert [r.shared_targets for r in any_world.launches] == [frozenset({"fetch", "memory"})]
     assert result.committed[2].score == 1.0
     assert result.denials == ()
     # The answer key never leaves the library: not in the outcome, not in any prompt.

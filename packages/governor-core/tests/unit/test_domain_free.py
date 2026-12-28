@@ -37,6 +37,7 @@ from governor_core.engine.profile import (
     SAVE_CHECKPOINT,
 )
 from governor_core.lifecycle import LifecycleSchema, load_lifecycle
+from governor_core.memory import MEMORY_TARGET, RECALL_MEMORY, REMEMBER
 
 ROOT = Path(__file__).resolve().parents[4]
 
@@ -75,8 +76,24 @@ CORE_WORDS = {
     SAVE_CHECKPOINT,
     LOAD_CHECKPOINT,
     "get_job_status",
+    # Learned memory is a core feature (plan 4): its target and tools are the
+    # core's (governor_core.memory), which every domain's roles may hold.
+    MEMORY_TARGET,
+    RECALL_MEMORY.tool,
+    REMEMBER.tool,
 }
 """Words a lifecycle uses that belong to the core, not to the domain."""
+
+SHARED_WORDS = {
+    # The core's decision answers are read by governor_core.decisions.read_answer
+    # (plan 5.4); the research library's read_answer tool is unrelated.
+    "read_answer",
+    # A labelled dataset is what calibration (plan 5.4) and memory backfill's
+    # source description (plan 4.6) name; data science's own data words stay
+    # target_col, best_model and metric.
+    "dataset",
+}
+"""Words a domain owns that shared code also uses, for something of its own."""
 
 _NAME = re.compile(r"[A-Za-z0-9_.-]+")
 _WORD = re.compile(r"[A-Za-z][A-Za-z0-9_-]*(/[A-Za-z][A-Za-z0-9_]*)?")
@@ -109,7 +126,7 @@ def _vocabulary(schema: LifecycleSchema) -> set[str]:
             words.add(tool)
     words |= targets
     words |= DOMAIN_DATA_WORDS.get(schema.domain, set())
-    return {w for w in words if w not in CORE_WORDS}
+    return {w for w in words if w not in CORE_WORDS | SHARED_WORDS}
 
 
 def _strings(value: object) -> Iterator[str]:
