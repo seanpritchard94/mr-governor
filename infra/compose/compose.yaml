@@ -11,9 +11,11 @@
 # the engine mounts. infra/tests/compose checks every denied path.
 #
 # Bring it up with `make stack-up` (README.md): it builds the images, then
-# passes the tool-server images' ids to the engine, which starts only those
-# images (review queue, 1.9 item 5). `docker compose up` on its own needs
-# MRG_DS_TOOLS_IMAGE and MRG_NOTES_IMAGE set to those ids.
+# approves the tool-server images it has just built into the stack's pinned
+# tool catalog (catalog/<MRG_STACK>/catalog.json, `mrg catalog approve`, plan
+# 6.6). The engine starts only the digests that catalog approves, and fails
+# a run whose tools differ from it. `docker compose up` on its own needs that
+# file in place.
 #
 # MRG_DOMAIN picks the domain pack the engine and worker serve: example (the
 # default) or data-science. One stack serves one domain.
@@ -42,6 +44,9 @@ x-certs: &ca-cert
 # to it alone, so the gateway serves nothing on its other networks: the
 # provider network, and the network of each run's tool server.
 x-gateway-control-ip: &gateway-control-ip ${MRG_NET_PREFIX:-10.231.0}.10
+# The gateway's address on the guard network, where its decisions listener
+# (plan 6.4) binds for guard-service's classifier, and nowhere else.
+x-gateway-guard-ip: &gateway-guard-ip ${MRG_GUARD_NET_PREFIX:-10.231.1}.10
 
 x-after-init: &after-init
   init:
@@ -73,6 +78,7 @@ services:
       - call-log:/call-log
     environment:
       MRG_GATEWAY_CONTROL_IP: *gateway-control-ip
+      MRG_GATEWAY_GUARD_IP: *gateway-guard-ip
       # Picks the compiled policy the gateway enforces (plan 2.3).
       MRG_DOMAIN: ${MRG_DOMAIN:-example}
       # Where the LLM listener sends model calls: the mock provider. The live
@@ -126,8 +132,10 @@ services:
       control:
         ipv4_address: *gateway-control-ip
       provider: {}
-      # guard-service's webhook and MCP hook, which 6.4 points the gateway at.
-      guard: {}
+      # guard-service's webhook and MCP hook (plan 6.4), and the decisions
+      # listener guard-service's classifier calls.
+      guard:
+        ipv4_address: *gateway-guard-ip
       # memory-service's upstream network: the gateway binds no listener here.
       memory: {}
     # After the engine: it verifies tokens against the engine's JWKS and
@@ -138,6 +146,9 @@ services:
       mock-llm:
         condition: service_healthy
       engine:
+        condition: service_healthy
+      # Its hooks fail closed: no tool call or model call passes without it.
+      guard-service:
         condition: service_healthy
 
   agent-worker:
@@ -172,15 +183,17 @@ services:
         condition: service_healthy
 
   # The guard chains (plan 6.1), outside the worker: agentgateway's guardrail
-  # webhook (8443) and MCP guardrail hook (gRPC, 9443), and the engine's
-  # provenance API. Only the gateway and the engine share its network. The
-  # deterministic guards and Presidio (plan 6.2) make G1, G2 and G3's chains,
-  # every link in shadow mode. The classifier guard (plan 6.3) is not wired
-  # here yet: it asks the gateway's LLM listener, which binds only to the
-  # control network and does not yet check a decision caller's token (3.3),
-  # and this service is not on that network (record 0021). So G4 has no chain
-  # and a risky call is refused (fail closed). The gateway does not call the
-  # service until 6.4.
+  # webhook (8443) and MCP guardrail hook (gRPC, 9443), which the gateway
+  # calls for every model call and every tool call (plan 6.4, failing closed),
+  # and the engine's provenance API. Only the gateway and the engine share its
+  # network. The deterministic guards and Presidio (plan 6.2) make G1, G2 and
+  # G3's chains. From 6.4 (record 0025) the deterministic links of G1 and G2
+  # enforce, on the shadow evidence of record 0025; Presidio and G3 stay in
+  # shadow mode. Every tools/list answer is compared with the pinned catalog
+  # (G7). The classifier guard (plan 6.3) runs only in the live stack
+  # (live.override.yaml), in shadow mode, since Jev has no mock route. G4 has
+  # no chain: no domain marks a tool risky yet (plan 6.7), so the gateway
+  # sends no call to it. Verdicts go to Phoenix as span events.
   guard-service:
     build:
       context: ../..
@@ -192,24 +205,36 @@ services:
       GOVERNOR_TLS: '{"certfile": "/certs/self/tls.crt", "keyfile": "/certs/self/tls.key"}'
       # Cheap to expensive at each point (guard-service's README, "The
       # reference chains"). guard-service's unit tests wire this value.
-      GOVERNOR_CHAINS: >-
+      GOVERNOR_CHAINS: &guard-chains >-
         {"g1": [
-          {"name": "size", "guard": {"adapter": "size-limit", "options": {"max_chars": 200000}}},
-          {"name": "injection-markers", "guard": {"adapter": "regex", "options": {"rule_sets": ["injection-markers"]}}}
+          {"name": "size", "guard": {"adapter": "size-limit", "options": {"max_chars": 200000}}, "mode": "enforce"},
+          {"name": "injection-markers", "guard": {"adapter": "regex", "options": {"rule_sets": ["injection-markers"]}}, "mode": "enforce"}
         ],
         "g2": [
-          {"name": "size", "guard": {"adapter": "size-limit", "options": {"max_chars": 200000}}},
-          {"name": "secrets", "guard": {"adapter": "regex", "options": {"rule_sets": ["secrets"]}}},
+          {"name": "size", "guard": {"adapter": "size-limit", "options": {"max_chars": 200000}}, "mode": "enforce"},
+          {"name": "secrets", "guard": {"adapter": "regex", "options": {"rule_sets": ["secrets"]}}, "mode": "enforce"},
           {"name": "pii", "guard": {"adapter": "presidio"}, "timeout_seconds": 2.0}
         ],
         "g3": [
           {"name": "size", "guard": {"adapter": "size-limit", "options": {"max_chars": 100000}}},
           {"name": "secrets", "guard": {"adapter": "regex", "options": {"rule_sets": ["secrets"]}}}
         ]}
+      # G7 at the MCP hook (plan 6.4): the catalog the engine reads.
+      GOVERNOR_TOOL_CATALOG: /catalog/catalog.json
+      # GUARD spans with one event per verdict (plan 6.4).
+      GOVERNOR_MONITOR: '{"adapter": "phoenix", "options": {"endpoint": "https://phoenix:6006/v1/traces", "ca_file": "/certs/ca/ca.crt"}}'
     volumes:
       - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: guard-service}}
-    networks: [guard]
-    depends_on: *after-init
+      - *ca-cert
+      # The catalog's directory, read-only, as the engine mounts it.
+      - {type: bind, source: "./catalog/${MRG_STACK:-mrg}", target: /catalog, read_only: true, bind: {create_host_path: false}}
+    # guard-telemetry: Phoenix alone, so its spans reach Phoenix without
+    # joining the telemetry network, which the worker is on.
+    networks: [guard, guard-telemetry]
+    depends_on:
+      <<: *after-init
+      phoenix:
+        condition: service_healthy
 
   engine:
     build:
@@ -244,10 +269,9 @@ services:
       GOVERNOR_RUN_STORE: '{"adapter": "fs", "options": {"root": "/runstore"}}'
       GOVERNOR_TOOL_SESSIONS: '{"adapter": "mcp", "options": {"ca_file": "/certs/ca/ca.crt"}}'
       GOVERNOR_MONITOR: '{"adapter": "phoenix", "options": {"endpoint": "https://phoenix:6006/v1/traces", "ca_file": "/certs/ca/ca.crt"}}'
-      # The only images the launcher starts: the ids of the images just built.
-      GOVERNOR_IMAGES: >-
-        {"ds-tools": {"repository": "mr-governor/ds-tools", "digest": "${MRG_DS_TOOLS_IMAGE:?run make stack-up, or set MRG_DS_TOOLS_IMAGE to the ds-tools image id}"},
-         "notes": {"repository": "mr-governor/example", "digest": "${MRG_NOTES_IMAGE:?run make stack-up, or set MRG_NOTES_IMAGE to the example image id}"}}
+      # The pinned tool catalog (plan 6.6): the only images the launcher
+      # starts, and every target's approved tools. Read at every run's start.
+      GOVERNOR_TOOL_CATALOG: /catalog/catalog.json
       # Prices come from the core's model catalog, the only price list (3.2).
       GOVERNOR_MODELS: '{"standard": "${MRG_MODEL:-claude-haiku-5-5}"}'
       # Every registered target gets the backend TLS settings and the caller's
@@ -279,6 +303,10 @@ services:
       - engine-keys:/keys
       # The gateway's call records (the CallLog): the engine's alone too.
       - call-log:/call-log
+      # The catalog's directory, not the file, so a re-approval (which
+      # replaces the file) reaches the engine. Read-only: only `mrg catalog
+      # approve`, on the host, writes it.
+      - {type: bind, source: "./catalog/${MRG_STACK:-mrg}", target: /catalog, read_only: true, bind: {create_host_path: false}}
       - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: engine}}
       - *ca-cert
     # The run API, for mrg-cli: the host's loopback only. Docker publishes a
@@ -357,6 +385,9 @@ networks:
   # register provenance nor ask for a verdict (plan 6.1).
   guard:
     internal: true
+    ipam:
+      config:
+        - subnet: ${MRG_GUARD_NET_PREFIX:-10.231.1}.0/24
   # memory-service, the gateway (its only caller) and the engine (whose JWKS
   # it reads). Internal: no route out.
   memory:

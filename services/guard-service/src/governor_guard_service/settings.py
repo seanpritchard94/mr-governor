@@ -108,3 +108,8 @@ class GuardServiceSettings(GovernorSettings):
     provenance: ProvenanceSettings = ProvenanceSettings()
     decisions: DecisionSettings | None = None
     monitor: AdapterSelection = AdapterSelection(adapter="none")
+    """Where the ``GUARD`` spans and their verdict events go (Phoenix in compose, plan 6.4)."""
+    tool_catalog: str | None = Field(default=None, min_length=1)
+    """The pinned tool catalog (``mrg catalog approve``'s file, plan 6.6). When set,
+    every ``tools/list`` the gateway's MCP hook sends is compared with it (G7,
+    plan 6.4), and one that differs is refused."""

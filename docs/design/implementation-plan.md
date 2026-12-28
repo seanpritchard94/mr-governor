@@ -484,6 +484,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 - `mrg policy compile` stays offline. It fails if a role names a tool that is not in the catalog.
 - The launcher starts per-run targets only from the digest that the catalog approved, and the manifest names only their image repository. Compose and CI approve the image they have just built. Engine preflight compares every other target's tools with the snapshot, memory-service included. At the start of each phase visit the engine compares the third-party targets again.
 - If spike S2 showed that the MCP guardrail hook sees `tools/list` responses, guard-service compares every response instead.
+- Built (record 0022): the catalog pins each tool's description and schemas with hashes; `mrg catalog approve --image` is the image-only approval compose runs on its builds and `--live` lists the shared endpoint through the engine; the engine reads the catalog at every run's start, launches only approved digests, fails preflight on any drift in any target and rechecks third-party targets at every visit. The guard-service comparison waits for 6.1.
 
 **6.7 Risky tool calls (G4)** (S)
 - Each domain pack marks its risky tools. The MCP guardrail hook sends calls to them to the guard service for a decision-model check.

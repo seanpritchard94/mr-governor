@@ -12,7 +12,7 @@ make stack-test MRG_DOMAIN=data-science MRG_WIRE=openai
 make stack-down
 ```
 
-`make stack-up` builds every image (the tool servers' too), then starts the stack and waits until every health check passes. It passes the engine the ids of the tool-server images it has just built (`docker image inspect --format '{{.Id}}'`), and the launcher starts only those images (review queue, 1.9 item 5). Plain `docker compose up` works too once `MRG_DS_TOOLS_IMAGE` and `MRG_NOTES_IMAGE` hold those ids.
+`make stack-up` builds every image (the tool servers' too), approves the tool-server images it has just built into the stack's pinned tool catalog (`make stack-catalog`: `mrg catalog approve --image`, which lists each image offline and records its id, in `infra/compose/catalog/<MRG_STACK>/catalog.json`, plan 6.6), checks that the catalog approves every tool the domain's roles name (`mrg policy compile --check --catalog`), then starts the stack and waits until every health check passes. The engine mounts the catalog's directory read-only: the launcher starts only the digests it approves, and preflight fails a run whose tools differ from it. The approval is image-only, so a live target's entry is never re-approved by a build; approve live targets with `mrg catalog approve --live` against the running engine. Plain `docker compose up` works too once the catalog file is in place.
 
 ## Services
 

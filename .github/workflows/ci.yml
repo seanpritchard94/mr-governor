@@ -198,9 +198,6 @@ jobs:
       - name: The stack's logs
         if: failure()
         run: docker compose -f infra/compose/compose.yaml logs --no-color --timestamps
-        env:
-          MRG_DS_TOOLS_IMAGE: unset
-          MRG_NOTES_IMAGE: unset
       - name: Stop the stack
         if: always()
         run: make stack-down

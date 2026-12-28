@@ -41,6 +41,7 @@ __all__ = [
     "RUN_STORE_ADAPTER",
     "SERVER_NAME",
     "build_server",
+    "listing_server",
     "load",
     "run_files",
     "readme_renderer",
@@ -133,6 +134,14 @@ def build_server(
         _register(kit, tool)
     register_engine_tools(kit, settings)
     return kit
+
+
+def listing_server() -> KitServer:
+    """The server as the list-tools entrypoint lists it (plan 6.6): no dataset, no I/O.
+
+    Its tools do not depend on the launch options, so any placeholder will do.
+    """
+    return build_server(LaunchSettings(data_path=Path("/nonexistent")))
 
 
 async def load(kit: KitServer, settings: LaunchSettings) -> None:

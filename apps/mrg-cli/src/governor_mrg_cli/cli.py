@@ -11,9 +11,10 @@ run API over HTTPS::
     mrg events RUN_ID
     mrg cancel RUN_ID
     mrg results RUN_ID --output results/
-    mrg policy compile [--check] [--domain NAME] [--out DIR]
+    mrg policy compile [--check] [--domain NAME] [--out DIR] [--catalog FILE]
     mrg decisions calibrate --question REF --model MODEL --adverse READING --out DIR \\
         (--labels FILE --client JSON | --phoenix URL --use USE)
+    mrg catalog approve --catalog FILE [--image TARGET=REF]... [--live [--first-party NAME]...]
 
 A submit resumes from a matching checkpoint unless ``--no-resume`` is given,
 as GOVERNOR's ``--resume`` default did; ``--restart-from PHASE`` restarts
@@ -31,10 +32,16 @@ gateway policy offline (:mod:`governor_mrg_cli.policy`, plan 2.2).
 ``mrg decisions calibrate`` needs no engine either: it fits a calibration
 record from labelled decisions (:mod:`governor_mrg_cli.decisions`, plan 5.4).
 
+``mrg catalog approve`` writes the pinned tool catalog
+(:mod:`governor_mrg_cli.catalog`, plan 6.6): ``--image`` needs only the
+local Docker daemon, and ``--live`` asks the engine to list the gateway's
+shared targets.
+
 Exit codes: 0 when the command worked (for ``--follow``, ``status`` and
 ``results``, when the run, if it has ended, ended in success), 1 when the run
 did not succeed (or, for ``results``, is still running; for ``policy compile
---check``, a compiled file is stale), 2 for a usage error
+--check``, a compiled file is stale; for ``catalog approve --check``, the
+catalog would change), 2 for a usage error
 or when the engine refused or could not be reached.
 """
 
@@ -54,8 +61,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from governor_core.decisions import FitTargets
 from governor_core.engine import TERMINAL_SUCCESS, RunResult
 from governor_core.errors import StartupError
+from governor_core.policy.pinned import PinnedCatalog
 from governor_core.types.json import JsonObject, JsonValue
-from governor_mrg_cli import decisions, policy
+from governor_mrg_cli import catalog, decisions, policy
 from governor_mrg_cli.client import (
     EngineClient,
     EngineError,
@@ -197,6 +205,38 @@ def _parser() -> argparse.ArgumentParser:
     compile_.add_argument(
         "--check", action="store_true", help="write nothing; exit 1 if a file is stale"
     )
+    compile_.add_argument(
+        "--catalog", help="the pinned tool catalog, which must approve every role's tools"
+    )
+
+    catalog_parser = commands.add_parser("catalog", help="the pinned tool catalog (plan 6.6)")
+    catalog_commands = catalog_parser.add_subparsers(dest="catalog_command", required=True)
+    approve = catalog_commands.add_parser(
+        "approve", help="approve images and live targets into the catalog (its only writer)"
+    )
+    approve.add_argument("--catalog", required=True, help="the catalog file to update")
+    approve.add_argument(
+        "--image",
+        action="append",
+        default=[],
+        metavar="TARGET=REF",
+        help="approve a per-run image, listed offline (repeatable)",
+    )
+    approve.add_argument(
+        "--live",
+        action="store_true",
+        help="approve every other target, as the engine lists it through the gateway",
+    )
+    approve.add_argument(
+        "--first-party",
+        action="append",
+        default=[],
+        metavar="TARGET",
+        help="a live target that is first-party (others are third-party)",
+    )
+    approve.add_argument(
+        "--check", action="store_true", help="write nothing; exit 1 if the catalog would change"
+    )
 
     decisions_parser = commands.add_parser("decisions", help="decision-model calibration")
     decisions_commands = decisions_parser.add_subparsers(dest="decisions_command", required=True)
@@ -252,13 +292,42 @@ def _calibrate(args: argparse.Namespace, out: TextIO) -> int:
 
 
 def _policy(args: argparse.Namespace, out: TextIO) -> int:
+    pinned = None
+    if args.catalog is not None:
+        try:
+            pinned = PinnedCatalog.model_validate_json(Path(args.catalog).read_bytes())
+        except (OSError, ValidationError) as exc:
+            raise UsageError(f"cannot read the catalog {args.catalog}: {exc}") from exc
     stale = policy.compile_policies(
-        Path(args.out), domains=args.domain, check=args.check, stdout=out
+        Path(args.out), domains=args.domain, check=args.check, catalog=pinned, stdout=out
     )
     if args.check and stale:
         print("the compiled policy is stale: run `make policy`", file=out)
         return EXIT_RUN_FAILED
     return EXIT_OK
+
+
+def _approve(
+    args: argparse.Namespace, client: EngineClient, out: TextIO, docker: catalog.DockerCli | None
+) -> int:
+    images = [catalog.parse_image(text) for text in args.image]
+    if args.first_party and not args.live:
+        raise catalog.ApprovalError("--first-party applies only with --live")
+
+    async def go() -> bool:
+        async with client:
+            return await catalog.approve(
+                Path(args.catalog),
+                images=images,
+                live=client.shared_tools if args.live else None,
+                first_party=args.first_party,
+                check=args.check,
+                docker=docker,
+                stdout=out,
+            )
+
+    changed = asyncio.run(go())
+    return EXIT_RUN_FAILED if args.check and changed else EXIT_OK
 
 
 def _summary(result: RunResult) -> str:
@@ -378,13 +447,19 @@ def run(
     err: TextIO = sys.stderr,
     settings: CliSettings | None = None,
     client_factory: ClientFactory = _default_client,
+    docker: catalog.DockerCli | None = None,
 ) -> int:
-    """Run ``mrg`` with ``argv``; the exit code."""
+    """Run ``mrg`` with ``argv``; the exit code. ``docker`` replaces the host's
+    ``docker`` command for ``catalog approve``."""
     args = _parser().parse_args(list(argv))
     if args.command == "policy":
         try:
             return _policy(args, out)
-        except (StartupError, ValueError) as exc:  # an unknown domain, an invalid lifecycle
+        except policy.UnapprovedToolsError as exc:
+            print(f"mrg: {exc}", file=err)
+            return EXIT_RUN_FAILED
+        except (StartupError, ValueError, UsageError) as exc:
+            # an unknown domain, an invalid lifecycle, an unreadable catalog
             print(f"mrg: {exc}", file=err)
             return EXIT_USAGE
     if args.command == "decisions":
@@ -396,6 +471,12 @@ def run(
     settings = settings or CliSettings()  # fields come from the environment
     base_url = args.engine or settings.engine_url
     ca_file = args.ca_file or settings.ca_file
+    if args.command == "catalog":
+        try:
+            return _approve(args, client_factory(base_url, ca_file or True), out, docker)
+        except (catalog.ApprovalError, EngineError) as exc:
+            print(f"mrg: {exc}", file=err)
+            return EXIT_USAGE
     try:
         if args.command == "submit":
             submit_body(args)  # refuse bad options before connecting

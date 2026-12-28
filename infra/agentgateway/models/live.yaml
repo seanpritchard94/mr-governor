@@ -11,12 +11,56 @@ models:
     provider: anthropic
     params:
       apiKey: $ANTHROPIC_API_KEY
+    # guard-service's webhook (plan 6.4): G1 and G2 on the request, G3 on
+    # the answer, with sub from the verified token. It rejects rather than
+    # masks (record 0018), so it never rewrites a streamed answer.
+    guardrails:
+      request:
+        - webhook:
+            target:
+              host: guard-service:8443
+              policies:
+                backendTLS:
+                  root: /certs/ca/ca.crt
+            headers:
+              x-mrg-sub: jwt.sub
+      response:
+        - webhook:
+            target:
+              host: guard-service:8443
+              policies:
+                backendTLS:
+                  root: /certs/ca/ca.crt
+            headers:
+              x-mrg-sub: jwt.sub
   # OpenAI Chat Completions, to OpenRouter (OpenRouter's model ids, plan 3.1).
   - name: "anthropic/*"
     provider: openai
     params:
       baseUrl: https://openrouter.ai/api/v1
       apiKey: $OPENROUTER_API_KEY
+    # guard-service's webhook (plan 6.4): G1 and G2 on the request, G3 on
+    # the answer, with sub from the verified token. It rejects rather than
+    # masks (record 0018), so it never rewrites a streamed answer.
+    guardrails:
+      request:
+        - webhook:
+            target:
+              host: guard-service:8443
+              policies:
+                backendTLS:
+                  root: /certs/ca/ca.crt
+            headers:
+              x-mrg-sub: jwt.sub
+      response:
+        - webhook:
+            target:
+              host: guard-service:8443
+              policies:
+                backendTLS:
+                  root: /certs/ca/ca.crt
+            headers:
+              x-mrg-sub: jwt.sub
   # The Decisions API (/v1/decisions) for Jev, which agentgateway's typesafe
   # provider translates to TypeSafe's native API (records 0002 and 0004).
   - name: "jev-1.16.0"

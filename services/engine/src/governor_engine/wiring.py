@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import ssl
+from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -44,6 +45,8 @@ from governor_core.ports.run_store import RUN_STORE_PORT, InMemoryRunStore, RunS
 from governor_core.ports.tools import ToolSession
 from governor_core.registry import AdapterOptions, Port, Registry, parse_options
 from governor_engine.api import AccessLogReceiver, build_app
+from governor_engine.catalog import FilePinnedCatalog
+from governor_engine.decision_tokens import DecisionTokenWriter
 from governor_engine.dispatcher import HttpPhaseDispatcher
 from governor_engine.provenance import HttpProvenanceRegistrar
 from governor_engine.records import AuditRecorder
@@ -160,6 +163,16 @@ def unpriced(entry: AccessLogEntry, record: CallRecord) -> bool:
     )
 
 
+def _tool_catalog(settings: EngineSettings) -> FilePinnedCatalog:
+    """The pinned catalog's file. A domain's roles name tools, so it always needs one."""
+    if settings.tool_catalog is None:
+        raise ConfigurationError(
+            "a domain is configured: set GOVERNOR_TOOL_CATALOG to the pinned tool catalog "
+            "(mrg catalog approve)"
+        )
+    return FilePinnedCatalog(Path(settings.tool_catalog))
+
+
 def access_log_receiver(key_file: str, call_log: CallLog) -> AccessLogReceiver:
     """``POST /v1/logs`` for agentgateway's OTLP export: each tool call into ``call_log``."""
     if not isinstance(call_log, CallLogWriter):
@@ -237,6 +250,7 @@ def wire(
         if settings.guard_service_url is not None
         else None
     )
+    catalog = _tool_catalog(settings)
     engine = WorkflowEngine(
         domain=domain,
         dispatcher=HttpPhaseDispatcher(client),
@@ -248,7 +262,7 @@ def wire(
         pricing=_model_catalog(settings),
         monitor=monitor,
         bus=bus,
-        images=settings.images,
+        catalog=catalog,
         default_models=settings.models,
         gateway_mcp_url=settings.gateway_mcp_url,
         refresh_url=refresh_url,
@@ -257,9 +271,24 @@ def wire(
         engine_token_ttl=timedelta(seconds=settings.engine_token_ttl_seconds),
         provenance=HttpProvenanceRegistrar(guard_client) if guard_client is not None else None,
     )
+    # Read and checked once now, so a bad catalog, or one for another
+    # domain, stops the engine at start rather than failing every run.
+    engine.check_catalog(catalog.read())
     manager = RunManager(engine, bus, recorder, run_store)
+    writer = (
+        DecisionTokenWriter(issuer, settings.decision_tokens)
+        if settings.decision_tokens is not None
+        else None
+    )
+    stops: list[Callable[[], Awaitable[None]]] = []
+
+    async def startup() -> None:
+        if writer is not None:
+            stops.append(writer.start())
 
     async def shutdown() -> None:
+        for stop in stops:
+            await stop()
         try:
             await client.aclose()
             if guard_client is not None:
@@ -268,7 +297,13 @@ def wire(
             monitor.shutdown()
 
     app = build_app(
-        manager, on_shutdown=shutdown, issuer=issuer, tokens=engine.tokens, access_log=access_log
+        manager,
+        on_shutdown=shutdown,
+        on_startup=startup,
+        issuer=issuer,
+        tokens=engine.tokens,
+        access_log=access_log,
+        shared_tools=engine.list_shared_tools,
     )
     return EngineService(settings, app, manager)
 

@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, NonNegativeFloat, Po
 
 from governor_core.config import AdapterSelection, GovernorSettings
 from governor_core.engine import DEFAULT_MAX_ITERATIONS
-from governor_core.ports.launcher import ImageRef
+from governor_engine.decision_tokens import DecisionTokenSettings
 
 __all__ = ["EngineSettings", "TlsSettings"]
 
@@ -47,8 +47,13 @@ class EngineSettings(GovernorSettings):
     tls: TlsSettings | None = None
     worker_url: HttpUrl | None = None
     gateway_mcp_url: HttpUrl | None = None
-    images: dict[str, ImageRef] = Field(default_factory=dict)
-    """The image each launched tool server starts from, by target."""
+    tool_catalog: str | None = Field(default=None, min_length=1)
+    """The pinned tool catalog file that ``mrg catalog approve`` writes (plan 6.6).
+
+    It approves the image digest each launched tool server starts from and
+    every target's tools. Required whenever a domain is configured, and it
+    must approve the domain's role tools and tool-server images.
+    """
     models: dict[str, str] = Field(default_factory=dict)
     """Model tier to model id, the default binding for every run."""
     model_catalog: str | None = Field(default=None, min_length=1)
@@ -64,6 +69,12 @@ class EngineSettings(GovernorSettings):
 
     Unset, nothing is registered and guard-service screens every section.
     Verified against ``tls.ca_file`` like the engine's other calls.
+    """
+    decision_tokens: DecisionTokenSettings | None = None
+    """A decision caller's token file (guard-service's, plan 6.4), kept current.
+
+    Unset, the engine mints no decision caller's token, and a caller that
+    needs one gets HTTP 401 from the gateway (fails closed).
     """
     max_iterations: PositiveInt = DEFAULT_MAX_ITERATIONS
     token_ttl_seconds: PositiveInt = 300

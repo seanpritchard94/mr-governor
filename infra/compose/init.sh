@@ -58,6 +58,7 @@ ip=${MRG_GATEWAY_CONTROL_IP:?set it to the address of the gateway on the control
 case $ip in
   *[!0-9.]* | "") echo "init: MRG_GATEWAY_CONTROL_IP is not an IPv4 address: $ip" >&2; exit 1 ;;
 esac
+guard_ip=${MRG_GATEWAY_GUARD_IP:?set it to the address of the gateway on the guard network}
 domain=${MRG_DOMAIN:?set it to the domain the stack serves}
 case $domain in
   *[!a-z0-9-]* | "") echo "init: MRG_DOMAIN is not a domain name: $domain" >&2; exit 1 ;;
@@ -72,7 +73,7 @@ esac
 /seed/agentgateway/render-config.sh /seed/agentgateway/config.yaml \
   "/seed/agentgateway/policy/$domain/mcp-policies.yaml" "$ip" "$key" \
   "/seed/agentgateway/models/$upstream.yaml" \
-  "/seed/agentgateway/policy/$domain/llm-policies.yaml" >/gateway/config.yaml
+  "/seed/agentgateway/policy/$domain/llm-policies.yaml" "$guard_ip" >/gateway/config.yaml
 # In place too: the gateway watches the cost catalog file.
 cat /seed/agentgateway/policy/model-catalog.json >/gateway/model-catalog.json
 chown 65532:65532 /gateway /gateway/config.yaml /gateway/model-catalog.json
