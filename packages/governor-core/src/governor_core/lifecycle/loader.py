@@ -118,6 +118,9 @@ _LifecycleLoader.add_constructor(
     yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_unique_mapping
 )
 
+StrictYamlLoader = _LifecycleLoader
+"""The same loader for other policy input, such as the model catalog."""
+
 
 def parse_lifecycle(text: str) -> LifecycleSchema:
     """Parse lifecycle YAML into a validated `LifecycleSchema`."""
