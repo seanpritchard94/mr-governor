@@ -303,7 +303,7 @@ Jev and decision models from several other vendors serve this API. agentgateway 
 - **Decisions route.** The same listener serves `/v1/decisions` for decision models (section 7.3), so decision traffic gets the same authentication, routing and token accounting as chat traffic.
 - **Bridge.** `ModelClient` (mr-governor's canonical request: messages, tools, system blocks, cache hints) is separate from `WireProtocol` (`AnthropicMessages`, `OpenAIChat`) and from `Endpoint` (base URL, auth, headers). Any gateway that speaks either protocol works: agentgateway, LiteLLM, Portkey, Envoy AI Gateway or a cloud gateway.
 - **Model catalog.** The current `ModelSpec` table grows into a catalog of pricing and capabilities (prompt caching, thinking modes, parallel tool calls). The client sends cache markers or thinking settings only to models that support them. The catalog is the only price list: the policy compiler emits the gateway's cost configuration from it, so the gateway's metered cost and the engine's preflight pricing agree.
-- **Observability.** Trace context crosses every HTTP hop through OpenTelemetry's W3C propagator and HTTP client and server instrumentation, which the `Monitor` adapter configures against its own tracer provider. Calls made inside a third-party harness are therefore covered too. `Monitor` gains `inject(carrier)`, for context that travels inside a payload rather than a header, such as the phase span context in `PhaseSpec`, and `attach(carrier)`, which continues that context on the receiving side (decision record 0016). Gateway and worker spans then nest under the engine's phase span in Phoenix. mr-governor's own LLM span remains the record that evaluators score, and gateway spans add provider-side timing and routing.
+- **Observability.** Trace context crosses every HTTP hop through OpenTelemetry's W3C propagator and HTTP client and server instrumentation, which the `Monitor` adapter configures against its own tracer provider. Calls made inside a third-party harness are therefore covered too. `Monitor` gains `inject(carrier)`, for context that travels inside a payload rather than a header, such as the phase span context in `PhaseSpec`, and `attach(carrier)`, which continues that context on the receiving side (decision record 0017). Gateway and worker spans then nest under the engine's phase span in Phoenix. mr-governor's own LLM span remains the record that evaluators score, and gateway spans add provider-side timing and routing.
 - **Resilience lives in one place.** Retries, provider failover and rate limits belong at the gateway. The worker keeps only a request timeout, a circuit breaker and a cost budget, so it can end a phase cleanly, and report it, when the budget runs out (section 7.7). The binding limits are the engine's deadline and the gateway-metered budget (section 7.1). The worker's budget only lets it stop first, cleanly.
 
 ### 7.5 Memory: an MCP service that the agent and the engine both use
@@ -416,11 +416,11 @@ Adapters declare their capabilities, and a domain declares the hooks it needs. T
 
 | `PhaseSpec` / hook | Pydantic AI concept |
 |--------------------|---------------------|
-| MCP gateway URL and phase token | `MCPToolset` over streamable HTTP with an `Authorization` header; `process_tool_call` wraps each call to poll job handles |
+| MCP gateway URL and phase token | A toolset over the visit's `ToolSession` (the reference runtime's MCP client, which carries the token and polls job handles); S3 tested `MCPToolset` with `process_tool_call`, and 7.1 chose the session instead ([record 0016](../decisions/0016-pydantic-ai-runtime.md)) |
 | Model tier | Model whose provider points at the LLM gateway's base URL |
 | Prompt sections | Agent `instructions` |
 | `signal_transition` | Structured output type (`ToolOutput`) |
-| Turn, tool-call and cost budgets; deadline | `UsageLimits`; the run's `timeout` |
+| Turn, tool-call and cost budgets; deadline | The core's budget ledger and breaker around each model request (`UsageLimits` off); the run's `timeout` |
 | `before_model` / `after_model` / `before_tool` / `after_tool` gates | One capability's model-request and tool-execute hooks |
 | Mid-loop reflection (`Inject`) | `RunContext.enqueue` |
 | Forced exit (`Exit`) | `RunContext.cancel`, with the decision kept in the run's deps |

@@ -69,7 +69,7 @@ flowchart LR
 | Network | Members | Why |
 |---|---|---|
 | `control` | engine, agent-worker, agentgateway | The worker's only route to the gateway and the engine. Internal, with a fixed subnet (`${MRG_NET_PREFIX}.0/24`, default `10.231.0.0/24`), so the gateway has a fixed address there (`.10`) for its listeners to bind to. |
-| `telemetry` | Phoenix, engine, agent-worker, agentgateway | Only the span exporters (review queue 1.6 item 6); the gateway exports its spans here from 3.4 (decision record 0016) and listens on nothing here. Internal. |
+| `telemetry` | Phoenix, engine, agent-worker, agentgateway | Only the span exporters (review queue 1.6 item 6); the gateway exports its spans here from 3.4 (decision record 0017) and listens on nothing here. Internal. |
 | `provider` | agentgateway, mock-llm | The gateway's route to the model provider. Not internal: a live run (2.6) reaches the real provider from here. The gateway listens on nothing here. |
 | `mrg-<target>-<run_id>` | that run's tool server, agentgateway | Made by the launcher for each launch and removed with it (`launcher-docker`, option `network`). Internal. The gateway listens on nothing here, so a tool server can reach no gateway port, no other service, no other run's tool server and no internet. |
 | `engine-edge`, `phoenix-edge` | the engine; Phoenix | Their own, only so Docker can publish their ports on the host's loopback (Docker publishes no port through an internal network). |
