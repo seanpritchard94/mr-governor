@@ -53,7 +53,6 @@ def test_the_default_catalog_prices_the_jev_decision_model() -> None:
 
 def test_an_unknown_model_is_rejected_not_guessed() -> None:
     assert CATALOG.get("claude-imaginary") is None
-    assert CATALOG.price("claude-imaginary") is None
     with pytest.raises(UnknownModelError, match="claude-imaginary.*claude-haiku-5-5"):
         CATALOG.require("claude-imaginary")
 

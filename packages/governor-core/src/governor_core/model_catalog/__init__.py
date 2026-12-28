@@ -204,11 +204,6 @@ class ModelCatalog(FrozenModel):
             raise UnknownModelError(model_id, known, kind)
         return entry
 
-    def price(self, model_id: str) -> ModelPrice | None:
-        """The model's price, or ``None`` if the catalog cannot price it."""
-        entry = self.get(model_id)
-        return entry.price if entry is not None else None
-
 
 def parse_model_catalog(text: str) -> ModelCatalog:
     """Parse catalog YAML. Repeated keys are an error, as in a lifecycle file.
