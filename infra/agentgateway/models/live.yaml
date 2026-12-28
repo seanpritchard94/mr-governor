@@ -1,0 +1,11 @@
+# The LLM listener's models for the live smoke test (plan 2.6): Anthropic's
+# own API, with the key in the gateway's environment only (ANTHROPIC_API_KEY,
+# from infra/compose/live.override.yaml) and Anthropic's public certificate
+# verified against the system CAs in the gateway's trust bundle. Inserted
+# under llm: by render-config.sh when init runs with MRG_LLM_UPSTREAM=live.
+# Comment lines are dropped when it is inserted.
+models:
+  - name: "claude-*"
+    provider: anthropic
+    params:
+      apiKey: $ANTHROPIC_API_KEY

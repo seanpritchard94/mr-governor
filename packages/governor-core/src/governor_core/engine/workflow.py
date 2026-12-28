@@ -83,7 +83,7 @@ from governor_core.engine.run import (
     RunRequest,
     RunResult,
 )
-from governor_core.engine.tokens import VisitTokens
+from governor_core.engine.tokens import VisitTokens, phase_sub
 from governor_core.engine.transitions import InvalidTransitionError, resolve_transition
 from governor_core.engine_policy import (
     FinalizeContext,
@@ -306,6 +306,10 @@ class WorkflowEngine:
                 f"the lifecycle must declare exactly one engine role, found {engine_roles}"
             )
         self._engine_role = engine_roles[0]
+        # The agent roles' tools; the engine role's are checked with the engine token.
+        self._role_tools: frozenset[QualifiedTool] = frozenset().union(
+            *(r.tools for r in self._resolved.policy.roles.values() if r.kind is RoleKind.AGENT)
+        )
         missing_images = [t for t in self._profile.tool_servers if t not in images]
         if missing_images:
             raise ConfigurationError(f"no image configured for tool servers {missing_images}")
@@ -403,6 +407,15 @@ class WorkflowEngine:
         models = bind_models(
             self._schema, {**self._default_models, **request.models}, self._pricing
         )
+        # Minted before preflight, which finds the dataset's fingerprint, so it
+        # carries no memory scope yet (review queue, Phase 2.1). Minted before
+        # the launches too: it is the run's own token in their readiness probe.
+        token = await self._tokens.engine_token(
+            run_id=request.run_id,
+            role=self._engine_role,
+            mem_scope=None,
+            ttl=self._engine_token_ttl,
+        )
         for target in self._profile.tool_servers:
             self._check_cancel(cancel)
             state.launched.append(
@@ -412,23 +425,17 @@ class WorkflowEngine:
                         target=target,
                         image=self._images[target],
                         options=request.launch_options,
+                        probe=await self._tokens.probe(token),
                     )
                 )
             )
         endpoint = state.launched[0].endpoint if state.launched else self._gateway_mcp_url
         assert endpoint is not None  # checked in __init__
-        # Minted before preflight, which finds the dataset's fingerprint, so it
-        # carries no memory scope yet (review queue, Phase 2.1).
-        token = await self._tokens.engine_token(
-            run_id=request.run_id,
-            role=self._engine_role,
-            mem_scope=None,
-            ttl=self._engine_token_ttl,
-        )
         async with AsyncExitStack() as stack:
             session = await stack.enter_async_context(self._sessions.open(endpoint, token.token))
             tools = EngineTools(session, state.ledger, clock=self._clock)
             await verify_declared_tools(session, self._policy.declared_tools | self._control_plane)
+            await self._verify_catalog(request.run_id, endpoint)
             self._check_cancel(cancel)
             preflight = await run_policy_hook(
                 state.ledger,
@@ -461,6 +468,20 @@ class WorkflowEngine:
                             )
                         ),
                     )
+
+    async def _verify_catalog(self, run_id: str, endpoint: HttpUrl) -> None:
+        """Fail the run unless the gateway lists every tool an agent role declares (plan 2.4).
+
+        The engine token lists only the engine role's tools; a short-lived
+        catalog token lists every tool the run's endpoint serves, so a tool a
+        phase's role names but no live server offers stops the run here,
+        before the first paid call, rather than as a denial mid-visit.
+        """
+        catalog = await self._tokens.catalog_token(run_id=run_id)
+        async with self._sessions.open(endpoint, catalog.token) as session:
+            await verify_declared_tools(
+                session, self._role_tools, after="preflight catalog listing"
+            )
 
     def _check_cancel(self, cancel: asyncio.Event) -> None:
         if cancel.is_set():
@@ -693,7 +714,7 @@ class WorkflowEngine:
             *attempt_sections(phase, state.attempts),
             *start.sections,
         )
-        sub = f"{run_id}/phase-{visit}"
+        sub = phase_sub(run_id, visit)
         role = self._resolved.phase_role(phase, state.goal)
         token = await self._tokens.open(
             run_id=run_id,

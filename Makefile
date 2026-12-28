@@ -19,7 +19,8 @@ LIST_PROJECTS = projects="$(PROJECTS)"; \
 
 .DEFAULT_GOAL := build
 .PHONY: build sync lint ruff format-check imports contracts policy-check typecheck test test-unit \
-	test-contract fmt images policy policy-test stack-build stack-up stack-down stack-test
+	test-contract fmt images policy policy-test stack-build stack-up stack-down stack-test \
+	live-up live-test live-smoke
 
 build: lint typecheck test
 
@@ -134,3 +135,29 @@ stack-down:
 stack-test:
 	MRG_COMPOSE=1 MRG_DOMAIN=$(MRG_DOMAIN) MRG_RUNTIME=$(MRG_RUNTIME) $(UV) run pytest -m compose apps/mrg-cli/tests/compose \
 	  domains/ds-tools/tests/parity
+
+# ----- The live smoke test (plan 2.6; README.md, "Live smoke test") ----------
+# The stack with infra/compose/live.override.yaml: the gateway's LLM listener
+# sends claude-* models to Anthropic, with ANTHROPIC_API_KEY from this make's
+# environment in the gateway's container only. live-test runs with the key
+# removed from its own environment. live-smoke does one run per domain, on
+# claude-haiku-5-5 (a few cents in all); MRG_LIVE_REPORT_DIR keeps each run's
+# metered usage and cost.
+LIVE_COMPOSE = $(COMPOSE) -f infra/compose/live.override.yaml
+LIVE_DOMAINS ?= example data-science
+
+live-up: stack-build
+	@[ -n "$$ANTHROPIC_API_KEY" ] || { echo "live-up: set ANTHROPIC_API_KEY" >&2; exit 1; }
+	$(STACK_ENV) $(LIVE_COMPOSE) up --detach --wait
+
+live-test:
+	env -u ANTHROPIC_API_KEY MRG_LIVE=1 MRG_DOMAIN=$(MRG_DOMAIN) \
+	  $(UV) run pytest -m live -s apps/mrg-cli/tests/live
+
+# The stack always comes down (its gateway holds the key), and a failed run
+# still fails the target.
+live-smoke:
+	@status=0; for domain in $(LIVE_DOMAINS); do \
+	  $(MAKE) live-up MRG_DOMAIN=$$domain && $(MAKE) live-test MRG_DOMAIN=$$domain \
+	    || { status=1; break; }; \
+	done; $(MAKE) stack-down; exit $$status

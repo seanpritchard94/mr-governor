@@ -51,6 +51,7 @@ import json
 import logging
 import pickle
 from collections.abc import Awaitable, Callable, Iterable, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
@@ -66,7 +67,12 @@ from governor_core.ports.run_store import EntryNotFoundError, StoreTree
 from governor_core.types.ids import RunId
 from governor_core.types.json import JsonValue
 from governor_mcp_kit.child import ChildFunction, ChildTask, FunctionRef, run_child
-from governor_mcp_kit.fence import VisitClosedError, VisitFence, VisitOpenError
+from governor_mcp_kit.fence import (
+    CALLER_SUB_HEADER,
+    VisitClosedError,
+    VisitFence,
+    VisitOpenError,
+)
 from governor_mcp_kit.jobs import JobCancelledError, JobControl, JobManager
 from governor_mcp_kit.ledger import LedgerClosedError, LedgerHandle, StateLedger
 from governor_mcp_kit.protocol import (
@@ -154,6 +160,22 @@ class _Tool:
             input_schema=schema,
             meta={META_KEY: self.marks.model_dump(mode="json")},
         )
+
+
+_CALLER: ContextVar[str | None] = ContextVar("governor_mcp_kit_caller", default=None)
+"""The calling token's ``sub`` while a builtin tool runs (``open_visit`` records its opener)."""
+
+
+def _caller_of(ctx: ServerRequestContext[Any]) -> str | None:
+    """The ``sub`` the gateway reported for this request, if it came over HTTP with one."""
+    request = ctx.request
+    headers = getattr(request, "headers", None)  # a Starlette request over streamable HTTP
+    if headers is None:
+        return None
+    value = headers.get(CALLER_SUB_HEADER)
+    if not isinstance(value, str):
+        return None
+    return value.strip() or None
 
 
 def _result(result: JobResult) -> types.CallToolResult:
@@ -358,10 +380,16 @@ class KitServer:
     async def _on_call_tool(
         self, ctx: ServerRequestContext[Any], params: types.CallToolRequestParams
     ) -> types.CallToolResult:
-        return await self.call(params.name, params.arguments or {})
+        return await self.call(params.name, params.arguments or {}, caller=_caller_of(ctx))
 
-    async def call(self, name: str, arguments: dict[str, Any]) -> types.CallToolResult:
-        """Handle one ``tools/call``. Every outcome is a result; only the SDK raises."""
+    async def call(
+        self, name: str, arguments: dict[str, Any], *, caller: str | None = None
+    ) -> types.CallToolResult:
+        """Handle one ``tools/call``. Every outcome is a result; only the SDK raises.
+
+        ``caller`` is the calling token's ``sub``, as the gateway reported it
+        (:data:`~governor_mcp_kit.fence.CALLER_SUB_HEADER`), for the visit fence.
+        """
         tool = self._tools.get(name)
         if tool is None:
             return _error(f"Unknown tool: {name!r}.", ErrorCode.UNKNOWN_TOOL)
@@ -370,11 +398,15 @@ class KitServer:
         except ValidationError as exc:
             return _error(f"Invalid arguments for {name}: {exc}", ErrorCode.INVALID_PARAMS)
         if tool.builtin is not None:
-            return await tool.builtin(params)
+            token = _CALLER.set(caller)
+            try:
+                return await tool.builtin(params)
+            finally:
+                _CALLER.reset(token)
         try:
             await validate_object_refs(params, self.ledger)
             if tool.marks.fenced:
-                self.fence.check()
+                self.fence.check(caller)
         except InvalidObjectRefError as exc:
             return _error(str(exc), ErrorCode.INVALID_OBJECT_REF, param=exc.param)
         except VisitClosedError as exc:
@@ -387,7 +419,7 @@ class KitServer:
         if not tool.marks.fenced:
             return _output(await self._inline(tool, params, handle))
         try:
-            async with self.fence.track(handle):
+            async with self.fence.track(handle, caller):
                 output = await self._inline(tool, params, handle)
         except VisitClosedError as exc:
             return _error(str(exc), ErrorCode.VISIT_CLOSED)
@@ -555,7 +587,7 @@ class KitServer:
 
     async def _open_visit(self, params: _OpenVisitParams) -> types.CallToolResult:
         try:
-            self.fence.open(params.visit, params.sub)
+            self.fence.open(params.visit, params.sub, opener=_CALLER.get())
         except VisitOpenError as exc:
             return _error(str(exc), ErrorCode.VISIT_OPEN, open_visit=self.fence.visit)
         return _output(

@@ -56,6 +56,7 @@ from governor_core.errors import ConfigurationError
 from governor_core.events import EventBus, PhaseFinished, PhaseStarted, RunFinished, ToolCalled
 from governor_core.lifecycle import parse_lifecycle
 from governor_core.policy import QualifiedTool, ToolCatalog
+from governor_core.policy.model import CATALOG_ROLE
 from governor_core.ports.credentials import IssuedToken
 from governor_core.ports.domain import StubDomainPack
 from governor_core.ports.launcher import ImageRef, LaunchRequest
@@ -280,6 +281,8 @@ class Lab:
     bus: EventBus = field(default_factory=EventBus)
     fingerprint: str = "fp-1"
     states: dict[str, ServerState] = field(default_factory=dict)
+    serves_score: bool = True
+    """Whether the lab server offers ``lab/score``, a tool only agent roles name."""
 
     def __post_init__(self) -> None:
         self.issuer = FakeCredentialIssuer(clock=self.clock)
@@ -301,9 +304,11 @@ class Lab:
             state.ledger["_config_goal"] = goal
             return Seeded(goal=goal)
 
-        @server.tool()
-        def score(value: float) -> Scored:
-            return Scored(score=value)
+        if self.serves_score:
+
+            @server.tool()
+            def score(value: float) -> Scored:
+                return Scored(score=value)
 
         return server
 
@@ -367,6 +372,26 @@ async def index_of(lab: Lab, run_id: str) -> CheckpointIndex:
 
 def system_text(spec: PhaseSpec) -> str:
     return "\n".join(section.text for section in spec.system)
+
+
+def test_each_launch_gets_probe_tokens_for_its_run_and_for_no_run(lab: Lab) -> None:
+    """The launcher's readiness probe (plan 2.3): the run's engine token, which its
+    endpoint must serve, and a catalog token for a run id that names no run."""
+    engine, _, launcher = lab.engine(LabPolicy(), sequence("success", "success", "success"))
+    asyncio.run(engine.run(RunRequest(run_id="run-1")))
+    (launch,) = launcher.launched
+    assert launch.probe is not None
+    own = lab.issuer.claims(launch.probe.own)
+    foreign = lab.issuer.claims(launch.probe.foreign)
+    assert own is not None and foreign is not None
+    assert (own.run_id, own.sub) == ("run-1", "run-1/engine")
+    assert foreign.role == CATALOG_ROLE
+    assert foreign.run_id != "run-1" and foreign.run_id.startswith("mrg-probe-")
+    assert foreign.sub == f"{foreign.run_id}/catalog"
+    # The tokens never show in a dump or a log line of the request.
+    for token in (launch.probe.own, launch.probe.foreign):
+        assert token.get_secret_value() not in launch.model_dump_json()
+        assert token.get_secret_value() not in repr(launch)
 
 
 def test_a_run_goes_forward_to_the_end(lab: Lab) -> None:
@@ -862,6 +887,19 @@ def test_a_denied_engine_call_fails_the_run_even_when_caught(lab: Lab) -> None:
         lab.store.read(StoredRef(run_id="run-1", tree=StoreTree.RECORDS, name="denials.json"))
     )
     assert "lab/score" in denials.decode()
+
+
+def test_preflight_fails_the_run_when_a_role_tool_is_not_served(lab: Lab) -> None:
+    """The catalog token lists every tool (plan 2.4): a tool an agent role names but
+    no server offers stops the run before any visit. The engine token alone cannot
+    see it, because no engine tool is missing."""
+    lab.serves_score = False
+    engine, dispatcher, _ = lab.engine(LabPolicy(), sequence("success", "success", "success"))
+    result = asyncio.run(engine.run(RunRequest(run_id="run-1")))
+    assert result.termination_reason == FAILED
+    assert result.error is not None
+    assert "preflight catalog listing" in result.error and "lab/score" in result.error
+    assert dispatcher.specs == []
 
 
 def test_a_preflight_halt_runs_no_visit(lab: Lab) -> None:

@@ -305,12 +305,14 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 - The compiled authorization rules and `tools/list` filtering.
 - Routing to the run's ds-tools container by the token's `run_id`.
 - Access logging that records each token's `sub` and `jti`, streamed to the engine.
+- Built (record 0018): routing is one endpoint per run (record 0001), bound by the compiled static rule and proven by the launcher's two-token probe; the stream is OTLP/HTTP into the engine's `POST /v1/logs`, which already feeds the in-memory call log, so 2.4's `CallLog` adapter builds on that receiver.
 
 **2.4 Worker and engine changes** (S)
-- The worker sends the phase token as a bearer token and turns a 403 into an error tool result.
+- The worker sends the phase token as a bearer token and turns a gateway denial into an error tool result.
 - The engine's control-plane calls go through the gateway with the engine token. At preflight the engine lists its tools with that token and fails the run if a declared tool is missing.
 - A `CallLog` adapter in `gateway-agentgateway` reads the streamed access log and keeps a running tally per `sub` for the refresh check (2.1).
 - The audit subscriber records the access log as the system of record for tool calls. It counts job-status calls without reconciling them, and flags any other call the worker's events omit or invent. Model calls join once 3.3 makes the LLM listener verify the token.
+- Built (record 0019): a denial is a JSON-RPC `unknown resource`, a 403 or the gateway's over-limit result (HTTP 200, `x-ratelimit-remaining: 0`), all raised as `ToolAuthorizationError`; preflight lists with the engine token and with a catalog token; `AccessLogCallLog` deduplicates retried exports and keeps its records in a file on the engine's volume; the audit log carries the gateway's records and a reconciliation, which the parity suite and the compose tests check is clean.
 
 **2.5 Network isolation** (S)
 - Set up the compose networks:
@@ -330,6 +332,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
   - a direct connection to ds-tools.
 - The testkit's fake gateway runs the cases it models (roles, `deny`, engine-only tools), which shows that it agrees with the real gateway on them. Token checks, run binding and network isolation are covered only by the policy suite and the real gateway.
 - A live smoke test (one run on a real model) runs on demand and nightly from here on.
+- Built (record 0020): token checks, the agreement and the refresh cases in the policy suite (the engine's run API in process, fed by the gateway's real access-log export); the deployed-stack cases in `apps/mrg-cli/tests/compose/test_security.py`; `make live-smoke` with `infra/compose/live.override.yaml`. Measured: agentgateway v1.8.1 takes a token for 60 s past its `exp`.
 
 **Exit:**
 - An out-of-role tool call returns 403 at the gateway, and the worker contains no authorization code.

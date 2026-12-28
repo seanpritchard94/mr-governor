@@ -419,6 +419,8 @@ def test_a_directive_forbids_and_requires_tools() -> None:
     outcome = run(h.runtime().run_phase(spec(directive=directive), PhaseHooks()))
     assert outcome.trigger == "success"
     assert [c.name for c in h.session.calls] == [ECHO]  # the forbidden call never left
+    # ... and its event says so, so the audit does not look for it (plan 2.4).
+    assert [(e.tool, e.reached_gateway) for e in h.events] == [(FAIL, False), (ECHO, True)]
     assert "is forbidden by the inbound directive" in texts(h.script.seen[1])[-1]
     assert "requires these tools to be called in this phase first" in texts(h.script.seen[2])[-1]
 

@@ -1,13 +1,15 @@
 name: CI
 
-# Every push and pull request (CLAUDE.md, Tooling), and nightly for the
-# compose layer (CLAUDE.md, Testing).
+# Every push and pull request (CLAUDE.md, Tooling), nightly for the compose
+# layer and the live smoke test (CLAUDE.md, Testing), and on demand
+# (workflow_dispatch) for the live smoke test.
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
   push:
   schedule:
     - cron: "17 3 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -139,7 +141,7 @@ jobs:
             fi
             exit 0
           fi
-          inputs='^(domains/[^/]+/src/|domains/[^/]+/pyproject.toml|infra/agentgateway/|adapters/gateway-agentgateway/|packages/governor-core/src/governor_core/(policy|lifecycle)/|packages/governor-core/src/governor_core/engine/(workflow|profile)\.py|packages/governor-core/src/governor_core/engine/tokens\.py|packages/governor-core/src/governor_core/ports/policy_compiler\.py|adapters/identity-local/src/|packages/governor-mcp-kit/src/governor_mcp_kit/protocol\.py|adapters/launcher-docker/src/governor_launcher_docker/gateway\.py|apps/mrg-cli/src/governor_mrg_cli/policy\.py|apps/mrg-cli/tests/policy/|uv\.lock$)'
+          inputs='^(domains/[^/]+/src/|domains/[^/]+/pyproject.toml|infra/agentgateway/|adapters/gateway-agentgateway/|packages/governor-core/src/governor_core/(policy|lifecycle)/|packages/governor-core/src/governor_core/engine/(workflow|profile)\.py|packages/governor-core/src/governor_core/engine/tokens\.py|packages/governor-core/src/governor_core/ports/policy_compiler\.py|adapters/identity-local/src/|services/engine/src/governor_engine/(api|wiring)\.py|packages/governor-testkit/src/governor_testkit/gateway/|packages/governor-mcp-kit/src/governor_mcp_kit/protocol\.py|adapters/launcher-docker/src/governor_launcher_docker/gateway\.py|apps/mrg-cli/src/governor_mrg_cli/policy\.py|apps/mrg-cli/tests/policy/|uv\.lock$)'
           if git diff --name-only "$BASE...HEAD" | grep -Eq "$inputs"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
@@ -195,4 +197,60 @@ jobs:
           MRG_NOTES_IMAGE: unset
       - name: Stop the stack
         if: always()
+        run: make stack-down
+
+  # The live smoke test (plan 2.6, section 6): one run per domain on
+  # claude-haiku-5-5 through the compose stack, the real gateway and Anthropic.
+  # Nightly and on demand only. The key is the repository secret
+  # ANTHROPIC_API_KEY, given to the one step that brings the stack up, which
+  # passes it to the gateway's container alone (infra/compose/live.override.yaml);
+  # the test step runs without it. Without the secret the job does nothing.
+  live:
+    name: Live smoke test
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+      MRG_LIVE_REPORT_DIR: live-reports
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.HAS_KEY == 'true'
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: env.HAS_KEY == 'true'
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: Install the workspace
+        if: env.HAS_KEY == 'true'
+        run: uv sync --all-packages
+      - name: An example run on a live model
+        if: env.HAS_KEY == 'true'
+        run: make live-up MRG_DOMAIN=example
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      - name: The example run's checks
+        if: env.HAS_KEY == 'true'
+        run: make live-test MRG_DOMAIN=example
+      - name: A data-science run on a live model
+        if: env.HAS_KEY == 'true'
+        run: make live-up MRG_DOMAIN=data-science
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      - name: The data-science run's checks
+        if: env.HAS_KEY == 'true'
+        run: make live-test MRG_DOMAIN=data-science
+      - name: The runs' metered usage and cost
+        if: always() && env.HAS_KEY == 'true'
+        run: cat live-reports/*.json || true
+      - name: The stack's logs
+        if: failure() && env.HAS_KEY == 'true'
+        run: docker compose -f infra/compose/compose.yaml logs --no-color --timestamps engine agent-worker
+        env:
+          MRG_DS_TOOLS_IMAGE: unset
+          MRG_NOTES_IMAGE: unset
+      - name: Stop the stack
+        if: always() && env.HAS_KEY == 'true'
         run: make stack-down
