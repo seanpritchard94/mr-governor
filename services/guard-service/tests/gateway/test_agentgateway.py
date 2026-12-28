@@ -62,7 +62,7 @@ from governor_guard_service.server import grpc_server
 from governor_guard_service.settings import TlsSettings
 from governor_guard_service.wiring import GuardServiceRuntime
 from governor_testkit.gateway.http import serve_asgi
-from governor_testkit.mock_llm import MockLlm, MockScript, MockTurn, provider_app
+from governor_testkit.mock_llm import MockCall, MockLlm, MockScript, MockTurn, provider_app
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("MRG_GUARD_GATEWAY") != "1", reason="needs Docker (MRG_GUARD_GATEWAY=1)"
@@ -578,3 +578,24 @@ def test_a_risky_call_is_screened_at_g4_and_its_result_redacted(stack: Stack) ->
     stack.guard.seen.clear()
     stack.mcp_call("echo", {})
     assert stack.guard.texts(GuardPoint.TOOL_AUTHORIZATION) == []
+
+
+def test_an_answer_that_only_calls_tools_reaches_the_response_webhook(stack: Stack) -> None:
+    """Each wire's tool-only answer arrives with a choice, so ``/response`` can pass it."""
+    tools_anthropic = [{"name": "get", "input_schema": {"type": "object"}}]
+    body = anthropic_body(system="Be brief.", messages=[{"role": "user", "content": "tool a"}])
+    stack.script(MockTurn(calls=(MockCall(name="get", arguments={"q": "a"}),)))
+    response = stack.anthropic({**body, "tools": tools_anthropic})
+    print("anthropic tool-only:", response.status_code, response.text[:300])
+    assert response.status_code == 200, response.text
+    assert response.json()["content"][0]["type"] == "tool_use"
+    stack.script(MockTurn(calls=(MockCall(name="get", arguments={"q": "b"}),)))
+    chat = {
+        "model": "gpt-5-mini",
+        "messages": [{"role": "user", "content": "tool b"}],
+        "tools": [{"type": "function", "function": {"name": "get", "parameters": {}}}],
+    }
+    response = stack.openai(chat)
+    print("openai tool-only:", response.status_code, response.text[:300])
+    assert response.status_code == 200, response.text
+    assert response.json()["choices"][0]["message"]["tool_calls"]
