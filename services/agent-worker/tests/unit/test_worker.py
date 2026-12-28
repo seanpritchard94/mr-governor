@@ -40,6 +40,7 @@ from governor_core.ports.runtime import PhaseSpec
 from governor_core.ports.tools import ToolSession
 from governor_core.types.messages import Message, Section, Source
 from governor_core.types.messages import Role as MessageRole
+from governor_gateway_agentgateway import AGENTGATEWAY_DENIALS
 from governor_llm_anthropic.client import AnthropicMessagesClient
 from governor_runtime.finish import finish_tool_spec
 from governor_runtime.mcp_session import open_mcp_session
@@ -98,7 +99,7 @@ def _spec(served: tuple[str, FakeCredentialIssuer], *, phase: str = "Work") -> P
 
 
 def _open(spec: PhaseSpec) -> AbstractAsyncContextManager[ToolSession]:
-    return open_mcp_session(str(spec.mcp_url), spec.token)
+    return open_mcp_session(str(spec.mcp_url), spec.token, denials=AGENTGATEWAY_DENIALS)
 
 
 def _wiring(model: ModelClient, domain: StubDomainPack | None = None) -> VisitWiring:

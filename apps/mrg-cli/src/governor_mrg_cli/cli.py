@@ -11,6 +11,7 @@ run API over HTTPS::
     mrg events RUN_ID
     mrg cancel RUN_ID
     mrg results RUN_ID --output results/
+    mrg policy compile [--check] [--domain NAME] [--out DIR]
 
 A submit resumes from a matching checkpoint unless ``--no-resume`` is given,
 as GOVERNOR's ``--resume`` default did; ``--restart-from PHASE`` restarts
@@ -23,9 +24,13 @@ engine on the host's loopback) and ``MRG_CA_FILE`` (the CA that signed the
 engine's certificate: the compose stack's ``infra/certs/out/ca.crt``; the
 system store when unset).
 
+``mrg policy compile`` needs no engine: it compiles each installed domain's
+gateway policy offline (:mod:`governor_mrg_cli.policy`, plan 2.2).
+
 Exit codes: 0 when the command worked (for ``--follow``, ``status`` and
 ``results``, when the run, if it has ended, ended in success), 1 when the run
-did not succeed (or, for ``results``, is still running), 2 for a usage error
+did not succeed (or, for ``results``, is still running; for ``policy compile
+--check``, a compiled file is stale), 2 for a usage error
 or when the engine refused or could not be reached.
 """
 
@@ -36,14 +41,16 @@ import asyncio
 import json
 import sys
 from collections.abc import Callable, Sequence
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import TextIO
 
 from pydantic import Field, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from governor_core.engine import TERMINAL_SUCCESS, RunResult
+from governor_core.errors import StartupError
 from governor_core.types.json import JsonObject, JsonValue
+from governor_mrg_cli import policy
 from governor_mrg_cli.client import (
     EngineClient,
     EngineError,
@@ -52,6 +59,7 @@ from governor_mrg_cli.client import (
     SubmitBody,
     Tree,
 )
+from governor_mrg_cli.paths import UnsafeNameError, safe_join
 
 __all__ = ["CliSettings", "main", "run"]
 
@@ -167,7 +175,34 @@ def _parser() -> argparse.ArgumentParser:
     results.add_argument(
         "--output", help="download the run's records and artifacts under OUTPUT/<run_id>/"
     )
+
+    policy_parser = commands.add_parser("policy", help="the gateway's compiled policy")
+    policy_commands = policy_parser.add_subparsers(dest="policy_command", required=True)
+    compile_ = policy_commands.add_parser(
+        "compile", help="compile each domain's roles into gateway policy (offline)"
+    )
+    compile_.add_argument(
+        "--out",
+        default=str(policy.DEFAULT_OUT),
+        help=f"write under OUT/<domain>/ (default {policy.DEFAULT_OUT})",
+    )
+    compile_.add_argument(
+        "--domain", action="append", default=[], help="only this domain (repeatable)"
+    )
+    compile_.add_argument(
+        "--check", action="store_true", help="write nothing; exit 1 if a file is stale"
+    )
     return parser
+
+
+def _policy(args: argparse.Namespace, out: TextIO) -> int:
+    stale = policy.compile_policies(
+        Path(args.out), domains=args.domain, check=args.check, stdout=out
+    )
+    if args.check and stale:
+        print("the compiled policy is stale: run `make policy`", file=out)
+        return EXIT_RUN_FAILED
+    return EXIT_OK
 
 
 def _summary(result: RunResult) -> str:
@@ -210,10 +245,10 @@ async def _follow(client: EngineClient, run_id: str, out: TextIO) -> int:
 
 def _safe_path(root: Path, name: str) -> Path:
     """``root/name``, refusing a name that would leave ``root``."""
-    parts = PurePosixPath(name).parts
-    if not parts or any(part in ("", ".", "..") for part in parts) or name.startswith("/"):
-        raise EngineError(f"the engine sent an unsafe entry name {name!r}")
-    return root.joinpath(*parts)
+    try:
+        return safe_join(root, name)
+    except UnsafeNameError:
+        raise EngineError(f"the engine sent an unsafe entry name {name!r}") from None
 
 
 async def _download(client: EngineClient, run_id: str, output: Path, out: TextIO) -> None:
@@ -290,6 +325,12 @@ def run(
 ) -> int:
     """Run ``mrg`` with ``argv``; the exit code."""
     args = _parser().parse_args(list(argv))
+    if args.command == "policy":
+        try:
+            return _policy(args, out)
+        except (StartupError, ValueError) as exc:  # an unknown domain, an invalid lifecycle
+            print(f"mrg: {exc}", file=err)
+            return EXIT_USAGE
     settings = settings or CliSettings()  # fields come from the environment
     base_url = args.engine or settings.engine_url
     ca_file = args.ca_file or settings.ca_file

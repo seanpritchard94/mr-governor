@@ -24,7 +24,7 @@ SDK, with every message put through JSON (:class:`WireTransport`):
   reply agentgateway would send (:class:`RpcErrorReply`) and the session
   turns it into an exception with
   :func:`~governor_core.ports.tools.is_denial` and
-  :data:`~governor_core.ports.tools.AGENTGATEWAY_DENIALS`, as the real
+  :data:`~governor_gateway_agentgateway.AGENTGATEWAY_DENIALS`, as the real
   gateway adapter must, so the engine's tool facade is tested against the
   real denial shapes.
 - **Jobs.** The session polls job handles itself (:class:`JobProtocol`).
@@ -59,7 +59,6 @@ from governor_core.policy.model import Action, PolicyModel
 from governor_core.policy.names import TARGET_PATTERN, QualifiedTool
 from governor_core.ports.call_log import CallKind, CallRecord, CallStatus
 from governor_core.ports.tools import (
-    AGENTGATEWAY_DENIALS,
     RpcErrorReply,
     ToolAuthorizationError,
     ToolSessionError,
@@ -68,6 +67,7 @@ from governor_core.ports.tools import (
 )
 from governor_core.types.json import JsonObject
 from governor_core.types.tools import ToolCall, ToolResult, ToolSpec
+from governor_gateway_agentgateway import AGENTGATEWAY_DENIALS
 from governor_testkit.credentials import FakeCredentialIssuer, TokenClaims
 from governor_testkit.gateway.jobs import JobProtocol, JobState
 from governor_testkit.gateway.transport import WireTransport
