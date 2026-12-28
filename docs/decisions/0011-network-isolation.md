@@ -37,4 +37,4 @@ flowchart LR
 - The gateway's control address is fixed, so the subnet must be free on the host; `MRG_NET_PREFIX` moves it.
 - The launcher's `network` option changed from a network name to `{gateway_container, internal}`; a configuration with the old string fails validation.
 - 2.3's listener changes (jwtAuth, the compiled rules) keep `bindAddress`; a new listener must bind to the control address too, or tool servers can reach it.
-- A network left by a crashed engine carries the run's labels (`dev.mr-governor.run-id`); `remove` cleans it up when the engine retries, but nothing sweeps orphans yet.
+- A network left by a crashed engine carries the run's labels (`dev.mr-governor.run-id`, `dev.mr-governor.target`). A later launch of the same run and target reclaims it when nothing but the gateway is attached and no container by its name exists (review round 1); otherwise `remove` cleans it up. Nothing sweeps orphans of runs that never come back.

@@ -173,9 +173,16 @@ class DockerLauncher:
     async def _isolate(self, network: str, labels: dict[str, str]) -> None:
         """Make the launch's network and attach the gateway, or undo both and fail."""
         try:
-            await self._docker.create_network(
-                network, internal=self._options.network.internal, labels=labels
-            )
+            try:
+                await self._docker.create_network(
+                    network, internal=self._options.network.internal, labels=labels
+                )
+            except DockerError as exc:
+                if exc.status != 409 or not await self._reclaim_stale_network(network, labels):
+                    raise
+                await self._docker.create_network(
+                    network, internal=self._options.network.internal, labels=labels
+                )
         except BaseException as exc:
             # As for the container: a lost reply may have made it. A 409 means the
             # name belongs to another launch, whose network is never touched.
@@ -193,6 +200,29 @@ class DockerLauncher:
                     f"to {network}: {exc}"
                 ) from exc
             raise
+
+    async def _reclaim_stale_network(self, network: str, labels: dict[str, str]) -> bool:
+        """Remove a network an earlier launch of this run and target left behind.
+
+        An engine that stopped mid-launch can leave the network with nothing on
+        it but the gateway. It is reclaimed only when it is labelled for the
+        same run and target, no container by its name exists, and nothing but
+        the gateway is attached; any other network by that name is left alone.
+        """
+        info = await self._docker.inspect_network(network)
+        if info is None:
+            return True  # gone since the 409: just create it again
+        own = info.labels or {}
+        if any(own.get(key) != labels[key] for key in (LABEL_RUN_ID, LABEL_TARGET)):
+            return False
+        gateway = self._options.network.gateway_container
+        if any(e.name != gateway for e in (info.containers or {}).values()):
+            return False
+        if await self._docker.inspect_container(network) is not None:
+            return False
+        _log.warning("Reclaiming network %s, left by an earlier launch", network)
+        await self._remove_network(network)
+        return True
 
     async def _approved_image_or_fail(self, ref: ImageRef) -> str:
         try:

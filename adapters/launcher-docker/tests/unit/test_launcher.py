@@ -18,6 +18,7 @@ from governor_launcher_docker.fakes import (
     GATEWAY_CONTAINER,
     FakeAgentgateway,
     FakeDocker,
+    FakeNetwork,
     FakeTime,
     build_launcher,
 )
@@ -455,3 +456,33 @@ def test_every_alias_is_one_dns_label(target: str, run_id: str) -> None:
 )
 def test_aliases_differ_per_run_and_target(one: tuple[str, str], other: tuple[str, str]) -> None:
     assert network_alias(*one) != network_alias(*other)
+
+
+def test_a_network_an_earlier_launch_of_the_run_left_is_reclaimed(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    launched = world.launch()
+    # The engine stopped after the network was made: only the gateway is on it.
+    asyncio.run(world.launcher.remove(launched))
+    world.docker.networks["mrg-ds-tools-run-1"] = FakeNetwork(
+        id="n-stale",
+        name="mrg-ds-tools-run-1",
+        internal=True,
+        labels={LABEL_RUN_ID: "run-1", "dev.mr-governor.target": "ds-tools", LABEL_LAUNCH: "x"},
+    )
+    world.docker.networks["mrg-ds-tools-run-1"].attached[GATEWAY_CONTAINER] = GATEWAY_CONTAINER
+    world.launch()
+    network = world.docker.networks["mrg-ds-tools-run-1"]
+    assert network.labels[LABEL_LAUNCH] != "x"
+
+
+def test_another_runs_network_by_that_name_is_never_reclaimed(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    world.docker.networks["mrg-ds-tools-run-1"] = FakeNetwork(
+        id="n-stale",
+        name="mrg-ds-tools-run-1",
+        internal=True,
+        labels={LABEL_RUN_ID: "other", "dev.mr-governor.target": "ds-tools", LABEL_LAUNCH: "x"},
+    )
+    with pytest.raises(LaunchError, match="already exists"):
+        world.launch()
+    assert world.docker.networks["mrg-ds-tools-run-1"].labels[LABEL_LAUNCH] == "x"

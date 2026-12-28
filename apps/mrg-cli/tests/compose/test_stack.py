@@ -76,8 +76,12 @@ def _mrg(*argv: str) -> tuple[int, str]:
     return code, out.getvalue() + err.getvalue()
 
 
-def _load_script(name: str) -> None:
-    state = _http(f"{MOCK}/_mock/script", method="PUT", body=(SCENARIOS / name).read_bytes())
+def _load_script(name: str, *, delay_first: float = 0.0) -> None:
+    """Load a scenario's script into the mock, its first answer held back ``delay_first`` s."""
+    script = json.loads((SCENARIOS / name).read_text())
+    if delay_first:
+        script["turns"][0]["delay_seconds"] = delay_first
+    state = _http(f"{MOCK}/_mock/script", method="PUT", body=json.dumps(script).encode())
     assert state["calls"] == []
 
 
@@ -243,10 +247,7 @@ def _addresses(container: str) -> dict[str, str]:
 def _held_run() -> tuple[str, list[str]]:
     """Start a run whose first model call waits, and return its id and ``mrg`` argv."""
     name = "example.json" if DOMAIN == "example" else "data-science.json"
-    script = json.loads((SCENARIOS / name).read_text())
-    script["turns"][0]["delay_seconds"] = HOLD_SECONDS
-    state = _http(f"{MOCK}/_mock/script", method="PUT", body=json.dumps(script).encode())
-    assert state["calls"] == []
+    _load_script(name, delay_first=HOLD_SECONDS)
     run_id = _run_id("net")
     if DOMAIN == "example":
         launch = {"topic": "Tides", "facts": ["The moon pulls the sea.", "Tides come twice a day."]}
