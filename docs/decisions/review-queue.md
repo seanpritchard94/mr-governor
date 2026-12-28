@@ -530,6 +530,15 @@ Made without a human in the loop:
 10. **The caller's token (for 3.3).** The client takes an optional `auth` (`httpx2.Auth`) and sends it on every call, so a composition root that builds the client directly can present its token once the LLM listener requires one; never a provider key. The `decisions-api` loader has no token source yet, since options are static and a token is not: 3.3 must give the loader (or the caller's composition root) a token provider, or every decisions call will be a 401 once `/v1/decisions` is gated.
 11. **Review round 1** (PR #33; the angles ran inline): a repeated option in a reply was collapsed silently (now unreadable), no seam for the caller's token (item 10), and the request id read twice (cleanup). All fixed. None touched the security boundary, run isolation or the audit record.
 
+## Fix: the flaky cancel_jobs drain test (Phase 2.2 item 12)
+
+Made without a human in the loop:
+
+1. **The flake was a real race in the kit, not in the test.** `cancel_jobs` closes the fence, cancels the run's jobs (killing and reaping a child), then drains. `VisitFence.drain` counted the calls in flight when the drain started, so an inline call that was in flight at the close but finished while the child was being stopped was reported as neither drained nor abandoned: `drained_calls` came back 0. Under 12 CPU hogs the test failed 20 of 30 runs, every time on `drained_calls`. The fence itself held: no call was admitted after the close, and the call's writes committed before `cancel_jobs` returned, as designed. What was wrong was the drain report the engine records for the visit, so it bears on the audit record.
+2. **Fix:** `VisitFence.close()` snapshots the calls in flight, and the next `drain()` reports on that set, so every call open at the close is counted once, as finished or abandoned. No sleeps or retries were added. The drain timeout still starts after jobs are cancelled, as before; starting it at the close instead (so in-flight calls get `drain_timeout` in total, not plus the job cancel time) is a possible follow-up, left alone to keep this change to the counting bug.
+3. **Regression tests:** `tests/unit/test_fence.py` (a call finishing between close and drain, per-visit reports, the timeout path) and a server test through the real `cancel_jobs` path whose `JobManager.cancel_all` lets the inline call finish before stopping any job. Both fail against the old fence on every run. The existing test also now waits until the inline call is in flight before closing, rather than relying on the child's start taking longer.
+4. **Review round 1** (PR #35, the angles run by one reviewer agent): closing an already closed fence replaced the snapshot, so two overlapping `cancel_jobs` calls could both miss a call (now only a close that ends an open visit snapshots, with a test), and `DrainReport.finished`'s docstring had drifted (updated). Neither touched the security boundary, run isolation or the audit record beyond the drain count.
+
 ## Phase 3.1 (Bridge)
 
 The Bridge of architecture 7.4 is built as record [0016](0016-model-client-bridge.md) describes. Made without a human in the loop:
