@@ -36,6 +36,7 @@ from governor_core.ports.tools import ToolSession
 from governor_core.registry import AdapterOptions, Port, Registry, parse_options
 from governor_engine.api import build_app
 from governor_engine.dispatcher import HttpPhaseDispatcher
+from governor_engine.provenance import HttpProvenanceRegistrar
 from governor_engine.records import AuditRecorder
 from governor_engine.runs import RunManager
 from governor_engine.settings import EngineSettings
@@ -152,6 +153,15 @@ def wire(
     client = httpx2.AsyncClient(
         base_url=str(settings.worker_url).rstrip("/"), verify=_ssl_context(settings)
     )
+    guard_client = (
+        httpx2.AsyncClient(
+            base_url=str(settings.guard_service_url).rstrip("/"),
+            verify=_ssl_context(settings),
+            timeout=5.0,
+        )
+        if settings.guard_service_url is not None
+        else None
+    )
     engine = WorkflowEngine(
         domain=domain,
         dispatcher=HttpPhaseDispatcher(client),
@@ -170,12 +180,15 @@ def wire(
         max_iterations=settings.max_iterations,
         token_ttl=timedelta(seconds=settings.token_ttl_seconds),
         engine_token_ttl=timedelta(seconds=settings.engine_token_ttl_seconds),
+        provenance=HttpProvenanceRegistrar(guard_client) if guard_client is not None else None,
     )
     manager = RunManager(engine, bus, recorder, run_store)
 
     async def shutdown() -> None:
         try:
             await client.aclose()
+            if guard_client is not None:
+                await guard_client.aclose()
         finally:
             monitor.shutdown()
 

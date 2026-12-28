@@ -1,0 +1,237 @@
+"""agentgateway's MCP guardrail hook: gRPC ``agentgateway.dev.ext_mcp.ExtMcp`` (G1, G2, G4).
+
+The contract is decision record 0002's: ``CheckRequest(McpRequest)`` before a
+call reaches its target and ``CheckResponse(McpResponse)`` before its result
+reaches the client. ``metadata_context`` holds the CEL values the gateway
+configuration names: ``sub`` (``jwt.sub``) and ``risky``
+(``mcp.tool.target + "/" + mcp.tool.name in [...]``, which plan 6.7's
+compiler emits). Every call to the configured methods arrives here, risky or
+not, so guard-service is on the path of every tool call.
+
+``tools/call`` requests:
+
+- **G2** screens every string in the arguments (decision record 0002: the LLM
+  webhooks never see tool-call arguments, so a secret the model copies into
+  one is caught here). An enforced redaction rewrites that string in place
+  and the call goes on with the mutated params.
+- **G4** screens a risky call (the tool's name and its arguments). A call
+  whose ``risky`` flag is missing counts as risky: the gateway drops a
+  metadata key whose expression fails.
+
+``tools/call`` responses: **G1** screens every text block and every string in
+the structured content of the result. On the Anthropic wire the request
+webhook never sees tool results (decision record 0018), so this is where G1
+screens them for both wire protocols, once per result.
+
+Other methods pass; ``tools/list`` (G7) is plan 6.6's. Any failure refuses
+(fail closed); the gateway also fails closed when the hook is unreachable
+(``failureMode: failClosed``).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+import grpc
+from google.protobuf import struct_pb2
+
+from governor_core.ports.guard import GuardPoint
+from governor_guard_service._proto import ext_mcp_pb2 as pb
+from governor_guard_service.screening import Item, ItemResult, Screener
+
+__all__ = ["EXT_MCP_SERVICE", "McpHook", "ext_mcp_handler"]
+
+_log = logging.getLogger(__name__)
+
+EXT_MCP_SERVICE = "agentgateway.dev.ext_mcp.ExtMcp"
+TOOLS_CALL = "tools/call"
+
+# Any: JSON values parsed from the gateway's raw JSON-RPC bytes, walked by type.
+type Json = Any
+
+
+class _Refused(Exception):
+    """The hook refuses the call or the result."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+@dataclass(slots=True)
+class _Leaf:
+    """A string inside a JSON value, and how to put a replacement back."""
+
+    text: str
+    put: Callable[[str], None]
+
+
+def _cannot_redact(text: str) -> None:
+    raise _Refused("guard-service: a bare string cannot be redacted in place")
+
+
+def _string_leaves(value: Json, put: Callable[[str], None] = _cannot_redact) -> list[_Leaf]:
+    if isinstance(value, str):
+        return [_Leaf(value, put)]
+    leaves: list[_Leaf] = []
+    if isinstance(value, dict):
+        for key in list(value):
+            leaves += _string_leaves(value[key], _setter(value, key))
+    elif isinstance(value, list):
+        for index in range(len(value)):
+            leaves += _string_leaves(value[index], _setter(value, index))
+    return leaves
+
+
+def _setter(container: Json, key: Json) -> Callable[[str], None]:
+    def put(text: str) -> None:
+        container[key] = text
+
+    return put
+
+
+def _metadata(context: struct_pb2.Struct) -> tuple[str | None, bool]:
+    """The call's ``sub`` and whether it is risky (a missing or non-boolean flag is risky)."""
+    fields = context.fields
+    sub = fields["sub"].string_value if "sub" in fields else None
+    risky_value = fields["risky"] if "risky" in fields else None
+    risky = (
+        True
+        if risky_value is None or risky_value.WhichOneof("kind") != "bool_value"
+        else risky_value.bool_value
+    )
+    return sub or None, risky
+
+
+class McpHook:
+    """The hook's logic, apart from gRPC."""
+
+    def __init__(self, screener: Screener) -> None:
+        self._screener = screener
+
+    async def check_request(self, request: pb.McpRequest) -> pb.McpRequestResult:
+        try:
+            mutated = await self._request(request)
+        except _Refused as refused:
+            return pb.McpRequestResult(error=_error(refused.reason))
+        except Exception:
+            _log.exception("MCP request screening failed")
+            return pb.McpRequestResult(error=_error("guard-service: screening failed"))
+        if mutated is not None:
+            return pb.McpRequestResult(mutated=mutated)
+        return _passed(pb.McpRequestResult())
+
+    async def check_response(self, request: pb.McpResponse) -> pb.McpResponseResult:
+        try:
+            mutated = await self._response(request)
+        except _Refused as refused:
+            return pb.McpResponseResult(error=_error(refused.reason))
+        except Exception:
+            _log.exception("MCP response screening failed")
+            return pb.McpResponseResult(error=_error("guard-service: screening failed"))
+        if mutated is not None:
+            return pb.McpResponseResult(mutated=mutated)
+        return _passed(pb.McpResponseResult())
+
+    async def _request(self, request: pb.McpRequest) -> bytes | None:
+        if request.method != TOOLS_CALL:
+            return None
+        sub, risky = _metadata(request.metadata_context)
+        params = _parse(request.mcp_request if request.HasField("mcp_request") else b"")
+        if not isinstance(params, dict):
+            raise _Refused("guard-service: tools/call without params")
+        name = params.get("name")
+        arguments = params.get("arguments")
+        leaves = _string_leaves(arguments)
+        items = [Item(GuardPoint.LLM_REQUEST, leaf.text) for leaf in leaves]
+        if risky:
+            call = json.dumps({"tool": name, "arguments": arguments}, sort_keys=True)
+            items.append(Item(GuardPoint.TOOL_AUTHORIZATION, call))
+        results = await self._screener.screen(items, sub=sub, deadline=self._screener.deadline())
+        _refuse_blocks(results)
+        changed = _apply(leaves, results[: len(leaves)])
+        if risky and results[-1].redacted is not None:
+            raise _Refused(f"{GuardPoint.TOOL_AUTHORIZATION.value}: risky call needs redaction")
+        return json.dumps(params).encode() if changed else None
+
+    async def _response(self, request: pb.McpResponse) -> bytes | None:
+        if request.method != TOOLS_CALL:
+            return None
+        sub, _ = _metadata(request.metadata_context)
+        result = _parse(request.mcp_response)
+        if not isinstance(result, dict):
+            raise _Refused("guard-service: tools/call result is not an object")
+        leaves: list[_Leaf] = []
+        content = result.get("content")
+        if isinstance(content, list):
+            for block in content:
+                if isinstance(block, dict) and isinstance(block.get("text"), str):
+                    leaves.append(_Leaf(block["text"], _setter(block, "text")))
+        leaves += _string_leaves(result.get("structuredContent"))
+        items = [Item(GuardPoint.INBOUND_CONTEXT, leaf.text) for leaf in leaves]
+        results = await self._screener.screen(items, sub=sub, deadline=self._screener.deadline())
+        _refuse_blocks(results)
+        return json.dumps(result).encode() if _apply(leaves, results) else None
+
+
+def _parse(raw: bytes) -> Json:
+    try:
+        return json.loads(raw) if raw else None
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise _Refused("guard-service: the JSON-RPC body did not parse") from exc
+
+
+def _refuse_blocks(results: list[ItemResult]) -> None:
+    for result in results:
+        if result.blocked:
+            reason = getattr(result.verdict, "reason", "")
+            raise _Refused(f"blocked by guard-service ({result.item.point.value}): {reason}")
+
+
+def _apply(leaves: list[_Leaf], results: list[ItemResult]) -> bool:
+    changed = False
+    for leaf, result in zip(leaves, results, strict=True):
+        if result.redacted is not None:
+            leaf.put(result.redacted)
+            changed = True
+    return changed
+
+
+def _passed[R: (pb.McpRequestResult, pb.McpResponseResult)](result: R) -> R:
+    """Set the ``pass`` arm of the result's oneof (``pass`` is a Python keyword)."""
+    getattr(result, "pass").SetInParent()
+    return result
+
+
+def _error(reason: str) -> pb.AuthorizationError:
+    return pb.AuthorizationError(code=pb.AuthorizationError.PERMISSION_DENIED, reason=reason)
+
+
+def ext_mcp_handler(hook: McpHook) -> grpc.GenericRpcHandler:
+    """The ``ExtMcp`` service as a generic handler, so no generated servicer code is needed."""
+
+    async def check_request(request: pb.McpRequest, context: object) -> pb.McpRequestResult:
+        return await hook.check_request(request)
+
+    async def check_response(request: pb.McpResponse, context: object) -> pb.McpResponseResult:
+        return await hook.check_response(request)
+
+    return grpc.method_handlers_generic_handler(
+        EXT_MCP_SERVICE,
+        {
+            "CheckRequest": grpc.unary_unary_rpc_method_handler(
+                check_request,
+                request_deserializer=pb.McpRequest.FromString,
+                response_serializer=pb.McpRequestResult.SerializeToString,
+            ),
+            "CheckResponse": grpc.unary_unary_rpc_method_handler(
+                check_response,
+                request_deserializer=pb.McpResponse.FromString,
+                response_serializer=pb.McpResponseResult.SerializeToString,
+            ),
+        },
+    )

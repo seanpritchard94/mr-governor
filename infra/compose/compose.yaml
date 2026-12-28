@@ -114,6 +114,8 @@ services:
       control:
         ipv4_address: *gateway-control-ip
       provider: {}
+      # guard-service's webhook and MCP hook, which 6.4 points the gateway at.
+      guard: {}
     depends_on:
       <<: *after-init
       mock-llm:
@@ -147,6 +149,25 @@ services:
       phoenix:
         condition: service_healthy
 
+  # The guard chains (plan 6.1), outside the worker: agentgateway's guardrail
+  # webhook (8443) and MCP guardrail hook (gRPC, 9443), and the engine's
+  # provenance API. Only the gateway and the engine share its network. No
+  # chain is configured until 6.2, so every screening request is refused
+  # (fail closed); the gateway does not call it until 6.4.
+  guard-service:
+    build:
+      context: ../..
+      dockerfile: services/guard-service/Dockerfile
+    image: mr-governor/guard-service:${MRG_TAG:-dev}
+    environment:
+      GOVERNOR_PORT: "8443"
+      GOVERNOR_GRPC_PORT: "9443"
+      GOVERNOR_TLS: '{"certfile": "/certs/self/tls.crt", "keyfile": "/certs/self/tls.key"}'
+    volumes:
+      - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: guard-service}}
+    networks: [guard]
+    depends_on: *after-init
+
   engine:
     build:
       context: ../..
@@ -163,6 +184,8 @@ services:
       # The engine as the worker reaches it: phase specs name its token
       # refresh endpoint (plan 2.1).
       GOVERNOR_PUBLIC_URL: https://engine:8443
+      # Each visit registers its instruction sections here (plan 6.1).
+      GOVERNOR_GUARD_SERVICE_URL: https://guard-service:8443
       # Phase tokens signed with the engine's own key (identity-local), whose
       # JWKS the engine serves at /.well-known/jwks.json. The gateway verifies
       # them from 2.3; the call log is the in-memory stub until 2.4.
@@ -203,9 +226,11 @@ services:
     # port only through a network with a route out, hence engine-edge.
     ports:
       - "127.0.0.1:${MRG_ENGINE_PORT:-8443}:8443"
-    networks: [control, telemetry, engine-edge]
+    networks: [control, telemetry, engine-edge, guard]
     depends_on:
       <<: *after-init
+      guard-service:
+        condition: service_healthy
       agent-worker:
         condition: service_healthy
       agentgateway:
@@ -241,6 +266,11 @@ networks:
   provider:
   # The engine's alone, so Docker can publish its run API on the host.
   engine-edge:
+  # guard-service, the gateway (its webhook and MCP hook) and the engine (its
+  # provenance registrations). Not the worker, so the worker can neither
+  # register provenance nor ask for a verdict (plan 6.1).
+  guard:
+    internal: true
   # Each run's tool server gets a network of its own, which the launcher
   # makes and removes (mrg-<target>-<run_id>, internal): there is no shared
   # tools network.

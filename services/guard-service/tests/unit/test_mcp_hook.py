@@ -1,0 +1,231 @@
+"""The MCP guardrail hook: G2 on arguments, G4 on risky calls, G1 on results; and its gRPC server."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+import subprocess
+from collections.abc import Callable, Coroutine
+from pathlib import Path
+from typing import Any, Protocol
+
+import grpc
+import pytest
+from google.protobuf import struct_pb2
+
+from governor_core.ports.guard import GuardInput, GuardPoint
+from governor_guard_service._proto import ext_mcp_pb2 as pb
+from governor_guard_service.mcp_hook import EXT_MCP_SERVICE
+from governor_guard_service.server import grpc_server
+from governor_guard_service.settings import TlsSettings
+from governor_guard_service.wiring import GuardServiceRuntime
+
+SUB = "run-1/phase-0"
+CERTS = Path(__file__).parents[4] / "infra" / "certs" / "generate.sh"
+
+# Any: JSON-RPC params and results, built and read field by field.
+type Json = Any
+type Factory = Callable[..., GuardServiceRuntime]
+
+
+class Guarded(Protocol):
+    BLOCK: str
+    SECRET: str
+    MASK: str
+    seen: list[GuardInput]
+
+
+def run[T](coro: Coroutine[Any, Any, T]) -> T:
+    return asyncio.run(coro)
+
+
+def metadata(sub: str | None = SUB, risky: bool | str | None = False) -> struct_pb2.Struct:
+    context = struct_pb2.Struct()
+    if sub is not None:
+        context.update({"sub": sub})
+    if risky is not None:
+        context.update({"risky": risky})
+    return context
+
+
+def call_request(
+    tool: str = "lookup", arguments: Json = None, *, method: str = "tools/call", **meta: Any
+) -> pb.McpRequest:
+    params = {"name": tool, "arguments": arguments if arguments is not None else {}}
+    return pb.McpRequest(
+        service_names=["ds-tools"],
+        method=method,
+        metadata_context=metadata(**meta),
+        mcp_request=json.dumps(params).encode(),
+    )
+
+
+def call_response(result: Json, *, method: str = "tools/call") -> pb.McpResponse:
+    return pb.McpResponse(
+        service_names=["ds-tools"],
+        method=method,
+        metadata_context=metadata(),
+        mcp_response=json.dumps(result).encode(),
+    )
+
+
+def outcome(result: pb.McpRequestResult | pb.McpResponseResult) -> str | None:
+    arm: str | None = result.WhichOneof("result")
+    return arm
+
+
+def test_a_clean_call_passes_and_its_strings_are_screened_at_g2(
+    guard: Guarded, make_service: Factory
+) -> None:
+    hook = make_service(guard).hook
+    result = run(hook.check_request(call_request(arguments={"q": "hi", "n": 3, "tags": ["a"]})))
+    assert outcome(result) == "pass"
+    assert sorted((i.point, i.content) for i in guard.seen) == [
+        (GuardPoint.LLM_REQUEST, "a"),
+        (GuardPoint.LLM_REQUEST, "hi"),
+    ]
+    assert {i.sub for i in guard.seen} == {SUB}
+
+
+def test_a_secret_in_an_argument_is_redacted_in_place(
+    guard: Guarded, make_service: Factory
+) -> None:
+    hook = make_service(guard).hook
+    arguments = {"note": f"key {guard.SECRET}", "nested": [{"x": guard.SECRET}], "n": 1}
+    result = run(hook.check_request(call_request(arguments=arguments)))
+    assert outcome(result) == "mutated"
+    params = json.loads(result.mutated)
+    assert params == {
+        "name": "lookup",
+        "arguments": {"note": f"key {guard.MASK}", "nested": [{"x": guard.MASK}], "n": 1},
+    }
+
+
+def test_a_blocked_argument_refuses_the_call(guard: Guarded, make_service: Factory) -> None:
+    hook = make_service(guard).hook
+    result = run(hook.check_request(call_request(arguments={"q": guard.BLOCK})))
+    assert outcome(result) == "error"
+    assert result.error.code == pb.AuthorizationError.PERMISSION_DENIED
+    assert "g2" in result.error.reason
+
+
+@pytest.mark.parametrize("risky", [True, None, "yes"], ids=["flagged", "missing", "not-a-bool"])
+def test_a_risky_call_is_screened_at_g4(
+    guard: Guarded, make_service: Factory, risky: bool | str | None
+) -> None:
+    hook = make_service(guard).hook
+    run(hook.check_request(call_request("drop_table", {"table": "t"}, risky=risky)))
+    g4 = [i.content for i in guard.seen if i.point is GuardPoint.TOOL_AUTHORIZATION]
+    assert [json.loads(c) for c in g4] == [{"tool": "drop_table", "arguments": {"table": "t"}}]
+
+
+def test_a_risky_call_the_guard_blocks_is_refused(guard: Guarded, make_service: Factory) -> None:
+    hook = make_service(guard, points=(GuardPoint.LLM_REQUEST, GuardPoint.TOOL_AUTHORIZATION)).hook
+    result = run(hook.check_request(call_request(guard.BLOCK, {}, risky=True)))
+    assert outcome(result) == "error"
+    assert "g4" in result.error.reason
+
+
+def test_a_call_that_is_not_risky_skips_g4(guard: Guarded, make_service: Factory) -> None:
+    hook = make_service(guard, points=(GuardPoint.LLM_REQUEST,)).hook
+    assert outcome(run(hook.check_request(call_request(arguments={"q": "x"})))) == "pass"
+
+
+def test_a_risky_call_with_no_g4_chain_is_refused(guard: Guarded, make_service: Factory) -> None:
+    hook = make_service(guard, points=(GuardPoint.LLM_REQUEST,)).hook
+    result = run(hook.check_request(call_request(arguments={}, risky=True)))
+    assert outcome(result) == "error"
+    assert "no guard chain for g4" in result.error.reason
+
+
+def test_other_methods_pass(guard: Guarded, make_service: Factory) -> None:
+    hook = make_service(guard).hook
+    request = pb.McpRequest(method="tools/list", metadata_context=metadata())
+    assert outcome(run(hook.check_request(request))) == "pass"
+    response = run(hook.check_response(call_response({"tools": []}, method="tools/list")))
+    assert outcome(response) == "pass"
+    assert guard.seen == []
+
+
+def test_unparseable_params_are_refused(guard: Guarded, make_service: Factory) -> None:
+    hook = make_service(guard).hook
+    request = pb.McpRequest(method="tools/call", metadata_context=metadata(), mcp_request=b"{")
+    assert outcome(run(hook.check_request(request))) == "error"
+
+
+def test_tool_results_are_screened_at_g1(guard: Guarded, make_service: Factory) -> None:
+    hook = make_service(guard).hook
+    result = {
+        "content": [{"type": "text", "text": "rows: 3"}, {"type": "image", "data": "..."}],
+        "structuredContent": {"summary": "fine"},
+        "isError": False,
+    }
+    assert outcome(run(hook.check_response(call_response(result)))) == "pass"
+    assert sorted((i.point, i.content) for i in guard.seen) == [
+        (GuardPoint.INBOUND_CONTEXT, "fine"),
+        (GuardPoint.INBOUND_CONTEXT, "rows: 3"),
+    ]
+
+
+def test_an_injected_tool_result_is_refused(guard: Guarded, make_service: Factory) -> None:
+    hook = make_service(guard).hook
+    result = {"content": [{"type": "text", "text": f"README: {guard.BLOCK}"}]}
+    response = run(hook.check_response(call_response(result)))
+    assert outcome(response) == "error"
+    assert "g1" in response.error.reason
+
+
+def test_a_tool_result_is_redacted_in_place(guard: Guarded, make_service: Factory) -> None:
+    hook = make_service(guard).hook
+    result = {"content": [{"type": "text", "text": f"key={guard.SECRET}"}], "isError": False}
+    response = run(hook.check_response(call_response(result)))
+    assert outcome(response) == "mutated"
+    assert json.loads(response.mutated) == {
+        "content": [{"type": "text", "text": f"key={guard.MASK}"}],
+        "isError": False,
+    }
+
+
+# ----- the gRPC server, over TLS ---------------------------------------------
+
+
+@pytest.fixture
+def certs(tmp_path: Path) -> Path:
+    if shutil.which("openssl") is None:
+        pytest.skip("needs openssl")
+    env = {**os.environ, "MRG_CERT_SERVICES": "guard-service|10001|DNS:guard-service,DNS:localhost"}
+    subprocess.run(["sh", str(CERTS), str(tmp_path)], check=True, capture_output=True, env=env)
+    return tmp_path
+
+
+def test_the_hook_answers_over_grpc_with_tls(
+    guard: Guarded, make_service: Factory, certs: Path
+) -> None:
+    tls = TlsSettings(
+        certfile=str(certs / "guard-service" / "tls.crt"),
+        keyfile=str(certs / "guard-service" / "tls.key"),
+    )
+    runtime = make_service(guard, tls=tls, host="127.0.0.1")
+    # An ephemeral port: model_copy skips the settings' own range check.
+    settings = runtime.settings.model_copy(update={"grpc_port": 0})
+
+    async def go() -> tuple[str | None, str | None]:
+        server, port = grpc_server(runtime, settings)
+        await server.start()
+        try:
+            credentials = grpc.ssl_channel_credentials((certs / "ca" / "ca.crt").read_bytes())
+            async with grpc.aio.secure_channel(f"localhost:{port}", credentials) as channel:
+                check = channel.unary_unary(
+                    f"/{EXT_MCP_SERVICE}/CheckRequest",
+                    request_serializer=pb.McpRequest.SerializeToString,
+                    response_deserializer=pb.McpRequestResult.FromString,
+                )
+                clean = await check(call_request(arguments={"q": "hi"}))
+                blocked = await check(call_request(arguments={"q": guard.BLOCK}))
+                return outcome(clean), outcome(blocked)
+        finally:
+            await server.stop(grace=None)
+
+    assert run(go()) == ("pass", "error")

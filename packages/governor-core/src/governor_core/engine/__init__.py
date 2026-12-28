@@ -46,6 +46,7 @@ from governor_core.engine.progress import (
     is_plateau_at_ceiling,
 )
 from governor_core.engine.prompting import FINISH_TOOL, OpenFinding, finish_tool_spec
+from governor_core.engine.provenance import NoProvenance, ProvenanceRegistrar, trusted_texts
 from governor_core.engine.run import (
     CANCELLED,
     FAILED,
@@ -80,6 +81,9 @@ from governor_core.engine.workflow import (
 )
 
 __all__ = [
+    "NoProvenance",
+    "ProvenanceRegistrar",
+    "trusted_texts",
     "CANCELLED",
     "CANCEL_JOBS",
     "CATALOG_TOKEN_TTL",

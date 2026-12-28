@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -73,6 +73,7 @@ from governor_core.engine.prompting import (
     finding_sections,
     finish_tool_spec,
 )
+from governor_core.engine.provenance import NoProvenance, ProvenanceRegistrar, trusted_texts
 from governor_core.engine.run import (
     CANCELLED,
     FAILED,
@@ -288,6 +289,7 @@ class WorkflowEngine:
         # token_ttl is a phase token's lifetime; the worker refreshes it at
         # refresh_url (the engine's refresh endpoint) until the visit ends.
         engine_token_ttl: timedelta = timedelta(hours=12),
+        provenance: ProvenanceRegistrar | None = None,
         clock: Callable[[], datetime] = utc_now,
         sleep: Sleep = asyncio.sleep,
     ) -> None:
@@ -334,6 +336,7 @@ class WorkflowEngine:
         self._gateway_mcp_url = gateway_mcp_url
         self._max_iterations = max_iterations
         self._engine_token_ttl = engine_token_ttl
+        self._provenance: ProvenanceRegistrar = provenance or NoProvenance()
         self._clock = clock
         self._sleep = sleep
         signal = self._profile.progress_signal
@@ -763,6 +766,7 @@ class WorkflowEngine:
                 state.tool_events.append(event)
                 self._bus.publish(event)
 
+            await self._register_provenance(sub, system, deadline)
             try:
                 await self._open_visit(state, tools, visit, sub)
                 outcome = await self._dispatch(spec, on_event, deadline, cancel)
@@ -770,6 +774,7 @@ class WorkflowEngine:
                 # Refresh stops as the worker's run ends, so its last token
                 # dies within its lifetime.
                 self._tokens.close(sub)
+                await self._release_provenance(sub)
             await self._close_visit(state, tools, visit)
             if outcome is None:
                 raise _Cancelled
@@ -816,6 +821,25 @@ class WorkflowEngine:
             )
         )
         return _Visit(record, frozenset(e.tool for e in events), score)
+
+    async def _register_provenance(
+        self, sub: str, system: Sequence[Section], deadline: datetime | None
+    ) -> None:
+        """Tell the guard service which of the visit's sections the engine wrote (7.6).
+
+        A failure only means the guard service screens those sections too, so
+        it is logged, not raised (``governor_core.engine.provenance``).
+        """
+        try:
+            await self._provenance.register(sub, trusted_texts(system), deadline)
+        except Exception:
+            _log.warning("Could not register provenance for %s", sub, exc_info=True)
+
+    async def _release_provenance(self, sub: str) -> None:
+        try:
+            await self._provenance.release(sub)
+        except Exception:
+            _log.warning("Could not release provenance for %s", sub, exc_info=True)
 
     def _mem_scope(self, state: _RunState) -> str | None:
         """The run's memory scope, ``<domain>:<fingerprint>``, once preflight found one."""

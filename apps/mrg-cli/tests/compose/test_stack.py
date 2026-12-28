@@ -346,11 +346,18 @@ def test_the_networks_deny_every_path_but_the_gateways() -> None:
     assert f"run {run_id}: terminal_success" in outcome[0][1]
     _check_cleaned_up(run_id)
     assert _docker("network", "ls", "--filter", f"name={tool}", "-q").strip() == ""
+    # Every visit registered its instruction sections with guard-service (6.1).
+    logs = subprocess.run(
+        ["docker", "logs", f"{STACK}-engine-1"], capture_output=True, text=True, check=True
+    )
+    assert "Could not register provenance" not in logs.stdout + logs.stderr
 
 
 def _check_isolation(tool: str) -> None:
     gateway, worker, engine = (f"{STACK}-{s}-1" for s in ("agentgateway", "agent-worker", "engine"))
     mock, phoenix = f"{STACK}-mock-llm-1", f"{STACK}-phoenix-1"
+    guard = f"{STACK}-guard-service-1"
+    guard_ip = _addresses(guard)[f"{STACK}_guard"]
     gateway_ips = _addresses(gateway)
     control_ip = gateway_ips[f"{STACK}_control"]
     tool_ips = _addresses(tool)
@@ -396,6 +403,19 @@ def _check_isolation(tool: str) -> None:
         (tool, _addresses(phoenix)[f"{STACK}_telemetry"], 6006, False),
         (tool, _addresses(mock)[f"{STACK}_provider"], 8443, False),
         (tool, *INTERNET, False),
+        # guard-service (plan 6.1): the gateway's webhook and MCP hook, and the
+        # engine's provenance API; never the worker, a tool server or the rest.
+        (gateway, guard_ip, 8443, True),
+        (gateway, guard_ip, 9443, True),
+        (engine, guard_ip, 8443, True),
+        *(
+            (source, guard_ip, port, False)
+            for source in (worker, tool, mock, phoenix)
+            for port in (8443, 9443)
+        ),
+        (guard, _addresses(worker)[f"{STACK}_control"], 8443, False),
+        (guard, _addresses(mock)[f"{STACK}_provider"], 8443, False),
+        (guard, *INTERNET, False),
     ]
     with ThreadPoolExecutor(max_workers=12) as pool:
         results = list(pool.map(lambda p: _reachable(p[0], p[1], p[2]), paths))
@@ -408,10 +428,14 @@ def _check_isolation(tool: str) -> None:
 
     # The admin API is a Unix socket: only the gateway and the engine mount its
     # volume, and only the span exporters join the telemetry network.
-    for container in (gateway, worker, engine, mock, phoenix, tool):
+    for container in (gateway, worker, engine, mock, phoenix, tool, guard):
         mounts = json.loads(_docker("inspect", "--format", "{{json .Mounts}}", container))
         has_admin = any(str(m.get("Name", "")).endswith("_gateway-admin") for m in mounts)
         assert has_admin is (container in (gateway, engine)), container
     telemetry = json.loads(_docker("network", "inspect", f"{STACK}_telemetry"))[0]
     members = sorted(c["Name"] for c in telemetry["Containers"].values())
     assert members == sorted([engine, phoenix, worker])
+    guard_network = json.loads(_docker("network", "inspect", f"{STACK}_guard"))[0]
+    assert guard_network["Internal"] is True
+    members = sorted(c["Name"] for c in guard_network["Containers"].values())
+    assert members == sorted([engine, gateway, guard])

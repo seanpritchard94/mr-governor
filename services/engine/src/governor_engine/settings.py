@@ -57,6 +57,12 @@ class EngineSettings(GovernorSettings):
     same catalog, or a model priced here is refused there.
     """
     public_url: HttpUrl | None = None
+    guard_service_url: HttpUrl | None = None
+    """guard-service, where each visit registers its instruction sections (plan 6.1).
+
+    Unset, nothing is registered and guard-service screens every section.
+    Verified against ``tls.ca_file`` like the engine's other calls.
+    """
     max_iterations: PositiveInt = DEFAULT_MAX_ITERATIONS
     token_ttl_seconds: PositiveInt = 300
     engine_token_ttl_seconds: PositiveInt = 12 * 3600
