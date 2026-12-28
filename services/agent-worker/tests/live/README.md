@@ -13,4 +13,4 @@ MRG_LIVE_GATEWAY=http://127.0.0.1:4000 uv run pytest services/agent-worker/tests
 docker stop mrg-live-bridge
 ```
 
-Without `MRG_LIVE_GATEWAY` the test is skipped. The listener is plain HTTP on the host's loopback for this on-demand check only; the compose stack's listener is HTTPS. `catalog.yaml` prices the two models (passed as the adapters' `model_catalog` option). A run costs about $0.0003.
+Without `MRG_LIVE_GATEWAY` the test is skipped. The listener is plain HTTP on the host's loopback for this on-demand check only; the compose stack's listener is HTTPS. Both models are in the core's default model catalog. A run costs about $0.0003.

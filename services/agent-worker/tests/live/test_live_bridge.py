@@ -4,12 +4,11 @@ Skipped unless ``MRG_LIVE_GATEWAY`` names an LLM listener that routes
 ``claude-*`` to Anthropic and ``anthropic/*`` to OpenRouter, such as
 ``gateway.yaml`` here (README.md). The test process holds no provider key:
 the gateway does. Each case is one or two Haiku 5.5 calls of a few hundred
-tokens.
+tokens. Both models are priced by the core's default catalog.
 """
 
 import asyncio
 import os
-from pathlib import Path
 
 import pytest
 
@@ -29,7 +28,6 @@ from governor_core.types.tools import ToolResult, ToolSpec
 GATEWAY = os.environ.get("MRG_LIVE_GATEWAY")
 pytestmark = pytest.mark.skipif(not GATEWAY, reason="set MRG_LIVE_GATEWAY to run the live check")
 
-CATALOG = Path(__file__).with_name("catalog.yaml")
 ECHO = ToolSpec(
     name="notes/add_note",
     description="Save a short note.",
@@ -47,7 +45,6 @@ def _client(adapter: str) -> ModelClient:
     assert GATEWAY is not None
     options: JsonObject = {
         "base_url": GATEWAY,
-        "model_catalog": str(CATALOG),
         "timeout_seconds": 60.0,
     }
     return Registry(MODEL_PORT).create(adapter, options)
