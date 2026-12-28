@@ -319,7 +319,7 @@ There are three kinds of state. Only the third one is new:
 **memory-service** is its own container. It is an MCP server behind the gateway, with a stable tool contract that mr-governor defines:
 
 - `recall_memory(query, kinds?, k?)` returns relevant items. Most agent roles get it.
-- `remember(content, kind, evidence, idempotency_key, source_hash?)` stores an item. Only the engine role holds it, because writes are riskier than reads, so every write goes through the engine's distillation and outbox. The idempotency key is the outbox's (`run_id/phase/seq`), and memory-service accepts only keys under the token's own run (decision record 0016).
+- `remember(content, kind, evidence, idempotency_key, source_hash?)` stores an item. Only the engine role holds it, because writes are riskier than reads, so every write goes through the engine's distillation and outbox. The idempotency key is the outbox's (`run_id/phase/seq`), and memory-service accepts only keys under the token's own run (decision record 0017).
 
 Inside the service, a `MemoryStore` strategy talks to the backing store: filesystem first, then Mem0, then Zep/Graphiti. A `CompositeMemoryStore` dual-writes during migration. The service validates the forwarded phase token itself and takes the scope from the token's `mem_scope` claim, ignoring any scope the agent tries to pass. An agent can therefore only read memories in its own scope. For data science, the scope is the dataset's schema hash, as in GOVERNOR's `designs/cross-run-memory.md`:
 
@@ -416,11 +416,11 @@ Adapters declare their capabilities, and a domain declares the hooks it needs. T
 
 | `PhaseSpec` / hook | Pydantic AI concept |
 |--------------------|---------------------|
-| MCP gateway URL and phase token | `MCPToolset` over streamable HTTP with an `Authorization` header; `process_tool_call` wraps each call to poll job handles |
+| MCP gateway URL and phase token | A toolset over the visit's `ToolSession` (the reference runtime's MCP client, which carries the token and polls job handles); S3 tested `MCPToolset` with `process_tool_call`, and 7.1 chose the session instead ([record 0016](../decisions/0016-pydantic-ai-runtime.md)) |
 | Model tier | Model whose provider points at the LLM gateway's base URL |
 | Prompt sections | Agent `instructions` |
 | `signal_transition` | Structured output type (`ToolOutput`) |
-| Turn, tool-call and cost budgets; deadline | `UsageLimits`; the run's `timeout` |
+| Turn, tool-call and cost budgets; deadline | The core's budget ledger and breaker around each model request (`UsageLimits` off); the run's `timeout` |
 | `before_model` / `after_model` / `before_tool` / `after_tool` gates | One capability's model-request and tool-execute hooks |
 | Mid-loop reflection (`Inject`) | `RunContext.enqueue` |
 | Forced exit (`Exit`) | `RunContext.cancel`, with the decision kept in the run's deps |

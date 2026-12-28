@@ -1,4 +1,4 @@
-# 0016: memory-service, its token checks and the memory scope claim
+# 0017: memory-service, its token checks and the memory scope claim
 
 As of 2026-12-28. Subphase 4.1. (2.2's policy compiler merged meanwhile.)
 
