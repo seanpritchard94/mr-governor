@@ -341,7 +341,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 
 **Goal:** models switch through configuration, and every model call shows up in Phoenix under its phase.
 
-**3.1 Bridge** (M; built as decision record 0015 describes)
+**3.1 Bridge** (M; built as decision record 0016 describes)
 - `ModelClient` × `WireProtocol` (`AnthropicMessages`, `OpenAIChat`) × `Endpoint`.
 - An `llm-openai` adapter. Run the contract suite against both protocols.
 
