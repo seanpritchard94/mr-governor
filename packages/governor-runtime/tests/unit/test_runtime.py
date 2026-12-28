@@ -358,6 +358,7 @@ class TestDirective:
         make_spec: MakeSpec,
         make_hooks: MakeHooks,
         gateway: FakeGateway,
+        sink: EventSink,
     ) -> None:
         directive = BacktrackDirective(forbidden_tools=frozenset({QualifiedTool.parse(ECHO)}))
         runtime, model = make_runtime([call(ECHO, {"text": "x"}), finish("success")])
@@ -368,6 +369,9 @@ class TestDirective:
         assert "forbidden by the inbound directive" in refused.text
         assert gateway.call_log.all == ()
         assert outcome.stats.tool_calls == 0
+        # The audit does not look for it in the gateway's record (plan 2.4).
+        [event] = sink.of_type(ToolCalled)
+        assert not event.reached_gateway
 
     def test_success_waits_for_every_required_tool(
         self, make_runtime: MakeRuntime, make_spec: MakeSpec, make_hooks: MakeHooks
@@ -426,6 +430,7 @@ class TestGatesAndEvents:
         _run(runtime, make_spec(), make_hooks())
         events = sink.of_type(ToolCalled)
         assert [(e.tool, e.is_error) for e in events] == [(ECHO, False), (FAIL, True)]
+        assert all(e.reached_gateway for e in events)
         assert events[0].structured_content == {"text": "x"}
         # Previews for the phase span's tool log (span contract, 1.6).
         assert events[0].arguments_preview == '{"text": "x"}'

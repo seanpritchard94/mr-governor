@@ -7,7 +7,7 @@ The `ToolServerLauncher` port (architecture 7.1; plan 1.9; [decision record 0007
 1. from the image pinned by digest (a repo digest, or a local build's image id), which the daemon must already hold: it never pulls and never starts a tag;
 2. with the launch options as `MRG_LAUNCH_OPTIONS` (JSON), plus `MRG_RUN_ID`, `MRG_TARGET` and `MRG_RUN_STORE_ROOT`, the static `env` and `mounts` from its options, and the run store mounts: `results/` and `checkpoints/` read-only, the run's own subdirectories read-write, never `runs/`;
 3. waits for the image's `HEALTHCHECK` (an image without one is refused);
-4. registers the target on agentgateway's per-run endpoint `/runs/<run_id>/mcp` through the admin API, and polls `initialize` there until it answers 200 ([decision record 0001](../../docs/decisions/0001-spike-s1-agentgateway-mcp.md)).
+4. registers the target on agentgateway's per-run endpoint `/runs/<run_id>/mcp` through the admin API, and polls `initialize` there until it answers 200 ([decision record 0001](../../docs/decisions/0001-spike-s1-agentgateway-mcp.md)). With the request's probe tokens (`LaunchRequest.probe`, from 2.3) it sends the run's own token until it gets 200, then a token for no run, which must get 403; a 200 for it fails the launch at once, because the gateway is not enforcing the run binding ([record 0018](../../docs/decisions/0018-gateway-enforcement.md)).
 
 `remove` deregisters, then stops and removes the container, then detaches the gateway and removes the network, and is idempotent. A failed launch undoes what it did.
 
@@ -15,6 +15,6 @@ Options (`DockerLauncherOptions`): `network` (`gateway_container`, and `internal
 
 The container's DNS alias on its network is derived, not configured (`network_alias`): one DNS label of at most 63 characters, a readable prefix from `<target>-<run_id>` and 16 hex characters of SHA-256 over the exact target and run id. Every run id the core accepts (up to 128 characters, with `.`, `_` and capitals) gets its own resolvable alias, and the gateway is registered against that same alias. TLS does not depend on it: the gateway verifies tool servers against one fixed name (`backendTLS.hostname`, decision record 0009).
 
-Phase 1's gateway checks no tokens, so the run's endpoint has no binding policy yet; 2.3 adds it.
+The launcher writes no per-endpoint binding rule: the compiled static rule in the gateway's config binds every `/runs/<run_id>/mcp` endpoint to tokens for that run (record 0014), and the probe checks it on each launch.
 
 Tests: `tests/contract/` runs the port's contract suite against the real adapter over in-memory fakes of the Docker and agentgateway APIs (`governor_launcher_docker.fakes`); `tests/unit/` covers each step and its failures. `tests/unit/test_live_docker.py` runs against a real daemon and a real agentgateway when `MRG_LIVE_DOCKER=1` and `MRG_LIVE_TOOL_IMAGE` (an MCP server with a health check on port 8000, such as spike S1's `spike-s1-stub:local`) are set; set `MRG_DOCKER_SOCKET` where the socket is not `/var/run/docker.sock`.

@@ -1,12 +1,14 @@
 # infra/compose
 
-The full mr-governor stack from one `compose.yaml` (plan 1.7, networks from 2.5), as of 2026-12-27. The gateway is still a pass-through: it checks no tokens and enforces no roles yet (2.3 adds both), so the stack runs scripted scenarios against a mock model only.
+The full mr-governor stack from one `compose.yaml` (plan 1.7, networks from 2.5, gateway enforcement from 2.3), as of 2026-12-27. The gateway checks every MCP request's token against the engine's JWKS and enforces the stack domain's compiled roles, run binding and tool-call limits (record 0018); the stack runs scripted scenarios against a mock model only.
 
 ```sh
 make stack-up                          # the example domain
 make stack-test                        # an example run through the stack, with mrg-cli
 make stack-up MRG_DOMAIN=data-science  # the same stack, serving data science
 make stack-test MRG_DOMAIN=data-science
+make stack-up MRG_DOMAIN=data-science MRG_WIRE=openai  # the worker on OpenAI's wire (llm-openai)
+make stack-test MRG_DOMAIN=data-science MRG_WIRE=openai
 make stack-down
 ```
 
@@ -30,11 +32,11 @@ flowchart LR
 
 | Service | What it is | Reached on |
 |---|---|---|
-| `init` | One shot, as root, before everything else (`init.sh`): the development CA and certificates (`infra/certs`), the run-store and dataset volumes, and the gateway's configuration with a fresh session key. | nothing |
-| `engine` | The run API, the workflow engine and the Docker launcher (`services/engine`). It alone holds the Docker socket, the run-store volume and the gateway's admin socket. | `https://localhost:8443` on the host's loopback |
+| `init` | One shot, as root, before everything else (`init.sh`): the development CA and certificates (`infra/certs`), the run-store and dataset volumes, the gateway's configuration rendered with a fresh session key and the domain's compiled policy (`MRG_DOMAIN`), the gateway's trust bundle (system CAs plus the stack CA, for the engine's JWKS), and an access-log key (made once per volume) that only the gateway and the engine can read. | nothing |
+| `engine` | The run API, the workflow engine and the Docker launcher (`services/engine`). It alone holds the Docker socket, the run-store volume and the gateway's admin socket. It serves the JWKS the gateway checks tokens against, and receives the gateway's access log (`POST /v1/logs`), which feeds its call log (agentgateway's `CallLog` adapter, kept on the `call-log` volume, plan 2.4); the run's audit log takes its tool calls from it. | `https://localhost:8443` on the host's loopback |
 | `agent-worker` | The phase-run API and the reference runtime (`services/agent-worker`). It holds no provider key and no other credential. | the `control` network |
 | `agentgateway` | MCP on 3443 (one endpoint per run, `/runs/<run_id>/mcp`) and the LLM listener on 4443 (Anthropic's Messages API and OpenAI's Chat Completions API), with the provider keys (`infra/agentgateway`). Both listen only on its fixed `control` address; the admin API is a Unix socket. | `control`, `provider`, and each run's own network |
-| `mock-llm` | The default model provider: Anthropic's Messages API and OpenAI's Chat Completions API, answered from one script (`infra/mock-llm`, plan 3.6). The gateway sends it `claude-*` and `gpt-*` models. Its control API is for the tests. | `provider`; control on `127.0.0.1:18080` |
+| `mock-llm` | The default model provider: Anthropic's Messages API and OpenAI's Chat Completions API, answered from one script (`infra/mock-llm`, plan 3.6). The gateway sends it `claude-*` models on Anthropic's wire and `anthropic/*` (OpenRouter's ids) on OpenAI's. Its control API is for the tests. | `provider`; control on `127.0.0.1:18080` |
 | `phoenix` | Traces and evaluations (`infra/phoenix`). | `telemetry`; UI on `https://localhost:6006` |
 | `memory-service` | Learned memory (`services/memory-service`, plan 4.1): `recall_memory` and `remember`, each call's forwarded token checked against the engine's JWKS, writes redacted by Presidio and kept in its own `memory` volume. The gateway does not route to it until 2.3. | `memory` (the gateway, and the engine for the JWKS) |
 | tool servers | One container per run, `mrg-<target>-<run_id>`, started and removed by the engine's launcher from `mr-governor/ds-tools:dev` or `mr-governor/example:dev`. | the gateway only, on a network of their own |
@@ -75,7 +77,7 @@ flowchart LR
 |---|---|---|
 | `control` | engine, agent-worker, agentgateway | The worker's only route to the gateway and the engine. Internal, with a fixed subnet (`${MRG_NET_PREFIX}.0/24`, default `10.231.0.0/24`), so the gateway has a fixed address there (`.10`) for its listeners to bind to. |
 | `telemetry` | Phoenix, engine, agent-worker | Only the span exporters (review queue 1.6 item 6). Internal. |
-| `provider` | agentgateway, mock-llm | The gateway's route to the model provider. Not internal: a live run (2.6) reaches the real provider from here. The gateway listens on nothing here. |
+| `provider` | agentgateway, mock-llm | The gateway's route to the model provider. Not internal: the live smoke test (plan 2.6) reaches Anthropic from here. The gateway listens on nothing here. |
 | `mrg-<target>-<run_id>` | that run's tool server, agentgateway | Made by the launcher for each launch and removed with it (`launcher-docker`, option `network`). Internal. The gateway listens on nothing here, so a tool server can reach no gateway port, no other service, no other run's tool server and no internet. |
 | `memory` | memory-service, agentgateway, engine | memory-service's only network (plan 4.1): the gateway is its caller, and it reads the engine's JWKS. Internal. The gateway listens on nothing here; the engine can reach memory-service directly (review queue 4.1 item 9). |
 | `engine-edge`, `phoenix-edge` | the engine; Phoenix | Their own, only so Docker can publish their ports on the host's loopback (Docker publishes no port through an internal network). |
@@ -84,7 +86,7 @@ The gateway's admin API has no authentication, so no network reaches it: it is a
 
 What the networks do not separate: the worker reaches all of Phoenix's port 6006 (UI and REST API as well as OTLP), because Phoenix serves them on one port, and the engine as a whole, not only the routes the worker needs.
 
-Volumes: `mrg-certs` (the CA and one directory per service; each service mounts only its own and `ca/`), `mrg-runstore` (`runstore-fs`'s three trees, owned by uid 10001), `mrg-datasets` (a copy of `datasets/`, mounted read-only at `/datasets` in each ds-tools container), the gateway's writable configuration, the gateway's admin socket, the engine's signing keys (`engine-keys`, mounted only by the engine, for `identity-local`, plan 2.1), and Phoenix's data. The launcher mounts the first three into launched containers by name, so they are named after the stack (`MRG_STACK`, default `mrg`): two stacks can share a Docker host when each has its own `MRG_STACK`, `MRG_TAG`, `MRG_NET_PREFIX` and host ports.
+Volumes: `mrg-certs` (the CA and one directory per service; each service mounts only its own and `ca/`), `mrg-runstore` (`runstore-fs`'s three trees, owned by uid 10001), `mrg-datasets` (a copy of `datasets/`, mounted read-only at `/datasets` in each ds-tools container), the gateway's writable configuration, the gateway's admin socket, the engine's signing keys (`engine-keys`, mounted only by the engine, for `identity-local`, plan 2.1), the engine's call log (`call-log`, mounted only by the engine, plan 2.4), and Phoenix's data. The launcher mounts the first three into launched containers by name, so they are named after the stack (`MRG_STACK`, default `mrg`): two stacks can share a Docker host when each has its own `MRG_STACK`, `MRG_TAG`, `MRG_NET_PREFIX` and host ports.
 
 ## TLS
 
@@ -95,8 +97,9 @@ Every hop between containers is HTTPS and verified against the development CA. T
 | Variable | Default | What it sets |
 |---|---|---|
 | `MRG_DOMAIN` | `example` | The domain pack the engine and the worker serve. |
-| `MRG_MODEL` | `claude-haiku-5-5` | The model bound to the `standard` tier. It must be in the model catalog (`governor_core.model_catalog`), which prices it. |
-| `MRG_PROVIDER_KEY` | `mock-provider-key` | The provider key the gateway holds and the mock checks. A dummy: never put a real key in the stack before 2.6. |
+| `MRG_WIRE` | `anthropic` | The worker's wire protocol, a `make` variable (plan 3.1): `anthropic` selects the `llm-anthropic` adapter (Messages) and `openai` the `llm-openai` adapter (Chat Completions), and picks `MRG_MODEL`'s default to match. `make stack-test` checks every model call came over that wire. |
+| `MRG_MODEL` | `claude-haiku-5-5` (`anthropic/claude-haiku-5.5` with `MRG_WIRE=openai`) | The model bound to the `standard` tier. It must be in the model catalog (`governor_core.model_catalog`), which prices it, and the gateway must route it on the worker's wire. |
+| `MRG_PROVIDER_KEY` | `mock-provider-key` | The provider key the gateway holds and the mock checks. A dummy: never put a real key here, since the mock gets it too. The live smoke test passes its key another way (below). |
 | `MRG_ENGINE_PORT` | `8443` | The engine's port on the host's loopback. |
 | `MRG_MOCK_LLM_CONTROL_PORT` | `18080` | The mock's control port on the host's loopback. |
 | `PHOENIX_HOST_PORT` | `6006` | Phoenix's port on the host's loopback. |
@@ -113,6 +116,18 @@ uv run mrg submit --launch '{"topic": "Tides", "facts": ["The moon pulls the sea
 uv run mrg submit --launch '{"data_path": "/datasets/sample-classification"}' --param target_col=churned --follow
 ```
 
-Datasets go in `datasets/` (only the sample is tracked); `init` copies them into the datasets volume on each `up`, and a run names them under `/datasets`. The mock answers from the script loaded last (`PUT http://127.0.0.1:18080/_mock/script`, as `apps/mrg-cli/tests/compose/scenarios/` do), one turn per model call, on either wire protocol.
+Datasets go in `datasets/` (only the sample and the Titanic data are tracked); `init` copies them into the datasets volume on each `up`, and a run names them under `/datasets`. The mock answers from the script loaded last (`PUT http://127.0.0.1:18080/_mock/script`, as `apps/mrg-cli/tests/compose/scenarios/` do), one turn per model call, on either wire protocol.
 
-`init` runs again on every `up` and rewrites the gateway's configuration, which drops any run registered on it, so do not `up` while a run is going.
+Start order: `init`, then the engine (healthy), then the gateway, which needs the engine's JWKS and access-log endpoint, then the worker. `init` runs again on every `up` and rewrites the gateway's configuration, which drops any run registered on it, so do not `up` while a run is going.
+
+## Live smoke test (plan 2.6)
+
+One run per domain on a real model, through the whole stack and the real gateway: the example topic, and the Titanic data (`datasets/titanic`, target `Survived`). It runs nightly in CI (the `live` job, with the repository secret `ANTHROPIC_API_KEY`) and on demand:
+
+```sh
+ANTHROPIC_API_KEY=... make live-smoke          # both domains, then stack-down
+make live-up MRG_DOMAIN=example                # or one domain at a time
+make live-test MRG_DOMAIN=example
+```
+
+`live-up` adds `live.override.yaml`: init renders `infra/agentgateway/models/live.yaml` (claude-* models to Anthropic's API, `anthropic/*` to OpenRouter and `jev-1.16.0` to TypeSafe, plan 3.3) instead of `models/mock.yaml`, and the gateway's container, and no other, gets `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY` and `TYPESAFE_API_KEY` from the environment of `make` (each may be empty when its route is not used). `live-test` removes the key from its own environment and checks that only the gateway holds it. The model is `MRG_MODEL` (`claude-haiku-5-5`); a run costs well under a cent for the example and a few cents for the Titanic data. Cost is metered from the gateway's access log (`gen_ai.usage.*`) and priced by the core's model catalog; a run is cancelled if it passes `MRG_LIVE_MAX_USD` (default `0.75`), and `MRG_LIVE_REPORT_DIR` keeps each run's report. Bring the stack back up without the override (`make stack-up`) before the mock-based tests.

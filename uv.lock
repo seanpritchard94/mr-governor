@@ -28,6 +28,7 @@ members = [
     "governor-identity-local",
     "governor-launcher-docker",
     "governor-llm-anthropic",
+    "governor-llm-openai",
     "governor-mcp-kit",
     "governor-memory-fs",
     "governor-memory-service",
@@ -1012,6 +1013,7 @@ dependencies = [
     { name = "governor-example" },
     { name = "governor-gateway-agentgateway" },
     { name = "governor-llm-anthropic" },
+    { name = "governor-llm-openai" },
     { name = "governor-monitor-phoenix" },
     { name = "governor-runtime" },
     { name = "pydantic" },
@@ -1033,6 +1035,7 @@ requires-dist = [
     { name = "governor-example", editable = "domains/example" },
     { name = "governor-gateway-agentgateway", editable = "adapters/gateway-agentgateway" },
     { name = "governor-llm-anthropic", editable = "adapters/llm-anthropic" },
+    { name = "governor-llm-openai", editable = "adapters/llm-openai" },
     { name = "governor-monitor-phoenix", editable = "adapters/monitor-phoenix" },
     { name = "governor-runtime", editable = "packages/governor-runtime" },
     { name = "pydantic", specifier = ">=2.14.4" },
@@ -1264,6 +1267,7 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "governor-testkit" },
+    { name = "types-protobuf" },
 ]
 
 [package.metadata]
@@ -1284,7 +1288,10 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
-dev = [{ name = "governor-testkit", editable = "packages/governor-testkit" }]
+dev = [
+    { name = "governor-testkit", editable = "packages/governor-testkit" },
+    { name = "types-protobuf", specifier = ">=6.30" },
+]
 
 [[package]]
 name = "governor-example"
@@ -1330,6 +1337,8 @@ source = { editable = "adapters/gateway-agentgateway" }
 dependencies = [
     { name = "governor-core" },
     { name = "governor-mcp-kit" },
+    { name = "opentelemetry-proto" },
+    { name = "protobuf" },
     { name = "pydantic" },
     { name = "pyyaml" },
 ]
@@ -1337,6 +1346,7 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "governor-testkit" },
+    { name = "types-protobuf" },
     { name = "types-pyyaml" },
 ]
 
@@ -1344,6 +1354,8 @@ dev = [
 requires-dist = [
     { name = "governor-core", editable = "packages/governor-core" },
     { name = "governor-mcp-kit", editable = "packages/governor-mcp-kit" },
+    { name = "opentelemetry-proto", specifier = ">=1.46.2" },
+    { name = "protobuf", specifier = ">=7.37.1" },
     { name = "pydantic", specifier = ">=2.14.4,<3" },
     { name = "pyyaml", specifier = ">=6.0.2" },
 ]
@@ -1351,6 +1363,7 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "governor-testkit", editable = "packages/governor-testkit" },
+    { name = "types-protobuf", specifier = ">=6.30" },
     { name = "types-pyyaml", specifier = ">=6.0" },
 ]
 
@@ -1550,6 +1563,31 @@ dev = [{ name = "governor-testkit", editable = "packages/governor-testkit" }]
 name = "governor-llm-anthropic"
 version = "0.1.0"
 source = { editable = "adapters/llm-anthropic" }
+dependencies = [
+    { name = "governor-core" },
+    { name = "httpx2" },
+    { name = "pydantic" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "governor-testkit" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "governor-core", editable = "packages/governor-core" },
+    { name = "httpx2", specifier = ">=2.18.2,<3" },
+    { name = "pydantic", specifier = ">=2.14.4" },
+]
+
+[package.metadata.requires-dev]
+dev = [{ name = "governor-testkit", editable = "packages/governor-testkit" }]
+
+[[package]]
+name = "governor-llm-openai"
+version = "0.1.0"
+source = { editable = "adapters/llm-openai" }
 dependencies = [
     { name = "governor-core" },
     { name = "httpx2" },

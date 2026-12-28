@@ -31,9 +31,11 @@ callers yet: in compose it is published only on the host's loopback.
 `GOVERNOR_RUN_STORE`, `GOVERNOR_LAUNCHER`, `GOVERNOR_CREDENTIAL_ISSUER`,
 `GOVERNOR_CALL_LOG`, `GOVERNOR_TOOL_SESSIONS` and `GOVERNOR_MONITOR`. The
 defaults are the in-tree stand-ins: an in-memory run store, the stub
-launcher and issuer, and an empty in-memory call log (the only one until
-2.4); the compose stack (`infra/compose`) selects `fs`, `docker`, `local`
-(`identity-local`, its keys on the `engine-keys` volume) and `phoenix`, and
+launcher and issuer, and an in-memory call log; the compose stack
+(`infra/compose`) selects `fs`, `docker`, `local` (`identity-local`, its
+keys on the `engine-keys` volume), `agentgateway` for the call log (plan
+2.4: deduplicated and kept in `/call-log/calls.jsonl` on the `call-log`
+volume) and `phoenix`, and
 the image ships both in-tree domain packs. `GOVERNOR_PUBLIC_URL` is the
 engine as the worker reaches it, so phase specs can name the refresh
 endpoint; `GOVERNOR_TOKEN_TTL_SECONDS` (300) is a phase token's lifetime and
@@ -48,6 +50,32 @@ refuses a run whose tiers bind a model the catalog cannot price, leave a
 phase's tier unbound, or bind a tier the lifecycle does not declare. The
 worker's model adapter must read the same catalog (its `model_catalog`
 option).
+
+`GOVERNOR_ACCESS_LOG_KEY_FILE` names a file holding the key the gateway sends
+with its access log. With it, the run API also serves `POST /v1/logs`
+(OTLP/HTTP, protobuf, a bearer key compared in constant time, at most 8 MiB):
+each `tools/call` entry becomes a record in the call log, which must accept
+writes (`CallLogWriter`), so the refresh check counts what the gateway saw
+(plan 2.3, [record 0018](../../docs/decisions/0018-gateway-enforcement.md)).
+Without it, the route does not exist.
+
+## Preflight and the audit log (plan 2.4)
+
+Every engine call goes through the gateway with the run's engine token.
+Preflight lists tools twice: with the engine token, which must see every
+control-plane tool and every tool the engine policy declares, and with a
+catalog token (30 seconds, never sent to a worker), which must see every
+tool an agent role names. A missing tool fails the run before the first
+visit ([record 0019](../../docs/decisions/0019-worker-engine-audit.md)).
+
+At the end of a run, `AuditRecorder` writes `audit.jsonl` with the run's
+events, then the gateway's record of the run's tool calls from the call log
+(`gateway_call`, `"verified": true`), then any `audit_mismatch` (a call the
+worker's events omit or invent) and one `audit_reconciliation` summary.
+Worker events stay `"verified": false`, with `gateway_match` saying whether a
+gateway record backs them. Job-status polls are counted, not reconciled. The
+gateway exports in batches, so the recorder reads the call log again while a
+worker event is unbacked, for up to `GOVERNOR_AUDIT_SETTLE_SECONDS` (15).
 
 ## Build and check
 

@@ -4,14 +4,18 @@ Each run gets its own MCP endpoint, ``/runs/<run_id>/mcp``, added through
 the gateway's admin config API and removed when the run ends. The admin
 API's HTTP 200 means only that the configuration file was written; the
 gateway reloads it later. So :meth:`AgentgatewayRegistrar.register` polls
-``initialize`` on the run's endpoint until it answers 200 before the
-launcher hands the endpoint out, and fails the launch on a timeout.
+``initialize`` on the run's endpoint until it is ready before the launcher
+hands the endpoint out, and fails the launch on a timeout.
 
-Phase 1's gateway is a pass-through with no token checks (plan, Phase 1
-refinements), so the run's endpoint has no binding policy yet and the probe
-sends no token. 2.3 adds the binding rule (``jwt.run_id == "<run_id>"``,
-written before the targets) and probes with a token for the run and for
-another run, as the record describes.
+Ready means two things (record 0001, plan 2.3): the run's own token gets
+``initialize`` 200, and then another run's token gets 403. The run binding
+is one static rule in the gateway's compiled policy (decision record 0014),
+so it holds before any registration and needs no rule per endpoint; the
+second probe checks that the gateway serving the endpoint enforces it. A
+foreign token that gets 200 fails the launch at once: the endpoint would
+serve any run. A 401 for the run's own token (the gateway does not have the
+engine's key yet) is not ready, and polling goes on. Without probe tokens
+(a gateway with no token checks) the probe sends none and waits for 200.
 """
 
 from __future__ import annotations
@@ -21,8 +25,9 @@ from typing import Protocol, runtime_checkable
 from urllib.parse import quote
 
 import httpx2
-from pydantic import HttpUrl
+from pydantic import HttpUrl, SecretStr
 
+from governor_core.ports.launcher import ProbeTokens
 from governor_core.types.json import JsonObject
 
 __all__ = [
@@ -59,8 +64,14 @@ def run_endpoint_path(run_id: str) -> str:
 
 @runtime_checkable
 class GatewayRegistrar(Protocol):
-    async def register(self, run_id: str, target: str, upstream: str) -> HttpUrl:
-        """Route ``target`` on the run's endpoint to ``upstream``; the endpoint, once it serves."""
+    async def register(
+        self, run_id: str, target: str, upstream: str, probe: ProbeTokens | None = None
+    ) -> HttpUrl:
+        """Route ``target`` on the run's endpoint to ``upstream``; the endpoint, once it serves.
+
+        With ``probe``, it serves once the run's own token is accepted and
+        another run's is refused.
+        """
         ...
 
     async def deregister(self, run_id: str, target: str) -> None:
@@ -117,7 +128,9 @@ class AgentgatewayRegistrar:
     def endpoint(self, run_id: str) -> HttpUrl:
         return HttpUrl(f"{self._mcp_url}{run_endpoint_path(run_id)}")
 
-    async def register(self, run_id: str, target: str, upstream: str) -> HttpUrl:
+    async def register(
+        self, run_id: str, target: str, upstream: str, probe: ProbeTokens | None = None
+    ) -> HttpUrl:
         value: JsonObject = {
             "name": target,
             "mcp": {"host": upstream},
@@ -136,17 +149,29 @@ class AgentgatewayRegistrar:
                 f"the gateway refused {target} for run {run_id}: "
                 f"HTTP {response.status_code} {response.text[:300]}"
             )
-        await self._wait_until_routable(run_id)
+        await self._wait_until_routable(run_id, probe)
         return self.endpoint(run_id)
 
-    async def _wait_until_routable(self, run_id: str) -> None:
+    async def _wait_until_routable(self, run_id: str, probe: ProbeTokens | None) -> None:
         deadline = self._clock() + self._ready_timeout
         last = "no answer"
+        own = probe.own if probe is not None else None
         while True:
-            status = await self._probe(run_id)
+            status = await self._probe(run_id, own)
             if status == 200:
-                return
-            last = f"HTTP {status}" if status is not None else "no answer"
+                if probe is None:
+                    return
+                foreign = await self._probe(run_id, probe.foreign)
+                if foreign == 403:
+                    return
+                if foreign == 200:
+                    raise GatewayError(
+                        f"run {run_id}'s endpoint accepted another run's token: "
+                        "the gateway does not enforce the run binding"
+                    )
+                last = f"HTTP 200, and HTTP {foreign} for another run's token"
+            else:
+                last = f"HTTP {status}" if status is not None else "no answer"
             if self._clock() >= deadline:
                 raise GatewayError(
                     f"run {run_id}'s endpoint was not routable after "
@@ -154,20 +179,19 @@ class AgentgatewayRegistrar:
                 )
             await self._sleep(self._poll)
 
-    async def _probe(self, run_id: str) -> int | None:
+    async def _probe(self, run_id: str, token: SecretStr | None) -> int | None:
         path = run_endpoint_path(run_id)
+        headers = {"accept": "application/json, text/event-stream"}
+        if token is not None:
+            headers["authorization"] = f"Bearer {token.get_secret_value()}"
         try:
-            response = await self._mcp.post(
-                path,
-                json=INITIALIZE,
-                headers={"accept": "application/json, text/event-stream"},
-            )
+            response = await self._mcp.post(path, json=INITIALIZE, headers=headers)
         except httpx2.HTTPError:
             return None
         session = response.headers.get("mcp-session-id")
         if session:
             try:
-                await self._mcp.delete(path, headers={"mcp-session-id": session})
+                await self._mcp.delete(path, headers={**headers, "mcp-session-id": session})
             except httpx2.HTTPError:
                 pass  # the probe's session expires on its own
         return response.status_code

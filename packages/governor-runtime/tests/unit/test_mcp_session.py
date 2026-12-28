@@ -3,7 +3,8 @@ structured content through a job (review queue, open finding 12)."""
 
 import asyncio
 import itertools
-from collections.abc import Iterator
+import json
+from collections.abc import Callable, Iterator
 from datetime import timedelta
 
 import httpx2
@@ -18,7 +19,7 @@ from governor_core.policy import PolicyModel, Role, RoleKind
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.credentials import TokenRequest
 from governor_core.ports.runtime import PhaseSpec
-from governor_core.ports.tools import ToolSessionError
+from governor_core.ports.tools import ToolAuthorizationError, ToolLimitError, ToolSessionError
 from governor_core.types.messages import Section, Source
 from governor_core.types.tools import ToolCall, ToolResult
 from governor_gateway_agentgateway import AGENTGATEWAY_DENIALS
@@ -303,3 +304,114 @@ def test_a_kit_job_refusal_and_the_visit_fence_reach_the_session_over_http() -> 
     assert refused.is_error
     assert refused.refusal_code == "resampled_split"
     assert refused.text == "refused: resampled split"
+
+
+# ----- the gateway's tool-call limit refusal (plan 2.4) -----------------------------
+
+OVER_LIMIT = "rate limit exceeded (retry after 31535999s; limit 3, remaining 0)"
+
+
+class _OverLimit(httpx2.AsyncBaseTransport):
+    """agentgateway's answer to a call over the token's limit, as spike S1 measured it:
+    HTTP 200, an ``isError`` result, and ``x-ratelimit-remaining: 0``. ``header`` and
+    ``text`` vary it, to show both marks are needed."""
+
+    def __init__(self, *, header: str | None = "0", text: str = OVER_LIMIT) -> None:
+        self._inner = httpx2.AsyncHTTPTransport()
+        self._header = header
+        self._text = text
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        if request.method == "POST":
+            body = json.loads(request.content or b"{}")
+            if isinstance(body, dict) and body.get("method") == "tools/call":
+                headers = {"content-type": "application/json"}
+                if self._header is not None:
+                    headers |= {"x-ratelimit-limit": "3", "x-ratelimit-remaining": self._header}
+                result = {"content": [{"type": "text", "text": self._text}], "isError": True}
+                reply = {"jsonrpc": "2.0", "id": body["id"], "result": result}
+                return httpx2.Response(200, headers=headers, json=reply, request=request)
+        return await self._inner.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
+def _call_over(
+    served: tuple[str, FakeCredentialIssuer], transport: httpx2.AsyncBaseTransport
+) -> ToolResult:
+    base, issuer = served
+    token = _token(issuer)
+
+    async def go() -> ToolResult:
+        async with open_mcp_session(
+            f"{base}/runs/{RUN}/mcp",
+            token,
+            denials=AGENTGATEWAY_DENIALS,
+            jobs=NO_WAIT,
+            transport=transport,
+        ) as session:
+            return await session.call_tool(ToolCall(id="c1", name=str(STACK)))
+
+    return asyncio.run(go())
+
+
+def test_a_call_over_the_tool_call_limit_is_a_limit_denial(
+    served: tuple[str, FakeCredentialIssuer],
+) -> None:
+    with pytest.raises(ToolLimitError) as raised:
+        _call_over(served, _OverLimit())
+    assert isinstance(raised.value, ToolAuthorizationError)  # a denial like any other
+    assert raised.value.tool == STACK
+
+
+@pytest.mark.parametrize(
+    "transport",
+    [
+        pytest.param(lambda: _OverLimit(header=None), id="no-limit-header"),
+        pytest.param(lambda: _OverLimit(header="2"), id="limit-not-spent"),
+        pytest.param(lambda: _OverLimit(text="the tool failed"), id="other-error-text"),
+    ],
+)
+def test_a_tool_error_without_both_marks_stays_a_tool_error(
+    served: tuple[str, FakeCredentialIssuer],
+    transport: Callable[[], httpx2.AsyncBaseTransport],
+) -> None:
+    result = _call_over(served, transport())
+    assert result.is_error
+
+
+def test_the_runtime_tells_the_model_the_budget_is_spent(
+    served: tuple[str, FakeCredentialIssuer],
+) -> None:
+    base, issuer = served
+    spec = PhaseSpec(
+        run_id=RUN,
+        phase="Modeling",
+        visit=0,
+        system=(Section(text="Model.", source=Source.INSTRUCTION),),
+        mcp_url=HttpUrl(f"{base}/runs/{RUN}/mcp"),
+        token=_token(issuer),
+        model_tier="standard",
+        model="m",
+        triggers=("success",),
+        finish_tool=finish_tool_spec(("success",)),
+    )
+    bus = EventBus()
+    sink = EventSink.attached(bus)
+    model = ScriptedModelClient([call(str(STACK)), finish("success")])
+    runtime = ReferenceRuntime(
+        model,
+        lambda s: open_mcp_session(
+            str(s.mcp_url),
+            s.token,
+            denials=AGENTGATEWAY_DENIALS,
+            jobs=NO_WAIT,
+            transport=_OverLimit(),
+        ),
+        bus,
+    )
+    asyncio.run(runtime.run_phase(spec, PhaseHooks(generic_gates("success"))))
+    [event] = sink.of_type(ToolCalled)
+    assert event.is_error and event.reached_gateway
+    assert "tool-call budget is spent" in event.result_preview

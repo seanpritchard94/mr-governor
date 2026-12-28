@@ -12,7 +12,10 @@ at its first ``_`` back into the qualified ``target/tool`` the port uses.
 
 **Denials** (decision record 0001). A role or ``deny`` overlay denial is a
 JSON-RPC error ``-32602 "unknown resource"``; a token for another run gets
-HTTP 403. The composition root passes the gateway's table of denial shapes
+HTTP 403; a call over the token's tool-call limit gets an error *result*
+that the gateway marks with a header (plan 2.4), raised as
+:class:`~governor_core.ports.tools.ToolLimitError`. The composition root
+passes the gateway's table of denial shapes
 (``governor_gateway_agentgateway.AGENTGATEWAY_DENIALS``), so this package
 names no gateway adapter. MCP SDK 2.4 keeps a 403's status only when its body is a JSON-RPC
 error (decision record 0003), so the session watches HTTP statuses itself
@@ -41,11 +44,13 @@ from pydantic import SecretStr, ValidationError
 
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.tools import (
-    DenialSignature,
+    GatewaySignature,
     RpcErrorReply,
     ToolAuthorizationError,
+    ToolLimitError,
     ToolSessionError,
     is_denial,
+    is_limit_refusal,
     qualified_name,
 )
 from governor_core.types.json import JsonObject
@@ -87,10 +92,13 @@ def from_wire_name(name: str) -> QualifiedTool | None:
 
 
 class _StatusWatch:
-    """Remembers whether the gateway refused a request (401 or 403) since the last reset."""
+    """Remembers, since the last reset, whether the gateway refused a request
+    (401 or 403) and the headers of the last ``POST`` response (a JSON-RPC
+    request's), where a gateway marks a limit refusal."""
 
     def __init__(self) -> None:
         self.refused: int | None = None
+        self.headers: dict[str, str] = {}
 
     @property
     def forbidden(self) -> bool:
@@ -98,6 +106,7 @@ class _StatusWatch:
 
     def reset(self) -> None:
         self.refused = None
+        self.headers = {}
 
     def describe(self) -> str:
         return f" (HTTP {self.refused})" if self.refused is not None else ""
@@ -105,6 +114,8 @@ class _StatusWatch:
     async def on_response(self, response: httpx2.Response) -> None:
         if response.status_code in (401, 403):
             self.refused = response.status_code
+        if response.request.method == "POST":
+            self.headers = dict(response.headers)
 
 
 class McpToolSession:
@@ -115,7 +126,7 @@ class McpToolSession:
         client: Client,
         watch: _StatusWatch,
         jobs: JobPolling,
-        denials: Iterable[DenialSignature],
+        denials: Iterable[GatewaySignature],
     ) -> None:
         self._client = client
         self._watch = watch
@@ -178,7 +189,15 @@ class McpToolSession:
             self._raise_for(exc, tool)
         except (httpx2.HTTPError, OSError) as exc:
             raise ToolSessionError(f"{tool}: the gateway connection failed: {exc}") from exc
-        return _to_result(raw)
+        result = _to_result(raw)
+        if is_limit_refusal(
+            is_error=result.is_error,
+            text=result.text,
+            headers=self._watch.headers,
+            signatures=self._denials,
+        ):
+            raise ToolLimitError(tool, result.text)
+        return result
 
     async def _poll(self, tool: QualifiedTool, job_id: str) -> ToolResult:
         jobs = self._jobs
@@ -272,7 +291,7 @@ async def open_mcp_session(
     url: str,
     token: SecretStr,
     *,
-    denials: Iterable[DenialSignature],
+    denials: Iterable[GatewaySignature],
     jobs: JobPolling = DEFAULT_JOBS,
     timeout: httpx2.Timeout = DEFAULT_TIMEOUT,
     transport: httpx2.AsyncBaseTransport | None = None,
@@ -282,7 +301,8 @@ async def open_mcp_session(
     """Open a session on the gateway endpoint ``url`` with the phase ``token``.
 
     ``denials`` are the gateway's denial shapes: a JSON-RPC error matching one
-    raises :class:`~governor_core.ports.tools.ToolAuthorizationError`.
+    raises :class:`~governor_core.ports.tools.ToolAuthorizationError`, and a
+    result matching a limit refusal :class:`~governor_core.ports.tools.ToolLimitError`.
     ``auth`` replaces the fixed bearer header with one that can change, such
     as :class:`~governor_runtime.token_refresh.RefreshingBearer`, which
     renews the token through the engine.

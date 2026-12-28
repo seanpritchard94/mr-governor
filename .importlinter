@@ -19,6 +19,7 @@ root_packages =
     governor_identity_local
     governor_launcher_docker
     governor_llm_anthropic
+    governor_llm_openai
     governor_mcp_kit
     governor_memory_fs
     governor_memory_service
@@ -55,6 +56,7 @@ forbidden_modules =
     governor_identity_local
     governor_launcher_docker
     governor_llm_anthropic
+    governor_llm_openai
     governor_memory_fs
     governor_memory_service
     governor_monitor_phoenix
@@ -86,6 +88,7 @@ source_modules =
     governor_identity_local
     governor_launcher_docker
     governor_llm_anthropic
+    governor_llm_openai
     governor_memory_fs
     governor_monitor_phoenix
     governor_runstore_fs
@@ -106,6 +109,7 @@ forbidden_modules =
     governor_identity_local
     governor_launcher_docker
     governor_llm_anthropic
+    governor_llm_openai
     governor_memory_fs
     governor_memory_service
     governor_monitor_phoenix

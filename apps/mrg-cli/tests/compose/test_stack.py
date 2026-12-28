@@ -6,10 +6,17 @@ MRG_DOMAIN=<domain>``; skipped unless ``MRG_COMPOSE=1``. Each test drives
 with the mock provider answering from a scenario script. What runs for
 real: the engine, its Docker launcher and run store, the tool server's own
 container (launched per run), agentgateway's MCP and LLM listeners, the
-agent-worker with the reference runtime and the ``llm-anthropic`` adapter,
+agent-worker with the reference runtime and the ``llm-anthropic`` adapter
+(or ``llm-openai``, with ``MRG_WIRE=openai``),
 and Phoenix. What is mocked: only the model, by the mock provider on both
-wire protocols (plan 3.6). What this does not prove: a
-live model (2.6) and the gateway's enforcement (Phase 2).
+wire protocols (plan 3.6). A live model is the live smoke test's
+(``apps/mrg-cli/tests/live``, plan 2.6).
+
+From 2.3 the gateway enforces: every run here also shows that the agent is
+offered only its phase's tools (never an engine-only one), that the
+launcher's two-token readiness probe passed, and that the gateway's access
+log reached the engine. The negative cases are in ``test_security.py`` and the
+policy suite (plan 2.6).
 
 The network tests (plan 2.5) hold a run open, by delaying the mock's first
 answer, and try every path the networks must deny from inside the
@@ -27,12 +34,19 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from governor_core.engine import resolve_domain
+from governor_core.gates import FINISH_TOOL
+from governor_core.policy.model import RoleKind
+from governor_core.ports.domain import DOMAIN_PORT
+from governor_core.registry import Registry
 from governor_mrg_cli.cli import CliSettings, run
 
 pytestmark = [
@@ -48,10 +62,15 @@ ENGINE = f"https://localhost:{os.environ.get('MRG_ENGINE_PORT', '8443')}"
 MOCK = f"http://127.0.0.1:{os.environ.get('MRG_MOCK_LLM_CONTROL_PORT', '18080')}"
 PHOENIX = f"https://127.0.0.1:{os.environ.get('PHOENIX_HOST_PORT', '6006')}"
 STACK = os.environ.get("MRG_STACK", "mrg")
+# The worker's wire protocol (Makefile MRG_WIRE, plan 3.1) and what the mock records for it.
+WIRE = os.environ.get("MRG_WIRE", "anthropic")
+WIRE_PROTOCOL = {"anthropic": "anthropic-messages", "openai": "openai-chat"}[WIRE]
 SERVICES = ("agentgateway", "agent-worker", "engine", "memory-service", "mock-llm", "phoenix")
 
 # Any: JSON read back from the mock, Phoenix and docker inspect, checked field by field.
 type Json = Any
+# The compose conftest's ``mint`` fixture: named claims in, signed tokens out.
+type Mint = Callable[[dict[str, Json]], dict[str, str]]
 
 
 def _http(url: str, *, method: str = "GET", body: bytes | None = None) -> Json:
@@ -139,32 +158,41 @@ def test_the_worker_holds_no_provider_key() -> None:
 
 
 # Run inside the agent-worker's container, which reaches the gateway's LLM
-# listener over HTTPS: one call per wire protocol, plus a Chat Completions
-# call for a Claude model, which the gateway translates to Anthropic's
-# Messages API for the provider. No credential is sent: the gateway adds the
-# provider key (3.3 makes the listener require the phase token).
+# listener over HTTPS with a phase token (argv[1]): one call per wire
+# protocol, plus a Chat Completions call for a Claude model, which the
+# gateway translates to Anthropic's Messages API for the provider. The
+# gateway checks the token (plan 3.3) and sends the provider key in its place.
 _WIRE_PROBE = """
-import json, ssl, urllib.request
+import json, ssl, sys, urllib.request
 ctx = ssl.create_default_context(cafile="/certs/ca/ca.crt")
 def post(path, body):
     request = urllib.request.Request(
         "https://agentgateway:4443" + path, data=json.dumps(body).encode(), method="POST",
-        headers={"content-type": "application/json", "anthropic-version": "2023-06-01"})
+        headers={"content-type": "application/json", "anthropic-version": "2023-06-01",
+                 "authorization": "Bearer " + sys.argv[1]})
     with urllib.request.urlopen(request, context=ctx, timeout=30) as response:
         return json.loads(response.read())
 ask = [{"role": "user", "content": "go"}]
 messages = post("/v1/messages", {"model": "claude-haiku-4-5", "max_tokens": 16, "messages": ask,
     "tools": [{"name": "notes__add_note", "input_schema": {"type": "object"}}]})
-chat = post("/v1/chat/completions", {"model": "gpt-mock", "messages": ask, "tools": [
+chat = post("/v1/chat/completions", {"model": "anthropic/claude-haiku-5.5", "messages": ask, "tools": [
     {"type": "function", "function": {"name": "notes__add_note", "parameters": {"type": "object"}}}]})
 translated = post("/v1/chat/completions", {"model": "claude-haiku-4-5", "messages": ask})
 print(json.dumps([messages, chat, translated]))
 """
 
 
-def test_both_wire_protocols_reach_the_mock_through_the_gateway() -> None:
+def _phase_token(mint: Mint, *models: str, name: str = "probe") -> str:
+    """A phase token for a visit of no run, naming ``models`` (plan 3.3)."""
+    run_id = _run_id(name)
+    claims = {"sub": f"{run_id}/phase-0", "run_id": run_id, "role": "probe", "models": [*models]}
+    return mint({"t": {"claims": claims}})["t"]
+
+
+def test_both_wire_protocols_reach_the_mock_through_the_gateway(mint: Mint) -> None:
     _load_script("wire-protocols.json")
-    out = _docker("exec", f"{STACK}-agent-worker-1", "python", "-c", _WIRE_PROBE)
+    token = _phase_token(mint, "claude-haiku-4-5", "anthropic/claude-haiku-5.5")
+    out = _docker("exec", f"{STACK}-agent-worker-1", "python", "-c", _WIRE_PROBE, token)
     messages, chat, translated = json.loads(out)
     assert messages["content"][1] == {
         "type": "tool_use",
@@ -307,6 +335,119 @@ def test_guard_service_runs_the_stacks_chains_in_shadow_mode() -> None:
         assert any(wanted in line for line in mine), (wanted, mine)
     assert all("(shadow)" in line and "acted" not in line for line in mine), mine
     assert "sk-ant-" not in text
+# Run inside the agent-worker's container: the worker's own model client (the
+# adapter GOVERNOR_MODEL names, behind the worker's timeout and breaker, bound
+# to a caller holding the token in argv[1]) calls the gateway's LLM listener,
+# which the mock answers with faults. Prints each call's outcome.
+_FAULT_PROBE = """
+import asyncio, json, os, sys
+from pydantic import SecretStr
+from governor_agent_worker.caller import StaticBearer, VisitCaller
+from governor_agent_worker.settings import ModelResilience
+from governor_agent_worker.wiring import ResilientModels
+from governor_core.ports.model import MODEL_PORT, ModelRequest
+from governor_core.registry import Registry
+from governor_core.types.messages import Message, Role, Section, Source
+from governor_gateway_agentgateway import AGENTGATEWAY_MODEL_LIMIT
+config = json.loads(os.environ["GOVERNOR_MODEL"])
+model = Registry(MODEL_PORT).create(config["adapter"], config["options"])
+model = model.with_limit_refusal(AGENTGATEWAY_MODEL_LIMIT)
+caller = VisitCaller()
+caller.use(StaticBearer(SecretStr(sys.argv[1])))
+client = ResilientModels(ModelResilience(timeout_seconds=float(sys.argv[3]), breaker_failures=2,
+    breaker_reset_seconds=600)).wrap(model.for_caller(caller))
+request = ModelRequest(model=sys.argv[2], max_tokens=16, messages=(
+    Message(role=Role.USER, content=(Section(text="go", source=Source.INSTRUCTION),)),))
+async def main():
+    out = []
+    for _ in range(int(sys.argv[4])):
+        try:
+            await client.complete(request)
+            out.append("ok")
+        except Exception as exc:
+            out.append(type(exc).__name__)
+    print(json.dumps(out))
+asyncio.run(main())
+"""
+
+MOCK_MODEL = {"anthropic": "claude-haiku-4-5", "openai": "anthropic/claude-haiku-5.5"}[WIRE]
+
+
+def _fault_probe(token: str, *, timeout: float, calls: int) -> list[str]:
+    out = _docker(
+        "exec", f"{STACK}-agent-worker-1", "python", "-c", _FAULT_PROBE,
+        token, MOCK_MODEL, str(timeout), str(calls),
+    )  # fmt: skip
+    outcomes: list[str] = json.loads(out)
+    return outcomes
+
+
+def _load_turns(turns: list[Json]) -> None:
+    state = _http(f"{MOCK}/_mock/script", method="PUT", body=json.dumps({"turns": turns}).encode())
+    assert state["calls"] == []
+
+
+def test_provider_faults_through_the_gateway_open_the_workers_breaker(mint: Mint) -> None:
+    """Plan 3.3: a provider's 529 and 429 pass through the gateway as failures the
+    breaker counts (a provider 429 is a provider-wide limit, so it is not the
+    request's own refusal); once open, the breaker makes no third call."""
+    overloaded = {"error": {"status": 529, "kind": "overloaded_error"}}
+    limited = {"error": {"status": 429, "kind": "rate_limit_error"}}
+    _load_turns([overloaded, limited, {"text": "never sent"}])
+    outcomes = _fault_probe(_phase_token(mint, MOCK_MODEL), timeout=30, calls=3)
+    assert outcomes == ["ModelCallError", "ModelCallError", "CircuitOpenError"]
+    assert len(_http(f"{MOCK}/_mock/state")["calls"]) == 2
+
+
+def test_a_slow_provider_through_the_gateway_is_cut_off_by_the_workers_timeout(
+    mint: Mint,
+) -> None:
+    _load_turns([{"text": "late", "delay_seconds": 5}, {"text": "on time"}])
+    outcomes = _fault_probe(_phase_token(mint, MOCK_MODEL), timeout=1, calls=1)
+    assert outcomes == ["PortTimeoutError"]
+    # Outlast the held answer (the gateway may also cancel it when the worker
+    # hangs up), so it cannot be taken from the next test's script.
+    time.sleep(6)
+
+
+def test_the_llm_listener_refuses_a_call_its_token_does_not_cover(mint: Mint) -> None:
+    """No token is HTTP 401 and a model the token does not name is 403 (plan 3.3), both
+    refusals of the request, which the breaker does not count; the mock sees neither."""
+    _load_turns([{"text": "never sent"}])
+    other = _phase_token(mint, "claude-sonnet-5-6")
+    assert _fault_probe(other, timeout=30, calls=3) == ["ModelCallRefused"] * 3
+    state = _http(f"{MOCK}/_mock/state")
+    assert state["calls"] == [] and state["remaining"] == 1
+
+
+# Run inside the agent-worker's container, on a live run's endpoint (argv[1]):
+# the MCP listener refuses a request with no token, or with one the engine did
+# not sign, before any MCP handling. (A path with no endpoint is a 404 first.)
+_TOKEN_PROBE = """
+import json, ssl, sys, urllib.error, urllib.request
+ctx = ssl.create_default_context(cafile="/certs/ca/ca.crt")
+init = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+    "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}
+out = {}
+for name, auth in (("none", None), ("garbage", "Bearer not.a.token")):
+    headers = {"content-type": "application/json", "accept": "application/json, text/event-stream"}
+    if auth:
+        headers["authorization"] = auth
+    request = urllib.request.Request("https://agentgateway:3443" + sys.argv[1],
+        data=json.dumps(init).encode(), method="POST", headers=headers)
+    try:
+        with urllib.request.urlopen(request, context=ctx, timeout=30) as response:
+            out[name] = response.status
+    except urllib.error.HTTPError as exc:
+        out[name] = exc.code
+print(json.dumps(out))
+"""
+
+
+def _check_tokens_required(run_id: str) -> None:
+    path = f"/runs/{run_id}/mcp"
+    out = _docker("exec", f"{STACK}-agent-worker-1", "python", "-c", _TOKEN_PROBE, path)
+    assert json.loads(out) == {"none": 401, "garbage": 401}
 
 
 def _check_model_calls(turns: int) -> None:
@@ -316,6 +457,71 @@ def _check_model_calls(turns: int) -> None:
     # The gateway attached the provider key to every call; the worker sent none.
     assert all(c["had_provider_key"] and not c["had_caller_token"] for c in state["calls"])
     assert all(c["status"] == 200 for c in state["calls"])
+    # Every call came over the wire the worker was configured for (MRG_WIRE).
+    assert {c["protocol"] for c in state["calls"]} == {WIRE_PROTOCOL}
+
+
+def _offered_tool_names() -> tuple[set[str], set[str]]:
+    """The tool names (unqualified) of the domain's agent roles and its engine-only ones."""
+    policy = resolve_domain(Registry(DOMAIN_PORT).create(DOMAIN)).policy
+    agent: set[str] = set()
+    engine: set[str] = set()
+    for role in policy.roles.values():
+        names = {t.tool for t in role.tools}
+        (engine if role.kind is RoleKind.ENGINE else agent).update(names)
+    return agent, engine - agent
+
+
+def _check_offered_tools() -> None:
+    """The gateway filtered ``tools/list`` by role (plan 2.3): the model was offered
+    agent tools only. Before 2.3 every call offered the engine-only ones too
+    (review queue 1.7 item 8)."""
+    agent, engine_only = _offered_tool_names()
+    assert engine_only, "the domain has engine-only tools"
+    state = _http(f"{MOCK}/_mock/state")
+    for call in state["calls"]:
+        offered = {name for name in call["tools"] if name != FINISH_TOOL}
+        leaked = {n for n in offered if any(n.endswith(f"_{tool}") for tool in engine_only)}
+        assert not leaked, f"engine-only tools offered to the agent: {sorted(leaked)}"
+        unknown = {n for n in offered if not any(n.endswith(f"_{tool}") for tool in agent)}
+        assert not unknown, f"tools offered outside every agent role: {sorted(unknown)}"
+
+
+def _check_access_log_reached_the_engine(timeout: float = 30.0) -> None:
+    """The gateway exported its access log to the engine, which recorded the tool calls."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        logs = subprocess.run(
+            ["docker", "logs", f"{STACK}-engine-1"], capture_output=True, text=True, check=True
+        )
+        if "tool calls from the gateway's access log" in logs.stdout + logs.stderr:
+            return
+        time.sleep(1.0)
+    raise AssertionError("the engine recorded no tool call from the gateway's access log")
+
+
+def _check_audit(path: Path) -> None:
+    """The audit log's tool calls come from the gateway (plan 2.4), and the worker's
+    events match them: nothing omitted, nothing invented."""
+    entries = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    gateway = [e for e in entries if e["kind"] == "gateway_call"]
+    assert gateway, "the audit log holds no gateway call record"
+    assert all(e["source"] == "gateway" and e["verified"] is True for e in gateway)
+    assert any(e["sub"].endswith("/engine") for e in gateway), "no engine call recorded"
+    assert any("/phase-" in e["sub"] for e in gateway), "no phase visit's call recorded"
+    worker = [e for e in entries if e["kind"] == "tool_called"]
+    assert worker and all(e["verified"] is False for e in worker)
+    assert all(e.get("gateway_match") is True for e in worker if e["reached_gateway"])
+    (summary,) = [e for e in entries if e["kind"] == "audit_reconciliation"]
+    assert (summary["omitted"], summary["invented"], summary["settled"]) == (0, 0, True), summary
+    assert summary["gateway_calls"] >= summary["worker_calls"] > 0
+    # Plan 3.3: the LLM listener checked each model call's token, so the gateway's
+    # record has every call the mock answered, with the visit's role and a cost.
+    models = [e for e in gateway if e["call_kind"] == "model"]
+    answered = len(_http(f"{MOCK}/_mock/state")["calls"])
+    assert len(models) == summary["model_calls"] == answered, (len(models), answered)
+    assert all(e["status"] == "ok" and "/phase-" in e["sub"] and e["role"] for e in models)
+    assert Decimal(summary["model_cost_usd"]) > 0
 
 
 def _check_cleaned_up(run_id: str) -> None:
@@ -335,13 +541,15 @@ def test_an_example_run_passes_through_compose(tmp_path: Path) -> None:
     assert f"run {run_id}: terminal_success" in out
     assert '"reached_target": true' in out
     _check_model_calls(turns=6)
+    _check_offered_tools()
+    _check_access_log_reached_the_engine()
     _check_cleaned_up(run_id)
 
     code, out = _mrg("results", run_id, "--output", str(tmp_path))
     assert code == 0, out
     summary = json.loads((tmp_path / run_id / "records" / "summary.json").read_text())
     assert summary["termination_reason"] == "terminal_success"
-    assert (tmp_path / run_id / "records" / "audit.jsonl").exists()
+    _check_audit(tmp_path / run_id / "records" / "audit.jsonl")
 
     spans = _spans(run_id, {"governor.workflow", "phase.Collect", "phase.Write", "add_note"})
     names = {s["name"] for s in spans}
@@ -369,12 +577,15 @@ def test_a_data_science_run_passes_through_compose(tmp_path: Path) -> None:
     for phase in ("EDA", "Cleaning", "FeatureEngineering", "Modeling", "Tuning", "Evaluation"):
         assert f"{phase} -> success" in out
     _check_model_calls(turns=12)
+    _check_offered_tools()
+    _check_access_log_reached_the_engine()
     _check_cleaned_up(run_id)
 
     code, out = _mrg("results", run_id, "--output", str(tmp_path))
     assert code == 0, out
     summary = json.loads((tmp_path / run_id / "records" / "summary.json").read_text())
     assert summary["termination_reason"] == "terminal_success"
+    _check_audit(tmp_path / run_id / "records" / "audit.jsonl")
 
     spans = _spans(run_id, {"governor.workflow", "grid_search", "phase.Evaluation"})
     by_name = {s["name"]: s for s in spans}
@@ -463,6 +674,7 @@ def test_the_networks_deny_every_path_but_the_gateways() -> None:
     try:
         tool = _tool_server(run_id)
         _check_isolation(tool)
+        _check_tokens_required(run_id)
     finally:
         thread.join(timeout=HOLD_SECONDS + 300)
     # The gateway still reaches the tool server: the run went through it.
