@@ -196,3 +196,48 @@ def test_a_missing_or_empty_key_or_a_read_only_call_log_fails_at_start(tmp_path:
     with pytest.raises(ConfigurationError, match="accepts appends"):
         access_log_receiver(str(keyed), ReadOnly())
     assert access_log_receiver(str(keyed), FakeCallLog()).key.get_secret_value() == KEY
+
+
+def _model_export(attrs: dict[str, str]) -> bytes:
+    record = LogRecord(
+        time_unix_nano=1_798_426_402_000_000_000,
+        attributes=[KeyValue(key=k, value=AnyValue(string_value=v)) for k, v in attrs.items()],
+    )
+    scope = ScopeLogs(log_records=[record])
+    scope.scope.name = "agentgateway.access"
+    return ExportLogsServiceRequest(
+        resource_logs=[ResourceLogs(scope_logs=[scope])]
+    ).SerializeToString()
+
+
+@pytest.mark.parametrize(("cost", "warned"), [("0.0001", False), (None, True)])
+def test_a_model_call_the_gateway_did_not_price_is_recorded_and_flagged(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, cost: str | None, warned: bool
+) -> None:
+    """Plan 3.3: the gateway's cost is the cost of record; a call it could not
+    price is kept at $0 and the engine says so, rather than losing it quietly."""
+    log = InMemoryCallLog()
+    attrs = {
+        "listener": "llm",
+        "http.response.status_code": "200",
+        "jwt_sub": SUB,
+        "jwt_jti": "jti-m",
+        "llm_model": "claude-haiku-5-5",
+    }
+    if cost is not None:
+        attrs["llm_cost_usd"] = cost
+
+    async def scenario() -> None:
+        async with _service(tmp_path, log) as client:
+            reply = await client.post(
+                "/v1/logs",
+                content=_model_export(attrs),
+                headers={**PROTOBUF, "Authorization": f"Bearer {KEY}"},
+            )
+            assert reply.status_code == 200, reply.text
+
+    with caplog.at_level(logging.WARNING, logger="governor_engine"):
+        asyncio.run(scenario())
+    (record,) = asyncio.run(log.records(SUB))
+    assert (record.model, record.status) == ("claude-haiku-5-5", CallStatus.OK)
+    assert ("no cost for a claude-haiku-5-5 call" in caplog.text) is warned

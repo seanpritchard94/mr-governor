@@ -19,7 +19,15 @@ from governor_core.errors import ConfigurationError
 from governor_core.events import EventBus
 from governor_core.fail_mode import FailMode
 from governor_core.model_catalog import ModelCatalog, default_model_catalog, load_model_catalog
-from governor_core.ports.call_log import CALL_LOG_PORT, CallLog, CallLogWriter, InMemoryCallLog
+from governor_core.ports.call_log import (
+    CALL_LOG_PORT,
+    CallKind,
+    CallLog,
+    CallLogWriter,
+    CallRecord,
+    CallStatus,
+    InMemoryCallLog,
+)
 from governor_core.ports.credentials import (
     CREDENTIAL_ISSUER_PORT,
     CredentialIssuer,
@@ -40,7 +48,12 @@ from governor_engine.dispatcher import HttpPhaseDispatcher
 from governor_engine.records import AuditRecorder
 from governor_engine.runs import RunManager
 from governor_engine.settings import EngineSettings
-from governor_gateway_agentgateway import AGENTGATEWAY_DENIALS, call_record, decode_export
+from governor_gateway_agentgateway import (
+    AGENTGATEWAY_DENIALS,
+    AccessLogEntry,
+    call_record,
+    decode_export,
+)
 from governor_runtime.mcp_session import open_mcp_session
 
 __all__ = [
@@ -139,6 +152,13 @@ def _model_catalog(settings: EngineSettings) -> ModelCatalog:
         ) from exc
 
 
+def unpriced(entry: AccessLogEntry, record: CallRecord) -> bool:
+    """A model call that succeeded with no cost from the gateway (plan 3.3)."""
+    return (
+        record.kind is CallKind.MODEL and record.status is CallStatus.OK and entry.cost_usd is None
+    )
+
+
 def access_log_receiver(key_file: str, call_log: CallLog) -> AccessLogReceiver:
     """``POST /v1/logs`` for agentgateway's OTLP export: each tool call into ``call_log``."""
     if not isinstance(call_log, CallLogWriter):
@@ -159,6 +179,14 @@ def access_log_receiver(key_file: str, call_log: CallLog) -> AccessLogReceiver:
         for entry in decode_export(body):
             record = call_record(entry)
             if record is not None:
+                if unpriced(entry, record):
+                    # Recorded at $0, so say so: the audit's cost is short by this call.
+                    _log.warning(
+                        "The gateway logged no cost for a %s call by %s: recorded at $0; "
+                        "check that the model is in the compiled cost catalog",
+                        record.model,
+                        record.sub,
+                    )
                 writer.append(record)
                 recorded += 1
         if recorded:
