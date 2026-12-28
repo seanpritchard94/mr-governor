@@ -91,7 +91,7 @@ class Monitoring:
             name = f"{call.port}.{call.method}"
         questions = _questions(call) if isinstance(first, DecisionInput) else ()
         if isinstance(first, DecisionInput):
-            attributes[DecisionAttr.QUESTIONS] = [f"{q.name}@v{q.version}" for q in questions]
+            attributes[DecisionAttr.QUESTIONS] = [q.ref for q in questions]
         with self._monitor.span(name, self._kind, attributes=attributes) as span:
             if isinstance(first, DecisionInput):
                 span.set_input({"text": first.text})

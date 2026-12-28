@@ -53,6 +53,7 @@ import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import AbstractAsyncContextManager, contextmanager
 from dataclasses import dataclass, field
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
@@ -96,7 +97,7 @@ from governor_data_science.pack.results import REFUSAL_STACK_ON_RESAMPLED
 from governor_data_science.pack.tools import TARGET
 from governor_ds_tools.registry import TOOLS as DS_TOOLS
 from governor_ds_tools.registry import DsTool
-from governor_ds_tools.server import build_server, load
+from governor_ds_tools.server import build_server, listing_server, load
 from governor_ds_tools.settings import LaunchOptions, LaunchSettings
 from governor_engine.dispatcher import HttpPhaseDispatcher
 from governor_engine.records import AUDIT_ENTRY, AuditRecorder
@@ -110,6 +111,7 @@ from governor_runstore_fs.store import FsRunStore
 from governor_runtime.jobs import JobPolling
 from governor_runtime.mcp_session import open_mcp_session
 from governor_runtime.runtime import ReferenceRuntime
+from governor_testkit.catalog import approve_kits
 from governor_testkit.credentials import FakeCredentialIssuer
 from governor_testkit.engine import GatewayLauncher, GatewaySessions
 from governor_testkit.gateway import FakeGateway, JobProtocol
@@ -208,9 +210,15 @@ class Visit(_Strict):
         return (*turns, finish(self.trigger, arguments=self.finish_arguments()))
 
     def mock_turns(self) -> list[MockTurn]:
-        """The same turns for the compose stack's mock provider."""
+        """The same turns for the compose stack's mock provider.
+
+        A call the gateway must refuse is outside the phase's role, so the
+        gateway does not offer it (2.3): the mock names it anyway, as a model
+        that strays would, and the gateway refuses the call.
+        """
         turns = [
-            MockTurn(calls=(MockCall(name=c.qualified, arguments=c.args),)) for c in self.expanded()
+            MockTurn(calls=(MockCall(name=c.qualified, arguments=c.args, unoffered=c.denied),))
+            for c in self.expanded()
         ]
         done = {"trigger": self.trigger, **self.finish_arguments()}
         return [*turns, MockTurn(calls=(MockCall(name=FINISH_TOOL, arguments=done),))]
@@ -453,7 +461,9 @@ class World:
     ) -> RunResult:
         # As the engine service wires it (governor_engine.wiring), less HTTP.
         bus = EventBus()
-        recorder = AuditRecorder(self.store)
+        # The gateway's own call log is the audit's record (plan 2.4): the fake
+        # gateway's records every call in process, so nothing is left to settle.
+        recorder = AuditRecorder(self.store, call_log, settle=timedelta(0))
         recorder.attach(bus)
         engine = WorkflowEngine(
             domain=pack,
@@ -466,7 +476,8 @@ class World:
             pricing=stub_model_catalog({MODEL: ModelPrice(input=Decimal(0), output=Decimal(0))}),
             monitor=InMemoryMonitor(),
             bus=bus,
-            images={TARGET: IMAGE},
+            # Approved from the image's offline listing, as mrg catalog approve does.
+            catalog=approve_kits({TARGET: (listing_server(), IMAGE)}),
             default_models={"standard": MODEL},
         )
         manager = RunManager(engine, bus, recorder, self.store)
@@ -672,6 +683,8 @@ def assert_audit_well_formed(
     data = records.get(AUDIT_ENTRY)
     assert data is not None, f"{where} {AUDIT_ENTRY} was not written"
     counts: dict[str, int] = {}
+    summaries: list[dict[str, object]] = []
+    mismatches: list[dict[str, object]] = []
     for number, line in enumerate(data.decode().splitlines(), start=1):
         if not line.strip():
             continue
@@ -680,9 +693,20 @@ def assert_audit_well_formed(
         kind = entry.get("kind")
         assert isinstance(kind, str), f"{where} {AUDIT_ENTRY} line {number} has no kind"
         counts[kind] = counts.get(kind, 0) + 1
+        if kind == "audit_reconciliation":
+            summaries.append(entry)
+        elif kind == "audit_mismatch":
+            mismatches.append(entry)
     assert counts.get("run_finished") == 1, f"{where} audit log: {counts}"
+    # The gateway's record of tool calls (plan 2.4): one reconciliation, and
+    # every worker event matches it.
+    assert len(summaries) == 1, f"{where} audit reconciliations: {summaries}"
+    assert not mismatches, f"{where} worker events and the gateway's record differ: {mismatches}"
     if require_events:
         assert counts.get("tool_called", 0) > 0, f"{where} no tool calls in the audit log: {counts}"
+        assert counts.get("gateway_call", 0) > 0, (
+            f"{where} no gateway call records in the audit log: {counts}"
+        )
         assert counts.get("phase_finished", 0) > 0, (
             f"{where} no transitions in the audit log: {counts}"
         )
@@ -1007,21 +1031,30 @@ def test_scenario_over_http(name: str, world: World, monkeypatch: pytest.MonkeyP
 
 # ----- The compose layer (plan 1.8, on merge and nightly) --------------------------------------
 
-# The scenarios that can run through the compose stack as they are: no call
-# the gateway must refuse (in Phase 1 the gateway lets the agent call every
-# tool, so a refused call would run: review queue 1.7 item 8), no injected
-# fault or reported capability (the tool server is a launched container),
-# and one run each (the restart shares a store across runs).
+# The scenarios that can run through the compose stack as they are: no
+# injected fault or reported capability (the tool server is a launched
+# container), and one run each (the restart shares a store across runs).
+# Calls outside a phase's role are refused by the real gateway from 2.3
+# (review queue 1.8 item 9), so the scenarios that check refusals run here
+# too; the others need injection or two runs and stay in process.
 COMPOSE = [
     "backtrack_fe_modeling",
     "directive_carry",
+    "global_stagnation",
     "group_column",
+    "happy_classification",
+    "happy_regression",
     "last_chance_blend",
     "metric_unsupported",
+    "multi_file_merge",
     "open_finding_discharge",
     "resample_undo_before_tuning",
     "target_metric_na_early_backtrack",
 ]
+REFUSED_ON_COMPOSE = frozenset(
+    {"global_stagnation", "happy_classification", "happy_regression", "multi_file_merge"}
+)
+"""The compose scenarios with a call the gateway must refuse (2.3 enforces roles)."""
 COMPOSE_DATASETS = "/datasets/parity"
 """Where the stack's init service copies ``datasets/`` (infra/compose/init.sh)."""
 
@@ -1030,7 +1063,8 @@ def test_compose_scenarios_are_runnable_there() -> None:
     for name in COMPOSE:
         scenario = load_scenario(name)
         assert not scenario.capabilities, name
-        assert all(not c.denied for v in scenario.visits for c in v.calls), name
+        refused = any(c.denied for v in scenario.visits for c in v.calls)
+        assert refused == (name in REFUSED_ON_COMPOSE), name
 
 
 @pytest.mark.compose
@@ -1073,6 +1107,12 @@ def test_scenario_through_compose(name: str, tmp_path: Path) -> None:
     assert_run(scenario, result, records)
     state = _mock("GET", "/_mock/state")
     assert state["remaining"] == 0, f"[{name}] the mock has turns left: {state['remaining']}"
+    # Any model call came over the wire the worker was configured for (Makefile
+    # MRG_WIRE, plan 3.1). A run that fails preflight makes none.
+    wire = {"anthropic": "anthropic-messages", "openai": "openai-chat"}[
+        os.environ.get("MRG_WIRE", "anthropic")
+    ]
+    assert {c["protocol"] for c in state["calls"]} <= {wire}, name
 
 
 def _mock(method: str, path: str, body: bytes | None = None) -> Any:
@@ -1087,7 +1127,13 @@ def _mock(method: str, path: str, body: bytes | None = None) -> Any:
 def _mrg(*argv: str) -> tuple[int, str]:
     root = Path(__file__).parents[4]
     engine = f"https://localhost:{os.environ.get('MRG_ENGINE_PORT', '8443')}"
-    settings = CliSettings(engine_url=engine, ca_file=str(root / "infra/certs/out/ca.crt"))
+    stack = os.environ.get("MRG_STACK", "mrg")
+    settings = CliSettings(
+        engine_url=engine,
+        ca_file=str(root / "infra/certs/out/ca.crt"),
+        # The run API answers only the operator's key, which init copies out (record 0030).
+        operator_key_file=str(root / "infra/compose/operator" / stack / "operator.key"),
+    )
     out, err = io.StringIO(), io.StringIO()
     code = mrg(argv, out=out, err=err, settings=settings)
     return code, out.getvalue() + err.getvalue()

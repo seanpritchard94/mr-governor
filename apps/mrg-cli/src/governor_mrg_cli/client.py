@@ -2,8 +2,10 @@
 
 The client speaks HTTPS to the engine and verifies it against a CA bundle
 (the compose stack's development CA, ``infra/certs/out/ca.crt``) or the
-system store. It never retries a request: a submit that is retried could
-start a second run, and every other call is cheap to repeat by hand.
+system store. It presents the operator's key as its bearer token on every
+call, which every route it uses requires (records 0028 and 0030). It never
+retries a request: a submit that is retried could start a second run, and
+every other call is cheap to repeat by hand.
 """
 
 from __future__ import annotations
@@ -18,10 +20,12 @@ from typing import Self
 from urllib.parse import quote
 
 import httpx2
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 
 from governor_core.engine import RunResult
+from governor_core.policy.pinned import ToolListing
 from governor_core.types.json import JsonObject
+from governor_core.types.tools import ToolSpec
 
 __all__ = [
     "EngineClient",
@@ -58,6 +62,8 @@ class SubmitBody(BaseModel):
 
 class RunStatus(StrEnum):
     RUNNING = "running"
+    AUDITING = "auditing"
+    """The engine is writing the run's audit log; the result comes when it is done."""
     FINISHED = "finished"
 
 
@@ -70,6 +76,8 @@ class RunView(BaseModel):
     status: RunStatus
     submitted_at: datetime
     result: RunResult | None = None
+    records_error: str | None = None
+    """Why a finished run's summary, denials or audit log could not be written."""
 
 
 class Tree(StrEnum):
@@ -108,12 +116,16 @@ def _error_text(response: httpx2.Response) -> str:
 
 
 class EngineClient:
-    """One connection pool to the engine's run API. Use it as an async context manager."""
+    """One connection pool to the engine's run API. Use it as an async context manager.
+
+    ``operator_key`` is sent with every request; without it the engine answers
+    each call 401."""
 
     def __init__(
         self,
         base_url: str,
         *,
+        operator_key: SecretStr | None = None,
         verify: str | bool = True,
         timeout: float = 30.0,
         transport: httpx2.AsyncBaseTransport | None = None,
@@ -126,8 +138,14 @@ class EngineClient:
                 context = ssl.create_default_context(cafile=verify)
             except (OSError, ssl.SSLError) as exc:
                 raise EngineError(f"cannot load the CA file {verify}: {exc}") from exc
+        headers = (
+            {"authorization": f"Bearer {operator_key.get_secret_value()}"}
+            if operator_key is not None
+            else None
+        )
         self._http = httpx2.AsyncClient(
             base_url=base_url.rstrip("/"),
+            headers=headers,
             verify=context,
             timeout=httpx2.Timeout(timeout, read=None),
             transport=transport,
@@ -145,7 +163,11 @@ class EngineClient:
         await self._http.aclose()
 
     async def _send(
-        self, method: str, path: str, *, json: JsonObject | None = None
+        self,
+        method: str,
+        path: str,
+        *,
+        json: JsonObject | None = None,
     ) -> httpx2.Response:
         try:
             response = await self._http.request(method, path, json=json)
@@ -218,3 +240,11 @@ class EngineClient:
     async def read_file(self, run_id: str, tree: Tree, name: str) -> bytes:
         path = f"/runs/{quote(run_id, safe='')}/files/{tree.value}/{quote(name, safe='/')}"
         return (await self._send("GET", path)).content
+
+    async def shared_tools(self) -> tuple[ToolSpec, ...]:
+        """Every tool the gateway's shared endpoint lists, for catalog approval (plan 6.6)."""
+        response = await self._send("GET", "/catalog/tools")
+        try:
+            return ToolListing.model_validate_json(response.content).tools
+        except ValidationError as exc:
+            raise EngineError(f"unreadable tool listing: {exc}") from exc

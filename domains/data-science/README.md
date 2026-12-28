@@ -7,7 +7,10 @@ The data-science domain (architecture 7.8, implementation plan 1.2, 1.3 and 1.6)
   prompts; the DS gates (runaway-FE column cap, scorecard); the engine policy
   (preflight, context providers, between-phase actions, the resample rule,
   finalize); the engine profile and progress signal; and the outcome and
-  report builder. It is loaded through the `governor.domain` entry point
+  report builder; and its decision-model questions (`questions.yaml`, plan
+  5.3: `data-science.transition-justified` and
+  `data-science.directive-applied`, score questions from GOVERNOR's judges of
+  the same names), served as `questions()`. It is loaded through the `governor.domain` entry point
   `data-science`.
 - `governor_data_science.telemetry`: the run-span attributes the Phoenix
   evaluators read, mapped from the pack's `domain_outcome` (the span contract

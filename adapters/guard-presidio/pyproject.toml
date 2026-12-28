@@ -1,0 +1,31 @@
+[project]
+name = "governor-guard-presidio"
+version = "0.1.0"
+description = "mr-governor Guard adapter: Microsoft Presidio finds personal data, which the guard redacts (G5's first step, plan 4.1)."
+readme = "README.md"
+requires-python = ">=3.14"
+# Workspace dependencies also need an entry under [tool.uv.sources].
+dependencies = [
+    "governor-core",
+    "pydantic>=2.14.4,<3",
+    "presidio-analyzer>=2.2.366,<3",
+    # spaCy's small English pipeline, for Presidio's names and places. It is
+    # not on PyPI: [tool.uv.sources] pins the release wheel from spaCy's own
+    # models repository, so nothing is downloaded at run time.
+    "en-core-web-sm==3.8.0",
+]
+
+[project.entry-points."governor.guard"]
+presidio = "governor_guard_presidio.loader:load"
+
+[dependency-groups]
+dev = ["governor-testkit"]
+
+[tool.uv.sources]
+governor-core = { workspace = true }
+governor-testkit = { workspace = true }
+en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"

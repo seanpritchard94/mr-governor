@@ -12,7 +12,8 @@ SDK, with every message put through JSON (:class:`WireTransport`):
   :class:`~governor_core.ports.tools.ToolSessionError`.
 - **Listing** shows a tool only if a reachable target serves it and the
   policy lets the token's role, less its ``deny`` overlay, list it. The
-  ``catalog`` role lists every catalog tool and can call none.
+  ``catalog`` role lists every served tool, in the domain's catalog or not,
+  as agentgateway's compiled rule does (plan 6.6), and can call none.
 - **Calls** outside the role (or inside the overlay), and calls to a tool
   no reachable target serves, are refused as agentgateway refuses them:
   JSON-RPC ``-32602 "unknown resource"``, before any lookup, so a caller
@@ -55,7 +56,7 @@ from mcp.types import CallToolResult, TextContent
 from pydantic import SecretStr
 
 from governor_core.budget import utc_now
-from governor_core.policy.model import Action, PolicyModel
+from governor_core.policy.model import CATALOG_ROLE, Action, PolicyModel
 from governor_core.policy.names import TARGET_PATTERN, QualifiedTool
 from governor_core.ports.call_log import CallKind, CallRecord, CallStatus
 from governor_core.ports.tools import (
@@ -170,15 +171,23 @@ class FakeGateway:
         token: SecretStr | str | TokenClaims,
         *,
         endpoint: str | None = None,
+        shared: bool = False,
     ) -> AsyncIterator[FakeToolSession]:
         """A ``ToolSession`` for ``token`` on the endpoint of run ``endpoint``.
 
         ``endpoint`` defaults to the token's own run, as a worker connects to
         its run's endpoint. Pass another run's id to test the run binding.
+        With ``shared``, the session is on the shared endpoint, which only
+        a catalog token may use (record 0018) and which routes to the shared
+        targets alone.
         """
         claims = self._claims(token)
-        endpoint_run = endpoint if endpoint is not None else claims.run_id
-        bound = endpoint_run == claims.run_id
+        endpoint_run: str | None
+        if shared:
+            endpoint_run, bound = None, claims.role == CATALOG_ROLE
+        else:
+            endpoint_run = endpoint if endpoint is not None else claims.run_id
+            bound = endpoint_run == claims.run_id
         try:
             async with AsyncExitStack() as stack:
                 clients: dict[str, Client] = {}
@@ -257,7 +266,13 @@ class FakeToolSession:
                 listing = await client.list_tools(cursor=cursor)
                 for tool in listing.tools:
                     name = QualifiedTool(target=target, tool=tool.name)
-                    if policy.allows(claims.role, name, Action.LIST, claims.deny):
+                    # The catalog role lists every served tool, as the compiled
+                    # rule does (plan 6.6), not only the domain's catalog: so an
+                    # unapproved tool shows up in the engine's comparison.
+                    listed = (
+                        claims.role == CATALOG_ROLE and name not in claims.deny
+                    ) or policy.allows(claims.role, name, Action.LIST, claims.deny)
+                    if listed:
                         specs.append(
                             ToolSpec(
                                 name=str(name),
@@ -274,7 +289,12 @@ class FakeToolSession:
     async def call_tool(self, call: ToolCall) -> ToolResult:
         tool = qualified_name(call.name)
         self.calls.append(call)
-        result = await self._call(tool, call.arguments, job_status=False)
+        # Marked by name, as the real gateway's access log is
+        # (governor_gateway_agentgateway.call_record): a client polling over
+        # HTTP sends each poll as a call of its own.
+        result = await self._call(
+            tool, call.arguments, job_status=tool.tool == self._gateway._jobs.status_tool
+        )
         handle = self._gateway._jobs.handle(result)
         if handle is None:
             return result

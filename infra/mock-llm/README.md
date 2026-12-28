@@ -7,7 +7,7 @@ The default model provider for the compose stack and the tests (plan 3.6, first 
 - `PUT /_mock/script` and `GET /_mock/state` on 8080 (plain HTTP, published only on the host's loopback) load a script and show which calls arrived, on which protocol, and whether each had the key.
 - A request on any other path gets 404 and a warning in the container's log (agentgateway sends a Messages call for an OpenAI model to `/v1/responses`, which the mock does not serve).
 
-In the compose stack the gateway routes `claude-*` models to the mock as the `anthropic` provider and `gpt-*` models as the `openai` provider (`infra/agentgateway/config.yaml`), with dummy keys in `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` (`MRG_PROVIDER_KEY` and `MRG_OPENAI_PROVIDER_KEY` override them).
+In the compose stack the gateway routes `claude-*` models to the mock as the `anthropic` provider and `anthropic/*` models (OpenRouter's ids, plan 3.1) as the `openai` provider (`infra/agentgateway/config.yaml`), with dummy keys in `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` (`MRG_PROVIDER_KEY` and `MRG_OPENAI_PROVIDER_KEY` override them).
 
 In process, `serve_provider(MockLlm(...))` serves the provider side on a loopback port for adapter tests, and `mock_turns(...)` turns a `scripted_llm` script into the mock's turns.
 

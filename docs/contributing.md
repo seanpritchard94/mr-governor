@@ -30,14 +30,15 @@ The workspace root is not a package, and `uv sync --all-packages` installs every
 
 mypy runs once per project because test module names repeat across projects (every project can have `tests/unit/test_version.py`), and mypy needs module names to be unique within a run. Within a project, `explicit_package_bases` names test modules from the project root (`tests.unit.test_x`, `tests.contract.test_x`), so test directories need no `__init__.py` and suites may reuse file names. pytest uses `--import-mode=importlib` for the same reasons.
 
-CI is four workflows under `.github/workflows/`. Each runs on pull requests and on every push to `main`. Pushes to other branches run nothing, because the branch's pull request runs the same checks. Each also runs nightly, but only when `main` has moved since that workflow's last successful nightly run: `nightly-gate.yml` decides, so a quiet night costs one short job per workflow.
+CI is four workflows under `.github/workflows/`, plus `live.yml` for the live smoke test. Each of the four runs on pull requests and on every push to `main`. Pushes to other branches run nothing, because the branch's pull request runs the same checks. Each also runs nightly, but only when `main` has moved since that workflow's last successful nightly run: `nightly-gate.yml` decides, so a quiet night costs one short job per workflow.
 
 | Workflow | What it runs | On a pull request |
 |---|---|---|
 | `ci.yml` | **Lint, types and tests:** `make build` | always |
 | `images.yml` | **Templates and container images:** creates an adapter and a service from the templates in its throwaway checkout and checks them (lint, types, tests, import contracts), builds every project's Dockerfile, checks the template service's image with `scripts/check-image.sh` and the ds-tools image, and finally checks that each import contract breaks when its rule is broken | only when it changes a Dockerfile, the templates, `scripts/`, the Makefile, a `pyproject.toml`, `uv.lock`, `.importlinter`, ds-tools or the workflow |
 | `policy.yml` | **Policy suite:** `make policy-test` | only when it changes a policy input (the list is in the workflow) |
-| `compose.yml` | **Compose stack:** an example run and a data-science run through the full stack | only while it carries the `compose` label: when the label is added, and on each later push. Adding any other label runs nothing |
+| `compose.yml` | **Compose stack:** an example run and a data-science run through the full stack, and the data-science run again on the OpenAI wire | only while it carries the `compose` label: when the label is added, and on each later push. Adding any other label runs nothing |
+| `live.yml` | **Live smoke test:** one run per domain on a live model (needs the `ANTHROPIC_API_KEY` secret) | never: nightly when `main` has moved, and on demand (`workflow_dispatch`) |
 
 The pull-request filters sit on the workflow triggers, so a skipped workflow starts no runner and costs nothing. A break the images filter misses (a code change that stops an image building) shows on the push to `main`.
 
@@ -100,6 +101,6 @@ The contracts cover the packages under each project's `src/`, not its tests, so 
 ## Upgrading tools
 
 - **Developer tools** are pinned exactly in the root `pyproject.toml` (`[dependency-groups] dev`). Change the pin, run `uv lock`, and fix whatever the new version reports.
-- **uv** is pinned in places that move together: `UV_VERSION` in each of `.github/workflows/ci.yml`, `images.yml`, `policy.yml` and `compose.yml`, `UV_IMAGE` in `templates/service/Dockerfile` (and each service's copy), and the `required-version` floor in the root `pyproject.toml`.
+- **uv** is pinned in places that move together: `UV_VERSION` in each of `.github/workflows/ci.yml`, `images.yml`, `policy.yml`, `compose.yml` and `live.yml`, `UV_IMAGE` in `templates/service/Dockerfile` (and each service's copy), and the `required-version` floor in the root `pyproject.toml`.
 - **GitHub Actions** are pinned by commit SHA, with the release tag in a comment.
 - **pre-commit hooks** from other repositories are pinned by SHA; ruff, mypy and import-linter run from the workspace environment, so `uv.lock` pins them.

@@ -20,7 +20,11 @@ How a denial looks on the wire is gateway-specific, so it stays out of the
 error type. An adapter classifies a JSON-RPC error reply with
 :func:`is_denial` against the gateway's table of :class:`DenialSignature`
 (agentgateway's is ``governor_gateway_agentgateway.AGENTGATEWAY_DENIALS``),
-which the composition root hands to the session.
+which the composition root hands to the session. A gateway may also refuse
+with a *result* rather than an error: agentgateway answers a call over its
+tool-call limit with HTTP 200 and an error result. The same table holds a
+:class:`LimitRefusalSignature` for that shape, which a session checks with
+:func:`is_limit_refusal` and raises as :class:`ToolLimitError`, a denial.
 
 **Jobs.** A session polls job-status tools itself, so polling costs no model
 turn and never counts against the tool-call budget (architecture 7.1).
@@ -43,13 +47,17 @@ from governor_core.types.tools import ToolCall, ToolResult, ToolSpec
 __all__ = [
     "TOOL_SESSION_PORT",
     "DenialSignature",
+    "GatewaySignature",
     "RpcErrorReply",
+    "LimitRefusalSignature",
     "StubToolSession",
     "ToolAuthorizationError",
+    "ToolLimitError",
     "ToolNameError",
     "ToolSession",
     "ToolSessionError",
     "is_denial",
+    "is_limit_refusal",
     "qualified_name",
 ]
 
@@ -77,6 +85,14 @@ class ToolAuthorizationError(ToolSessionError):
         self.detail = detail
         suffix = f": {detail}" if detail else ""
         super().__init__(f"the gateway denied {tool}{suffix}")
+
+
+class ToolLimitError(ToolAuthorizationError):
+    """The gateway refused the call because the token's tool-call limit is spent.
+
+    A denial like any other (callers that match :class:`ToolAuthorizationError`
+    catch it); the class lets the worker tell the model why.
+    """
 
 
 def qualified_name(name: str) -> QualifiedTool:
@@ -132,9 +148,51 @@ class DenialSignature:
         return True
 
 
-def is_denial(reply: RpcErrorReply, signatures: Iterable[DenialSignature]) -> bool:
+@dataclass(frozen=True, slots=True)
+class LimitRefusalSignature:
+    """A tool *result* that is the gateway's limit refusal, not the tool's answer.
+
+    It matches an error result whose text starts with ``text_prefix``
+    (case-insensitively, after stripping whitespace) on a response whose
+    ``header`` (a header the gateway sets, never the tool server) is
+    ``header_value``.
+    """
+
+    text_prefix: str
+    header: str
+    header_value: str
+
+    def matches(self, *, is_error: bool, text: str, headers: Mapping[str, str]) -> bool:
+        if not is_error:
+            return False
+        if not text.strip().casefold().startswith(self.text_prefix.strip().casefold()):
+            return False
+        found = {k.casefold(): v for k, v in headers.items()}.get(self.header.casefold())
+        return found is not None and found.strip() == self.header_value
+
+
+type GatewaySignature = DenialSignature | LimitRefusalSignature
+"""One entry of a gateway's table of refusal shapes."""
+
+
+def is_denial(reply: RpcErrorReply, signatures: Iterable[GatewaySignature]) -> bool:
     """Whether ``reply`` matches any of the gateway's denial signatures."""
-    return any(signature.matches(reply) for signature in signatures)
+    return any(s.matches(reply) for s in signatures if isinstance(s, DenialSignature))
+
+
+def is_limit_refusal(
+    *,
+    is_error: bool,
+    text: str,
+    headers: Mapping[str, str],
+    signatures: Iterable[GatewaySignature],
+) -> bool:
+    """Whether a tool result is the gateway's limit refusal, by its table of shapes."""
+    return any(
+        s.matches(is_error=is_error, text=text, headers=headers)
+        for s in signatures
+        if isinstance(s, LimitRefusalSignature)
+    )
 
 
 # ----- Stub -------------------------------------------------------------------
