@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "mrg: submit a run to the mr-governor engine, follow its events and fetch its results."
 readme = "README.md"
 requires-python = ">=3.14"
+license = "Apache-2.0"
 # Workspace dependencies also need an entry under [tool.uv.sources].
 dependencies = [
     "governor-core",

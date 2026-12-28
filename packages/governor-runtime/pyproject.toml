@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "mr-governor reference runtime: the agent tool-use loop, and a ToolSession over MCP streamable HTTP."
 readme = "README.md"
 requires-python = ">=3.14"
+license = "Apache-2.0"
 # Workspace dependencies also need an entry under [tool.uv.sources].
 dependencies = [
     "anyio>=4.16",

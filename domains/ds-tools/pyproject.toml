@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "mr-governor ds-tools: the data-science MCP tool server, one container per run."
 readme = "README.md"
 requires-python = ">=3.14"
+license = "Apache-2.0"
 # Workspace dependencies also need an entry under [tool.uv.sources].
 # The ML stack follows GOVERNOR's pyproject. pandas stays below 3 for the
 # port (decision record 0008): pandas 3's copy-on-write and default string

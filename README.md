@@ -73,3 +73,7 @@ Shipped so far (each line dated):
 Decision records are in [`docs/decisions/`](docs/decisions/). Start with the [reference architecture](docs/design/reference-architecture.md), then read the [implementation plan](docs/design/implementation-plan.md).
 
 To work on the code, see [contributing](docs/contributing.md): `uv sync --all-packages`, then `make build`.
+
+## License
+
+mr-governor is licensed under the [Apache License, Version 2.0](LICENSE). Every workspace project declares `license = "Apache-2.0"` in its `pyproject.toml`, and the templates carry the same line, so a new project inherits it.

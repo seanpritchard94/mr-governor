@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "mr-governor Guard adapters: deterministic rules (regex rules with allowlists, and size limits), the cheap first links of every guard chain (plan 6.2)."
 readme = "README.md"
 requires-python = ">=3.14"
+license = "Apache-2.0"
 # Workspace dependencies also need an entry under [tool.uv.sources].
 dependencies = [
     "governor-core",
