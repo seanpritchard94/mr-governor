@@ -409,7 +409,6 @@ Settles 1.8 item 10. Made without a human in the loop:
 4. **Test layer.** Unit: a 128-character run id launches, its alias is one DNS label, the gateway is registered against that alias, and aliases differ across case, `.`/`_`/`-` and target splits. Live Docker (`MRG_LIVE_DOCKER=1`, real daemon and agentgateway v1.8.1, plain HTTP): with a 128-character run id the old code failed ("endpoint was not routable after 30s (last probe: HTTP 500)") and the new code serves `initialize`. Compose (local, both domains, HTTPS to the launched servers): the stack tests now use 128-character run ids, and the example run (`notes`) and the data-science run (`ds-tools`) both succeed.
 5. **Review: one round** (PR #23; the angles ran inline). One nit (a docstring line in the live test, reflowed). No finding touched the security boundary, run isolation or the audit record. For Phase 2: anything that names a launched container by DNS (2.5 network rules, for example) must call `network_alias`, not rebuild `<target>-<run_id>`.
 
-
 ## Spike S4 finish (keyed runs)
 
 Record [0004](0004-spike-s4-decision-model.md) is now Accepted. Made without a human in the loop:
