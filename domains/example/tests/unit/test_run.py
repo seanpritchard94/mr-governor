@@ -6,17 +6,25 @@ with a scripted model, the core's generic gates and the pack's gate; the
 testkit's fake gateway, which enforces the roles the engine compiled. What
 this does not prove: the containers, the real gateway and a live model
 (compose, plan 1.7, and live runs from 2.6).
+
+The tests that take ``any_world`` run twice: once on the scripted model,
+and once on the real ``llm-anthropic`` adapter over HTTP against the mock
+provider (plan 3.6), answering from the same script, so the model adapter's
+wire translation runs on the real path too. With no gateway in between, the
+test's HTTP client attaches the mock's dummy provider key itself, the part
+the gateway's LLM listener plays in the stack.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable
-from contextlib import AbstractAsyncContextManager
+from collections.abc import AsyncIterator, Iterable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Any
+from typing import Any, Protocol
 
+import httpx2
 import pytest
 from mcp.server import Server
 
@@ -36,12 +44,14 @@ from governor_core.events import EventBus, ToolCalled
 from governor_core.gates import generic_gates
 from governor_core.hooks import PhaseGate
 from governor_core.ports.launcher import ImageRef, LaunchRequest
+from governor_core.ports.model import ModelClient
 from governor_core.ports.runtime import PhaseSpec
 from governor_core.ports.tools import ToolSession
 from governor_core.types.json import JsonObject
 from governor_example.config import LaunchOptions
 from governor_example.pack import ExamplePack
 from governor_example.tools import ADD_NOTE, TARGET, TARGET_SCORE_KEY, build_server
+from governor_llm_anthropic.client import AnthropicMessagesClient
 from governor_mcp_kit.run_files import RunFiles
 from governor_mcp_kit.server import KitServer
 from governor_runtime.runtime import ReferenceRuntime
@@ -49,6 +59,7 @@ from governor_testkit.credentials import FakeCredentialIssuer
 from governor_testkit.engine import GatewayLauncher, GatewaySessions
 from governor_testkit.events import EventSink
 from governor_testkit.gateway import FakeGateway
+from governor_testkit.mock_llm import MockLlm, MockScript, mock_turns, serve_provider
 from governor_testkit.models import stub_model_catalog
 from governor_testkit.monitor import InMemoryMonitor
 from governor_testkit.scripted_llm import ScriptedModelClient, ScriptStep, call, finish
@@ -59,17 +70,54 @@ OPTIONS = LaunchOptions(topic="Tides", facts=FACTS)
 FULL_DRAFT = "The moon pulls the sea. Tides come twice a day."
 HALF_DRAFT = "The moon pulls the sea."
 IMAGE = ImageRef(repository="mr-governor/example", digest="sha256:" + "e" * 64)
+SCRIPTED_MODEL = "model-a"
+CATALOG_MODEL = "claude-haiku-4-5"
+"""A model ``llm-anthropic``'s catalog prices, for runs through the mock provider."""
+MOCK_KEY = "mock-provider-key"
+
+
+class Script(Protocol):
+    """What a test checks of the model's script afterwards (both models have it)."""
+
+    @property
+    def remaining(self) -> int: ...
+
+    def assert_exhausted(self) -> None: ...
+
+
+@asynccontextmanager
+async def scripted(script: Iterable[ScriptStep]) -> AsyncIterator[tuple[ModelClient, Script, str]]:
+    model = ScriptedModelClient(script)
+    yield model, model, SCRIPTED_MODEL
+
+
+@asynccontextmanager
+async def through_mock_provider(
+    script: Iterable[ScriptStep],
+) -> AsyncIterator[tuple[ModelClient, Script, str]]:
+    mock = MockLlm(api_key=MOCK_KEY)
+    mock.load(MockScript(turns=mock_turns(script)))
+    with serve_provider(mock) as url:
+        # The gateway's part: attach the provider key (the worker holds none).
+        async with httpx2.AsyncClient(headers={"x-api-key": MOCK_KEY}, timeout=30) as http:
+            yield AnthropicMessagesClient(url, http), mock, CATALOG_MODEL
+    assert all(c.had_provider_key and not c.had_caller_token for c in mock.state().calls)
 
 
 @dataclass
 class World:
-    """One test's shared store, issuer and events, and the servers each run launched."""
+    """One test's shared store, issuer and events, and the servers each run launched.
+
+    ``provider`` picks the model: the scripted model, or the real adapter
+    against the mock provider.
+    """
 
     store: FakeRunStore = field(default_factory=FakeRunStore)
     issuer: FakeCredentialIssuer = field(default_factory=FakeCredentialIssuer)
     bus: EventBus = field(default_factory=EventBus)
     kits: dict[str, KitServer] = field(default_factory=dict)
     specs: list[PhaseSpec] = field(default_factory=list)
+    provider: str = "scripted"
 
     def __post_init__(self) -> None:
         self.sink = EventSink.attached(self.bus)
@@ -90,7 +138,23 @@ class World:
         run_id: str = "run-1",
         options: LaunchOptions = OPTIONS,
         **request: Any,
-    ) -> tuple[RunResult, ScriptedModelClient]:
+    ) -> tuple[RunResult, Script]:
+        models = through_mock_provider if self.provider == "mock-provider" else scripted
+
+        async def go() -> tuple[RunResult, Script]:
+            async with models(script) as (model, check, model_id):
+                return await self._run(model, model_id, run_id, options, **request), check
+
+        return asyncio.run(go())
+
+    async def _run(
+        self,
+        model: ModelClient,
+        model_id: str,
+        run_id: str,
+        options: LaunchOptions,
+        **request: Any,
+    ) -> RunResult:
         pack = ExamplePack()
         lifecycle = pack.lifecycle()
         gateway = FakeGateway(resolve_domain(pack).policy, issuer=self.issuer)
@@ -109,7 +173,6 @@ class World:
                 *pack.phase_gates(),
             )
 
-        model = ScriptedModelClient(script)
         # The runtime's own bus: the dispatcher's tap reports its calls to the engine.
         runtime = ReferenceRuntime(model, open_session, EventBus())
         engine = WorkflowEngine(
@@ -121,24 +184,26 @@ class World:
             call_log=gateway.call_log,
             run_store=self.store,
             pricing=stub_model_catalog(
-                {"model-a": ModelPrice(input=Decimal(1), output=Decimal(2))}
+                {model_id: ModelPrice(input=Decimal(1), output=Decimal(2))}
             ),
             monitor=InMemoryMonitor(),
             bus=self.bus,
             images={TARGET: IMAGE},
-            default_models={"standard": "model-a"},
+            default_models={"standard": model_id},
         )
-        result = asyncio.run(
-            engine.run(
-                RunRequest(run_id=run_id, launch_options=options.model_dump(mode="json"), **request)
-            )
+        return await engine.run(
+            RunRequest(run_id=run_id, launch_options=options.model_dump(mode="json"), **request)
         )
-        return result, model
 
 
 @pytest.fixture
 def world() -> World:
     return World()
+
+
+@pytest.fixture(params=["scripted", "mock-provider"])
+def any_world(request: pytest.FixtureRequest) -> World:
+    return World(provider=request.param)
 
 
 def collect(*facts: int) -> list[ScriptStep]:
@@ -170,8 +235,8 @@ def visits(result: RunResult) -> list[tuple[str, str]]:
     return [(v.phase, v.trigger) for v in all_visits(result)]
 
 
-def test_a_run_collects_writes_and_reaches_the_target(world: World) -> None:
-    result, model = world.run([*collect(0, 1), *write(FULL_DRAFT)])
+def test_a_run_collects_writes_and_reaches_the_target(any_world: World) -> None:
+    result, model = any_world.run([*collect(0, 1), *write(FULL_DRAFT)])
 
     model.assert_exhausted()
     assert result.error is None
@@ -204,7 +269,8 @@ def test_the_engine_seeds_the_run_and_prompts_with_the_profile(world: World) -> 
     assert keys["topic"].text == "Tides"
 
 
-def test_the_gate_backtracks_when_there_are_no_notes(world: World) -> None:
+def test_the_gate_backtracks_when_there_are_no_notes(any_world: World) -> None:
+    world = any_world
     script = [
         *collect(),  # no notes
         call("notes/write_draft", {"text": FULL_DRAFT}),  # refused: the gate exits
@@ -232,7 +298,8 @@ def test_the_gate_backtracks_when_there_are_no_notes(world: World) -> None:
     assert [e.tool for e in refused] == ["notes/write_draft"]
 
 
-def test_the_policy_overrides_a_success_under_the_target(world: World) -> None:
+def test_the_policy_overrides_a_success_under_the_target(any_world: World) -> None:
+    world = any_world
     script = [*collect(0), *write(HALF_DRAFT), *collect(1), *write(FULL_DRAFT)]
     result, model = world.run(script)
 

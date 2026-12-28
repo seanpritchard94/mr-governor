@@ -113,7 +113,7 @@ from governor_testkit.credentials import FakeCredentialIssuer
 from governor_testkit.engine import GatewayLauncher, GatewaySessions
 from governor_testkit.gateway import FakeGateway, JobProtocol
 from governor_testkit.gateway.http import HttpGateway, serve_asgi, serve_http_gateway
-from governor_testkit.mock_anthropic import MockCall, MockScript, MockTurn
+from governor_testkit.mock_llm import MockCall, MockScript, MockTurn
 from governor_testkit.models import stub_model_catalog
 from governor_testkit.monitor import InMemoryMonitor
 from governor_testkit.scripted_llm import FINISH_TOOL, ScriptedModelClient, ScriptStep, call, finish
