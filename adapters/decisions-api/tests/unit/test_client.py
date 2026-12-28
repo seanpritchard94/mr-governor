@@ -231,6 +231,10 @@ def test_answers_that_do_not_fit_are_unavailable(
     [
         ([{"value": "slow", "probability": 1.0}], "not offered"),
         ([{"value": "fast", "probability": 0.5}], "sum to 0.5"),
+        (
+            [{"value": "fast", "probability": 0.98}, {"value": "fast", "probability": 0.02}],
+            "more than once",
+        ),
     ],
 )
 def test_a_distribution_that_does_not_fit_is_unavailable(
@@ -362,3 +366,15 @@ def test_a_failed_call_still_records_its_status_and_request_id(fake: FakeGateway
     assert span.attributes[DecisionAttr.HTTP_STATUS] == 529
     assert span.attributes[DecisionAttr.REQUEST_ID] == fake.request_id
     assert isinstance(span.error, DecisionUnavailableError)
+
+
+def test_a_given_auth_goes_on_the_request(fake: FakeGateway) -> None:
+    seen: list[httpx2.Request] = []
+    client = DecisionsApiClient(
+        "https://gw",
+        httpx2.AsyncClient(transport=httpx2.MockTransport(fake.answering(seen=seen))),
+        model=fake.model,
+        auth=httpx2.BasicAuth("phase", "token"),  # stands in for a bearer-token auth
+    )
+    run(client.decide(INPUT, (PREDICATE,)))
+    assert seen[0].headers["authorization"].startswith("Basic ")

@@ -174,7 +174,8 @@ class DecisionsApiClient:
     ``model`` is the decision model this client binds (``jev-1.16.0``), which
     must be a ``decisions`` model in ``catalog`` (the core's default unless the
     deployment gives its own). ``http`` is the shared ``httpx2`` client; give
-    it the CA bundle the deployment needs.
+    it the CA bundle the deployment needs. ``auth`` sends the caller's token
+    to the listener, once it requires one (3.3); never a provider key.
     """
 
     def __init__(
@@ -185,6 +186,7 @@ class DecisionsApiClient:
         model: str,
         timeout_seconds: float = GUARD_TIMEOUT_SECONDS,
         catalog: ModelCatalog | None = None,
+        auth: httpx2.Auth | None = None,
     ) -> None:
         if timeout_seconds <= 0:
             raise ValueError("timeout_seconds must be positive")
@@ -193,6 +195,7 @@ class DecisionsApiClient:
         self._url = f"{base_url.rstrip('/')}/v1/decisions"
         self._http = http
         self._timeout = timeout_seconds
+        self._auth = auth
 
     @property
     def model(self) -> str:
@@ -212,8 +215,7 @@ class DecisionsApiClient:
             "input": input.text,
             "questions": [_question(q) for q in questions],
         }
-        response = await self._post(body)
-        request_id = _request_id(response)
+        response, request_id = await self._post(body)
         reply = _read(response, request_id)
         usage = Usage(
             input_tokens=reply.usage.input_tokens, output_tokens=reply.usage.output_tokens
@@ -237,10 +239,14 @@ class DecisionsApiClient:
         )
         return answers
 
-    async def _post(self, body: JsonObject) -> httpx2.Response:
+    async def _post(self, body: JsonObject) -> tuple[httpx2.Response, str | None]:
+        """The 2xx response and the provider's request id, or a typed failure."""
         try:
             async with asyncio.timeout(self._timeout):
-                response = await self._http.post(self._url, json=body)
+                if self._auth is None:
+                    response = await self._http.post(self._url, json=body)
+                else:
+                    response = await self._http.post(self._url, json=body, auth=self._auth)
         except TimeoutError as exc:
             raise DecisionUnavailableError(
                 f"the Decisions call to {self._url} timed out after {self._timeout:g}s"
@@ -256,7 +262,7 @@ class DecisionsApiClient:
         )
         if response.status_code // 100 != 2:
             raise _status_error(response, request_id)
-        return response
+        return response, request_id
 
 
 def _question(question: Question) -> JsonObject:
@@ -340,11 +346,14 @@ def _answer(answer: _WireAnswer, question: Question) -> Answer:
     if question.kind is QuestionKind.CHOICE:
         if not isinstance(answer, _ChoiceAnswer):
             raise ValueError(f"{question.name!r} is a choice, answered as {answer.type}")
-        reported = {str(p.value): p.probability for p in answer.probabilities}
+        pairs = [(str(p.value), p.probability) for p in answer.probabilities]
     else:
         if not isinstance(answer, _ScoreAnswer):
             raise ValueError(f"{question.name!r} is a score, answered as {answer.type}")
-        reported = {p.label: p.probability for p in answer.probabilities}
+        pairs = [(p.label, p.probability) for p in answer.probabilities]
+    reported = dict(pairs)
+    if len(reported) != len(pairs):
+        raise ValueError(f"{question.name!r} lists an option more than once")
     return Distribution(
         question=question.name, probabilities=_distribution(reported, question.options)
     )
