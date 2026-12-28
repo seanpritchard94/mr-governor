@@ -341,7 +341,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 
 **Goal:** models switch through configuration, and every model call shows up in Phoenix under its phase.
 
-**3.1 Bridge** (M; built as decision record 0016 describes)
+**3.1 Bridge** (M; built as decision record 0017 describes)
 - `ModelClient` × `WireProtocol` (`AnthropicMessages`, `OpenAIChat`) × `Endpoint`.
 - An `llm-openai` adapter. Run the contract suite against both protocols.
 
@@ -500,7 +500,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 
 **7.1 Adapter** (M)
 - A `runtime-pydantic-ai` adapter, built on the API mapping that spike S3 recorded:
-  - an MCP toolset over streamable HTTP, carrying the phase token, wrapped so that it polls job handles the way `ToolSession` does;
+  - an MCP toolset over streamable HTTP, carrying the phase token, wrapped so that it polls job handles the way `ToolSession` does (7.1 serves the visit's `ToolSession` itself as the toolset, record 0016);
   - a model provider pointed at the LLM gateway;
   - `signal_transition` as the structured output;
   - usage limits for budgets;
