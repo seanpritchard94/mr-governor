@@ -219,7 +219,8 @@ class DecisionPolicy(FrozenModel):
     on_uncertain: Action
     on_refusal: Action
     on_unavailable: Action
-    """For a fail-open stand-in. A fail-closed chain raises instead."""
+    """When no source could answer: a fail-open use, or a fail-closed one that cannot block
+    (``can_block``). A fail-closed use that can block raises instead."""
     escalation: Escalation | None = None
 
     @model_validator(mode="after")
