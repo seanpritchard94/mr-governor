@@ -116,6 +116,10 @@ class GateContext(FrozenModel):
     tool_calls: NonNegativeInt
     triggers: tuple[str, ...]
     """The phase's declared transition triggers."""
+    finish_rejections: NonNegativeInt = 0
+    """Finish calls the runtime has rejected in a row: for arguments that do
+    not parse, an undeclared trigger, or a success before the directive's
+    required tools. A tool call that succeeds resets it (decision record 0027)."""
 
 
 class BeforeModel(FrozenModel):

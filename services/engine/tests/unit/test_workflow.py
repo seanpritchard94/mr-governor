@@ -19,18 +19,29 @@ from pydantic import BaseModel, HttpUrl
 from governor_core.budget import BudgetDimension
 from governor_core.composition import Resolver
 from governor_core.config import AdapterSelection
+from governor_core.decisions import (
+    AdverseReading,
+    DecisionSource,
+    DecisionUse,
+    core_calibration_records,
+)
 from governor_core.engine import (
     CANCELLED,
     CHECKPOINT_INDEX_ENTRY,
+    DIRECTIVE_QUESTION,
+    DIRECTIVE_USE,
     FAILED,
     GLOBAL_STAGNATION,
     INVALID_TRANSITION,
+    JUSTIFIED_QUESTION,
+    JUSTIFIED_USE,
     LOOP_GUARD,
     PLATEAU_CEILING,
     SUMMARY_ENTRY,
     TERMINAL_SUCCESS,
     Better,
     CheckpointIndex,
+    DecisionTransitionCheck,
     EngineProfile,
     ModelPrice,
     Progress,
@@ -40,7 +51,10 @@ from governor_core.engine import (
     StagnationRule,
     StartKind,
     TokenRefreshError,
+    TransitionVerdict,
+    TransitionVisit,
     WorkflowEngine,
+    advisory_policy,
     resolve_domain,
 )
 from governor_core.engine.outbox import (
@@ -50,6 +64,7 @@ from governor_core.engine.outbox import (
     idempotency_key,
     memory_seq_base,
 )
+from governor_core.engine.profile import PhaseBrief
 from governor_core.engine_policy import (
     FinalizeContext,
     Halt,
@@ -65,6 +80,7 @@ from governor_core.engine_policy import (
 )
 from governor_core.errors import ConfigurationError
 from governor_core.events import EventBus, PhaseFinished, PhaseStarted, RunFinished, ToolCalled
+from governor_core.fail_mode import FailMode
 from governor_core.guard_chain import GuardMode
 from governor_core.lifecycle import parse_lifecycle
 from governor_core.memory import MEMORY_TARGET, MemoryScope, with_memory
@@ -90,6 +106,14 @@ from governor_core.policy.model import CATALOG_ROLE
 from governor_core.policy.pinned import PinnedCatalog, Trust
 from governor_core.ports.call_log import CallRecord, CallStatus
 from governor_core.ports.credentials import IssuedToken
+from governor_core.ports.decisions import (
+    Answer,
+    DecisionInput,
+    DecisionRequestError,
+    DecisionUnavailableError,
+    Probability,
+    Question,
+)
 from governor_core.ports.domain import StubDomainPack
 from governor_core.ports.guard import Allow, Block, GuardInput, GuardPoint, Redact, Verdict
 from governor_core.ports.launcher import ImageRef, LaunchRequest
@@ -97,6 +121,7 @@ from governor_core.ports.monitor import SpanKind
 from governor_core.ports.run_store import EntryNotFoundError, RunStoreError, StoredRef, StoreTree
 from governor_core.ports.runtime import PhaseOutcome, PhaseSpec
 from governor_core.ports.tools import ToolAuthorizationError, ToolSessionError
+from governor_core.questions import core_question_catalog
 from governor_core.telemetry import RUN_SPAN_NAME, OutcomeTelemetry, PhaseAttr, RunAttr
 from governor_core.types.directives import BacktrackDirective
 from governor_core.types.json import JsonObject, JsonValue
@@ -107,6 +132,7 @@ from governor_guard_service.settings import GuardLinkSettings, GuardServiceSetti
 from governor_guard_service.wiring import wire as guard_service_wire
 from governor_testkit.catalog import ApprovingCatalog
 from governor_testkit.credentials import FakeCredentialIssuer
+from governor_testkit.decisions import ScriptedDecisionClient
 from governor_testkit.engine import (
     GatewayDispatcher,
     GatewayLauncher,
@@ -281,6 +307,7 @@ def lab_domain(
     telemetry: OutcomeTelemetry | None = None,
     memory: MemoryPolicy | None = None,
     outputs: OutputGuard | None = None,
+    phase_briefs: Mapping[str, PhaseBrief] | None = None,
 ) -> StubDomainPack:
     profile = EngineProfile(
         tool_catalog=lab_catalog(),
@@ -295,6 +322,7 @@ def lab_domain(
         },
         goal_prompts=goal_prompts or {},
         progress_signal=signal,
+        phase_briefs=phase_briefs or {},
     )
     return StubDomainPack(
         parse_lifecycle(LIFECYCLE),
@@ -390,6 +418,7 @@ class Lab:
         telemetry: OutcomeTelemetry | None = None,
         memory: MemoryPolicy | None = None,
         outputs: OutputGuard | None = None,
+        phase_briefs: Mapping[str, PhaseBrief] | None = None,
         third_party: Sequence[str] = (),
         **kwargs: Any,
     ) -> tuple[WorkflowEngine, GatewayDispatcher, GatewayLauncher]:
@@ -401,6 +430,7 @@ class Lab:
             telemetry=telemetry,
             memory=memory,
             outputs=outputs,
+            phase_briefs=phase_briefs,
         )
         gateway = FakeGateway(resolve_domain(domain).policy, issuer=self.issuer)
         # On every run's endpoint, as the launcher registers it (plan 4.4).
@@ -588,6 +618,44 @@ def test_a_backtrack_carries_its_directive_and_narrows_the_token(lab: Lab) -> No
 
 async def _ret(value: PhaseOutcome) -> PhaseOutcome:
     return value
+
+
+def test_a_directive_reaches_its_phase_cut_to_the_tools_that_phase_can_call(lab: Lab) -> None:
+    # Record 0027: a required tool the re-entered phase cannot call (one of
+    # another phase's, or no tool at all) would make every success fail, so
+    # the engine drops it before the visit starts and keeps the rest.
+    directive = BacktrackDirective(
+        hypothesis="look again",
+        required_tools=frozenset(
+            {
+                QualifiedTool.parse("lab/get"),
+                QualifiedTool.parse("lab/score"),
+                QualifiedTool.parse("cleaning/replace_values"),
+            }
+        ),
+        forbidden_tools=frozenset({QualifiedTool.parse("lab/put")}),
+    )
+    received: list[BacktrackDirective | None] = []
+
+    async def reentered(spec: PhaseSpec, session: Any) -> PhaseOutcome:
+        received.append(spec.directive)
+        return outcome("success")
+
+    script = sequence(
+        "success",
+        lambda spec, session: _ret(outcome("below_threshold", directive=directive)),
+        reentered,
+        "success",
+        "success",
+    )
+    result = run(lab, LabPolicy(), script)
+
+    assert result.termination_reason == TERMINAL_SUCCESS
+    assert received == [
+        directive.model_copy(update={"required_tools": frozenset({QualifiedTool.parse("lab/get")})})
+    ]
+    # The emitting visit's record keeps the directive as the model wrote it.
+    assert result.attempts[1].directive == directive
 
 
 def test_a_self_loop_is_a_backtrack_that_carries_its_directive(lab: Lab) -> None:
@@ -1799,6 +1867,167 @@ def test_a_missing_role_tool_on_another_target_still_stops_the_run(lab: Lab) -> 
     assert result.error is not None and "lab/score" in result.error
     assert "memory/recall_memory" not in result.error
     assert dispatcher.specs == []
+
+
+# ----- the transition check (plan 5.5) --------------------------------------
+
+
+def _transition_check(
+    client: ScriptedDecisionClient, monitor: InMemoryMonitor
+) -> DecisionTransitionCheck:
+    """The check as the composition root builds it: the core's questions and records, on Jev."""
+    source = DecisionSource(name="decisions-api", model="jev-1.16.0", client=client)
+
+    def use(name: str, question: str) -> DecisionUse:
+        return DecisionUse(
+            advisory_policy(name, question, AdverseReading(when=False)),
+            sources=[source],
+            fail_mode=FailMode.OPEN,
+            questions=core_question_catalog(),
+            calibration=core_calibration_records(),
+            monitor=monitor,
+        )
+
+    return DecisionTransitionCheck(
+        use(JUSTIFIED_USE, JUSTIFIED_QUESTION), use(DIRECTIVE_USE, DIRECTIVE_QUESTION)
+    )
+
+
+def test_every_phase_span_carries_the_transition_check(lab: Lab) -> None:
+    """Advisory: a flagged visit is marked on its span and the run takes its path unchanged."""
+    directive = BacktrackDirective(
+        hypothesis="put it first", required_tools=frozenset({QualifiedTool.parse("lab/put")})
+    )
+
+    def justified(input: DecisionInput, question: Question) -> Probability:
+        # The Build visit that backtracks gives no reasoning: unsupported.
+        unsupported = "Reasoning: (none given)" in input.text
+        return Probability(question=question.name, p=0.1 if unsupported else 0.95)
+
+    client = ScriptedDecisionClient(
+        {"transition.justified": justified, "transition.directive-applied": 0.2}
+    )
+
+    async def reentered(spec: PhaseSpec, session: Any) -> PhaseOutcome:
+        await session.call("lab/put", {"key": "k", "value": 1})
+        return outcome("success", summary="Put it as the directive asked.")
+
+    script = sequence(
+        lambda spec, session: _ret(outcome("success", summary="Explored.")),
+        lambda spec, session: _ret(outcome("below_threshold", directive=directive)),
+        reentered,
+        lambda spec, session: _ret(outcome("success", summary="Built.")),
+        lambda spec, session: _ret(outcome("success", summary="Checked.")),
+    )
+    result = run(lab, LabPolicy(), script, transition_check=_transition_check(client, lab.monitor))
+
+    # Advisory: the run went exactly where the visits sent it.
+    assert result.termination_reason == TERMINAL_SUCCESS
+    assert result.phases_visited == ("Explore", "Build", "Explore", "Build", "Check")
+    spans = lab.monitor.by_kind(SpanKind.PHASE)
+    assert [s.attributes[PhaseAttr.TRANSITION_CHECK] for s in spans] == [
+        "proceed",
+        "flag",
+        "flag",
+        "proceed",
+        "proceed",
+    ]
+    assert spans[1].attributes[PhaseAttr.TRANSITION_CHECK_FLAGS] == [JUSTIFIED_USE]
+    assert spans[1].attributes[PhaseAttr.TRANSITION_CHECK_JUSTIFIED_OUTCOME] == "adverse"
+    assert spans[1].attributes[PhaseAttr.TRANSITION_CHECK_JUSTIFIED_RISK] == pytest.approx(0.9)
+    assert spans[1].attributes[PhaseAttr.TRANSITION_CHECK_JUSTIFIED_SOURCE] == "decisions-api"
+    # Only the visit entered with a directive was asked whether it applied it.
+    reentry = spans[2]
+    assert reentry.attributes[PhaseAttr.TRANSITION_CHECK_FLAGS] == [DIRECTIVE_USE]
+    assert reentry.attributes[PhaseAttr.TRANSITION_CHECK_DIRECTIVE_OUTCOME] == "adverse"
+    assert all(PhaseAttr.TRANSITION_CHECK_DIRECTIVE_OUTCOME not in s.attributes for s in spans[3:])
+    asked = [c.questions[0].name for c in client.calls]
+    assert asked.count("transition.justified") == 5
+    assert asked.count("transition.directive-applied") == 1
+    # Each decision span nests under its phase span.
+    decisions = [
+        s for s in lab.monitor.by_kind(SpanKind.DECISION) if s.name.startswith("decision.")
+    ]
+    assert len(decisions) == 6
+    assert all(d.parent is not None and d.parent.kind is SpanKind.PHASE for d in decisions)
+    # The input names the directive and the tool call the re-entered visit made.
+    reentry_input = next(
+        c.input.text for c in client.calls if c.questions[0].name == "transition.directive-applied"
+    )
+    assert "Entered by a backtrack with a directive:" in reentry_input
+    assert "  1. lab/put(" in reentry_input
+    assert reentry_input.endswith("Transition signalled: success -> Build")
+
+
+def test_a_failing_transition_check_never_fails_the_run(lab: Lab) -> None:
+    class Broken:
+        async def check(self, visit: TransitionVisit) -> TransitionVerdict:
+            raise DecisionRequestError("the question is malformed")
+
+    result = run(
+        lab, LabPolicy(), sequence("success", "success", "success"), transition_check=Broken()
+    )
+
+    assert result.termination_reason == TERMINAL_SUCCESS
+    spans = lab.monitor.by_kind(SpanKind.PHASE)
+    assert [s.attributes[PhaseAttr.TRANSITION_CHECK] for s in spans] == ["error"] * 3
+    assert "malformed" in str(spans[0].attributes[PhaseAttr.TRANSITION_CHECK_ERROR])
+
+
+def test_an_unavailable_decision_model_accepts_and_flags(lab: Lab) -> None:
+    class Down:
+        async def decide(
+            self, input: DecisionInput, questions: tuple[Question, ...]
+        ) -> tuple[Answer, ...]:
+            raise DecisionUnavailableError("the gateway is down")
+
+    source = DecisionSource(name="decisions-api", model="jev-1.16.0", client=Down())
+    check = DecisionTransitionCheck(
+        DecisionUse(
+            advisory_policy(JUSTIFIED_USE, JUSTIFIED_QUESTION, AdverseReading(when=False)),
+            sources=[source],
+            fail_mode=FailMode.OPEN,
+            questions=core_question_catalog(),
+            calibration=core_calibration_records(),
+        )
+    )
+    result = run(
+        lab, LabPolicy(), sequence("success", "success", "success"), transition_check=check
+    )
+
+    assert result.termination_reason == TERMINAL_SUCCESS
+    spans = lab.monitor.by_kind(SpanKind.PHASE)
+    assert [s.attributes[PhaseAttr.TRANSITION_CHECK] for s in spans] == ["flag"] * 3
+    assert spans[0].attributes[PhaseAttr.TRANSITION_CHECK_JUSTIFIED_OUTCOME] == "unavailable"
+    assert spans[0].attributes[PhaseAttr.TRANSITION_CHECK_JUSTIFIED_SOURCE] == "fail_mode"
+
+
+def test_phase_briefs_must_name_declared_phases(lab: Lab) -> None:
+    with pytest.raises(ConfigurationError, match="Nowhere"):
+        lab.engine(LabPolicy(), sequence(), phase_briefs={"Nowhere": PhaseBrief("x", "y")})
+
+
+def test_a_cancel_does_not_wait_for_a_slow_transition_check(lab: Lab) -> None:
+    cancel = asyncio.Event()
+    stopped: list[bool] = []
+
+    class Slow:
+        async def check(self, visit: TransitionVisit) -> TransitionVerdict:
+            cancel.set()  # the user cancels while the check is asking
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                stopped.append(True)
+                raise
+            raise AssertionError("never answers")
+
+    engine, _, _ = lab.engine(LabPolicy(), sequence("success", "success"), transition_check=Slow())
+    result = asyncio.run(engine.run(RunRequest(run_id="run-1"), cancel))
+
+    assert result.termination_reason == CANCELLED
+    assert stopped == [True]
+    [span] = lab.monitor.by_kind(SpanKind.PHASE)
+    assert span.attributes[PhaseAttr.TRANSITION_CHECK] == "cancelled"
 
 
 # ----- provenance (plan 6.1) ---------------------------------------------------
