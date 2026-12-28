@@ -12,6 +12,7 @@ dependencies = [
     # composition root resolves them; nothing imports them).
     "governor-guard-presidio",
     "governor-memory-fs",
+    "governor-memory-mem0",
     # G5's classifier (plan 6.5): guard-service, over HTTPS.
     "governor-guard-remote",
     # Memory triage's decision sources (plan 5.6): the decision model, and
@@ -52,6 +53,7 @@ governor-guard-service = { workspace = true }
 governor-identity-local = { workspace = true }
 governor-mcp-kit = { workspace = true }
 governor-memory-fs = { workspace = true }
+governor-memory-mem0 = { workspace = true }
 governor-testkit = { workspace = true }
 
 [build-system]

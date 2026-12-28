@@ -1,0 +1,33 @@
+# The Mem0 server for memory-service (plan 4.5). infra/compose includes this
+# file, with mem0.override.yaml. TLS is on: the certificate and key come
+# from the local development CA in infra/certs, mounted read-only.
+#
+# Run it on its own with a certificate directory of your own:
+#   MEM0_CERTS_DIR=/path/to/certs docker compose -f infra/mem0/compose.yaml up --build
+# The directory must hold tls.crt and tls.key, for the name mem0.
+
+services:
+  mem0:
+    build:
+      context: ../..
+      dockerfile: infra/mem0/Dockerfile
+    image: mr-governor/mem0:${MRG_TAG:-dev}
+    environment:
+      GOVERNOR_TLS__CERTFILE: /certs/tls.crt
+      GOVERNOR_TLS__KEYFILE: /certs/tls.key
+    volumes:
+      # Qdrant's files and Mem0's history: the memories Mem0 holds.
+      - mem0-data:/data
+      - ${MEM0_CERTS_DIR:-../certs/out/mem0}:/certs:ro
+    # memory-service is its only caller. The network is internal, so the
+    # server has no route out: it needs none (its models are in the image).
+    networks:
+      - mem0-store
+    restart: unless-stopped
+
+networks:
+  mem0-store:
+    internal: true
+
+volumes:
+  mem0-data:

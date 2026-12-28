@@ -11,7 +11,7 @@ dependencies = [
     "governor-mcp-kit",
     # The access log arrives as an OTLP/HTTP logs export (plan 2.3).
     "opentelemetry-proto>=1.46.2",
-    "protobuf>=7.37.1",
+    "protobuf>=6.33",
     "pydantic>=2.14.4,<3",
     "pyyaml>=6.0.2",
 ]
