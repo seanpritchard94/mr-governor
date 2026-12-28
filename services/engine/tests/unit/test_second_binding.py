@@ -31,12 +31,17 @@ from governor_core.decisions import (
 from governor_core.engine import TransitionVisit
 from governor_core.errors import ConfigurationError
 from governor_core.model_catalog import ModelKind, default_model_catalog, load_model_catalog
+from governor_core.ports.launcher import ImageRef
 from governor_core.questions import core_question_catalog, question_digest
 from governor_engine.settings import EngineSettings, TransitionCheckSettings
 from governor_engine.wiring import Registries, build_transition_check, wire
 from governor_example.pack import ExamplePack
+from governor_example.tools import listing_server
+from governor_testkit.catalog import approve_kits, write_catalog
 from governor_testkit.decisions import ScriptedDecisionClient
 from governor_testkit.monitor import InMemoryMonitor
+
+NOTES = ImageRef(repository="mr-governor/example", digest="sha256:" + "0" * 64)
 
 SECOND = Path(__file__).resolve().parents[4] / "infra" / "decisions"
 CATALOG = SECOND / "model-catalog.yaml"
@@ -164,22 +169,26 @@ def test_the_records_fit_the_core_questions_and_add_to_the_core_records() -> Non
     core_calibration_records().merge(records)
 
 
-def _engine(transition_check: dict[str, Any]) -> EngineSettings:
+def _engine(tmp_path: Path, transition_check: dict[str, Any]) -> EngineSettings:
+    """The example domain's engine with an approved catalog and the operator's key."""
+    (tmp_path / "operator.key").write_text("operator-test-key\n")
     return EngineSettings.model_validate(
         {
             "domain": {"adapter": "example"},
             "worker_url": "https://worker.invalid",
             "model_catalog": str(CATALOG),
-            "images": {
-                "notes": {"repository": "mr-governor/example", "digest": "sha256:" + "0" * 64}
-            },
+            "tool_catalog": write_catalog(
+                tmp_path / "catalog.json",
+                approve_kits({"notes": (listing_server(), NOTES)}).catalog,
+            ),
+            "operator_key_file": str(tmp_path / "operator.key"),
             "transition_check": transition_check,
         }
     )
 
 
-def test_the_engine_binds_jev_1_14_from_settings_with_the_real_adapters() -> None:
-    settings = _engine(_second_binding())
+def test_the_engine_binds_jev_1_14_from_settings_with_the_real_adapters(tmp_path: Path) -> None:
+    settings = _engine(tmp_path, _second_binding())
     resolver = Resolver()
     service = wire(settings, resolver, Registries())
     assert service.manager is not None
@@ -187,36 +196,38 @@ def test_the_engine_binds_jev_1_14_from_settings_with_the_real_adapters() -> Non
     assert ("decisions", "decisions-api") in adapters
 
 
-def test_the_engine_binds_the_second_vendor_from_settings_with_the_real_adapters() -> None:
+def test_the_engine_binds_the_second_vendor_from_settings_with_the_real_adapters(
+    tmp_path: Path,
+) -> None:
     resolver = Resolver()
-    wire(_engine(_second_vendor()), resolver, Registries())
+    wire(_engine(tmp_path, _second_vendor()), resolver, Registries())
     adapters = {(r.port, r.requested) for r in resolver._close().resolutions}
     assert ("decisions", "decisions-keys") in adapters
 
 
-def test_without_its_records_the_second_vendor_does_not_start() -> None:
+def test_without_its_records_the_second_vendor_does_not_start(tmp_path: Path) -> None:
     settings = _second_vendor()
     del settings["calibration_dir"]
     with pytest.raises(CalibrationGateError, match=VENDOR):
-        wire(_engine(settings), Resolver(), Registries())
+        wire(_engine(tmp_path, settings), Resolver(), Registries())
     settings = _second_vendor()
     settings["sources"][0] = _gemini()  # the core's default catalog does not price it
     with pytest.raises(ConfigurationError, match=VENDOR):
-        wire(_engine(settings), Resolver(), Registries())
+        wire(_engine(tmp_path, settings), Resolver(), Registries())
 
 
-def test_without_its_records_the_second_binding_does_not_start() -> None:
+def test_without_its_records_the_second_binding_does_not_start(tmp_path: Path) -> None:
     settings = _second_binding()
     del settings["calibration_dir"]
     with pytest.raises(CalibrationGateError, match="jev-1.14.0"):
-        wire(_engine(settings), Resolver(), Registries())
+        wire(_engine(tmp_path, settings), Resolver(), Registries())
 
 
-def test_without_its_catalog_the_second_binding_does_not_start() -> None:
+def test_without_its_catalog_the_second_binding_does_not_start(tmp_path: Path) -> None:
     settings = _second_binding()
     settings["sources"][0] = _jev("jev-1.14.0")  # the core's default catalog
     with pytest.raises(ConfigurationError, match="jev-1.14.0"):
-        wire(_engine(settings), Resolver(), Registries())
+        wire(_engine(tmp_path, settings), Resolver(), Registries())
 
 
 def _visit() -> TransitionVisit:

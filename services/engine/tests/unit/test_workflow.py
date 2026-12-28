@@ -1559,6 +1559,8 @@ def test_a_cancel_does_not_wait_for_a_slow_transition_check(lab: Lab) -> None:
     assert stopped == [True]
     [span] = lab.monitor.by_kind(SpanKind.PHASE)
     assert span.attributes[PhaseAttr.TRANSITION_CHECK] == "cancelled"
+
+
 # ----- provenance (plan 6.1) ---------------------------------------------------
 
 

@@ -20,6 +20,7 @@ from governor_core.engine import DIRECTIVE_USE, JUSTIFIED_USE, TransitionVisit
 from governor_core.errors import ConfigurationError
 from governor_core.events import Origin, ToolCalled
 from governor_core.ports.domain import DomainPack
+from governor_core.ports.launcher import ImageRef
 from governor_core.ports.monitor import SpanKind
 from governor_core.questions import question_digest
 from governor_core.registry import Registry
@@ -27,8 +28,12 @@ from governor_core.types.directives import BacktrackDirective
 from governor_data_science.pack import DataSciencePack
 from governor_engine.settings import EngineSettings, TransitionCheckSettings
 from governor_engine.wiring import Registries, build_transition_check, wire
+from governor_example.tools import listing_server
+from governor_testkit.catalog import approve_kits, write_catalog
 from governor_testkit.decisions import ScriptedDecisionClient
 from governor_testkit.monitor import InMemoryMonitor
+
+NOTES = ImageRef(repository="mr-governor/example", digest="sha256:" + "0" * 64)
 
 JEV = {"name": "decisions-api", "model": "jev-1.16.0", "client": {"adapter": "scripted-jev"}}
 JUDGE = {"name": "llm-judge", "model": "claude-haiku-5-5", "client": {"adapter": "scripted-judge"}}
@@ -184,15 +189,20 @@ def test_a_domain_question_replaces_the_core_one_given_a_record(tmp_path: Path) 
     assert verdict.directive_applied is None  # turned off
 
 
-def test_the_engine_wires_the_check_from_its_settings_with_the_real_adapters() -> None:
+def test_the_engine_wires_the_check_from_its_settings_with_the_real_adapters(
+    tmp_path: Path,
+) -> None:
     """The real entry points: Jev through decisions-api, the judge through llm-judge and llm-anthropic."""
+    (tmp_path / "operator.key").write_text("operator-test-key\n")
     settings = EngineSettings.model_validate(
         {
             "domain": {"adapter": "example"},
             "worker_url": "https://worker.invalid",
-            "images": {
-                "notes": {"repository": "mr-governor/example", "digest": "sha256:" + "0" * 64}
-            },
+            "tool_catalog": write_catalog(
+                tmp_path / "catalog.json",
+                approve_kits({"notes": (listing_server(), NOTES)}).catalog,
+            ),
+            "operator_key_file": str(tmp_path / "operator.key"),
             "transition_check": {
                 "sources": [
                     {
