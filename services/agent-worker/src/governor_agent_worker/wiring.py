@@ -31,6 +31,7 @@ from governor_core.ports.runtime import AgentRuntime, PhaseSpec
 from governor_core.ports.tools import TOOL_SESSION_PORT, ToolSession
 from governor_core.registry import Registry
 from governor_core.telemetry import PHASE, RUN_ID, PhaseAttr
+from governor_gateway_agentgateway import AGENTGATEWAY_DENIALS
 from governor_runtime.mcp_session import open_mcp_session
 from governor_runtime.runtime import REFERENCE_CAPABILITIES, ReferenceRuntime
 
@@ -152,7 +153,9 @@ def wire(
     verify: str | bool = settings.gateway_ca_bundle or True
 
     def open_session(spec: PhaseSpec) -> AbstractAsyncContextManager[ToolSession]:
-        return open_mcp_session(str(spec.mcp_url), spec.token, verify=verify)
+        return open_mcp_session(
+            str(spec.mcp_url), spec.token, denials=AGENTGATEWAY_DENIALS, verify=verify
+        )
 
     wiring = VisitWiring(
         model,

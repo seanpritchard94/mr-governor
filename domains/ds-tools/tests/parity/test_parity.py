@@ -100,6 +100,7 @@ from governor_ds_tools.settings import LaunchOptions, LaunchSettings
 from governor_engine.dispatcher import HttpPhaseDispatcher
 from governor_engine.records import AUDIT_ENTRY, AuditRecorder
 from governor_engine.runs import RunManager, SubmitRequest
+from governor_gateway_agentgateway import AGENTGATEWAY_DENIALS
 from governor_mcp_kit.run_files import RunFiles
 from governor_mcp_kit.server import KitServer
 from governor_mrg_cli.cli import CliSettings
@@ -500,7 +501,7 @@ class _HttpSessions:
     """Sessions over MCP streamable HTTP, polling jobs quickly (the engine's ``McpSessions``)."""
 
     def open(self, endpoint: HttpUrl, token: SecretStr) -> AbstractAsyncContextManager[ToolSession]:
-        return open_mcp_session(str(endpoint), token, jobs=HTTP_JOBS)
+        return open_mcp_session(str(endpoint), token, denials=AGENTGATEWAY_DENIALS, jobs=HTTP_JOBS)
 
 
 @contextmanager
@@ -509,7 +510,9 @@ def _worker(pack: DataSciencePack, scripts: VisitScripts) -> Iterator[str]:
     wiring = _worker_wiring(pack)
 
     def open_session(spec: PhaseSpec) -> AbstractAsyncContextManager[ToolSession]:
-        return open_mcp_session(str(spec.mcp_url), spec.token, jobs=HTTP_JOBS)
+        return open_mcp_session(
+            str(spec.mcp_url), spec.token, denials=AGENTGATEWAY_DENIALS, jobs=HTTP_JOBS
+        )
 
     def runtime(bus: EventBus) -> AgentRuntime:
         return ScriptedRuntime(scripts, _reference(open_session, bus))

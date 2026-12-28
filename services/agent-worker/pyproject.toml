@@ -11,6 +11,8 @@ dependencies = [
     # entry point and selected by GOVERNOR_DOMAIN and GOVERNOR_MONITOR (plan 1.7).
     "governor-data-science",
     "governor-example",
+    # agentgateway's denial shapes, handed to the tool session (plan 2.2).
+    "governor-gateway-agentgateway",
     "governor-llm-anthropic",
     "governor-monitor-phoenix",
     "governor-runtime",
@@ -25,6 +27,7 @@ dependencies = [
 dev = ["governor-testkit"]
 
 [tool.uv.sources]
+governor-gateway-agentgateway = { workspace = true }
 governor-core = { workspace = true }
 governor-data-science = { workspace = true }
 governor-example = { workspace = true }

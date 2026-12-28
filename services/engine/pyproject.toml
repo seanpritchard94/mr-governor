@@ -11,6 +11,8 @@ dependencies = [
     # GOVERNOR_DOMAIN (the compose stack, plan 1.7).
     "governor-data-science",
     "governor-example",
+    # agentgateway's denial shapes, handed to the tool session (plan 2.2).
+    "governor-gateway-agentgateway",
     # Adapters are found through their entry points; the settings select them.
     "governor-launcher-docker",
     "governor-monitor-phoenix",
@@ -26,6 +28,7 @@ dependencies = [
 dev = ["governor-testkit"]
 
 [tool.uv.sources]
+governor-gateway-agentgateway = { workspace = true }
 governor-core = { workspace = true }
 governor-data-science = { workspace = true }
 governor-example = { workspace = true }

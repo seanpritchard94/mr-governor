@@ -46,4 +46,4 @@ Keep that module light and import the vendor SDK inside the loader.
 | `governor_core.decorators` | `decorate(port, interceptor, port=...)` and four interceptors: `Timeout`, `CircuitBreaker`, `BudgetBreaker` (over a shared `governor_core.budget.BudgetLedger`) and `Monitoring`. No retry decorator. |
 | `governor_core.types.directives` | `BacktrackDirective`, with qualified tool names. |
 
-Tool names across `ToolSession` are qualified (`target/tool`). The gateway adapter maps them to the wire form, and a model adapter maps them to whatever its provider accepts. A gateway denial is classified by the adapter from a `DenialSignature` table (`AGENTGATEWAY_DENIALS` holds agentgateway's), so the core's error type carries no wire detail.
+Tool names across `ToolSession` are qualified (`target/tool`). The gateway adapter maps them to the wire form, and a model adapter maps them to whatever its provider accepts. A gateway denial is classified by the adapter from a `DenialSignature` table (agentgateway's, `AGENTGATEWAY_DENIALS`, is in `adapters/gateway-agentgateway`), so the core's error type carries no wire detail.

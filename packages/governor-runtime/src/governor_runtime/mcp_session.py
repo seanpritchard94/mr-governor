@@ -12,7 +12,9 @@ at its first ``_`` back into the qualified ``target/tool`` the port uses.
 
 **Denials** (decision record 0001). A role or ``deny`` overlay denial is a
 JSON-RPC error ``-32602 "unknown resource"``; a token for another run gets
-HTTP 403. MCP SDK 2.4 keeps a 403's status only when its body is a JSON-RPC
+HTTP 403. The composition root passes the gateway's table of denial shapes
+(``governor_gateway_agentgateway.AGENTGATEWAY_DENIALS``), so this package
+names no gateway adapter. MCP SDK 2.4 keeps a 403's status only when its body is a JSON-RPC
 error (decision record 0003), so the session watches HTTP statuses itself
 and classifies an error that followed a 403 as a denial. Calls on one
 session are made one at a time, which keeps that attribution exact.
@@ -25,7 +27,7 @@ Tool calls themselves are never retried.
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import NoReturn
 
@@ -39,7 +41,7 @@ from pydantic import SecretStr, ValidationError
 
 from governor_core.policy.names import QualifiedTool
 from governor_core.ports.tools import (
-    AGENTGATEWAY_DENIALS,
+    DenialSignature,
     RpcErrorReply,
     ToolAuthorizationError,
     ToolSessionError,
@@ -108,10 +110,17 @@ class _StatusWatch:
 class McpToolSession:
     """One token's session with the gateway. Satisfies ``ToolSession``."""
 
-    def __init__(self, client: Client, watch: _StatusWatch, jobs: JobPolling) -> None:
+    def __init__(
+        self,
+        client: Client,
+        watch: _StatusWatch,
+        jobs: JobPolling,
+        denials: Iterable[DenialSignature],
+    ) -> None:
         self._client = client
         self._watch = watch
         self._jobs = jobs
+        self._denials = tuple(denials)
         self._lock = anyio.Lock()
 
     async def list_tools(self) -> tuple[ToolSpec, ...]:
@@ -225,7 +234,7 @@ class McpToolSession:
             code=exc.code,
             message=exc.message,
         )
-        if tool is not None and is_denial(reply, AGENTGATEWAY_DENIALS):
+        if tool is not None and is_denial(reply, self._denials):
             raise ToolAuthorizationError(tool, reply.message or f"HTTP {reply.http_status}")
         where = str(tool) if tool is not None else "tools/list"
         raise ToolSessionError(
@@ -263,12 +272,16 @@ async def open_mcp_session(
     url: str,
     token: SecretStr,
     *,
+    denials: Iterable[DenialSignature],
     jobs: JobPolling = DEFAULT_JOBS,
     timeout: httpx2.Timeout = DEFAULT_TIMEOUT,
     transport: httpx2.AsyncBaseTransport | None = None,
     verify: str | bool = True,
 ) -> AsyncIterator[McpToolSession]:
     """Open a session on the gateway endpoint ``url`` with the phase ``token``.
+
+    ``denials`` are the gateway's denial shapes: a JSON-RPC error matching one
+    raises :class:`~governor_core.ports.tools.ToolAuthorizationError`.
 
     ``verify`` is a CA bundle path (the compose stack's development CA) or
     ``True`` for the system store. ``transport`` replaces the network, for
@@ -297,7 +310,7 @@ async def open_mcp_session(
             )
             await stack.enter_async_context(client)
             try:
-                yield McpToolSession(client, watch, jobs)
+                yield McpToolSession(client, watch, jobs, denials)
             except BaseException as exc:
                 from_caller.append(exc)
                 raise

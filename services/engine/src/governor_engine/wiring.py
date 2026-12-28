@@ -36,6 +36,7 @@ from governor_engine.dispatcher import HttpPhaseDispatcher
 from governor_engine.records import AuditRecorder
 from governor_engine.runs import RunManager
 from governor_engine.settings import EngineSettings
+from governor_gateway_agentgateway import AGENTGATEWAY_DENIALS
 from governor_runtime.mcp_session import open_mcp_session
 
 __all__ = ["TOOL_SESSIONS_PORT", "EngineService", "Registries", "McpSessions", "build"]
@@ -55,7 +56,9 @@ class McpSessions:
         self._verify: str | bool = ca_file if ca_file is not None else True
 
     def open(self, endpoint: HttpUrl, token: SecretStr) -> AbstractAsyncContextManager[ToolSession]:
-        return open_mcp_session(str(endpoint), token, verify=self._verify)
+        return open_mcp_session(
+            str(endpoint), token, denials=AGENTGATEWAY_DENIALS, verify=self._verify
+        )
 
 
 class _McpOptions(BaseModel):

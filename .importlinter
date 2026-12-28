@@ -9,6 +9,7 @@ root_packages =
     governor_ds_tools
     governor_engine
     governor_example
+    governor_gateway_agentgateway
     governor_launcher_docker
     governor_llm_anthropic
     governor_mcp_kit
@@ -34,6 +35,7 @@ forbidden_modules =
     governor_ds_tools
     governor_engine
     governor_example
+    governor_gateway_agentgateway
     governor_launcher_docker
     governor_llm_anthropic
     governor_monitor_phoenix
@@ -55,6 +57,7 @@ source_modules =
     governor_data_science
     governor_ds_tools
     governor_example
+    governor_gateway_agentgateway
     governor_launcher_docker
     governor_llm_anthropic
     governor_monitor_phoenix
@@ -65,6 +68,7 @@ forbidden_modules =
     governor_ds_tools
     governor_engine
     governor_example
+    governor_gateway_agentgateway
     governor_launcher_docker
     governor_llm_anthropic
     governor_monitor_phoenix

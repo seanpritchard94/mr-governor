@@ -18,6 +18,7 @@ members = [
     "governor-ds-tools",
     "governor-engine",
     "governor-example",
+    "governor-gateway-agentgateway",
     "governor-launcher-docker",
     "governor-llm-anthropic",
     "governor-mcp-kit",
@@ -829,6 +830,7 @@ dependencies = [
     { name = "governor-core" },
     { name = "governor-data-science" },
     { name = "governor-example" },
+    { name = "governor-gateway-agentgateway" },
     { name = "governor-llm-anthropic" },
     { name = "governor-monitor-phoenix" },
     { name = "governor-runtime" },
@@ -849,6 +851,7 @@ requires-dist = [
     { name = "governor-core", editable = "packages/governor-core" },
     { name = "governor-data-science", editable = "domains/data-science" },
     { name = "governor-example", editable = "domains/example" },
+    { name = "governor-gateway-agentgateway", editable = "adapters/gateway-agentgateway" },
     { name = "governor-llm-anthropic", editable = "adapters/llm-anthropic" },
     { name = "governor-monitor-phoenix", editable = "adapters/monitor-phoenix" },
     { name = "governor-runtime", editable = "packages/governor-runtime" },
@@ -954,6 +957,7 @@ dev = [
     { name = "governor-agent-worker" },
     { name = "governor-data-science" },
     { name = "governor-engine" },
+    { name = "governor-gateway-agentgateway" },
     { name = "governor-mrg-cli" },
     { name = "governor-runtime" },
     { name = "governor-testkit" },
@@ -993,6 +997,7 @@ dev = [
     { name = "governor-agent-worker", editable = "services/agent-worker" },
     { name = "governor-data-science", editable = "domains/data-science" },
     { name = "governor-engine", editable = "services/engine" },
+    { name = "governor-gateway-agentgateway", editable = "adapters/gateway-agentgateway" },
     { name = "governor-mrg-cli", editable = "apps/mrg-cli" },
     { name = "governor-runtime", editable = "packages/governor-runtime" },
     { name = "governor-testkit", editable = "packages/governor-testkit" },
@@ -1010,6 +1015,7 @@ dependencies = [
     { name = "governor-core" },
     { name = "governor-data-science" },
     { name = "governor-example" },
+    { name = "governor-gateway-agentgateway" },
     { name = "governor-launcher-docker" },
     { name = "governor-monitor-phoenix" },
     { name = "governor-runstore-fs" },
@@ -1030,6 +1036,7 @@ requires-dist = [
     { name = "governor-core", editable = "packages/governor-core" },
     { name = "governor-data-science", editable = "domains/data-science" },
     { name = "governor-example", editable = "domains/example" },
+    { name = "governor-gateway-agentgateway", editable = "adapters/gateway-agentgateway" },
     { name = "governor-launcher-docker", editable = "adapters/launcher-docker" },
     { name = "governor-monitor-phoenix", editable = "adapters/monitor-phoenix" },
     { name = "governor-runstore-fs", editable = "adapters/runstore-fs" },
@@ -1074,6 +1081,37 @@ requires-dist = [
 dev = [
     { name = "governor-runtime", editable = "packages/governor-runtime" },
     { name = "governor-testkit", editable = "packages/governor-testkit" },
+]
+
+[[package]]
+name = "governor-gateway-agentgateway"
+version = "0.1.0"
+source = { editable = "adapters/gateway-agentgateway" }
+dependencies = [
+    { name = "governor-core" },
+    { name = "governor-mcp-kit" },
+    { name = "pydantic" },
+    { name = "pyyaml" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "governor-testkit" },
+    { name = "types-pyyaml" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "governor-core", editable = "packages/governor-core" },
+    { name = "governor-mcp-kit", editable = "packages/governor-mcp-kit" },
+    { name = "pydantic", specifier = ">=2.14.4,<3" },
+    { name = "pyyaml", specifier = ">=6.0.2" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "governor-testkit", editable = "packages/governor-testkit" },
+    { name = "types-pyyaml", specifier = ">=6.0" },
 ]
 
 [[package]]
@@ -1202,6 +1240,9 @@ version = "0.1.0"
 source = { editable = "apps/mrg-cli" }
 dependencies = [
     { name = "governor-core" },
+    { name = "governor-data-science" },
+    { name = "governor-example" },
+    { name = "governor-gateway-agentgateway" },
     { name = "httpx2" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
@@ -1209,13 +1250,18 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "cryptography" },
     { name = "governor-engine" },
     { name = "governor-testkit" },
+    { name = "pyjwt" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "governor-core", editable = "packages/governor-core" },
+    { name = "governor-data-science", editable = "domains/data-science" },
+    { name = "governor-example", editable = "domains/example" },
+    { name = "governor-gateway-agentgateway", editable = "adapters/gateway-agentgateway" },
     { name = "httpx2", specifier = ">=2.18.2" },
     { name = "pydantic", specifier = ">=2.14.4,<3" },
     { name = "pydantic-settings", specifier = ">=2.16" },
@@ -1223,8 +1269,10 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "cryptography", specifier = ">=46" },
     { name = "governor-engine", editable = "services/engine" },
     { name = "governor-testkit", editable = "packages/governor-testkit" },
+    { name = "pyjwt", specifier = ">=2.10" },
 ]
 
 [[package]]
@@ -1269,6 +1317,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "governor-gateway-agentgateway" },
     { name = "governor-testkit" },
 ]
 
@@ -1283,7 +1332,10 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
-dev = [{ name = "governor-testkit", editable = "packages/governor-testkit" }]
+dev = [
+    { name = "governor-gateway-agentgateway", editable = "adapters/gateway-agentgateway" },
+    { name = "governor-testkit", editable = "packages/governor-testkit" },
+]
 
 [[package]]
 name = "governor-testkit"
@@ -1291,6 +1343,7 @@ version = "0.1.0"
 source = { editable = "packages/governor-testkit" }
 dependencies = [
     { name = "governor-core" },
+    { name = "governor-gateway-agentgateway" },
     { name = "governor-mcp-kit" },
     { name = "mcp" },
     { name = "pydantic-settings" },
@@ -1302,6 +1355,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "governor-core", editable = "packages/governor-core" },
+    { name = "governor-gateway-agentgateway", editable = "adapters/gateway-agentgateway" },
     { name = "governor-mcp-kit", editable = "packages/governor-mcp-kit" },
     { name = "mcp", specifier = ">=2.4.1,<3" },
     { name = "pydantic-settings", specifier = ">=2.16" },
