@@ -2,7 +2,7 @@
 
 agentgateway for the compose stack (plan 1.7): v1.8.1, the release spikes S1 and S2 tested, pinned by digest, plus a static busybox for the health check (`/healthz/ready` on the readiness port).
 
-`config.yaml` is the compose stack's configuration, enforcing from 2.3 ([record 0017](../../docs/decisions/0017-gateway-enforcement.md)):
+`config.yaml` is the compose stack's configuration, enforcing from 2.3 ([record 0018](../../docs/decisions/0018-gateway-enforcement.md)):
 
 - **MCP on 3443** (HTTPS): one endpoint per run, `/runs/<run_id>/mcp`, which the engine's launcher registers and removes through the admin API (decision record 0001), with `prefixMode: always`. Backend TLS for each launched tool server comes from the launcher's `target_policies` (`backendTLS` with the development CA and the fixed name `tool-server.mrg.internal`), which also set `x-mrg-caller-sub` from the verified token for the tool server's visit fence. Every request needs a token the engine signed: `jwtAuth` (strict, issuer `https://engine:8443`, audience `mcp-gateway`) against the engine's JWKS at `https://engine:8443/.well-known/jwks.json`, trusted through `SSL_CERT_FILE` (the system CAs plus the stack's CA, which `init` bundles). Beside it, under `mcp.policies`, the domain's compiled policy: the run binding, every role's rules (so `tools/list` shows a role only its tools), the `deny` overlay and the tool-call limits.
 - **LLM on 4443** (HTTPS): every `claude-*` model goes to the `anthropic` provider at `baseUrl` (the mock in compose) with `apiKey: $ANTHROPIC_API_KEY`, which the gateway expands from its own environment when it loads the file. The worker sends no key. A provider's `set-cookie` is removed from every response. Token checks on this listener come in 3.3.

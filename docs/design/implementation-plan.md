@@ -305,7 +305,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 - The compiled authorization rules and `tools/list` filtering.
 - Routing to the run's ds-tools container by the token's `run_id`.
 - Access logging that records each token's `sub` and `jti`, streamed to the engine.
-- Built (record 0017): routing is one endpoint per run (record 0001), bound by the compiled static rule and proven by the launcher's two-token probe; the stream is OTLP/HTTP into the engine's `POST /v1/logs`, which already feeds the in-memory call log, so 2.4's `CallLog` adapter builds on that receiver.
+- Built (record 0018): routing is one endpoint per run (record 0001), bound by the compiled static rule and proven by the launcher's two-token probe; the stream is OTLP/HTTP into the engine's `POST /v1/logs`, which already feeds the in-memory call log, so 2.4's `CallLog` adapter builds on that receiver.
 
 **2.4 Worker and engine changes** (S)
 - The worker sends the phase token as a bearer token and turns a 403 into an error tool result.

@@ -1,4 +1,4 @@
-# 0017. The gateway configuration: tokens, the compiled policy, readiness and the access log
+# 0018. The gateway configuration: tokens, the compiled policy, readiness and the access log
 
 - **Status:** accepted (subphase 2.3; the review-queue section "Phase 2.3 (gateway configuration)" asks a human to confirm the judgment calls)
 - **Date:** 2026-12-27

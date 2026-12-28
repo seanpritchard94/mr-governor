@@ -1,4 +1,4 @@
-"""agentgateway's access log, as it streams to the engine (plan 2.3, decision record 0017).
+"""agentgateway's access log, as it streams to the engine (plan 2.3, decision record 0018).
 
 The gateway writes one access-log record per request. The deployed
 configuration (``infra/agentgateway/config.yaml``) adds the token's claims to
@@ -18,7 +18,7 @@ This module turns one OTLP export into typed values and nothing else:
   status outside 2xx, or a tool error the gateway marks ``error``, is
   ``error``.
 
-Measured on v1.8.1 (record 0017): a call refused by a tool-call limit is
+Measured on v1.8.1 (record 0018): a call refused by a tool-call limit is
 logged with ``reason: RateLimit`` but without the MCP fields (no method, no
 tool), so it is an entry and not a call record. It never reached a tool, and
 the visit's budget was spent already.

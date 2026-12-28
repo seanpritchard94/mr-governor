@@ -1,7 +1,7 @@
 """The access log's OTLP decoding and its mapping to call records.
 
 The records below have the attributes agentgateway v1.8.1 exported for each
-case when measured (decision record 0017): an allowed call, a role denial, a
+case when measured (decision record 0018): an allowed call, a role denial, a
 job-status poll, a tool-call limit refusal (no MCP fields), a refused
 foreign-run token, a bad token, an ``initialize`` and a model call.
 """

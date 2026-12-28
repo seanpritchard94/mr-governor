@@ -54,7 +54,7 @@ with its access log. With it, the run API also serves `POST /v1/logs`
 (OTLP/HTTP, protobuf, a bearer key compared in constant time, at most 8 MiB):
 each `tools/call` entry becomes a record in the call log, which must accept
 writes (`CallLogWriter`), so the refresh check counts what the gateway saw
-(plan 2.3, [record 0017](../../docs/decisions/0017-gateway-enforcement.md)).
+(plan 2.3, [record 0018](../../docs/decisions/0018-gateway-enforcement.md)).
 Without it, the route does not exist.
 
 ## Build and check

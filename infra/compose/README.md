@@ -1,6 +1,6 @@
 # infra/compose
 
-The full mr-governor stack from one `compose.yaml` (plan 1.7, networks from 2.5, gateway enforcement from 2.3), as of 2026-12-27. The gateway checks every MCP request's token against the engine's JWKS and enforces the stack domain's compiled roles, run binding and tool-call limits (record 0017); the stack runs scripted scenarios against a mock model only.
+The full mr-governor stack from one `compose.yaml` (plan 1.7, networks from 2.5, gateway enforcement from 2.3), as of 2026-12-27. The gateway checks every MCP request's token against the engine's JWKS and enforces the stack domain's compiled roles, run binding and tool-call limits (record 0018); the stack runs scripted scenarios against a mock model only.
 
 ```sh
 make stack-up                          # the example domain

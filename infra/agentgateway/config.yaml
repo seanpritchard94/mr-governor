@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://agentgateway.dev/schema/config
 #
 # agentgateway for the compose stack (plan 1.7), enforcing from 2.3 (decision
-# record 0017). Two HTTPS listeners:
+# record 0018). Two HTTPS listeners:
 #
 # - mcp (3443): one endpoint per run, /runs/<run_id>/mcp, which the engine's
 #   launcher adds and removes through the admin API (decision record 0001).
