@@ -284,7 +284,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 
 **Goal:** agentgateway enforces tool access by role, and nothing else does.
 
-**2.1 Identity** (M)
+**2.1 Identity** (M; built as decision record 0011 describes)
 - An `identity-local` adapter: the signing key on an engine volume, JWKS over HTTPS, and key rotation with overlapping keys.
 - One token per phase visit, with the claims in section 7.1 (`role`, `deny`, `mem_scope`, `run_id` and audiences) and a lifetime measured in minutes.
 - A refresh endpoint that renews tokens only for the active phase visit, only before the visit's deadline, and only within its budget. The budget check reads the running tally per `sub` that the `CallLog` (2.4) keeps, so a refresh makes no extra call to the gateway, and job-status calls are not counted. Tool-call counts are there from Phase 2. Token and cost usage join once 3.3 makes the LLM listener verify the token, and until then the deadline and the worker's breaker bound model spend.

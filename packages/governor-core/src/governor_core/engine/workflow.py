@@ -13,8 +13,9 @@ Ported from GOVERNOR's ``WorkflowEngine.run`` and the start of
    and restore that checkpoint, skipping the keys the new run set;
 5. run phase visits until the lifecycle ends or a halt.
 
-Each visit: ``on_phase_start``, mint the visit's token, dispatch the
-open the visit on every tool server (``open_visit``, the visit fence),
+Each visit: ``on_phase_start``, mint the visit's phase token (which the
+worker can refresh through the engine until the visit ends,
+:class:`~governor_core.engine.tokens.VisitTokens`), open the visit on every tool server (``open_visit``, the visit fence),
 dispatch the :class:`PhaseSpec` to the worker (cancelling it when the
 deadline passes), close the visit on every tool server (``cancel_jobs``), ``on_phase_end``,
 close the phase span, then the state machine: open findings, stagnation,
@@ -82,6 +83,7 @@ from governor_core.engine.run import (
     RunRequest,
     RunResult,
 )
+from governor_core.engine.tokens import VisitTokens
 from governor_core.engine.transitions import InvalidTransitionError, resolve_transition
 from governor_core.engine_policy import (
     FinalizeContext,
@@ -114,7 +116,8 @@ from governor_core.events import (
 from governor_core.lifecycle.loader import EngineGrants, ResolvedLifecycle, resolve_lifecycle
 from governor_core.policy.model import RoleKind
 from governor_core.policy.names import QualifiedTool
-from governor_core.ports.credentials import CredentialIssuer, TokenRequest
+from governor_core.ports.call_log import CallLog
+from governor_core.ports.credentials import CredentialIssuer
 from governor_core.ports.launcher import ImageRef, LaunchedTarget, LaunchRequest, ToolServerLauncher
 from governor_core.ports.monitor import Monitor, Span, SpanKind
 from governor_core.ports.run_store import (
@@ -168,7 +171,6 @@ DEFAULT_MAX_ITERATIONS = 50
 
 SUMMARY_ENTRY = "summary.json"
 DENIALS_ENTRY = "denials.json"
-AUDIENCE = ("mcp-gateway", "llm-gateway")
 
 
 @runtime_checkable
@@ -271,6 +273,7 @@ class WorkflowEngine:
         launcher: ToolServerLauncher,
         sessions: ToolSessionFactory,
         issuer: CredentialIssuer,
+        call_log: CallLog,
         run_store: RunStore,
         pricing: ModelPricing,
         monitor: Monitor,
@@ -278,9 +281,11 @@ class WorkflowEngine:
         images: Mapping[str, ImageRef],
         default_models: Mapping[str, str] | None = None,
         gateway_mcp_url: HttpUrl | None = None,
+        refresh_url: HttpUrl | None = None,
         max_iterations: int = DEFAULT_MAX_ITERATIONS,
-        token_ttl: timedelta = timedelta(minutes=10),
-        # token_ttl is the margin past a visit's deadline that its token stays valid.
+        token_ttl: timedelta = timedelta(minutes=5),
+        # token_ttl is a phase token's lifetime; the worker refreshes it at
+        # refresh_url (the engine's refresh endpoint) until the visit ends.
         engine_token_ttl: timedelta = timedelta(hours=12),
         clock: Callable[[], datetime] = utc_now,
         sleep: Sleep = asyncio.sleep,
@@ -317,7 +322,8 @@ class WorkflowEngine:
         self._dispatcher = dispatcher
         self._launcher = launcher
         self._sessions = sessions
-        self._issuer = issuer
+        self._tokens = VisitTokens(issuer, call_log, ttl=token_ttl, clock=clock)
+        self._refresh_url = refresh_url
         self._store = run_store
         self._pricing = pricing
         self._monitor = monitor
@@ -326,7 +332,6 @@ class WorkflowEngine:
         self._default_models = dict(default_models or {})
         self._gateway_mcp_url = gateway_mcp_url
         self._max_iterations = max_iterations
-        self._token_ttl = token_ttl
         self._engine_token_ttl = engine_token_ttl
         self._clock = clock
         self._sleep = sleep
@@ -336,6 +341,11 @@ class WorkflowEngine:
     @property
     def lifecycle(self) -> ResolvedLifecycle:
         return self._resolved
+
+    @property
+    def tokens(self) -> VisitTokens:
+        """The engine's tokens; the refresh endpoint renews phase tokens through it."""
+        return self._tokens
 
     # ----- the run ---------------------------------------------------------------
 
@@ -404,14 +414,13 @@ class WorkflowEngine:
             )
         endpoint = state.launched[0].endpoint if state.launched else self._gateway_mcp_url
         assert endpoint is not None  # checked in __init__
-        token = await self._issuer.mint(
-            TokenRequest(
-                run_id=request.run_id,
-                sub=f"{request.run_id}/engine",
-                role=self._engine_role,
-                audience=("mcp-gateway",),
-                ttl=self._engine_token_ttl,
-            )
+        # Minted before preflight, which finds the dataset's fingerprint, so it
+        # carries no memory scope yet (review queue, Phase 2.1).
+        token = await self._tokens.engine_token(
+            run_id=request.run_id,
+            role=self._engine_role,
+            mem_scope=None,
+            ttl=self._engine_token_ttl,
         )
         async with AsyncExitStack() as stack:
             session = await stack.enter_async_context(self._sessions.open(endpoint, token.token))
@@ -683,15 +692,14 @@ class WorkflowEngine:
         )
         sub = f"{run_id}/phase-{visit}"
         role = self._resolved.phase_role(phase, state.goal)
-        token = await self._issuer.mint(
-            TokenRequest(
-                run_id=run_id,
-                sub=sub,
-                role=role,
-                deny=inbound.forbidden_tools if inbound is not None else frozenset(),
-                audience=AUDIENCE,
-                ttl=self._phase_token_ttl(budgets.deadline_seconds),
-            )
+        token = await self._tokens.open(
+            run_id=run_id,
+            sub=sub,
+            role=role,
+            deny=inbound.forbidden_tools if inbound is not None else frozenset(),
+            mem_scope=self._mem_scope(state),
+            deadline=deadline,
+            budgets=budgets,
         )
         opening = phase_start_telemetry(
             self._schema,
@@ -722,6 +730,8 @@ class WorkflowEngine:
                 system=system,
                 mcp_url=endpoint,
                 token=token.token,
+                token_expires_at=token.expires_at,
+                refresh_url=self._refresh_url,
                 model_tier=self._schema.phase_model_tier(phase),
                 model=models[phase],
                 budgets=budgets,
@@ -750,8 +760,13 @@ class WorkflowEngine:
                 state.tool_events.append(event)
                 self._bus.publish(event)
 
-            await self._open_visit(state, tools, visit, sub)
-            outcome = await self._dispatch(spec, on_event, deadline, cancel)
+            try:
+                await self._open_visit(state, tools, visit, sub)
+                outcome = await self._dispatch(spec, on_event, deadline, cancel)
+            finally:
+                # Refresh stops as the worker's run ends, so its last token
+                # dies within its lifetime.
+                self._tokens.close(sub)
             await self._close_visit(state, tools, visit)
             if outcome is None:
                 raise _Cancelled
@@ -799,11 +814,11 @@ class WorkflowEngine:
         )
         return _Visit(record, frozenset(e.tool for e in events), score)
 
-    def _phase_token_ttl(self, deadline_seconds: float | None) -> timedelta:
-        """Long enough for the whole visit: its deadline plus the margin, or the run's lifetime."""
-        if deadline_seconds is None:
-            return self._engine_token_ttl
-        return timedelta(seconds=deadline_seconds) + self._token_ttl
+    def _mem_scope(self, state: _RunState) -> str | None:
+        """The run's memory scope, ``<domain>:<fingerprint>``, once preflight found one."""
+        if state.fingerprint is None:
+            return None
+        return f"{self._domain.name}:{state.fingerprint}"
 
     async def _dispatch(
         self,

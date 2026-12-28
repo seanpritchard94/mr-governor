@@ -37,6 +37,9 @@ class AgentWorkerSettings(GovernorSettings):
     for tests and local runs only: every hop in compose is HTTPS."""
     gateway_ca_bundle: str | None = Field(default=None, min_length=1)
     """The CA bundle that verifies the MCP gateway; the system store if unset."""
+    engine_ca_bundle: str | None = Field(default=None, min_length=1)
+    """The CA bundle that verifies the engine's token refresh endpoint; the
+    gateway's if unset."""
     max_tokens: PositiveInt = 4096
     success_trigger: str = Field(default="success", pattern=r"^[a-z][a-z0-9_]*$")
     """The success trigger when no domain is configured (the lifecycle's otherwise)."""

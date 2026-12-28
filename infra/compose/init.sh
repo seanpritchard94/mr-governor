@@ -14,7 +14,10 @@
 # 4. writes agentgateway's configuration into its volume, in place (never by
 #    rename, decision record 0001), with a fresh session key, so the gateway
 #    never writes a generated one into it. Registrations of an earlier stack
-#    are dropped with it.
+#    are dropped with it;
+# 5. prepares the engine's signing-key volume (identity-local, plan 2.1),
+#    owned by the engine's user and closed to everyone else. Keys persist
+#    across `up`s, so tokens and the JWKS survive an engine restart.
 set -eu
 
 /seed/certs/generate.sh /certs /host-ca
@@ -37,4 +40,7 @@ mkdir -p /gateway
 sed "s/@SESSION_KEY@/$key/" /seed/agentgateway/config.yaml >/gateway/config.yaml
 chown 65532:65532 /gateway /gateway/config.yaml
 chmod 600 /gateway/config.yaml
+mkdir -p /engine-keys
+chown 10001:10001 /engine-keys
+chmod 700 /engine-keys
 echo "init: ready"
