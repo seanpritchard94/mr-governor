@@ -271,7 +271,7 @@ Jev and decision models from several other vendors serve this API. agentgateway 
 |-----|--------|------------------|----------------------|---------------------------|
 | Guard classifier (G1, G3) | guard-service | predicate: does this text contain instructions aimed at the assistant? Does it disclose a secret? | Block above the threshold; send the uncertain band to the LLM judge | Fail closed |
 | Risky tool calls | guard-service, through agentgateway's MCP guardrail hook | predicate or score on the call and its arguments | Deny, or hold for human review once a review path exists | Fail closed |
-| Transition check | engine | predicate: did the phase meet its exit criteria? Was the backtrack directive applied? | Advisory at first (flag on the phase span); later, reject a `success` signal and re-prompt | Accept and flag |
+| Transition check | engine | predicate: does the phase's work support the transition it ended with (for success, its exit criteria)? After a backtrack, was the directive applied? | Advisory at first (flag on the phase span, `governor.phase.transition_check`); later, reject a `success` signal and re-prompt | Accept and flag |
 | Memory triage | memory-service | predicate: is this item durable and specific? (G5 has already redacted personal data, section 7.5.) | Store or drop | Return an error, so the engine's outbox retries later |
 | Model routing | engine | choice over model tiers for the next phase visit | Bind the phase's tier | Use the lifecycle default |
 | Online evals | Phoenix eval jobs | predicate or score, mirroring GOVERNOR's judge prompts | Annotate spans | Skip |
@@ -279,7 +279,7 @@ Jev and decision models from several other vendors serve this API. agentgateway 
 **Design**
 
 - **Port.** `DecisionClient.decide(input, questions) -> answers`, in mr-governor's own types: `Predicate`, `Choice` and `Score` questions; `Probability`, `Distribution` and `Refused` answers. A call that gets no answers raises `DecisionRequestError` (the request or configuration is wrong; it does not trip the breaker) or `DecisionUnavailableError` (the dependency could not answer; it trips the breaker and takes the fallback) ([decision 0015](../decisions/0015-decisions-api-adapter.md)). Adapters:
-  - `DecisionsApiClient` calls the Decisions API through the LLM gateway. Which model answers (Jev, or another vendor's decision model) is a configuration binding, in the same way that chat models are bound to tiers.
+  - `DecisionsApiClient` calls the Decisions API through the LLM gateway. Which model answers (Jev, or another vendor's decision model) is a configuration binding, in the same way that chat models are bound to tiers. A second binding, `jev-1.14.0`, takes only a catalog entry, a gateway route and its own calibration records ([decision 0025](../decisions/0025-second-decision-binding.md)); a second vendor's, Google's Gemini Decision 2 through OpenRouter, takes the same plus the `decisions-keys` adapter in its selection, because it takes no dot in a question key ([decision 0032](../decisions/0032-second-vendor-decision-model.md)).
   - `LlmJudgeDecisionClient` emulates a decision with any chat model and structured output. It is slower and more expensive, but it works with every gateway and provider, and it is the fallback when no decision model is available.
   - `StubDecisionClient` returns scripted answers for tests.
 - **Questions are data.** Each question has a name, a type, instructions, its choices or levels, and a version. Generic questions live in the core and domain questions in the domain pack (named `<domain>.<question>`, served by `DomainPack.questions()`). They are versioned and reviewed like prompts: each version's content is pinned by a digest in its catalog file, so a change needs a new version and cannot silently inherit the old one's calibration (`governor_core.questions`).
@@ -493,7 +493,7 @@ mr-governor/
   adapters/
     monitor-phoenix/  llm-anthropic/  llm-openai/  runtime-pydantic-ai/
     memory-mem0/  memory-zep/  guard-presidio/  guard-promptguard/  guard-bedrock/
-    decisions-api/  decisions-llm-judge/
+    decisions-api/  decisions-llm-judge/  decisions-keys/
     gateway-agentgateway/   # PolicyCompiler (lifecycle roles to agentgateway CEL) and CallLog
     identity-local/         # engine-local signing key and JWKS
     launcher-docker/        # ToolServerLauncher over the Docker Engine API
