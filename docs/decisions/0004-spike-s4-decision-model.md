@@ -103,9 +103,9 @@ The steps the provisional record listed for a human were run on 2026-12-28 UTC b
 
 1. **TypeSafe direct:** `latency.py -n 200 --probe-errors` against `https://api.typesafe.ai/v1/systemone`, model `jev-1.16.0`. The first attempt failed every call before sending (python.org's Python 3.13 on macOS has no CA store, as the spike README warns), so it reached no server and cost nothing; the second set `SSL_CERT_FILE=/etc/ssl/cert.pem`.
 2. **Through agentgateway:** v1.8.1 pinned by digest (as in [0001](0001-spike-s1-agentgateway-mcp.md)), run in Docker with the README's `decisions.yaml` mounted read-only, the key passed by name with `-e TYPESAFE_API_KEY`, and the port published on `127.0.0.1:4000` only. A one-call smoke run came first. The container was removed as each run ended.
-3. **Error probes, at no cost:** the same gateway with extra models for a bad key, a model TypeSafe does not know and an unreachable upstream, and one more gateway pointed at the spike's `fake_server.py` (refusing every third call and failing every fifth) to see how v1.8.1 treats a `refusal` answer and an upstream 502. TypeSafe does not bill failed requests.
+3. **Error probes, at no cost:** the same gateway with extra models for a bad key, a model TypeSafe does not know and an unreachable upstream, and one more gateway pointed at the spike's `fake_server.py` (refusing every third call and failing every fifth) to see how v1.8.1 treats a `refusal` answer and an upstream 502. TypeSafe does not document whether failed requests are billed (OpenRouter documents that it does not bill them); every probe failed before any model ran, so any charge is at most a few hundred tokens.
 
-Spend: 407 billed Jev calls, about 855,000 input tokens, $0.036 at the standard rate (about $0.018 at Jev 1.16's introductory rate, which applied).
+Spend: 407 billed Jev calls, about 855,000 input tokens, $0.036 at the standard rate (about $0.018 if Jev 1.16's introductory rate, due to last until 2026-12-31, was billed; the console was not read).
 
 ## Results
 
