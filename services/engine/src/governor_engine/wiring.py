@@ -273,6 +273,8 @@ def build_transition_check(
         use(JUSTIFIED_USE, settings.justified),
         use(DIRECTIVE_USE, settings.directive) if settings.directive is not None else None,
     )
+
+
 def unpriced(entry: AccessLogEntry, record: CallRecord) -> bool:
     """A model call that succeeded with no cost from the gateway (plan 3.3)."""
     return (
