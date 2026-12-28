@@ -201,11 +201,16 @@ class DecisionTransitionCheck:
         directive = self._directive_applied if visit.inbound is not None else None
         if directive is None:
             return TransitionVerdict(justified=await self._justified.decide(text))
-        # The two uses are independent: asked together, a slow source costs one wait, not two.
-        justified, applied = await asyncio.gather(
-            self._justified.decide(text), directive.decide(text)
-        )
-        return TransitionVerdict(justified=justified, directive_applied=applied)
+        # The two uses are independent: asked together, a slow source costs one
+        # wait, not two. A task group cancels the other use when one raises, so
+        # no decision call outlives the check.
+        try:
+            async with asyncio.TaskGroup() as group:
+                justified = group.create_task(self._justified.decide(text))
+                applied = group.create_task(directive.decide(text))
+        except BaseExceptionGroup as group_error:
+            raise group_error.exceptions[0] from group_error
+        return TransitionVerdict(justified=justified.result(), directive_applied=applied.result())
 
 
 def transition_check_text(visit: TransitionVisit) -> str:

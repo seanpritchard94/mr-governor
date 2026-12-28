@@ -35,7 +35,9 @@ from governor_core.fail_mode import FailMode
 from governor_core.policy import QualifiedTool
 from governor_core.ports.decisions import (
     Answer,
+    DecisionClient,
     DecisionInput,
+    DecisionRequestError,
     Probability,
     Question,
     StubDecisionClient,
@@ -194,7 +196,7 @@ class Recording:
         return tuple(Probability(question=q.name, p=self.answers[q.name]) for q in questions)
 
 
-def _use(name: str, question: str, client: Recording | StubDecisionClient) -> DecisionUse:
+def _use(name: str, question: str, client: DecisionClient) -> DecisionUse:
     return DecisionUse(
         advisory_policy(name, question, AdverseReading(when=False)),
         sources=[DecisionSource(name="decisions-api", model="jev-1.16.0", client=client)],
@@ -249,3 +251,35 @@ def test_a_use_that_can_block_is_refused() -> None:
     )
     with pytest.raises(ValueError, match="advisory"):
         DecisionTransitionCheck(blocking)
+
+
+def test_a_failing_use_cancels_the_other_and_raises_its_error() -> None:
+    started = asyncio.Event()
+    cancelled: list[bool] = []
+
+    class Slow:
+        async def decide(
+            self, input: DecisionInput, questions: tuple[Question, ...]
+        ) -> tuple[Answer, ...]:
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled.append(True)
+                raise
+            raise AssertionError("never answers")
+
+    class Broken:
+        async def decide(
+            self, input: DecisionInput, questions: tuple[Question, ...]
+        ) -> tuple[Answer, ...]:
+            await started.wait()
+            raise DecisionRequestError("rejected")
+
+    check = DecisionTransitionCheck(
+        _use(JUSTIFIED_USE, JUSTIFIED_QUESTION, Slow()),
+        _use(DIRECTIVE_USE, DIRECTIVE_QUESTION, Broken()),
+    )
+    with pytest.raises(DecisionRequestError, match="rejected"):
+        asyncio.run(check.check(visit(inbound=DIRECTIVE)))
+    assert cancelled == [True]

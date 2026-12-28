@@ -31,7 +31,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
-from contextlib import AbstractAsyncContextManager, AsyncExitStack, suppress
+from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
@@ -959,8 +959,15 @@ class WorkflowEngine:
                 asking.cancel()
         if not asking.done() or asking.cancelled():
             # The run's cancel won: let the check unwind before the visit ends.
-            with suppress(asyncio.CancelledError, Exception):
+            try:
                 await asking
+            except asyncio.CancelledError:
+                # The check's own cancellation is expected; the engine task's is not.
+                task = asyncio.current_task()
+                if task is not None and task.cancelling():
+                    raise
+            except Exception:
+                pass
             span.set_attributes({PhaseAttr.TRANSITION_CHECK: "cancelled"})
             return
         try:
