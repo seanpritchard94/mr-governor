@@ -137,7 +137,7 @@ What 8.3 builds. Each part already exists as a port or pack part by the time Pha
 | Questions (5.3) | `claim-supported` (a score: does the quote support the claim), asked per claim by the advisory transition check on Review's exit, and the core's `transition-justified` |
 | Output guard (6.5) | G6 on the final answer: Presidio for personal data, and a rule that every quoted passage in the outcome is one of the run's valid evidence items |
 | Risky tools (6.7) | `fetch/fetch` |
-| Outcome and telemetry | `domain_outcome`: the answer, `score`, `coverage`, `precision`, the evidence count and the distinct sources fetched. `ExampleOutcomeTelemetry` maps them to `governor.example.*` run-span attributes |
+| Outcome and telemetry | `domain_outcome`: the answer, `score`, `coverage`, `precision`, the evidence count (from `report`), and the distinct URLs fetched (from the visits' `fetch/fetch` tool-call events, since the library never sees those calls). Never the key points. `ExampleOutcomeTelemetry` maps them to `governor.example.*` run-span attributes |
 | Phoenix evals | A code evaluator over the Review span (the `check_answer` score) and an LLM-judge faithfulness eval over the final answer and its quotes, run offline on traces, never gating a run |
 
 ## 7. Scenarios that prove it
