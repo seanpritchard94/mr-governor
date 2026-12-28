@@ -165,3 +165,12 @@ def test_the_stub_pack_has_an_empty_catalog_unless_given_one(
     assert StubDomainPack(example_schema).questions() == QuestionCatalog()
     given = QuestionCatalog(questions=(_question(name="example.q"),))
     assert StubDomainPack(example_schema, questions=given).questions() is given
+
+
+def test_whitespace_only_instructions_are_rejected() -> None:
+    entry = (
+        "  - name: test.q\n    version: 1\n    kind: predicate\n"
+        '    instructions: "   "\n    digest: sha256:' + "0" * 64 + "\n"
+    )
+    with pytest.raises(ValidationError, match="at least 1 character"):
+        parse_question_catalog(_file(entry))

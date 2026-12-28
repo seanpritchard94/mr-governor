@@ -92,6 +92,8 @@ class DataSciencePack:
             goal_prompts={goal: dict(c.prompts) for goal, c in self._config.goals.items()},
             progress_signal=DsProgressSignal(),
         )
+        # Read now, so a broken or re-edited questions file fails at load.
+        self._questions = _questions()
 
     @property
     def name(self) -> str:
@@ -121,7 +123,7 @@ class DataSciencePack:
 
     def questions(self) -> QuestionCatalog:
         """GOVERNOR's ``transition-justified`` and ``directive-applied`` judges as questions."""
-        return _questions()
+        return self._questions
 
     def prompt(self, phase: str, goal: str | None = None) -> str:
         """The phase's prompt, or the goal's override for it (GOVERNOR's ``specialist_prompts``).

@@ -77,6 +77,8 @@ class ExamplePack:
             prompts={name: _resource(f"prompts/{name}.txt") for name in _PROMPTS},
             progress_signal=DraftScoreSignal(),
         )
+        # Read now, so a broken or re-edited questions file fails at load.
+        self._questions = _questions()
 
     @property
     def name(self) -> str:
@@ -107,7 +109,7 @@ class ExamplePack:
         return self._telemetry
 
     def questions(self) -> QuestionCatalog:
-        return _questions()
+        return self._questions
 
 
 class _NoOptions(BaseModel):

@@ -36,10 +36,10 @@ from pathlib import Path
 from typing import Self
 
 import yaml
-from pydantic import Field, PositiveInt, field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from governor_core.lifecycle.loader import StrictYamlLoader
-from governor_core.ports.decisions import Question, QuestionKind
+from governor_core.ports.decisions import Question
 from governor_core.types.base import FrozenModel
 
 __all__ = [
@@ -86,30 +86,19 @@ def question_digest(question: Question) -> str:
     return "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-class QuestionEntry(FrozenModel):
-    """One question version as a catalog file writes it, with its digest."""
+class QuestionEntry(Question):
+    """One question version as a catalog file writes it: a :class:`Question` and its digest."""
 
-    name: str
-    version: PositiveInt
-    kind: QuestionKind
-    instructions: str
-    options: tuple[str, ...] = ()
     digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
 
-    @field_validator("instructions")
+    @field_validator("instructions", mode="before")
     @classmethod
-    def _strip(cls, value: str) -> str:
+    def _strip(cls, value: object) -> object:
         # YAML block scalars end in a newline; it is not part of the question.
-        return value.strip()
+        return value.strip() if isinstance(value, str) else value
 
     def question(self) -> Question:
-        return Question(
-            name=self.name,
-            version=self.version,
-            kind=self.kind,
-            instructions=self.instructions,
-            options=self.options,
-        )
+        return Question.model_validate(self.model_dump(exclude={"digest"}))
 
     @model_validator(mode="after")
     def _digest_matches(self) -> Self:
