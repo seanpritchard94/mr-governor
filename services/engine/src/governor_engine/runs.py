@@ -21,7 +21,7 @@ from pydantic import Field
 from governor_core.budget import utc_now
 from governor_core.engine import FAILED, RunRequest, RunResult
 from governor_core.events import DomainEvent, EventBus, RunFinished
-from governor_core.ports.run_store import RunStoreReader, StoreTree
+from governor_core.ports.run_store import RunStoreReader, StoredRef, StoreTree
 from governor_core.types.base import FrozenModel
 from governor_core.types.ids import RunId
 from governor_core.types.json import JsonObject
@@ -34,11 +34,17 @@ __all__ = [
     "RunManager",
     "RunStatus",
     "RunView",
+    "SHARED_TREES",
     "SubmitRequest",
     "UnknownRunError",
 ]
 
 _log = logging.getLogger(__name__)
+
+
+SHARED_TREES = frozenset({StoreTree.RECORDS, StoreTree.ARTIFACTS})
+"""The run-store trees the run API serves. Checkpoints are pickles a tool
+server reads after checking their hash, so the API never hands them out."""
 
 
 class RunStatus(StrEnum):
@@ -198,6 +204,20 @@ class RunManager:
         self._get(run_id).cancel.set()
         return self.view(run_id)
 
+    async def files(self, run_id: str, tree: StoreTree) -> tuple[str, ...]:
+        """The names in one of the run's shared trees, from the run store.
+
+        Read from the store, not this process, so a run an earlier engine
+        process finished can still be fetched.
+        """
+        _check_shared(tree)
+        return tuple(ref.name for ref in await self._store.list(run_id, tree))
+
+    async def read_file(self, run_id: str, tree: StoreTree, name: str) -> bytes:
+        """One entry of the run's shared trees. Raises ``EntryNotFoundError``."""
+        _check_shared(tree)
+        return await self._store.read(StoredRef(run_id=run_id, tree=tree, name=name))
+
     async def wait(self, run_id: str) -> RunResult:
         run = self._get(run_id)
         assert run.task is not None
@@ -219,3 +239,8 @@ class RunManager:
             # No await between the checks above and the clear, so no event is missed.
             run.changed.clear()
             await run.changed.wait()
+
+
+def _check_shared(tree: StoreTree) -> None:
+    if tree not in SHARED_TREES:
+        raise ValueError(f"the run API does not serve the {tree.value} tree")

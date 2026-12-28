@@ -1,0 +1,18 @@
+# Merged into infra/phoenix/compose.yaml by the stack (compose.yaml, include):
+# Phoenix's certificate comes from the stack's certs volume, made by the init
+# service, instead of a host directory.
+services:
+  phoenix:
+    environment:
+      PHOENIX_TLS_CERT_FILE: /certs/tls.crt
+      PHOENIX_TLS_KEY_FILE: /certs/tls.key
+    volumes:
+      - type: volume
+        source: certs
+        target: /certs
+        read_only: true
+        volume:
+          subpath: phoenix
+    depends_on:
+      init:
+        condition: service_completed_successfully

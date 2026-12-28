@@ -1,0 +1,221 @@
+"""``mrg`` against the engine's real run API, in process (httpx2's ASGI transport).
+
+The engine's workflow is a fake that publishes a short run and writes an
+artifact; the run API, the run manager, the audit recorder and the run store
+are the engine's own. What this does not prove: HTTPS to a real engine and a
+real run (the compose layer, ``tests/compose``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx2
+import pytest
+
+from governor_core.engine import FAILED, TERMINAL_SUCCESS, RunRequest, RunResult
+from governor_core.events import EventBus, Origin, PhaseStarted, RunFinished
+from governor_core.ports.run_store import InMemoryRunStore, StoredRef, StoreTree
+from governor_engine.api import build_app
+from governor_engine.records import AuditRecorder
+from governor_engine.runs import RunManager
+from governor_mrg_cli.cli import CliSettings, run
+from governor_mrg_cli.client import EngineClient
+
+NOW = datetime(2026, 12, 27, tzinfo=UTC)
+SETTINGS = CliSettings(engine_url="https://engine.invalid")
+
+
+class FakeEngine:
+    def __init__(self, bus: EventBus, store: InMemoryRunStore) -> None:
+        self.bus = bus
+        self.store = store
+        self.requests: list[RunRequest] = []
+        self.reason = TERMINAL_SUCCESS
+
+    async def run(self, request: RunRequest, cancel: asyncio.Event | None = None) -> RunResult:
+        self.requests.append(request)
+        run_id = request.run_id
+        self.bus.publish(
+            PhaseStarted(run_id=run_id, origin=Origin.ENGINE, occurred_at=NOW, phase="A", visit=0)
+        )
+        await self.store.write(
+            StoredRef(run_id=run_id, tree=StoreTree.ARTIFACTS, name="out/submission.csv"),
+            b"id,y\n1,0\n",
+        )
+        self.bus.publish(
+            RunFinished(
+                run_id=run_id, origin=Origin.ENGINE, occurred_at=NOW, termination_reason=self.reason
+            )
+        )
+        return RunResult(
+            run_id=run_id,
+            termination_reason=self.reason,
+            domain_outcome={"score": 1.0},
+            started_at=NOW,
+            finished_at=NOW,
+        )
+
+
+class Engine:
+    """The engine's API over a fake workflow, and a client factory for ``mrg``."""
+
+    def __init__(self) -> None:
+        bus = EventBus()
+        self.store = InMemoryRunStore()
+        recorder = AuditRecorder(self.store)
+        recorder.attach(bus)
+        self.workflow = FakeEngine(bus, self.store)
+        self.app = build_app(
+            RunManager(self.workflow, bus, recorder, self.store, clock=lambda: NOW)
+        )
+        self.verify: list[str | bool] = []
+
+    def client(self, base_url: str, verify: str | bool) -> EngineClient:
+        self.verify.append(verify)
+        return EngineClient(base_url, transport=httpx2.ASGITransport(app=self.app))
+
+    def mrg(self, *argv: str, settings: CliSettings = SETTINGS) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        code = run(argv, out=out, err=err, settings=settings, client_factory=self.client)
+        return code, out.getvalue(), err.getvalue()
+
+
+@pytest.fixture
+def engine() -> Engine:
+    return Engine()
+
+
+def test_submit_and_follow_prints_the_events_and_the_result(engine: Engine) -> None:
+    code, out, err = engine.mrg(
+        "submit",
+        "--run-id",
+        "run-1",
+        "--launch",
+        '{"topic": "Tides"}',
+        "--param",
+        "target_col=churned",
+        "--param",
+        "target_score=0.9",
+        "--model",
+        "standard=claude-haiku-4-5",
+        "--no-resume",
+        "--follow",
+    )
+    assert (code, err) == (0, "")
+    request = engine.workflow.requests[0]
+    assert request.run_id == "run-1"
+    assert request.launch_options == {"topic": "Tides"}
+    assert request.parameters == {"target_col": "churned", "target_score": 0.9}
+    assert request.models == {"standard": "claude-haiku-4-5"}
+    assert request.resume is False
+    lines = out.splitlines()
+    assert lines[0] == "submitted run-1"
+    assert lines[1].startswith("phase_started ")
+    assert json.loads(lines[1].split(" ", 1)[1])["phase"] == "A"
+    assert lines[2].startswith("run_finished ")
+    assert "run run-1: terminal_success" in out
+    assert '"score": 1.0' in out
+
+
+def test_restart_from_keeps_resume_and_names_the_phase(engine: Engine) -> None:
+    code, _, _ = engine.mrg("submit", "--run-id", "run-2", "--restart-from", "Write")
+    assert code == 0
+    request = engine.workflow.requests[0]
+    assert request.restart_from == "Write"
+    assert request.resume is True
+
+
+def test_a_run_that_did_not_succeed_exits_1(engine: Engine) -> None:
+    engine.workflow.reason = FAILED
+    code, out, _ = engine.mrg("submit", "--run-id", "run-3", "--follow")
+    assert code == 1
+    assert "run run-3: failed" in out
+
+
+def test_results_fetches_the_records_and_artifacts(engine: Engine, tmp_path: Path) -> None:
+    assert engine.mrg("submit", "--run-id", "run-4", "--follow")[0] == 0
+    code, out, _ = engine.mrg("results", "run-4", "--output", str(tmp_path))
+    assert code == 0
+    assert "run run-4: terminal_success" in out
+    run_dir = tmp_path / "run-4"
+    assert (run_dir / "artifacts" / "out" / "submission.csv").read_bytes() == b"id,y\n1,0\n"
+    assert (run_dir / "records" / "audit.jsonl").exists()
+
+
+def test_status_and_events_of_a_finished_run(engine: Engine) -> None:
+    engine.mrg("submit", "--run-id", "run-5", "--follow")
+    code, out, _ = engine.mrg("status", "run-5")
+    assert code == 0
+    assert out.startswith("run run-5: finished")
+    code, out, _ = engine.mrg("events", "run-5")
+    assert code == 0
+    assert out.splitlines()[0].startswith("phase_started ")
+
+
+def test_an_unknown_run_is_an_engine_error(engine: Engine) -> None:
+    code, _, err = engine.mrg("status", "nope")
+    assert code == 2
+    assert "HTTP 404" in err
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ("submit", "--launch", "[1]"),
+        ("submit", "--launch", "{"),
+        ("submit", "--param", "novalue"),
+        ("submit", "--no-resume", "--restart-from", "A"),
+        ("submit", "--launch", "{}", "--launch-file", "x.json"),
+    ],
+)
+def test_bad_options_are_refused_before_connecting(engine: Engine, argv: tuple[str, ...]) -> None:
+    code, _, err = engine.mrg(*argv)
+    assert code == 2
+    assert err.startswith("mrg: ")
+    assert engine.verify == []
+
+
+def test_the_ca_file_comes_from_the_option_then_the_settings(engine: Engine) -> None:
+    engine.mrg("status", "nope", settings=CliSettings(ca_file="/env/ca.crt"))
+    engine.mrg("--ca-file", "/opt/ca.crt", "status", "nope", settings=CliSettings(ca_file="/e"))
+    engine.mrg("status", "nope", settings=CliSettings())
+    assert engine.verify == ["/env/ca.crt", "/opt/ca.crt", True]
+
+
+def test_an_unsafe_entry_name_from_the_engine_is_refused(tmp_path: Path) -> None:
+    from governor_mrg_cli.cli import _safe_path
+    from governor_mrg_cli.client import EngineError
+
+    assert _safe_path(tmp_path, "a/b.csv") == tmp_path / "a" / "b.csv"
+    for name in ("../x", "/etc/passwd", "a/../../x", ""):
+        with pytest.raises(EngineError):
+            _safe_path(tmp_path, name)
+
+
+def test_results_of_a_run_an_earlier_engine_finished_come_from_the_store(
+    engine: Engine, tmp_path: Path
+) -> None:
+    asyncio.run(
+        engine.store.write(
+            StoredRef(run_id="old-run", tree=StoreTree.RECORDS, name="summary.json"), b"{}"
+        )
+    )
+    code, out, _ = engine.mrg("results", "old-run", "--output", str(tmp_path))
+    assert code == 0
+    assert "not in this engine's memory" in out
+    assert (tmp_path / "old-run" / "records" / "summary.json").read_bytes() == b"{}"
+    code, _, err = engine.mrg("results", "old-run")
+    assert code == 2 and "HTTP 404" in err
+
+
+def test_a_missing_ca_file_is_an_error_not_a_traceback(tmp_path: Path) -> None:
+    out, err = io.StringIO(), io.StringIO()
+    settings = CliSettings(ca_file=str(tmp_path / "missing.crt"))
+    code = run(("status", "r"), out=out, err=err, settings=settings)
+    assert code == 2
+    assert err.getvalue().startswith("mrg: cannot load the CA file")

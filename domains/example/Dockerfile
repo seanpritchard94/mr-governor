@@ -9,9 +9,10 @@
 #
 # It serves MCP over HTTPS on $MRG_MCP_PORT (the kit's ServeSettings: mount a
 # certificate and key and set MRG_MCP_TLS_CERT_FILE and MRG_MCP_TLS_KEY_FILE)
-# and reports healthy while the kit's probe gets 200 from /healthz. The
-# run's launch options come from MRG_EXAMPLE_RUN_ID, MRG_EXAMPLE_TOPIC and
-# MRG_EXAMPLE_FACTS (governor_example.server).
+# and reports healthy while the kit's probe gets 200 from /healthz. The run
+# comes from the launcher's variables (MRG_RUN_ID, MRG_TARGET,
+# MRG_LAUNCH_OPTIONS with the topic and facts, and MRG_RUN_STORE_ROOT, where
+# checkpoints go through runstore-fs; governor_example.server).
 
 ARG PYTHON_IMAGE=python:3.14-slim-trixie
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.11.21

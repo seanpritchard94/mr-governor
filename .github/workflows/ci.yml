@@ -1,9 +1,13 @@
 name: CI
 
-# Every push and pull request (CLAUDE.md, Tooling).
+# Every push and pull request (CLAUDE.md, Tooling), and nightly for the
+# compose layer (CLAUDE.md, Testing).
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   push:
+  schedule:
+    - cron: "17 3 * * *"
 
 permissions:
   contents: read
@@ -104,3 +108,43 @@ jobs:
             "Adapters and domains import only governor_core and governor_mcp_kit"
           violate "$SERVICE/src/$SERVICE_MODULE/__init__.py" governor_testkit \
             "Only tests import governor_testkit"
+
+  # The compose layer (plan 1.7, section 6): the full stack, then an example
+  # run and a data-science run through it with mrg-cli, the real gateway and
+  # a launched tool-server container per run, and the mock provider. It runs
+  # on merges to main, nightly, and on a pull request labelled "compose".
+  compose:
+    name: Compose stack
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      || github.event_name == 'schedule'
+      || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'compose'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: Install the workspace
+        run: uv sync --all-packages
+      - name: An example run through the stack
+        run: |
+          make stack-up MRG_DOMAIN=example
+          make stack-test MRG_DOMAIN=example
+      - name: A data-science run through the stack
+        run: |
+          make stack-up MRG_DOMAIN=data-science
+          make stack-test MRG_DOMAIN=data-science
+      - name: The stack's logs
+        if: failure()
+        run: docker compose -f infra/compose/compose.yaml logs --no-color --timestamps
+        env:
+          MRG_DS_TOOLS_IMAGE: unset
+          MRG_NOTES_IMAGE: unset
+      - name: Stop the stack
+        if: always()
+        run: make stack-down

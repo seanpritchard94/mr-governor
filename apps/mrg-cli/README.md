@@ -1,0 +1,29 @@
+# governor-mrg-cli
+
+`mrg`, the command line for the engine's run API (plan 1.7). It replaces the `governor` command in GOVERNOR's `runner.py`: the run happens in the engine, and `mrg` submits it, follows its events and fetches its results over HTTPS.
+
+```sh
+export MRG_CA_FILE=infra/certs/out/ca.crt      # the compose stack's development CA
+uv run mrg submit --launch '{"topic": "Tides", "facts": ["The moon pulls the sea."]}' --follow
+uv run mrg submit --launch '{"data_path": "/datasets/sample-classification"}' \
+    --param target_col=churned --no-resume --follow
+uv run mrg status RUN_ID
+uv run mrg events RUN_ID
+uv run mrg cancel RUN_ID
+uv run mrg results RUN_ID --output results/   # records/ and artifacts/ under results/RUN_ID/
+```
+
+| Option | Meaning |
+|---|---|
+| `--launch`, `--launch-file` | The run's launch options (a JSON object): the domain's tool server reads them, for example ds-tools' `data_path`. |
+| `--param KEY=VALUE`, `--params` | Run parameters for the domain's preflight (`target_col`, `goal`, `metric`, ...). A value that parses as JSON is sent as JSON. |
+| `--model TIER=MODEL` | Bind a model tier for this run. |
+| `--no-resume` | Start fresh even when a matching checkpoint exists. A submit resumes by default, as GOVERNOR's `--resume` did. |
+| `--restart-from PHASE` | Restart from that phase's boundary. |
+| `--follow` | Print each event (`<kind> <json>`) until the run ends, then its summary. |
+
+Settings: `MRG_ENGINE_URL` (default `https://localhost:8443`) and `MRG_CA_FILE`, overridden by `--engine` and `--ca-file`. Exit codes: 0 when the command worked (and, for `--follow`, `status` and `results`, a run that has ended ended in success; `status` of a running run is 0), 1 when the run did not succeed or, for `results`, is still running, 2 for a usage error, a CA file that cannot be loaded, or an engine that refused or could not be reached.
+
+Results come from the engine's `GET /runs/{run_id}/files/{records|artifacts}`, read from the run store, so `mrg results RUN_ID --output DIR` still fetches a run an earlier engine process finished (without its summary, which only the process that ran it holds). Checkpoints are never served.
+
+Tests: `tests/unit/` drives `mrg` against the engine's real run API in process; `tests/compose/` (marked `compose`, run by `make stack-test`) drives it against the compose stack.

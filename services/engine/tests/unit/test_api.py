@@ -214,3 +214,49 @@ def test_the_engines_registries_find_the_run_store_and_launcher_adapters(tmp_pat
     )
     assert type(store.instance).__name__ == "FsRunStore" and not store.degraded
     assert type(launcher.instance).__name__ == "DockerLauncher" and not launcher.degraded
+
+
+def test_a_runs_records_and_artifacts_are_served_from_the_store() -> None:
+    async def scenario() -> None:
+        engine, store, client = _service()
+        engine.hold.set()
+        await client.post("/runs", json={"run_id": "run-1"})
+        await asyncio.sleep(0.05)
+        await store.write(
+            StoredRef(run_id="run-1", tree=StoreTree.ARTIFACTS, name="out/submission.csv"),
+            b"id,y\n1,0\n",
+        )
+        await store.write(
+            StoredRef(run_id="run-1", tree=StoreTree.CHECKPOINTS, name="phase_0_A/visit_0.pkl"),
+            b"pickle",
+        )
+        records = await client.get("/runs/run-1/files/records")
+        assert records.status_code == 200
+        assert AUDIT_ENTRY in records.json()["names"]
+        artifacts = await client.get("/runs/run-1/files/artifacts")
+        assert artifacts.json() == {
+            "run_id": "run-1",
+            "tree": "artifacts",
+            "names": ["out/submission.csv"],
+        }
+        entry = await client.get("/runs/run-1/files/artifacts/out/submission.csv")
+        assert entry.status_code == 200
+        assert entry.content == b"id,y\n1,0\n"
+        # Checkpoints are pickles: never served.
+        assert (await client.get("/runs/run-1/files/checkpoints")).status_code == 400
+        assert (
+            await client.get("/runs/run-1/files/checkpoints/phase_0_A/visit_0.pkl")
+        ).status_code == 400
+        assert (await client.get("/runs/run-1/files/artifacts/missing.csv")).status_code == 404
+        assert (await client.get("/runs/run-1/files/artifacts/a/../b")).status_code in (400, 404)
+        assert (await client.get("/runs/bad%2Fid/files/records")).status_code in (400, 404)
+        assert (await client.get("/runs/run-1/files/nope")).status_code == 400
+        # A run this process never saw is still read from the store.
+        await store.write(
+            StoredRef(run_id="run-0", tree=StoreTree.RECORDS, name="summary.json"), b"{}"
+        )
+        old = await client.get("/runs/run-0/files/records/summary.json")
+        assert old.status_code == 200
+        assert old.content == b"{}"
+
+    asyncio.run(scenario())
