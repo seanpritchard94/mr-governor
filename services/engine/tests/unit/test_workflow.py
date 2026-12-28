@@ -1237,6 +1237,21 @@ def test_a_third_party_tool_changed_after_preflight_stops_the_run(lab: Lab) -> N
     assert [s.visit for s in dispatcher.specs] == [0]
 
 
+def test_another_domains_third_party_target_is_not_expected_on_the_endpoint(lab: Lab) -> None:
+    """Decision record 0026: one catalog may approve a live third-party target
+    that only another domain calls (fetch, for research). The launcher does not
+    join it to this domain's runs, so its absence at preflight and at every
+    visit's recheck is no drift."""
+    lab.shared["search"] = search_server(["Search the web."])
+    engine, dispatcher, _ = lab.engine(
+        LabPolicy(), sequence("success", "success", "success"), third_party=["search"]
+    )
+    lab.gateways[-1].unmount("search")
+    result = asyncio.run(engine.run(RunRequest(run_id="run-1")))
+    assert result.termination_reason == TERMINAL_SUCCESS, result.error
+    assert len(dispatcher.specs) == 3
+
+
 def test_a_first_party_shared_target_is_compared_at_preflight_only(lab: Lab) -> None:
     description = ["Search the web."]
 

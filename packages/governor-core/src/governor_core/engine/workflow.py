@@ -672,15 +672,21 @@ class WorkflowEngine:
                 run_id,
                 ", ".join(sorted(str(t) for t in unlisted)),
             )
-        # Every listed target, every live one, and the images this domain
-        # launches: an approved image of another domain's server is not
-        # launched here, so its absence is no drift. memory-service fails
-        # open (plan 4.4): while it is down the gateway lists none of its
-        # tools, which is no drift either; whatever it does list is compared.
+        # Every listed target, and every target this domain's runs should
+        # see: the images it launches and the live targets it calls (its
+        # shared targets, decision record 0026). Another domain's image or
+        # live target is not on this run's endpoint, so its absence is no
+        # drift. memory-service fails open (plan 4.4): while it is down the
+        # gateway lists none of its tools, which is no drift either; whatever
+        # it does list is compared.
         listed = {qualified_name(spec.name).target for spec in listing}
         compared = (
             listed
-            | {n for n, t in pinned.targets.items() if t.source is TargetSource.LIVE}
+            | {
+                n
+                for n, t in pinned.targets.items()
+                if t.source is TargetSource.LIVE and n in self._shared_targets
+            }
             | set(self._profile.tool_servers)
         )
         if MEMORY_TARGET not in listed:
@@ -704,7 +710,12 @@ class WorkflowEngine:
         catalog = await self._tokens.catalog_token(run_id=state.request.run_id)
         async with self._sessions.open(endpoint, catalog.token) as session:
             listing = await session.list_tools()
-        drift = pinned.drift(listing, targets=pinned.third_party())
+        # The third-party targets on this run's endpoint: those its domain
+        # launches or calls, and any it lists. Another domain's are not
+        # joined to it, so their absence is no drift (decision record 0026).
+        listed = {qualified_name(spec.name).target for spec in listing}
+        expected = set(self._profile.tool_servers) | self._shared_targets | listed
+        drift = pinned.drift(listing, targets=pinned.third_party() & expected)
         if drift:
             raise CatalogDriftError(drift, after=f"the start of visit {visit}")
 
