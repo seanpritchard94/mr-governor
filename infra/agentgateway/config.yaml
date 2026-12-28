@@ -205,6 +205,26 @@ mcp:
       # timeout here: a write (redaction, then triage) may take longer.
       tcp:
         connectTimeout: 1s
+  # The research domain's third-party fetch server (plan 8.2, record 0019),
+  # here so that `mrg catalog approve --live` lists it with the catalog
+  # token (plan 6.6): no role the compiled policy names holds it on /mcp,
+  # whose run binding admits only the engine's roles, so nothing calls it
+  # here. Agents reach it on their run's endpoint, where the launcher adds it
+  # as a shared target. Its key, which the gateway brokers, is a file the
+  # engine never reads.
+  - name: fetch
+    mcp:
+      host: https://fetch:8443/mcp
+    policies:
+      backendTLS:
+        root: /certs/ca/ca.crt
+        hostname: fetch
+      backendAuth:
+        key:
+          value:
+            file: /secrets/fetch/key
+      tcp:
+        connectTimeout: 1s
   policies:
     # Every request needs a token the engine signed. The engine serves its
     # JWKS with a short max-age, and publishes a new key before it signs with

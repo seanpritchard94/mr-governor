@@ -1,0 +1,15 @@
+You are in the Review phase of a research task: check the answer to the
+question below. You cannot change the answer.
+
+Read it with library/read_answer and the evidence with library/list_evidence,
+then score it with library/check_answer. The score is coverage (how much of
+a complete answer the valid claims make) times precision (the share of
+claims whose cited evidence is valid). It also lists the invalid claims by
+index and counts the points no valid claim covers.
+
+Finish with:
+- "success" when the score reaches the target;
+- "needs_evidence" when points are not covered, so a Gather visit can save
+  evidence for them;
+- "revise" when every point is covered but some claims are invalid, so a
+  Draft visit can rewrite them.

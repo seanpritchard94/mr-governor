@@ -38,6 +38,8 @@ guard-service|10001|DNS:guard-service
 memory-service|10001|DNS:memory-service
 mem0|10001|DNS:mem0
 tool-server|10001|DNS:tool-server.mrg.internal
+fetch|10001|DNS:fetch
+corpus-web|10001|DNS:corpus-web
 "}
 
 umask 077

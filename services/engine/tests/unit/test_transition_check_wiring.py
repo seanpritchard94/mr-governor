@@ -28,7 +28,7 @@ from governor_core.types.directives import BacktrackDirective
 from governor_data_science.pack import DataSciencePack
 from governor_engine.settings import EngineSettings, TransitionCheckSettings
 from governor_engine.wiring import Registries, build_transition_check, wire
-from governor_example.tools import listing_server
+from governor_example.catalog import listing_server
 from governor_testkit.catalog import approve_kits, write_catalog
 from governor_testkit.decisions import ScriptedDecisionClient
 from governor_testkit.monitor import InMemoryMonitor
@@ -200,7 +200,7 @@ def test_the_engine_wires_the_check_from_its_settings_with_the_real_adapters(
             "worker_url": "https://worker.invalid",
             "tool_catalog": write_catalog(
                 tmp_path / "catalog.json",
-                approve_kits({"notes": (listing_server(), NOTES)}).catalog,
+                approve_kits({"library": (listing_server(), NOTES)}).catalog,
             ),
             "operator_key_file": str(tmp_path / "operator.key"),
             # G6 (plan 6.5): a domain needs its output guard; never called here.

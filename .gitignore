@@ -246,3 +246,4 @@ catboost_info/
 !/infra/compose/datasets/README.md
 !/infra/compose/datasets/sample-classification/
 !/infra/compose/datasets/titanic/
+!/infra/compose/datasets/research/

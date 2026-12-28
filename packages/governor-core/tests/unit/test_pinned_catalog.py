@@ -203,13 +203,16 @@ def test_every_agent_tool_must_be_approved() -> None:
     assert missing == {q("lab/drop"), q("search/look")}
 
 
-def test_an_agents_memory_tool_waits_for_memory_service_to_be_approved() -> None:
-    """Plan 4.4: memory-service is approved live, once the stack is up, so an agent's
-    memory tool is required as an engine tool is: once its target is approved."""
-    agent = [q("lab/get"), q("memory/recall_memory")]
-    assert catalog().unapproved(agent, []) == frozenset()
+def test_an_agents_tool_on_a_live_target_waits_for_its_approval() -> None:
+    """Plans 4.4 and 8.3: a live target (memory-service, a shared third-party
+    server) is approved from the running gateway's listing, so an agent's tool
+    on one is required, as an engine tool is, once its target is approved."""
+    agent = [q("lab/get"), q("memory/recall_memory"), q("fetch/fetch")]
+    assert catalog().unapproved(agent, [], launched=["lab"]) == frozenset()
     with_memory = catalog().updated({"memory": catalog().targets["lab"]})
-    assert with_memory.unapproved(agent, []) == {q("memory/recall_memory")}
+    assert with_memory.unapproved(agent, [], launched=["lab"]) == {q("memory/recall_memory")}
+    # A launched target's tool is required whether or not the catalog has the target.
+    assert catalog().unapproved([q("notes/add")], [], launched=["notes"]) == {q("notes/add")}
 
 
 def test_an_engine_tool_must_be_approved_only_on_an_approved_or_launched_target() -> None:

@@ -1,7 +1,7 @@
 [project]
 name = "governor-example"
 version = "0.1.0"
-description = "mr-governor example domain pack: a two-phase notes-and-draft workflow with its own MCP server."
+description = "mr-governor example domain pack: document research (Gather, Draft, Review) with its own library server and the third-party fetch server."
 readme = "README.md"
 requires-python = ">=3.14"
 license = "Apache-2.0"
@@ -22,19 +22,28 @@ example = "governor_example.pack:load"
 
 [project.entry-points."governor.tool_server"]
 # The list-tools entrypoint (governor_mcp_kit.list_tools, plan 6.6).
-notes = "governor_example.tools:listing_server"
+library = "governor_example.catalog:listing_server"
 
 [dependency-groups]
 # The runtime is here only so the end-to-end tests can drive real visits
 # through the reference runtime, and llm-anthropic so some of them run the
-# real model adapter against the mock provider (plan 3.6). Pack code never
-# imports either (import-linter).
-dev = ["governor-llm-anthropic", "governor-runtime", "governor-testkit", "httpx2"]
+# real model adapter against the mock provider (plan 3.6). The Phoenix adapter
+# is here only so the contract tests can check the pack's Phoenix eval
+# definitions against the spans it really exports (plan 8.3). Pack code never
+# imports any of them (import-linter).
+dev = [
+    "governor-llm-anthropic",
+    "governor-monitor-phoenix",
+    "governor-runtime",
+    "governor-testkit",
+    "httpx2",
+]
 
 [tool.uv.sources]
 governor-core = { workspace = true }
 governor-llm-anthropic = { workspace = true }
 governor-mcp-kit = { workspace = true }
+governor-monitor-phoenix = { workspace = true }
 governor-runstore-fs = { workspace = true }
 governor-runtime = { workspace = true }
 governor-testkit = { workspace = true }

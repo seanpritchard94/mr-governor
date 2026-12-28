@@ -35,8 +35,8 @@ from governor_core.ports.launcher import ImageRef
 from governor_core.questions import core_question_catalog, question_digest
 from governor_engine.settings import EngineSettings, TransitionCheckSettings
 from governor_engine.wiring import Registries, build_transition_check, wire
+from governor_example.catalog import listing_server
 from governor_example.pack import ExamplePack
-from governor_example.tools import listing_server
 from governor_testkit.catalog import approve_kits, write_catalog
 from governor_testkit.decisions import ScriptedDecisionClient
 from governor_testkit.monitor import InMemoryMonitor
@@ -179,7 +179,7 @@ def _engine(tmp_path: Path, transition_check: dict[str, Any]) -> EngineSettings:
             "model_catalog": str(CATALOG),
             "tool_catalog": write_catalog(
                 tmp_path / "catalog.json",
-                approve_kits({"notes": (listing_server(), NOTES)}).catalog,
+                approve_kits({"library": (listing_server(), NOTES)}).catalog,
             ),
             "operator_key_file": str(tmp_path / "operator.key"),
             # G6 (plan 6.5): a domain needs its output guard; never called here.

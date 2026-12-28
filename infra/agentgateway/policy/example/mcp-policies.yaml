@@ -9,22 +9,29 @@ authorization:
   - require: request.path == "/runs/" + jwt.run_id + "/mcp" || (jwt.role in ["catalog", "example.engine"] && request.path == "/mcp")
 mcpAuthorization:
   rules:
-  - allow: jwt.role == "example.collect" && (mcp.tool.target + "/" + mcp.tool.name) in ["memory/recall_memory", "notes/add_note", "notes/list_facts", "notes/list_notes"]
-  - allow: jwt.role == "example.engine" && (mcp.tool.target + "/" + mcp.tool.name) in ["memory/recall_memory", "memory/remember", "notes/cancel_jobs", "notes/inspect", "notes/load_checkpoint", "notes/open_visit", "notes/report", "notes/save_checkpoint", "notes/seed"]
-  - allow: jwt.role == "example.write" && (mcp.tool.target + "/" + mcp.tool.name) in ["notes/list_notes", "notes/score_draft", "notes/write_draft"]
+  - allow: jwt.role == "example.draft" && (mcp.tool.target + "/" + mcp.tool.name) in ["library/list_evidence", "library/read_answer", "library/write_answer"]
+  - allow: jwt.role == "example.engine" && (mcp.tool.target + "/" + mcp.tool.name) in ["library/cancel_jobs", "library/inspect", "library/load_checkpoint", "library/open_visit", "library/report", "library/save_checkpoint", "library/seed", "memory/recall_memory", "memory/remember"]
+  - allow: jwt.role == "example.gather" && (mcp.tool.target + "/" + mcp.tool.name) in ["fetch/fetch", "library/list_documents", "library/list_evidence", "library/save_evidence", "library/search_corpus", "memory/recall_memory"]
+  - allow: jwt.role == "example.review" && (mcp.tool.target + "/" + mcp.tool.name) in ["library/check_answer", "library/list_evidence", "library/read_answer"]
   - allow: jwt.role == "catalog" && mcp.methodName == "tools/list"
   - require: '!has(jwt.deny) || !((mcp.tool.target + "/" + mcp.tool.name) in jwt.deny)'
 localRateLimit:
   conditional:
-  - condition: mcp.methodName == "tools/call" && jwt.role == "example.collect" && !(mcp.tool.name in ["get_job_status"])
+  - condition: mcp.methodName == "tools/call" && jwt.role == "example.draft" && !(mcp.tool.name in ["get_job_status"])
     type: requests
-    maxTokens: 20
-    tokensPerFill: 20
+    maxTokens: 25
+    tokensPerFill: 25
     fillInterval: 8760h
     key: jwt.sub
-  - condition: mcp.methodName == "tools/call" && jwt.role == "example.write" && !(mcp.tool.name in ["get_job_status"])
+  - condition: mcp.methodName == "tools/call" && jwt.role == "example.gather" && !(mcp.tool.name in ["get_job_status"])
     type: requests
-    maxTokens: 20
-    tokensPerFill: 20
+    maxTokens: 25
+    tokensPerFill: 25
+    fillInterval: 8760h
+    key: jwt.sub
+  - condition: mcp.methodName == "tools/call" && jwt.role == "example.review" && !(mcp.tool.name in ["get_job_status"])
+    type: requests
+    maxTokens: 25
+    tokensPerFill: 25
     fillInterval: 8760h
     key: jwt.sub

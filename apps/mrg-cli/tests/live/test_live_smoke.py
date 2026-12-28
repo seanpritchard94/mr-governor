@@ -8,7 +8,8 @@ the stack's model is ``claude-haiku-5-5``, the cheapest catalog model. This
 test process holds no key (``make live-test`` drops ``ANTHROPIC_API_KEY``
 from its environment), and checks that the worker holds none either.
 
-- example: the example domain's topic, through Collect and Write;
+- example: the research domain's question on the harbour-town corpus, through
+  Gather, Draft and Review (plan 8.3);
 - data-science: the Titanic data (``infra/compose/datasets/titanic``, as in
   GOVERNOR's runs), target ``Survived``, through the whole lifecycle.
 
@@ -288,11 +289,15 @@ def _mock_calls() -> int:
 def _launch() -> tuple[str, list[str]]:
     if DOMAIN == "example":
         launch = {
-            "topic": "Tides",
-            "facts": [
-                "The moon's gravity pulls the oceans toward it.",
-                "Most coasts see two high tides a day.",
-                "Spring tides come when the sun and moon line up.",
+            "corpus": "harbour-town",
+            "question": "Why did the town change its water source in 2019, and what did it cost?",
+            "key_points": [
+                {
+                    "id": "kp1",
+                    "phrasings": ["fertiliser runoff"],
+                    "sources": ["council-minutes-2019-03"],
+                },
+                {"id": "kp2", "phrasings": ["4.2 million"], "sources": ["budget-2019"]},
             ],
         }
         return json.dumps(launch), []

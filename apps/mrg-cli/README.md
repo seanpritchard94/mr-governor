@@ -4,7 +4,7 @@
 
 ```sh
 export MRG_CA_FILE=infra/certs/out/ca.crt      # the compose stack's development CA
-uv run mrg submit --launch '{"topic": "Tides", "facts": ["The moon pulls the sea."]}' --follow
+uv run mrg submit --launch '{"corpus": "harbour-town", "question": "Why did the town change its water source in 2019?", "key_points": [{"id": "kp1", "phrasings": ["fertiliser runoff"], "sources": ["council-minutes-2019-03"]}]}' --follow
 uv run mrg submit --launch '{"data_path": "/datasets/sample-classification"}' \
     --param target_col=churned --no-resume --follow
 uv run mrg status RUN_ID

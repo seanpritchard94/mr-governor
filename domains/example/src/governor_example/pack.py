@@ -1,10 +1,14 @@
 """The ``example`` domain pack, and its entry point ``governor.domain`` = ``example``.
 
-The reference :class:`~governor_core.ports.domain.DomainPack` for the
-contract suite (plan 1.10): a two-phase lifecycle, one MCP server of its own
-(``notes``), prompts, one gate, a progress signal, an engine policy, a
-memory policy, the run-span attributes of its outcome, and one decision-model
-question. It is also the core's fitness function (architecture 7.8): if the core must change
+The document-research domain (plan 8.3, research-domain spec): a
+three-phase lifecycle (Gather, Draft, Review) with a read-only reviewer, its
+own ``library`` server launched per run, the third-party ``fetch`` server
+shared by every run, prompts, two gates, a progress signal over the answer
+score, an engine policy, a memory policy, the run-span attributes of its
+outcome, and one decision-model question. It keeps
+the id ``example``: it grew from plan 1.10's pack, it is the reference
+:class:`~governor_core.ports.domain.DomainPack` for the contract suite, and
+it is the core's fitness function (architecture 7.8): if the core must change
 to support it, the core has a domain leak.
 """
 
@@ -20,30 +24,28 @@ from governor_core.engine.profile import EngineProfile, PhaseBrief
 from governor_core.hooks import PhaseGate
 from governor_core.lifecycle.loader import GoalToolLists, parse_lifecycle
 from governor_core.lifecycle.schema import LifecycleSchema
-from governor_core.memory import with_memory
 from governor_core.output_guard import OutputGuard
-from governor_core.policy.catalog import ToolCatalog
 from governor_core.questions import QuestionCatalog, parse_question_catalog
 from governor_core.registry import AdapterOptions, parse_options
-from governor_example.config import ExampleConfig, LaunchOptions
-from governor_example.gates import NoNotesGate
+from governor_example.catalog import tool_catalog
+from governor_example.config import ExampleConfig
+from governor_example.gates import NoEvidenceGate, QuoteFailureGate
+from governor_example.library import TARGET, TARGET_SCORE_KEY
 from governor_example.memory import ExampleMemoryPolicy
 from governor_example.policy import ExampleEnginePolicy
-from governor_example.progress import DraftScoreSignal
+from governor_example.progress import AnswerScoreSignal
 from governor_example.telemetry import ExampleOutcomeTelemetry
-from governor_example.tools import TARGET, TARGET_SCORE_KEY, build_server
 
 __all__ = ["DOMAIN", "ExamplePack", "load", "tool_catalog"]
 
 DOMAIN = "example"
-_PROMPTS = ("collect", "write")
+_PROMPTS = ("gather", "draft", "review")
 
 OUTPUT_GUARD = OutputGuard()
 """G6 (plan 6.5): every string of the outcome, no artifacts.
 
-The outcome holds counts, scores and flags today (the draft stays in the
-notes server), so nothing in it is screened yet; the guard is declared so
-that a string added to it later is screened without a change here.
+The outcome holds the answer's claims and the URLs the visits fetched, so
+G6 screens them before the run's outputs are kept.
 """
 
 
@@ -61,25 +63,21 @@ def _questions() -> QuestionCatalog:
     return parse_question_catalog(_resource("questions.yaml"), namespace=DOMAIN)
 
 
-@cache
-def tool_catalog() -> ToolCatalog:
-    """Every tool the ``notes`` server serves, with its engine-only marks, and
-    memory-service's tools, which the engine role holds (plan 4.1).
-
-    Read from a server's own listing, so the catalog cannot drift from the
-    tools the server really registers.
-    """
-    return with_memory(build_server(LaunchOptions(topic="catalog")).catalog(TARGET))
-
-
 PHASE_BRIEFS: Final = {
-    "Collect": PhaseBrief(
-        purpose="Read the topic's facts and note the ones the draft needs.",
-        exit_criteria="A note for every fact the draft needs, each naming and quoting its fact.",
+    "Gather": PhaseBrief(
+        purpose="Find the passages in the corpus that answer the question and save them as quotes.",
+        exit_criteria="A saved verbatim quote for every point a complete answer needs.",
     ),
-    "Write": PhaseBrief(
-        purpose="Write a draft from the notes and score it.",
-        exit_criteria="A draft whose score reaches the target; below it, notes are missing facts.",
+    "Draft": PhaseBrief(
+        purpose="Write an answer whose every claim cites saved evidence.",
+        exit_criteria="An answer written, each claim citing evidence that supports it.",
+    ),
+    "Review": PhaseBrief(
+        purpose="Check the answer against the evidence without changing it.",
+        exit_criteria=(
+            "The answer's score reaches the target; under it, evidence is missing "
+            "or claims need revising."
+        ),
     ),
 }
 """What each phase is for and when it is done, for the transition check (plan 5.5)."""
@@ -97,12 +95,15 @@ class ExamplePack:
             tool_catalog=tool_catalog(),
             tool_servers=(TARGET,),
             checkpoint_target=TARGET,
-            # The seeding tool sets it for the new run. The subject (topic
-            # and facts) is not in the ledger: the server holds it from its
-            # launch options, which the fingerprint pins on resume.
+            # Only the library is launched: fetch is a shared third-party
+            # target the deployment joins to each run's endpoint (record 0019).
+            # The seeding tool sets the target for the new run. The subject
+            # (corpus, question and answer key) is not in the ledger: the
+            # server holds it from its launch options, which the fingerprint
+            # pins on resume.
             restore_skip_keys=frozenset({TARGET_SCORE_KEY}),
             prompts={name: _resource(f"prompts/{name}.txt") for name in _PROMPTS},
-            progress_signal=DraftScoreSignal(),
+            progress_signal=AnswerScoreSignal(),
             phase_briefs=PHASE_BRIEFS,
         )
         # Read now, so a broken or re-edited questions file fails at load.
@@ -128,7 +129,7 @@ class ExamplePack:
 
     def phase_gates(self) -> tuple[PhaseGate, ...]:
         # Fresh gates on every call: the worker asks once per visit.
-        return (NoNotesGate(),)
+        return (NoEvidenceGate(), QuoteFailureGate())
 
     def engine_profile(self) -> EngineProfile:
         return self._profile

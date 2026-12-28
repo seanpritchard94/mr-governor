@@ -25,7 +25,7 @@ from governor_core.ports.launcher import ImageRef
 from governor_engine.api import MAX_EXPORT_BYTES
 from governor_engine.settings import EngineSettings
 from governor_engine.wiring import Registries, access_log_receiver, wire
-from governor_example.tools import listing_server
+from governor_example.catalog import listing_server
 from governor_testkit.catalog import approve_kits, write_catalog
 from governor_testkit.stores import FakeCallLog
 
@@ -34,7 +34,7 @@ SUB = "run-1/phase-2"
 PROTOBUF = {"content-type": "application/x-protobuf"}
 
 NOTES = ImageRef(repository="mr-governor/example", digest="sha256:" + "0" * 64)
-NOTES_CATALOG = approve_kits({"notes": (listing_server(), NOTES)}).catalog
+NOTES_CATALOG = approve_kits({"library": (listing_server(), NOTES)}).catalog
 """The example domain's catalog, approved from its server's offline listing."""
 
 

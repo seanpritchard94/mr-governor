@@ -7,13 +7,13 @@ process holds no key: the gateway does.
 
 The run is the example domain on the real path in process: the workflow
 engine, the reference runtime with a scripted model (so no paid chat call
-drives the visits), the real ``notes`` MCP-kit server behind the testkit's
-fake gateway, and the transition check built by the engine's composition
+drives the visits), the real ``library`` MCP-kit server and a stand-in for
+the third-party ``fetch`` behind the testkit's fake gateway, and the transition check built by the engine's composition
 root (``build_transition_check``) from the real ``decisions-api`` and
 ``llm-judge`` adapters. The script makes the domain override a success
-claimed on a half draft into a backtrack with a directive, so the run
-covers both questions: four visits, five Jev calls, and a judge call only
-for an uncertain or refused answer.
+claimed on a half answer into a backtrack with a directive, so the run
+covers both questions: six visits, and a judge call only for an uncertain
+or refused answer.
 
 What it proves: the engine's input text reaches Jev through the gateway,
 every phase span carries the verdict, and the answers come from the
@@ -38,9 +38,12 @@ from contextlib import AbstractAsyncContextManager
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 from mcp.server import Server
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 from governor_core.composition import Resolver
 from governor_core.engine import (
@@ -53,19 +56,23 @@ from governor_core.engine.dispatch import InProcessDispatcher
 from governor_core.events import EventBus
 from governor_core.gates import generic_gates
 from governor_core.hooks import PhaseGate
+from governor_core.policy.pinned import Trust
 from governor_core.ports.launcher import ImageRef, LaunchRequest
 from governor_core.ports.monitor import SpanKind
 from governor_core.ports.runtime import PhaseSpec
 from governor_core.ports.tools import ToolSession
 from governor_core.telemetry import DecisionAttr, PhaseAttr
+from governor_core.types.json import JsonObject
 from governor_engine.settings import TransitionCheckSettings
 from governor_engine.wiring import Registries, build_transition_check
-from governor_example.config import LaunchOptions
+from governor_example.catalog import FETCH_TARGET, listing_server
+from governor_example.config import ResearchOptions
+from governor_example.corpus import Corpus, KeyPoint
+from governor_example.library import TARGET, build_library
 from governor_example.pack import ExamplePack
-from governor_example.tools import TARGET, build_server, listing_server
 from governor_mcp_kit.run_files import RunFiles
 from governor_runtime.runtime import ReferenceRuntime
-from governor_testkit.catalog import approve_kits
+from governor_testkit.catalog import ApprovingCatalog
 from governor_testkit.credentials import FakeCredentialIssuer
 from governor_testkit.engine import GatewayLauncher, GatewaySessions
 from governor_testkit.gateway import FakeGateway
@@ -78,8 +85,24 @@ from governor_testkit.stores import FakeRunStore
 URL = os.environ.get("MRG_TRANSITION_LIVE_URL", "").strip()
 pytestmark = pytest.mark.skipif(not URL, reason="MRG_TRANSITION_LIVE_URL is not set")
 
-FACTS = ("The moon pulls the sea.", "Tides come twice a day.")
-OPTIONS = LaunchOptions(topic="Tides", facts=FACTS)
+RESEARCH = Path(__file__).resolve().parents[4] / "infra/compose/datasets/research"
+BASE = "https://corpus-web:8443"
+CORPUS = Corpus.load(RESEARCH, "harbour-town", BASE)
+MINUTES = f"{BASE}/harbour-town/council-minutes-2019-03.md"
+BUDGET = f"{BASE}/harbour-town/budget-2019.md"
+OPTIONS = ResearchOptions(
+    corpus="harbour-town",
+    question="Why did the town change its water source in 2019, and what did it cost?",
+    key_points=(
+        KeyPoint(id="kp1", phrasings=("fertiliser runoff",), sources=("council-minutes-2019-03",)),
+        KeyPoint(id="kp2", phrasings=("4.2 million",), sources=("budget-2019",)),
+    ),
+)
+CAUSE: JsonObject = {
+    "text": "The aquifer was contaminated by fertiliser runoff.",
+    "evidence_ids": ["e1"],
+}
+PRICE: JsonObject = {"text": "The lake connection cost 4.2 million.", "evidence_ids": ["e2"]}
 IMAGE = ImageRef(repository="mr-governor/example", digest="sha256:" + "e" * 64)
 SECOND = Path(__file__).resolve().parents[4] / "infra" / "decisions"
 SECOND_VENDOR = "gemini-decision-2"
@@ -123,31 +146,62 @@ def _settings(binding: str) -> TransitionCheckSettings:
     )
 
 
+def fetch_stand_in(corpus: Corpus) -> MCPServer:
+    """A stand-in for the MCP project's ``fetch`` server (as the example domain's tests
+    use): the same tool, refusing any host but corpus-web."""
+    server: MCPServer = MCPServer(FETCH_TARGET, log_level="WARNING")
+
+    @server.tool(description="Fetch a URL and return its contents as Markdown.")
+    def fetch(url: str, max_length: int = 5000, start_index: int = 0, raw: bool = False) -> str:
+        if urlsplit(url).hostname != "corpus-web":
+            raise ToolError(f"{url} is not allowed by --allowed-hosts")
+        document = corpus.by_url(url)
+        if document is None:
+            raise ToolError(f"Failed to fetch {url} - status code 404")
+        return f"Contents of {url}:\n{document.text[start_index : start_index + max_length]}"
+
+    return server
+
+
 def _script() -> list[Any]:
     def reason(text: str) -> dict[str, Any]:
         return {"reasoning": text}
 
     return [
-        # Collect notes only the first fact, and says so.
-        call("notes/list_facts"),
-        call("notes/add_note", {"fact": 0, "text": FACTS[0]}),
-        finish("success", arguments=reason("Noted the moon fact; the draft can start.")),
-        # Write drafts from one note and claims success; the domain overrides
-        # it to below_threshold with a directive to add notes.
-        call("notes/write_draft", {"text": FACTS[0]}),
-        call("notes/score_draft"),
-        finish("success", arguments=reason("The draft is written.")),
-        # Collect, re-entered with the directive, notes the missing fact.
-        call("notes/list_facts"),
-        call("notes/add_note", {"fact": 1, "text": FACTS[1]}),
-        finish(
-            "success",
-            arguments=reason("Added the missing tides fact the directive asked for."),
+        # Gather saves only the cause, and says so.
+        call("library/search_corpus", {"query": "water source nitrate"}),
+        call("fetch/fetch", {"url": MINUTES}),
+        call(
+            "library/save_evidence",
+            {
+                "url": MINUTES,
+                "quote": "the aquifer contamination comes mainly from fertiliser runoff",
+            },
         ),
-        # Write drafts both facts and reaches the target.
-        call("notes/write_draft", {"text": " ".join(FACTS)}),
-        call("notes/score_draft"),
-        finish("success", arguments=reason("The draft states both facts; the score is 1.0.")),
+        finish("success", arguments=reason("Saved the cause; the answer can start.")),
+        # Draft answers with the cause alone.
+        call("library/write_answer", {"claims": [CAUSE]}),
+        finish("success", arguments=reason("The answer cites its evidence.")),
+        # Review claims success at half coverage; the domain overrides it to
+        # needs_evidence with a directive to save evidence.
+        call("library/check_answer"),
+        finish("success", arguments=reason("The answer is checked.")),
+        # Gather, re-entered with the directive, saves the missing cost.
+        call("fetch/fetch", {"url": BUDGET}),
+        call(
+            "library/save_evidence",
+            {
+                "url": BUDGET,
+                "quote": "Lake Merrow connection (pipeline, pumping station and treatment works)"
+                " | 4.2 million",
+            },
+        ),
+        finish("success", arguments=reason("Saved the missing cost the directive asked for.")),
+        # Draft answers both points, and Review finds it at the target.
+        call("library/write_answer", {"claims": [CAUSE, PRICE]}),
+        finish("success", arguments=reason("Both claims cite evidence.")),
+        call("library/check_answer"),
+        finish("success", arguments=reason("The answer scores 1.0.")),
     ]
 
 
@@ -159,11 +213,16 @@ def test_every_phase_span_carries_a_live_transition_check(binding: str) -> None:
     store = FakeRunStore()
     issuer = FakeCredentialIssuer()
     gateway = FakeGateway(resolve_domain(pack).policy, issuer=issuer)
+    # The deployment's shared target, on every run's endpoint (record 0019).
+    fetch = fetch_stand_in(CORPUS)
+    gateway.mount(FETCH_TARGET, fetch)
     sessions = GatewaySessions(gateway)
 
     def server(request: LaunchRequest) -> Server[Any]:
-        return build_server(
-            LaunchOptions.model_validate(request.options), files=RunFiles(store, request.run_id)
+        return build_library(
+            ResearchOptions.model_validate(request.options),
+            CORPUS,
+            files=RunFiles(store, request.run_id),
         ).server
 
     def open_session(spec: PhaseSpec) -> AbstractAsyncContextManager[ToolSession]:
@@ -188,9 +247,13 @@ def test_every_phase_span_carries_a_live_transition_check(binding: str) -> None:
         pricing=stub_model_catalog({"model-a": ModelPrice(input=Decimal(1), output=Decimal(2))}),
         monitor=monitor,
         bus=EventBus(),
-        # Approved from the image's offline listing, as mrg catalog approve does.
-        catalog=approve_kits({TARGET: (listing_server(), IMAGE)}),
-        default_models={"standard": "model-a"},
+        # The library approved from its listing, as mrg catalog approve does
+        # from its image, and fetch as a live third-party target.
+        catalog=ApprovingCatalog(
+            {TARGET: (lambda _request: listing_server().server, IMAGE)},
+            live={FETCH_TARGET: (fetch, Trust.THIRD_PARTY)},
+        ),
+        default_models={"fast": "model-a", "standard": "model-a"},
         transition_check=check,
         # G6 (plan 6.5) is not what this test is about: it passes everything.
         output_guard=AllowingGuard(),
@@ -203,10 +266,12 @@ def test_every_phase_span_carries_a_live_transition_check(binding: str) -> None:
     model.assert_exhausted()
     spans = monitor.by_kind(SpanKind.PHASE)
     assert [s.name for s in spans] == [
-        "phase.Collect",
-        "phase.Write",
-        "phase.Collect",
-        "phase.Write",
+        "phase.Gather",
+        "phase.Draft",
+        "phase.Review",
+        "phase.Gather",
+        "phase.Draft",
+        "phase.Review",
     ]
     for span in spans:
         attrs = span.attributes
@@ -226,9 +291,9 @@ def test_every_phase_span_carries_a_live_transition_check(binding: str) -> None:
         )
         assert attrs[PhaseAttr.TRANSITION_CHECK] in ("proceed", "flag")
         assert attrs[PhaseAttr.TRANSITION_CHECK_JUSTIFIED_SOURCE] in ("decisions-api", "llm-judge")
-    # Only the Collect visit re-entered with the directive was asked about it.
+    # Only the Gather visit re-entered with the directive was asked about it.
     asked = [PhaseAttr.TRANSITION_CHECK_DIRECTIVE_OUTCOME in s.attributes for s in spans]
-    assert asked == [False, False, True, False]
+    assert asked == [False, False, False, True, False, False]
     decisions = [s for s in monitor.by_kind(SpanKind.DECISION) if s.name.startswith("decision.")]
     for span in decisions:
         print(span.name, (span.input or {}).get("text") if isinstance(span.input, dict) else "")

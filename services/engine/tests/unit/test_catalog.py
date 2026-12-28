@@ -27,11 +27,11 @@ from governor_engine.api import build_app
 from governor_engine.catalog import FilePinnedCatalog
 from governor_engine.settings import EngineSettings
 from governor_engine.wiring import Registries, wire
-from governor_example.tools import listing_server
+from governor_example.catalog import listing_server
 from governor_testkit.catalog import approve_kits, images_only, write_catalog
 
 NOTES = ImageRef(repository="mr-governor/example", digest="sha256:" + "0" * 64)
-NOTES_CATALOG = approve_kits({"notes": (listing_server(), NOTES)}).catalog
+NOTES_CATALOG = approve_kits({"library": (listing_server(), NOTES)}).catalog
 """The example domain's catalog, approved from its server's offline listing."""
 
 
@@ -67,7 +67,7 @@ def test_a_catalog_for_another_domain_stops_the_engine_at_start(tmp_path: Path) 
     path = write_catalog(tmp_path / "catalog.json", images_only({"notes": NOTES}))
     with pytest.raises(ConfigurationError, match="does not approve"):
         wire(settings(tool_catalog=path), Resolver(), Registries())
-    path = write_catalog(tmp_path / "other.json", NOTES_CATALOG.without(["notes"]))
+    path = write_catalog(tmp_path / "other.json", NOTES_CATALOG.without(["library"]))
     with pytest.raises(ConfigurationError, match="does not approve"):
         wire(settings(tool_catalog=path), Resolver(), Registries())
 
@@ -171,14 +171,14 @@ def test_the_wired_engine_serves_catalog_tools(tmp_path: Path) -> None:
 
 
 def test_a_catalog_with_no_image_for_a_tool_server_stops_the_engine(tmp_path: Path) -> None:
-    notes = NOTES_CATALOG.targets["notes"]
+    library = NOTES_CATALOG.targets["library"]
     live = PinnedTarget.pin(
         {t.name: ToolSpec(name=t.name, description=t.description, input_schema=t.input_schema)
-         for t in notes.tools},
+         for t in library.tools},
         source=TargetSource.LIVE,
         trust=Trust.FIRST_PARTY,
-        approved_at=notes.approved_at,
+        approved_at=library.approved_at,
     )  # fmt: skip
-    path = write_catalog(tmp_path / "catalog.json", PinnedCatalog(targets={"notes": live}))
-    with pytest.raises(UnapprovedImageError, match="notes"):
+    path = write_catalog(tmp_path / "catalog.json", PinnedCatalog(targets={"library": live}))
+    with pytest.raises(UnapprovedImageError, match="library"):
         wire(settings(tool_catalog=path), Resolver(), Registries())

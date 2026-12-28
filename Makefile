@@ -125,15 +125,20 @@ MRG_WIRE ?= anthropic
 WIRE_MODEL_anthropic = claude-haiku-5-5
 WIRE_MODEL_openai = anthropic/claude-haiku-5.5
 MRG_MODEL ?= $(WIRE_MODEL_$(MRG_WIRE))
+# The tiers a domain's lifecycle declares beside standard, on the same model
+# (the engine refuses a tier the lifecycle does not declare): the research
+# domain's Gather and Review run on fast (plan 8.3).
+EXTRA_TIERS_example = , "fast": "$(MRG_MODEL)"
 STACK_ENV = MRG_DOMAIN=$(MRG_DOMAIN) MRG_DOCKER_GID=$(MRG_DOCKER_GID) \
-	MRG_MODEL_ADAPTER=$(MRG_WIRE) MRG_MODEL=$(MRG_MODEL)
+	MRG_MODEL_ADAPTER=$(MRG_WIRE) MRG_MODEL=$(MRG_MODEL) \
+	MRG_EXTRA_TIERS='$(EXTRA_TIERS_$(MRG_DOMAIN))'
 
 stack-build:
 	$(COMPOSE) --profile tools build
 
 stack-catalog:
 	$(UV) run mrg catalog approve --catalog $(STACK_CATALOG) \
-	  --image ds-tools=mr-governor/ds-tools:$(MRG_TAG) --image notes=mr-governor/example:$(MRG_TAG)
+	  --image ds-tools=mr-governor/ds-tools:$(MRG_TAG) --image library=mr-governor/example:$(MRG_TAG)
 	$(UV) run mrg policy compile --check --domain $(MRG_DOMAIN) --catalog $(STACK_CATALOG)
 
 # memory-service is a live target (plans 4.4 and 6.6): approved, first-party,

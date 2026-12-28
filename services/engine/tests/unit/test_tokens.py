@@ -42,7 +42,7 @@ from governor_engine.api import build_app
 from governor_engine.runs import RunManager
 from governor_engine.settings import EngineSettings
 from governor_engine.wiring import Registries, wire
-from governor_example.tools import listing_server
+from governor_example.catalog import listing_server
 from governor_identity_local import LocalCredentialIssuer, RotationPolicy
 from governor_testkit.catalog import approve_kits, write_catalog
 from governor_testkit.credentials import FakeCredentialIssuer
@@ -52,8 +52,8 @@ T0 = datetime(2026, 12, 27, 12, tzinfo=UTC)
 SUB = "run-1/phase-3"
 RESAMPLE = QualifiedTool.parse("ds-tools/resample")
 
-NOTES = ImageRef(repository="mr-governor/example", digest="sha256:" + "0" * 64)
-NOTES_CATALOG = approve_kits({"notes": (listing_server(), NOTES)}).catalog
+LIBRARY = ImageRef(repository="mr-governor/example", digest="sha256:" + "0" * 64)
+LIBRARY_CATALOG = approve_kits({"library": (listing_server(), LIBRARY)}).catalog
 """The example domain's catalog, approved from its server's offline listing."""
 
 
@@ -331,7 +331,7 @@ def test_the_engine_finds_the_local_issuer_and_serves_its_jwks(tmp_path: Path) -
             "domain": {"adapter": "example"},
             "worker_url": "https://worker.invalid",
             "public_url": "https://engine.invalid:8443/",
-            "tool_catalog": write_catalog(tmp_path / "catalog" / "catalog.json", NOTES_CATALOG),
+            "tool_catalog": write_catalog(tmp_path / "catalog" / "catalog.json", LIBRARY_CATALOG),
             "operator_key_file": str(operator_key),
             "credential_issuer": {
                 "adapter": "local",
@@ -385,7 +385,7 @@ def _example_settings(tmp_path: Path, **extra: object) -> EngineSettings:
         {
             "domain": {"adapter": "example"},
             "worker_url": "https://worker.invalid",
-            "tool_catalog": write_catalog(tmp_path / "catalog.json", NOTES_CATALOG),
+            "tool_catalog": write_catalog(tmp_path / "catalog.json", LIBRARY_CATALOG),
             "operator_key_file": str(tmp_path / "operator.key"),
             # G6 (plan 6.5): a domain needs its output guard; never called here.
             "output_guard": {

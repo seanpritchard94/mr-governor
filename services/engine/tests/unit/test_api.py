@@ -34,7 +34,7 @@ from governor_engine.records import AUDIT_ENTRY, AuditRecorder
 from governor_engine.runs import RunManager
 from governor_engine.settings import EngineSettings
 from governor_engine.wiring import Registries, wire
-from governor_example.tools import listing_server
+from governor_example.catalog import listing_server
 from governor_testkit.catalog import approve_kits, write_catalog
 
 NOW = datetime(2026, 12, 27, tzinfo=UTC)
@@ -694,7 +694,7 @@ def test_the_wired_engine_needs_an_operator_key(tmp_path: Path) -> None:
         "domain": {"adapter": "example"},
         "worker_url": "https://worker.invalid",
         "tool_catalog": write_catalog(
-            tmp_path / "catalog.json", approve_kits({"notes": (listing_server(), notes)}).catalog
+            tmp_path / "catalog.json", approve_kits({"library": (listing_server(), notes)}).catalog
         ),
         # G6 (plan 6.5): a domain needs its output guard; never called here.
         "output_guard": {

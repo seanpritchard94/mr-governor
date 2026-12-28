@@ -21,7 +21,7 @@ from governor_engine.decision_tokens import (
 )
 from governor_engine.settings import EngineSettings
 from governor_engine.wiring import Registries, wire
-from governor_example.tools import listing_server
+from governor_example.catalog import listing_server
 from governor_testkit.catalog import approve_kits, write_catalog
 from governor_testkit.credentials import FakeCredentialIssuer
 
@@ -110,7 +110,7 @@ def test_the_wired_engine_writes_a_signed_token_while_it_serves(tmp_path: Path) 
             "worker_url": "https://worker.invalid",
             "tool_catalog": write_catalog(
                 tmp_path / "catalog.json",
-                approve_kits({"notes": (listing_server(), NOTES)}).catalog,
+                approve_kits({"library": (listing_server(), NOTES)}).catalog,
             ),
             "credential_issuer": {
                 "adapter": "local",

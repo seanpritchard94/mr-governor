@@ -1,0 +1,127 @@
+{
+  "_comment": "Source of truth for the research domain's Phoenix evaluators on the 'governor' project. Not loaded by the application. Phoenix ids are deliberately omitted because they differ per server.",
+  "project": "governor",
+  "code_evaluators": [
+    {
+      "name": "answer-score",
+      "description": "The research answer's deterministic score (coverage x precision), as check_answer reported it.",
+      "language": "PYTHON",
+      "source": "code/answer-score.py",
+      "evaluation_target": "SPAN",
+      "filter_condition": "span_kind == 'TOOL' and name == 'check_answer'",
+      "sampling_rate": 1.0,
+      "tracing_enabled": false,
+      "output_configs": [
+        {
+          "name": "answer-score",
+          "type": "CONTINUOUS",
+          "description": "Coverage of the answer key times the share of validly cited claims. Higher is better.",
+          "optimization_direction": "MAXIMIZE",
+          "lower_bound": 0,
+          "upper_bound": 1
+        }
+      ]
+    },
+    {
+      "name": "research-outcome",
+      "description": "Whether a research run finished with an answer at the target score.",
+      "language": "PYTHON",
+      "source": "code/research-outcome.py",
+      "evaluation_target": "SPAN",
+      "filter_condition": "span_kind == 'CHAIN' and name == 'governor.workflow'",
+      "sampling_rate": 1.0,
+      "tracing_enabled": false,
+      "output_configs": [
+        {
+          "name": "research-outcome",
+          "type": "CATEGORICAL",
+          "optimization_direction": "MAXIMIZE",
+          "values": [
+            {
+              "label": "reached_target",
+              "score": 1
+            },
+            {
+              "label": "below_target",
+              "score": 0
+            },
+            {
+              "label": "no_answer",
+              "score": 0
+            },
+            {
+              "label": "no_data"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "llm_judges": [
+    {
+      "name": "answer-faithful",
+      "description": "LLM judge: does each claim of the research answer follow from the quotes it cites.",
+      "prompt": "judges/answer-faithful.prompt.md",
+      "model": {
+        "provider": "ANTHROPIC",
+        "name": "claude-haiku-5-5",
+        "max_tokens": 512,
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "output_tool": {
+        "name": "answer-faithful",
+        "description": "Whether every claim is supported by the quotes it cites.",
+        "tool_choice": "specific_function",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "explanation": {
+              "type": "string",
+              "description": "The weakest claim and why, in one or two sentences (at most 60 words), written before choosing the label."
+            },
+            "label": {
+              "type": "string",
+              "enum": [
+                "faithful",
+                "partly",
+                "unfaithful"
+              ]
+            }
+          },
+          "required": [
+            "explanation",
+            "label"
+          ]
+        }
+      },
+      "evaluation_target": "SPAN",
+      "filter_condition": "span_kind == 'TOOL' and name == 'write_answer'",
+      "sampling_rate": 1.0,
+      "tracing_enabled": true,
+      "output_configs": [
+        {
+          "name": "answer-faithful",
+          "type": "CATEGORICAL",
+          "description": "Whether every claim is supported by the quotes it cites. Higher is better.",
+          "optimization_direction": "MAXIMIZE",
+          "values": [
+            {
+              "label": "faithful",
+              "score": 1
+            },
+            {
+              "label": "partly",
+              "score": 0.5
+            },
+            {
+              "label": "unfaithful",
+              "score": 0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

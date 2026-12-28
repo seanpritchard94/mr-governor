@@ -1,0 +1,29 @@
+# The fetch container's TLS front (decision record 0019). {$VAR} is read from
+# the environment when Caddy loads this file: entrypoint.sh sets
+# MRG_FETCH_KEY for Caddy alone, from the key file.
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+https://:8443 {
+	tls /certs/self/tls.crt /certs/self/tls.key
+
+	# The gateway's backendAuth sends the key as a bearer token.
+	@brokered header Authorization "Bearer {$MRG_FETCH_KEY}"
+	handle @brokered {
+		reverse_proxy 127.0.0.1:3001 {
+			# The server's DNS-rebinding guard accepts only a loopback Host
+			# when it binds loopback, so the gateway's Host (fetch:8443) is
+			# replaced. The key goes no further than this proxy.
+			header_up Host 127.0.0.1:3001
+			header_up -Authorization
+			# Streamable HTTP answers may be event streams.
+			flush_interval -1
+		}
+	}
+	handle {
+		respond "missing or wrong credential" 401
+	}
+}

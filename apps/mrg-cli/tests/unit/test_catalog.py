@@ -14,18 +14,18 @@ from pydantic import SecretStr
 from governor_core.policy.pinned import PinnedCatalog, TargetSource, Trust
 from governor_core.types.tools import ToolSpec
 from governor_engine.api import build_app
-from governor_example.tools import listing_server
+from governor_example.catalog import listing_server
 from governor_mcp_kit.list_tools import listing_of
 from governor_mrg_cli.catalog import ApprovalError, ImageInfo
 from governor_mrg_cli.cli import run
 from governor_mrg_cli.client import EngineClient
 
-NOTES_ID = "sha256:" + "1" * 64
+LIBRARY_ID = "sha256:" + "1" * 64
 NEWER_ID = "sha256:" + "2" * 64
 
 
-def notes_listing(**changed: str) -> str:
-    """The notes image's list-tools output: the real kit listing, optionally edited."""
+def library_listing(**changed: str) -> str:
+    """The library image's list-tools output: the real kit listing, optionally edited."""
     listing = listing_of(listing_server()).model_dump(mode="json")
     for tool in listing["tools"]:
         if tool["name"] in changed:
@@ -102,7 +102,7 @@ def test_live_approval_presents_the_operator_key(
 @pytest.fixture
 def docker() -> FakeDocker:
     fake = FakeDocker()
-    fake.add("mr-governor/example:dev", NOTES_ID, notes_listing())
+    fake.add("mr-governor/example:dev", LIBRARY_ID, library_listing())
     return fake
 
 
@@ -115,17 +115,17 @@ def test_an_image_is_listed_offline_and_pinned_by_its_id(
 ) -> None:
     path = tmp_path / "catalog.json"
     code, out, err = mrg(
-        "catalog", "approve", "--catalog", str(path), "--image", "notes=mr-governor/example:dev",
+        "catalog", "approve", "--catalog", str(path), "--image", "library=mr-governor/example:dev",
         docker=docker,
     )  # fmt: skip
     assert code == 0, err
-    assert docker.ran == [(NOTES_ID, "notes")]
+    assert docker.ran == [(LIBRARY_ID, "library")]
     pinned = read(path)
-    entry = pinned.targets["notes"]
+    entry = pinned.targets["library"]
     assert entry.source is TargetSource.IMAGE and entry.trust is Trust.FIRST_PARTY
-    assert str(pinned.image("notes")) == f"mr-governor/example@{NOTES_ID}"
-    assert "notes/list_facts" in {str(t) for t in pinned.names()}
-    assert "new target notes" in out and "notes/list_facts: added" in out
+    assert str(pinned.image("library")) == f"mr-governor/example@{LIBRARY_ID}"
+    assert "library/list_documents" in {str(t) for t in pinned.names()}
+    assert "new target library" in out and "library/list_documents: added" in out
     # Readable by the services that mount it as their own users, writable only by its owner.
     assert path.stat().st_mode & 0o777 == 0o644
 
@@ -140,7 +140,7 @@ def test_re_approving_an_unchanged_image_changes_nothing(
         "--catalog",
         str(path),
         "--image",
-        "notes=mr-governor/example:dev",
+        "library=mr-governor/example:dev",
     )
     assert mrg(*args, docker=docker)[0] == 0
     before = path.read_bytes()
@@ -160,17 +160,19 @@ def test_a_new_build_reports_what_changed_and_check_writes_nothing(
         "--catalog",
         str(path),
         "--image",
-        "notes=mr-governor/example:dev",
+        "library=mr-governor/example:dev",
     )
     assert mrg(*args, docker=docker)[0] == 0
     before = path.read_bytes()
-    docker.add("mr-governor/example:dev", NEWER_ID, notes_listing(list_facts="List facts."))
+    docker.add(
+        "mr-governor/example:dev", NEWER_ID, library_listing(list_documents="List documents.")
+    )
     code, out, _ = mrg(*args, "--check", docker=docker)
     assert code == 1
-    assert "would change" in out and "notes/list_facts: changed" in out and NEWER_ID in out
+    assert "would change" in out and "library/list_documents: changed" in out and NEWER_ID in out
     assert path.read_bytes() == before
     assert mrg(*args, docker=docker)[0] == 0
-    assert read(path).image("notes").digest == NEWER_ID
+    assert read(path).image("library").digest == NEWER_ID
 
 
 def test_an_image_approval_keeps_the_live_targets(docker: FakeDocker, tmp_path: Path) -> None:
@@ -179,7 +181,7 @@ def test_an_image_approval_keeps_the_live_targets(docker: FakeDocker, tmp_path: 
     assert mrg("catalog", "approve", "--catalog", str(path), "--live")[0] == 0
     live = read(path).targets["search"]
     assert mrg(
-        "catalog", "approve", "--catalog", str(path), "--image", "notes=mr-governor/example:dev",
+        "catalog", "approve", "--catalog", str(path), "--image", "library=mr-governor/example:dev",
         docker=docker,
     )[0] == 0  # fmt: skip
     assert read(path).targets["search"] == live
@@ -212,11 +214,11 @@ def test_a_live_target_no_longer_listed_is_dropped(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "argv",
     [
-        ("--image", "notes"),
+        ("--image", "library"),
         ("--image", "Bad_Target=x"),
         ("--first-party", "memory"),
         (),
-        ("--image", "notes=missing:dev"),
+        ("--image", "library=missing:dev"),
     ],
 )
 def test_bad_approvals_are_refused(
@@ -232,7 +234,7 @@ def test_an_unreadable_listing_is_refused(docker: FakeDocker, tmp_path: Path) ->
     docker.add("mr-governor/example:bad", NEWER_ID, "not json")
     path = tmp_path / "catalog.json"
     code, _, err = mrg(
-        "catalog", "approve", "--catalog", str(path), "--image", "notes=mr-governor/example:bad",
+        "catalog", "approve", "--catalog", str(path), "--image", "library=mr-governor/example:bad",
         docker=docker,
     )  # fmt: skip
     assert code == 2 and "unreadable listing" in err
@@ -241,10 +243,16 @@ def test_an_unreadable_listing_is_refused(docker: FakeDocker, tmp_path: Path) ->
 def test_an_image_id_takes_its_repository_from_its_tag(docker: FakeDocker, tmp_path: Path) -> None:
     path = tmp_path / "catalog.json"
     code, _, err = mrg(
-        "catalog", "approve", "--catalog", str(path), "--image", f"notes={NOTES_ID}", docker=docker
+        "catalog",
+        "approve",
+        "--catalog",
+        str(path),
+        "--image",
+        f"library={LIBRARY_ID}",
+        docker=docker,
     )
     assert code == 0, err
-    assert read(path).image("notes").repository == "mr-governor/example"
+    assert read(path).image("library").repository == "mr-governor/example"
 
 
 def test_policy_compile_checks_the_catalog(docker: FakeDocker, tmp_path: Path) -> None:
@@ -252,18 +260,18 @@ def test_policy_compile_checks_the_catalog(docker: FakeDocker, tmp_path: Path) -
     out_dir = str(tmp_path / "policy")
     compile_ = ("policy", "compile", "--out", out_dir, "--domain", "example")
     assert mrg(
-        "catalog", "approve", "--catalog", str(path), "--image", "notes=mr-governor/example:dev",
+        "catalog", "approve", "--catalog", str(path), "--image", "library=mr-governor/example:dev",
         docker=docker,
     )[0] == 0  # fmt: skip
     code, _, err = mrg(*compile_, "--catalog", str(path))
     assert code == 0, err
-    docker.add("mr-governor/example:old", NEWER_ID, json.dumps({"server": "notes", "tools": []}))
+    docker.add("mr-governor/example:old", NEWER_ID, json.dumps({"server": "library", "tools": []}))
     assert mrg(
-        "catalog", "approve", "--catalog", str(path), "--image", "notes=mr-governor/example:old",
+        "catalog", "approve", "--catalog", str(path), "--image", "library=mr-governor/example:old",
         docker=docker,
     )[0] == 0  # fmt: skip
     code, _, err = mrg(*compile_, "--catalog", str(path))
-    assert code == 1 and "does not approve" in err and "notes/list_facts" in err
+    assert code == 1 and "does not approve" in err and "library/list_documents" in err
     assert mrg(*compile_, "--catalog", str(tmp_path / "missing.json"))[0] == 2
 
 

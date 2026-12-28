@@ -17,6 +17,15 @@
 # a run whose tools differ from it. `docker compose up` on its own needs that
 # file in place.
 #
+# The research domain's third-party target (plan 8.2, decision record 0019):
+# the MCP project's fetch server in its own container, shared by every run
+# and joined to each run's gateway endpoint by the launcher (shared_targets),
+# with its key brokered by the gateway's backendAuth; and corpus-web, the
+# static server it reads the corpora from. fetch is on two internal networks
+# only (the gateway's and corpus-web's), so it has no route out. Like
+# memory-service it is a live target, which `make stack-up` approves once the
+# stack is up (third-party, plan 6.6).
+#
 # MRG_DOMAIN picks the domain pack the engine and worker serve: example (the
 # default) or data-science. One stack serves one domain.
 #
@@ -86,6 +95,7 @@ services:
       - call-log:/call-log
       - outbox:/outbox
       - decision-token:/decision-token
+      - fetch-key:/fetch-key
     environment:
       MRG_GATEWAY_CONTROL_IP: *gateway-control-ip
       MRG_GATEWAY_GUARD_IP: *gateway-guard-ip
@@ -137,6 +147,9 @@ services:
       - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: agentgateway}}
       - {type: volume, source: certs, target: /certs/trust, read_only: true, volume: {subpath: gateway-trust}}
       - *ca-cert
+      # The fetch target's key, which its backendAuth sends (a file reference
+      # in the target's policies, so the engine never holds the value).
+      - {type: volume, source: fetch-key, target: /secrets/fetch, read_only: true}
     # The launcher also attaches it to each run's tool-server network.
     # telemetry: the gateway exports its spans to Phoenix (plan 3.4).
     networks:
@@ -150,6 +163,8 @@ services:
         ipv4_address: *gateway-guard-ip
       # memory-service's upstream network: the gateway binds no listener here.
       memory: {}
+      # fetch's upstream network: the gateway binds no listener here.
+      fetch: {}
     # After the engine: it verifies tokens against the engine's JWKS and
     # exports its access log to the engine, and a gateway that started first
     # would cache an empty key set (review queue, Phase 2.1 item 4).
@@ -310,7 +325,10 @@ services:
       # starts, and every target's approved tools. Read at every run's start.
       GOVERNOR_TOOL_CATALOG: /catalog/catalog.json
       # Prices come from the core's model catalog, the only price list (3.2).
-      GOVERNOR_MODELS: '{"standard": "${MRG_MODEL:-claude-haiku-5-5}"}'
+      # Each tier the domain's lifecycle declares, bound to a model (a tier the
+      # lifecycle does not declare is refused, so `make stack-up` adds the
+      # research domain's fast tier, MRG_EXTRA_TIERS).
+      GOVERNOR_MODELS: '{"standard": "${MRG_MODEL:-claude-haiku-5-5}"${MRG_EXTRA_TIERS:-}}'
       # Every registered target gets the backend TLS settings and the caller's
       # token subject (x-mrg-caller-sub, set from the verified token, so a
       # client cannot forge it), which the tool server's visit fence checks and,
@@ -322,6 +340,8 @@ services:
       # gateway's failureMode: failOpen keeps the endpoint serving when it is
       # down. Its short connect timeout bounds what each fanout (initialize,
       # tools/list) waits for a stopped memory-service; the default is 11 s.
+      # fetch joins it the same way (plan 8.2, record 0019), with the key the
+      # gateway brokers read from a file the engine never holds.
       GOVERNOR_LAUNCHER: >-
         {"adapter": "docker", "options": {
           "network": {"gateway_container": "${MRG_STACK:-mrg}-agentgateway-1"},
@@ -344,7 +364,12 @@ services:
                  "backendTLS": {"root": "/certs/ca/ca.crt", "hostname": "memory-service"},
                  "backendAuth": {"passthrough": {}},
                  "tcp": {"connectTimeout": "1s"},
-                 "http": {"requestTimeout": "10s"}}}]}}}
+                 "http": {"requestTimeout": "10s"}}},
+              {"name": "fetch", "url": "https://fetch:8443/mcp",
+               "policies": {
+                 "backendTLS": {"root": "/certs/ca/ca.crt", "hostname": "fetch"},
+                 "backendAuth": {"key": {"value": {"file": "/secrets/fetch/key"}}},
+                 "tcp": {"connectTimeout": "1s"}}}]}}}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - gateway-admin:/gateway-admin
@@ -380,6 +405,52 @@ services:
         condition: service_healthy
       phoenix:
         condition: service_healthy
+
+  # The MCP project's fetch server, unmodified, behind a TLS proxy that checks
+  # the key the gateway brokers (infra/mcp-fetch). Only the gateway reaches
+  # it, and it reaches only corpus-web: both networks are internal.
+  fetch:
+    build:
+      context: ../mcp-fetch
+    image: mr-governor/mcp-fetch:${MRG_TAG:-dev}
+    environment:
+      # corpus-web's certificate is from the development CA.
+      SSL_CERT_FILE: /certs/ca/ca.crt
+      # --allow-private-ips: Docker's addresses are private; the internal
+      # networks and the host allowlist confine it instead (record 0018).
+      MRG_FETCH_ARGS: --allowed-hosts corpus-web --allow-private-ips --timeout-ms 10000
+    volumes:
+      - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: fetch}}
+      - *ca-cert
+      - {type: volume, source: fetch-key, target: /run/mcp-fetch, read_only: true}
+    networks: [fetch, sources]
+    depends_on:
+      <<: *after-init
+      corpus-web:
+        condition: service_healthy
+
+  # The research domain's "outside world": the corpora over HTTPS, read-only
+  # (infra/corpus-web). It mounts only the datasets volume's research/
+  # directory: documents and manifests, never an answer key.
+  corpus-web:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    user: "10001:10001"
+    environment:
+      XDG_CONFIG_HOME: /tmp/caddy
+      XDG_DATA_HOME: /tmp/caddy
+    volumes:
+      - ../corpus-web/Caddyfile:/etc/caddy/Caddyfile:ro
+      - {type: volume, source: datasets, target: /srv/research, read_only: true, volume: {subpath: research}}
+      - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: corpus-web}}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "--no-check-certificate", "https://127.0.0.1:8443/healthz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      start_interval: 1s
+      retries: 3
+    networks: [sources]
+    depends_on: *after-init
 
   # Learned memory (plan 4.1): recall_memory and remember over MCP, behind the
   # gateway. It verifies each forwarded token against the engine's JWKS, takes
@@ -446,6 +517,12 @@ networks:
   provider:
   # The engine's alone, so Docker can publish its run API on the host.
   engine-edge:
+  # The gateway and fetch, its only caller. Internal: no route out.
+  fetch:
+    internal: true
+  # fetch and corpus-web, the only host it may fetch from. Internal.
+  sources:
+    internal: true
   # guard-service, the gateway (its webhook and MCP hook) and the engine (its
   # provenance registrations and G6). Not the worker, so the worker can
   # neither register provenance nor ask for a verdict (plan 6.1).
@@ -479,6 +556,8 @@ volumes:
   # The admin API's Unix socket (gateway and engine only).
   gateway-admin:
   engine-keys:
+  # The fetch target's brokered key: init, the gateway and fetch only.
+  fetch-key:
   # memory-service's store (memory-fs), its alone.
   memory:
   call-log:
