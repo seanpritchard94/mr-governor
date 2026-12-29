@@ -41,12 +41,16 @@ def run[T](coro: Coroutine[Any, Any, T]) -> T:
     return asyncio.run(coro)
 
 
-def metadata(sub: str | None = SUB, risky: bool | str | None = False) -> struct_pb2.Struct:
+def metadata(
+    sub: str | None = SUB, risky: bool | str | None = False, qualified: str | float | None = None
+) -> struct_pb2.Struct:
     context = struct_pb2.Struct()
     if sub is not None:
         context.update({"sub": sub})
     if risky is not None:
         context.update({"risky": risky})
+    if qualified is not None:
+        context.update({"tool": qualified})
     return context
 
 
@@ -119,6 +123,30 @@ def test_a_risky_call_is_screened_at_g4(
     run(hook.check_request(call_request("drop_table", {"table": "t"}, risky=risky)))
     g4 = [i.content for i in guard.seen if i.point is GuardPoint.TOOL_AUTHORIZATION]
     assert [json.loads(c) for c in g4] == [{"tool": "drop_table", "arguments": {"table": "t"}}]
+
+
+def test_g4_screens_the_qualified_name_the_gateway_sends(
+    guard: Guarded, make_service: Factory
+) -> None:
+    """The compiled ``tool`` metadata (plan 6.7) names the target, as the
+    domain's marks and G4's calibration set do; the params' name has lost it."""
+    hook = make_service(guard).hook
+    request = call_request(
+        "fetch", {"url": "https://a.example"}, risky=True, qualified="fetch/fetch"
+    )
+    run(hook.check_request(request))
+    g4 = [i.content for i in guard.seen if i.point is GuardPoint.TOOL_AUTHORIZATION]
+    assert [json.loads(c)["tool"] for c in g4] == ["fetch/fetch"]
+
+
+@pytest.mark.parametrize("tool", ["", 3.0], ids=["empty", "not-a-string"])
+def test_g4_falls_back_to_the_params_name_without_a_usable_tool_key(
+    guard: Guarded, make_service: Factory, tool: str | float
+) -> None:
+    hook = make_service(guard).hook
+    run(hook.check_request(call_request("fetch", {}, risky=True, qualified=tool)))
+    g4 = [i.content for i in guard.seen if i.point is GuardPoint.TOOL_AUTHORIZATION]
+    assert [json.loads(c)["tool"] for c in g4] == ["fetch"]
 
 
 def test_a_risky_call_the_guard_blocks_is_refused(guard: Guarded, make_service: Factory) -> None:

@@ -32,6 +32,8 @@ dependencies = [
 # grpcio-tools regenerates the ExtMcp message module; a test checks it is current.
 # The typeshed stubs type the grpc and protobuf calls under mypy (strict).
 dev = [
+    # The gateway test configures the hook with the policy compiler's output (plan 6.7).
+    "governor-gateway-agentgateway",
     "governor-testkit",
     "grpcio-tools>=1.76",
     "httpx2>=2.18.2",
@@ -43,6 +45,7 @@ dev = [
 governor-core = { workspace = true }
 governor-decisions-api = { workspace = true }
 governor-decisions-llm-judge = { workspace = true }
+governor-gateway-agentgateway = { workspace = true }
 governor-guard-presidio = { workspace = true }
 governor-guard-rules = { workspace = true }
 governor-llm-anthropic = { workspace = true }

@@ -13,6 +13,12 @@
   ``raw``).
 - ``memory`` is memory-service's, which the engine role holds for priming
   and the outbox (plan 4.1) and Gather for recall (4.4).
+
+``fetch/fetch`` is marked risky (plan 6.7): it is the domain's egress tool,
+so a compromised or injected agent could try to send data out in a URL, and
+every call to it gets G4's decision-model check at the gateway's MCP
+guardrail hook. The library's tools only read and write the run's own
+evidence and answer, so none is risky.
 """
 
 from __future__ import annotations
@@ -27,11 +33,14 @@ from governor_example.corpus import Corpus
 from governor_example.library import TARGET, build_library
 from governor_mcp_kit.server import KitServer
 
-__all__ = ["FETCH", "FETCH_TARGET", "listing_server", "tool_catalog"]
+__all__ = ["FETCH", "FETCH_TARGET", "RISKY_TOOLS", "listing_server", "tool_catalog"]
 
 FETCH_TARGET = "fetch"
 FETCH = QualifiedTool(target=FETCH_TARGET, tool="fetch")
-"""The third-party fetch tool: an egress tool, marked risky once 6.7 builds the mark."""
+"""The third-party fetch tool: an egress tool, so marked risky."""
+
+RISKY_TOOLS = frozenset({FETCH})
+"""Tools whose every call gets G4's decision-model check (plan 6.7)."""
 
 _CATALOG_CORPUS = "catalog"
 
@@ -45,6 +54,7 @@ def listing_server() -> KitServer:
 @cache
 def tool_catalog() -> ToolCatalog:
     """The ``library`` server's listing, with its engine-only marks, plus
-    ``fetch/fetch`` and memory-service's tools."""
+    ``fetch/fetch`` and memory-service's tools, with :data:`RISKY_TOOLS` marked."""
     library = listing_server().catalog(TARGET)
-    return with_memory(ToolCatalog(tools=(*library.tools, CatalogTool(name=FETCH))))
+    catalog = with_memory(ToolCatalog(tools=(*library.tools, CatalogTool(name=FETCH))))
+    return catalog.marked_risky(RISKY_TOOLS)

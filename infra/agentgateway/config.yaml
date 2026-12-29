@@ -240,8 +240,11 @@ mcp:
     # 0018): G2 on every call's arguments, G4 on risky calls, G1 then G2 on
     # every result, and every tools/list answer compared with the pinned
     # catalog (G7). sub comes from the verified token, so a worker cannot
-    # supply it. No domain marks a tool risky yet (plan 6.7 compiles the
-    # list), so risky is false; a missing flag would count as risky.
+    # supply it. risky is false: the domains' marks (plan 6.7, compiled into
+    # policy/<domain>/mcp-guardrails.yaml) are not loaded here, because the
+    # stack has no G4 chain and guard-service would refuse every marked call
+    # (review queue, "Merge steward: 6.7 on 6.4"). A missing flag would count
+    # as risky.
     mcpGuardrails:
       processors:
         - kind: remote

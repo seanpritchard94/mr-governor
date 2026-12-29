@@ -8,6 +8,8 @@ gateway (0.6) enforces it in process. It is plain data with pure queries:
 - The `deny` overlay (a phase token's `deny` claim) can only narrow a role:
   the effective tools are the role's tools minus the overlay.
 - The reserved `catalog` role may list every catalog tool and call none.
+- `risky` tools (the domain's marks, plan 6.7) get a decision-model check on
+  every call at G4. The mark grants nothing and denies nothing by itself.
 - An unknown role holds nothing, as at the gateway, where no rule matches it.
 """
 
@@ -79,12 +81,14 @@ def build_engine_role(
 
 
 class PolicyModel(BaseModel):
-    """Every plain role, plus the catalog the `catalog` role may list."""
+    """Every plain role, the catalog the `catalog` role may list, and the
+    catalog tools marked risky."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     roles: Mapping[str, Role]
     catalog: frozenset[QualifiedTool]
+    risky: frozenset[QualifiedTool] = frozenset()
 
     @model_validator(mode="after")
     def _keys_match(self) -> Self:
@@ -92,6 +96,14 @@ class PolicyModel(BaseModel):
             if key != role.name:
                 msg = f"role {role.name!r} is filed under {key!r}"
                 raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _risky_in_catalog(self) -> Self:
+        unknown = sorted(str(t) for t in self.risky - self.catalog)
+        if unknown:
+            msg = f"risky tools the catalog does not list: {unknown}"
+            raise ValueError(msg)
         return self
 
     def role_names(self) -> frozenset[str]:

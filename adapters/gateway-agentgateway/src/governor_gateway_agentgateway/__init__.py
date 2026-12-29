@@ -13,6 +13,7 @@ from governor_gateway_agentgateway.access_log import (
 )
 from governor_gateway_agentgateway.call_log import AccessLogCallLog, CallLogFileError
 from governor_gateway_agentgateway.compiler import (
+    GUARDRAILS_FILE,
     LLM_POLICIES_FILE,
     POLICIES_FILE,
     AgentgatewayPolicyCompiler,
@@ -33,6 +34,7 @@ __all__ = [
     "AGENTGATEWAY_MODEL_LIMIT",
     "COST_CATALOG_FILE",
     "GATEWAY_PROVIDERS",
+    "GUARDRAILS_FILE",
     "LLM_LISTENERS",
     "LLM_POLICIES_FILE",
     "POLICIES_FILE",

@@ -12,7 +12,7 @@ from governor_core.ports.policy_compiler import CompiledPolicy, PolicyCompiler
 __all__ = ["PolicyCompilerContract", "contract_policy"]
 
 
-def contract_policy(*extra_tools: str) -> PolicyModel:
+def contract_policy(*extra_tools: str, risky: tuple[str, ...] = ()) -> PolicyModel:
     tools = {"contract/echo", "contract/fail", *extra_tools}
     agent = Role(
         name="contract.agent",
@@ -25,7 +25,11 @@ def contract_policy(*extra_tools: str) -> PolicyModel:
         tools=frozenset({QualifiedTool.parse("contract/seed_config")}),
     )
     catalog = agent.tools | engine.tools | {QualifiedTool.parse("contract/secret")}
-    return PolicyModel(roles={r.name: r for r in (agent, engine)}, catalog=frozenset(catalog))
+    return PolicyModel(
+        roles={r.name: r for r in (agent, engine)},
+        catalog=frozenset(catalog),
+        risky=frozenset(QualifiedTool.parse(t) for t in risky),
+    )
 
 
 BUDGETS = {"contract.agent": Budgets(tool_calls=10, turns=20)}
@@ -54,4 +58,10 @@ class PolicyCompilerContract:
     def test_a_changed_role_changes_the_output(self, compiler: PolicyCompiler) -> None:
         before = compiler.compile(contract_policy(), BUDGETS)
         after = compiler.compile(contract_policy("contract/slow"), BUDGETS)
+        assert before != after
+
+    def test_a_changed_risky_mark_changes_the_output(self, compiler: PolicyCompiler) -> None:
+        """A domain's risky marks (plan 6.7) reach the compiled policy."""
+        before = compiler.compile(contract_policy(), BUDGETS)
+        after = compiler.compile(contract_policy(risky=("contract/echo",)), BUDGETS)
         assert before != after

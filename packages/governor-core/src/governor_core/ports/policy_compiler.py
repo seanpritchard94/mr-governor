@@ -2,6 +2,8 @@
 
 Compilation is offline and pure: the input is the resolved policy model and
 each role's budgets, and the output is a set of named configuration files.
+The policy model's ``risky`` tools (plan 6.7) must reach the output too, so
+the gateway can send their calls to G4.
 The policy suite (plan 2.2) runs the output in a real gateway.
 """
 
@@ -45,7 +47,10 @@ class StubPolicyCompiler:
             for name, role in sorted(policy.roles.items())
         }
         limits = {name: budgets[name].model_dump(exclude_none=True) for name in sorted(budgets)}
-        body = json.dumps({"roles": roles, "budgets": limits}, indent=2, sort_keys=True)
+        risky = sorted(str(tool) for tool in policy.risky)
+        body = json.dumps(
+            {"roles": roles, "budgets": limits, "risky": risky}, indent=2, sort_keys=True
+        )
         return CompiledPolicy(files={"policy.json": body})
 
 

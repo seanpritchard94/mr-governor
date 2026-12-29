@@ -134,3 +134,34 @@ def test_catalog_marks_engine_only_tools() -> None:
 def test_catalog_rejects_a_tool_listed_twice() -> None:
     with pytest.raises(ValidationError, match="listed twice"):
         ToolCatalog.of(["a/x"], engine_only=["a/x"])
+
+
+# ----- risky marks (plan 6.7) ---------------------------------------------------------
+
+
+def test_a_catalog_marks_risky_tools_and_keeps_its_other_marks() -> None:
+    catalog = ToolCatalog.of(["t/fetch", "t/read"], engine_only=["t/seed"]).marked_risky(
+        qs("t/fetch", "t/seed")
+    )
+    assert catalog.risky() == qs("t/fetch", "t/seed")
+    assert catalog.engine_only() == qs("t/seed")
+    assert catalog.names() == qs("t/fetch", "t/read", "t/seed")
+    assert ToolCatalog.of(["t/a"], risky=["t/a"]).risky() == qs("t/a")
+
+
+def test_marking_a_tool_the_catalog_does_not_list_fails() -> None:
+    with pytest.raises(ValueError, match="t/gone"):
+        ToolCatalog.of(["t/read"]).marked_risky(qs("t/gone"))
+
+
+def test_a_policy_refuses_a_risky_tool_outside_its_catalog() -> None:
+    with pytest.raises(ValidationError, match="t/gone"):
+        PolicyModel(roles={}, catalog=qs("t/read"), risky=qs("t/gone"))
+
+
+def test_a_risky_mark_grants_and_denies_nothing() -> None:
+    role = Role(name="x.read", kind=RoleKind.AGENT, tools=qs("t/read"))
+    plain = PolicyModel(roles={"x.read": role}, catalog=qs("t/read", "t/fetch"))
+    marked = plain.model_copy(update={"risky": qs("t/read", "t/fetch")})
+    for tool in ("t/read", "t/fetch"):
+        assert marked.allows("x.read", q(tool)) is plain.allows("x.read", q(tool))
