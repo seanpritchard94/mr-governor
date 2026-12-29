@@ -7,6 +7,6 @@ The research domain's third-party MCP target (plan 8.2, decision records [0018](
 - `entrypoint.sh` runs Caddy, with the key from `MRG_FETCH_KEY_FILE` in its environment alone, and the server (`--transport streamable-http` on `127.0.0.1:3001`, `--no-readability-js`, plus the flags in `MRG_FETCH_ARGS`), and stops the container when either exits.
 - `healthcheck.py`: healthy while the server answers on loopback and Caddy accepts connections.
 
-In compose (`infra/compose`) it runs as the service `fetch`, on two internal networks (the gateway's and `corpus-web`'s), with `--allowed-hosts corpus-web --allow-private-ips`, `SSL_CERT_FILE` set to the development CA, and the key from the `fetch-key` volume that only it and the gateway mount. The engine's launcher joins it to every run's endpoint as a shared target.
+In compose (`infra/compose`) it runs as the service `fetch`, on two internal networks (the gateway's and `corpus-web`'s), with `--allowed-hosts corpus-web --allow-private-ips`, `SSL_CERT_FILE` set to the development CA, and the key from the `fetch-key` volume that only it and the gateway mount. The engine's launcher joins it as a shared target to the endpoint of every run whose domain calls it (the research domain's; decision record 0026), and to no other.
 
 To update the server, change `requirements.in`, recompile `requirements.txt`, and rerun the compose tests (`make stack-test`), which call it through the gateway.

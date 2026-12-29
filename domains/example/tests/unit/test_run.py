@@ -5,8 +5,8 @@ with a scripted model, the core's generic gates and the pack's gates; the
 ``library`` server is a real MCP-kit server over the repository's corpus,
 launched per run behind the testkit's fake gateway, which enforces the roles
 the engine compiled. ``fetch`` is a stand-in MCP server mounted as a shared
-target, as the deployment joins the real one to every run's endpoint (record
-0019): it returns the corpus documents' text and refuses other hosts, like
+target, as the deployment joins the real one to each research run's endpoint
+(records 0019 and 0026): it returns the corpus documents' text and refuses other hosts, like
 the real server under ``--allowed-hosts corpus-web``. What this does not
 prove: the containers, the real gateway, the real ``fetch`` server and a
 live model (the compose layer, ``apps/mrg-cli/tests/compose``, and live
@@ -177,6 +177,7 @@ class World:
     bus: EventBus = field(default_factory=EventBus)
     kits: dict[str, KitServer] = field(default_factory=dict)
     specs: list[PhaseSpec] = field(default_factory=list)
+    launches: list[LaunchRequest] = field(default_factory=list)
     gateway: FakeGateway | None = None
     provider: str = "scripted"
 
@@ -185,6 +186,7 @@ class World:
 
     def server(self, request: LaunchRequest) -> Server[Any]:
         assert request.target == TARGET
+        self.launches.append(request)
         kit = build_library(
             ResearchOptions.model_validate(request.options),
             CORPUS,
@@ -221,7 +223,8 @@ class World:
         pack = ExamplePack()
         lifecycle = pack.lifecycle()
         gateway = FakeGateway(resolve_domain(pack).policy, issuer=self.issuer)
-        # The deployment's shared target, on every run's endpoint (record 0019).
+        # The deployment's shared target (record 0019); the fake gateway serves it
+        # to every run, and the launch names it (record 0026).
         gateway.mount(FETCH_TARGET, fetch_stand_in(CORPUS))
         self.gateway = gateway
         sessions = GatewaySessions(gateway)
@@ -343,6 +346,10 @@ def test_a_run_gathers_drafts_reviews_and_reaches_the_target(any_world: World) -
     assert outcome["evidence_count"] == 2
     assert outcome["fetched_sources"] == [BUDGET, MINUTES]
     assert outcome["answer"] == [CAUSE, PRICE]
+    # The launch names fetch and memory, the targets the domain calls but does
+    # not launch, so the launcher joins them to this run's endpoint (record
+    # 0026, leak 2).
+    assert [r.shared_targets for r in any_world.launches] == [frozenset({"fetch", "memory"})]
     assert result.committed[2].score == 1.0
     assert result.denials == ()
     # The answer key never leaves the library: not in the outcome, not in any prompt.

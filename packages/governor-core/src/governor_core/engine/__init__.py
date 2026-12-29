@@ -95,6 +95,7 @@ from governor_core.engine.workflow import (
     ToolSessionFactory,
     WorkflowEngine,
     resolve_domain,
+    shared_targets,
 )
 
 __all__ = [
@@ -174,5 +175,6 @@ __all__ = [
     "plan_start",
     "resolve_domain",
     "resolve_transition",
+    "shared_targets",
     "transition_direction",
 ]

@@ -89,16 +89,18 @@ class NetworkOptions(BaseModel):
 
 
 class SharedTarget(BaseModel):
-    """A long-lived MCP target that joins every run's endpoint (plan 8.2, decision record 0019).
+    """A long-lived MCP target that joins the endpoint of each run that names it (plan 8.2, records 0019 and 0026).
 
     The launcher starts nothing for it: the deployment runs it (the compose
     stack runs memory-service this way, plan 4.4, and the research domain's
-    ``fetch``). When a
-    run's first launched target registers, every shared target is registered
-    on the same endpoint, in the same admin write, and when the run's last
-    launched target is removed, they are removed too. Which roles may call its
-    tools is the domain's compiled policy, as for any target, so a shared
-    target no role names is listed and callable by none.
+    ``fetch``). When a run's launched target registers, every shared target
+    the launch request names (``LaunchRequest.shared_targets``: the targets
+    the run's domain calls, decision record 0026) is registered on the same
+    endpoint, in the same admin write, and when the run's last launched target
+    is removed, they are removed too. A shared target the request does not
+    name never joins, so one deployment can run shared targets for several
+    domains and each domain's runs see only their own. Which roles may call
+    its tools is still the domain's compiled policy, as for any target.
 
     ``policies`` are the target's own agentgateway policies, such as its
     ``backendTLS`` and a ``backendAuth`` that brokers its credential (a file
@@ -137,7 +139,7 @@ class GatewayOptions(BaseModel):
     """A CA bundle for the MCP listener's certificate; the system store otherwise."""
     target_policies: JsonObject = Field(default_factory=dict)
     shared_targets: tuple[SharedTarget, ...] = ()
-    """Targets joined to every run's endpoint (:class:`SharedTarget`)."""
+    """Targets joined to the endpoints of the runs that name them (:class:`SharedTarget`)."""
     ready_timeout_seconds: PositiveFloat = 30.0
 
     @model_validator(mode="after")

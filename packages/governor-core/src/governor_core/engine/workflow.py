@@ -261,6 +261,17 @@ def resolve_domain(domain: DomainPack) -> ResolvedLifecycle:
     )
 
 
+def shared_targets(resolved: ResolvedLifecycle, profile: EngineProfile) -> frozenset[str]:
+    """The targets the domain's roles call that the engine does not launch.
+
+    The deployment runs them (a third-party server, memory-service); each
+    launch names them so the launcher joins only the shared targets this
+    domain uses to the run's endpoint (decision record 0026, leak 2).
+    """
+    named = {tool.target for role in resolved.policy.roles.values() for tool in role.tools}
+    return frozenset(named - set(profile.tool_servers))
+
+
 class _Cancelled(Exception):
     """The run API cancelled the run."""
 
@@ -362,6 +373,7 @@ class WorkflowEngine:
         self._schema = domain.lifecycle()
         self._control_plane = control_plane_tools(self._profile)
         self._resolved: ResolvedLifecycle = resolve_domain(domain)
+        self._shared_targets = shared_targets(self._resolved, self._profile)
         engine_roles = [
             r.name for r in self._resolved.policy.roles.values() if r.kind is RoleKind.ENGINE
         ]
@@ -540,7 +552,7 @@ class WorkflowEngine:
         # G6: a resumed run's earlier clearance does not cover what this run writes.
         await self._outputs.reset(request.run_id)
         models = bind_models(
-            self._schema, {**self._default_models, **request.models}, self._pricing
+            self._schema, request.models, self._pricing, defaults=self._default_models
         )
         # Minted before preflight, which finds the dataset's fingerprint, so it
         # carries no memory scope yet (review queue, Phase 2.1). Minted before
@@ -660,15 +672,21 @@ class WorkflowEngine:
                 run_id,
                 ", ".join(sorted(str(t) for t in unlisted)),
             )
-        # Every listed target, every live one, and the images this domain
-        # launches: an approved image of another domain's server is not
-        # launched here, so its absence is no drift. memory-service fails
-        # open (plan 4.4): while it is down the gateway lists none of its
-        # tools, which is no drift either; whatever it does list is compared.
+        # Every listed target, and every target this domain's runs should
+        # see: the images it launches and the live targets it calls (its
+        # shared targets, decision record 0026). Another domain's image or
+        # live target is not on this run's endpoint, so its absence is no
+        # drift. memory-service fails open (plan 4.4): while it is down the
+        # gateway lists none of its tools, which is no drift either; whatever
+        # it does list is compared.
         listed = {qualified_name(spec.name).target for spec in listing}
         compared = (
             listed
-            | {n for n, t in pinned.targets.items() if t.source is TargetSource.LIVE}
+            | {
+                n
+                for n, t in pinned.targets.items()
+                if t.source is TargetSource.LIVE and n in self._shared_targets
+            }
             | set(self._profile.tool_servers)
         )
         if MEMORY_TARGET not in listed:
@@ -692,7 +710,12 @@ class WorkflowEngine:
         catalog = await self._tokens.catalog_token(run_id=state.request.run_id)
         async with self._sessions.open(endpoint, catalog.token) as session:
             listing = await session.list_tools()
-        drift = pinned.drift(listing, targets=pinned.third_party())
+        # The third-party targets on this run's endpoint: those its domain
+        # launches or calls, and any it lists. Another domain's are not
+        # joined to it, so their absence is no drift (decision record 0026).
+        listed = {qualified_name(spec.name).target for spec in listing}
+        expected = set(self._profile.tool_servers) | self._shared_targets | listed
+        drift = pinned.drift(listing, targets=pinned.third_party() & expected)
         if drift:
             raise CatalogDriftError(drift, after=f"the start of visit {visit}")
 
@@ -721,6 +744,7 @@ class WorkflowEngine:
                         image=catalog.image(target),
                         options=options,
                         probe=await self._tokens.probe(token),
+                        shared_targets=self._shared_targets,
                     )
                 )
             )

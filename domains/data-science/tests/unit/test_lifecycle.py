@@ -12,6 +12,7 @@ import re
 
 import pytest
 
+from governor_core.engine import resolve_domain, shared_targets
 from governor_core.engine.profile import control_plane_tools
 from governor_core.lifecycle import (
     EngineGrants,
@@ -168,6 +169,14 @@ def test_catalog_covers_governors_tool_table(pack: DataSciencePack) -> None:
     assert len(names) == 88
     assert qualify("cancel_jobs") in pack.engine_profile().tool_catalog.engine_only()
     assert qualify("restore_unresampled_split") in pack.engine_profile().tool_catalog.engine_only()
+
+
+def test_a_data_science_run_joins_only_memory(pack: DataSciencePack) -> None:
+    # Leak 2 (decision record 0026): a data-science role names ds-tools, which
+    # the engine launches, and memory (recall_memory, plan 4.4), which the
+    # deployment runs, so its launches ask the launcher to join memory and no
+    # other deployment-run target (the research domain's fetch among them).
+    assert shared_targets(resolve_domain(pack), pack.engine_profile()) == {"memory"}
 
 
 RECALLING_PHASES = ("Cleaning", "FeatureEngineering", "Modeling", "Tuning")

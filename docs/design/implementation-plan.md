@@ -547,6 +547,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 
 **8.4 Leak review** (S)
 - Any change this domain needs in `governor-core` counts as a leak. For each one: fix it properly in the core, record it, and add a test that would have caught it.
+- Two leaks found and fixed (the engine's default tier binding, and the shared targets a launch names), with a test that scans shared code for any domain's vocabulary (decision record 0026).
 
 **Exit:**
 - The second domain runs end to end in compose, and `governor-core` gained no domain-specific code.
