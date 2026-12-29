@@ -1019,7 +1019,7 @@ def test_an_agent_recalls_and_a_memory_outage_mid_run_fails_only_the_memory_call
     second recall fails, but the gateway (failureMode: failOpen) keeps the run
     endpoint serving, so the library still works, the Draft visit's session
     opens without memory, and the run succeeds. Before 4.4 a stopped target
-    made agentgateway answer 500 for the whole endpoint (record 0024).
+    made agentgateway answer 500 for the whole endpoint (record 0042).
     """
     question = _own_question()
     first, second = _run_id("recall-one"), _run_id("recall-two")
@@ -1545,7 +1545,7 @@ def _until_running(run_id: str, timeout: float = 120.0) -> None:
     raise AssertionError(f"run {run_id} was not running after {timeout:g}s")
 
 
-# ----- the shared fetch target (plan 8.2, decision record 0019) -----------------------
+# ----- the shared fetch target (plan 8.2, decision record 0046) -----------------------
 
 CORPUS_URL = "https://corpus-web:8443/harbour-town/budget-2019.md"
 

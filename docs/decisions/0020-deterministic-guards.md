@@ -3,11 +3,11 @@
 - **Status:** accepted (made without a human in the loop; the review queue's "Phase 6.2" section lists each judgment call)
 - **Date:** 2026-12-28
 - **Code:** [`adapters/guard-rules`](../../adapters/guard-rules/README.md), [`services/guard-service`](../../services/guard-service/README.md) (the reference chains, the MCP hook), `infra/compose/compose.yaml`
-- **Builds on:** [0018](0018-guard-service.md) (guard-service and what each agentgateway hook sees), 4.1's `guard-presidio`
+- **Builds on:** [0033](0033-guard-service.md) (guard-service and what each agentgateway hook sees), 4.1's `guard-presidio`
 
 ## Context
 
-Plan 6.2 asks for regex rules, allowlists and size limits, and for 4.1's Presidio guard at G2 and G6. Architecture 7.6 puts deterministic rules first in every chain. Section 9's layout names `guard-presidio`, `guard-promptguard` and `guard-bedrock`, but no package for deterministic rules. Record 0018 found that on the Anthropic wire the request webhook never sees tool results, so G1 for them moved to the MCP hook; G2 stayed on arguments only there.
+Plan 6.2 asks for regex rules, allowlists and size limits, and for 4.1's Presidio guard at G2 and G6. Architecture 7.6 puts deterministic rules first in every chain. Section 9's layout names `guard-presidio`, `guard-promptguard` and `guard-bedrock`, but no package for deterministic rules. Record 0033 found that on the Anthropic wire the request webhook never sees tool results, so G1 for them moved to the MCP hook; G2 stayed on arguments only there.
 
 ## Decision
 
@@ -20,7 +20,7 @@ Plan 6.2 asks for regex rules, allowlists and size limits, and for 4.1's Presidi
 
 ## Consequences
 
-- An enforced Presidio link at the webhook rejects any model request with a name or e-mail address in it (the webhook never masks, record 0018). A data-science dataset with a name column (Titanic's `Name`) would stop every run that shows the model a sample row. 6.4 must measure this before promoting `pii` at G2, and may scope it to the MCP hook, where redaction works in place.
+- An enforced Presidio link at the webhook rejects any model request with a name or e-mail address in it (the webhook never masks, record 0033). A data-science dataset with a name column (Titanic's `Name`) would stop every run that shows the model a sample row. 6.4 must measure this before promoting `pii` at G2, and may scope it to the MCP hook, where redaction works in place.
 - Redacting personal data in tool results in place changes what the model sees of the data. That is G2's purpose, but it can change a run's analysis; the same measurement applies.
 - Presidio holds one lock and takes about 0.5 s per 30,000 characters, so a request with many new large fragments can spend the 2 s request budget and fail closed. The verdict cache makes later turns cheap; 6.4 should measure the first turn of a visit with a large README.
 - Size limits and the rule sets are first guesses, not measured.

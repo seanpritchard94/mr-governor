@@ -1,4 +1,4 @@
-# 0018: The ModelClient Bridge and the OpenAI Chat protocol
+# 0034: The ModelClient Bridge and the OpenAI Chat protocol
 
 As of 2026-12-28. Subphase 3.1.
 

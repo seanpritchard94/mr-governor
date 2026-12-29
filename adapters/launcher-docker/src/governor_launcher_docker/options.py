@@ -89,7 +89,7 @@ class NetworkOptions(BaseModel):
 
 
 class SharedTarget(BaseModel):
-    """A long-lived MCP target that joins the endpoint of each run that names it (plan 8.2, records 0019 and 0026).
+    """A long-lived MCP target that joins the endpoint of each run that names it (plan 8.2, records 0046 and 0026).
 
     The launcher starts nothing for it: the deployment runs it (the compose
     stack runs memory-service this way, plan 4.4, and the research domain's

@@ -1,10 +1,10 @@
-# 0019. The research domain's tool servers: `library`, a shared `fetch` behind a brokered key, and `corpus-web`
+# 0046. The research domain's tool servers: `library`, a shared `fetch` behind a brokered key, and `corpus-web`
 
-**Status:** Accepted (unattended; see the review queue, Phase 8.2) · **Date:** 2026-12-28 · **Subphase:** 8.2 · **Spec:** [research-domain.md](../design/research-domain.md) section 4 · **Follows:** [0018](0018-research-domain-third-party-fetch.md)
+**Status:** Accepted (unattended; see the review queue, Phase 8.2) · **Date:** 2026-12-28 · **Subphase:** 8.2 · **Spec:** [research-domain.md](../design/research-domain.md) section 4 · **Follows:** [0045](0045-research-domain-third-party-fetch.md)
 
 ## Context
 
-Plan 8.2 grows the `example` server into the research domain's own server and adds one third-party MCP server behind the gateway, whose credential the gateway brokers. Record 0018 chose the MCP project's `fetch` server and asked 8.2 to verify two behaviours before relying on them: that `fetch`'s localhost origin check does not refuse the gateway's requests, and that agentgateway's target-level `backendAuth` works on a shared target joined to each run's endpoint. The spec expected Phase 4 to build that shared-target mechanism for memory-service; it has not merged (PR #34 leaves registering memory on each run's endpoint to 2.3, which has not merged either), so 8.2 builds it, generically.
+Plan 8.2 grows the `example` server into the research domain's own server and adds one third-party MCP server behind the gateway, whose credential the gateway brokers. Record 0045 chose the MCP project's `fetch` server and asked 8.2 to verify two behaviours before relying on them: that `fetch`'s localhost origin check does not refuse the gateway's requests, and that agentgateway's target-level `backendAuth` works on a shared target joined to each run's endpoint. The spec expected Phase 4 to build that shared-target mechanism for memory-service; it has not merged (PR #34 leaves registering memory on each run's endpoint to 2.3, which has not merged either), so 8.2 builds it, generically.
 
 ## What was verified (2026-12-28, by probe)
 

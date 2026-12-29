@@ -1,4 +1,4 @@
-# The fetch container's TLS front (decision record 0019). {$VAR} is read from
+# The fetch container's TLS front (decision record 0046). {$VAR} is read from
 # the environment when Caddy loads this file: entrypoint.sh sets
 # MRG_FETCH_KEY for Caddy alone, from the key file.
 {

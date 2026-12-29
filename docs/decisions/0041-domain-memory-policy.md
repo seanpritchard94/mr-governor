@@ -1,10 +1,10 @@
-# 0019: the domain memory policy
+# 0041: the domain memory policy
 
-As of 2026-12-28. Subphase 4.2. Stacked on 4.1 (record 0018, PR #34, unmerged while CI is blocked).
+As of 2026-12-28. Subphase 4.2. Stacked on 4.1 (record 0040, PR #34, unmerged while CI is blocked).
 
 ## Context
 
-Architecture 7.5 gives each domain a `MemoryPolicy` that decides what to distill, how to derive the memory scope and how recalled items render, while "the core owns storage and timing, and the domain owns meaning". Plan 4.2 asks for the data-science policy (scope: the schema hash from 1.3, the content hash on each item, `--dataset-id` as an override) built on GOVERNOR's `designs/cross-run-memory.md`, and a minimal policy for `example`. GOVERNOR never implemented that design (no `compute_dataset_id` or `plan_from_history` exists in its code), so there is no code to port. Record 0018 left the scope claim at `<domain>:<fingerprint>` until 4.2 added a scope to `Proceed`.
+Architecture 7.5 gives each domain a `MemoryPolicy` that decides what to distill, how to derive the memory scope and how recalled items render, while "the core owns storage and timing, and the domain owns meaning". Plan 4.2 asks for the data-science policy (scope: the schema hash from 1.3, the content hash on each item, `--dataset-id` as an override) built on GOVERNOR's `designs/cross-run-memory.md`, and a minimal policy for `example`. GOVERNOR never implemented that design (no `compute_dataset_id` or `plan_from_history` exists in its code), so there is no code to port. Record 0040 left the scope claim at `<domain>:<fingerprint>` until 4.2 added a scope to `Proceed`.
 
 ## Decision
 

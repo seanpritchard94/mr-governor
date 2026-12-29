@@ -1,10 +1,10 @@
-# 0029: memory backfill from GOVERNOR's results
+# 0044: memory backfill from GOVERNOR's results
 
-As of 2026-12-28. Subphase 4.6. Stacked on 4.3 (record 0024, PR #55, which contains 4.1, 4.2, Phase 2 and 5.6), none merged while CI is blocked.
+As of 2026-12-28. Subphase 4.6. Stacked on 4.3 (record 0042, PR #55, which contains 4.1, 4.2, Phase 2 and 5.6), none merged while CI is blocked.
 
 ## Context
 
-Plan 4.6 asks for an `mrg memory import` command, run by the engine, so mr-governor starts with history: it reads GOVERNOR `results/` directories, gets each dataset's scope from the data-science memory policy (4.2) with ds-tools' inspection tools on a launched instance, and sends the distilled facts through the engine's outbox under an engine token for that scope, so each item passes redaction and triage like any other write. Record 0019 put the scope on preflight's `Proceed.memory_scope`, not on a `MemoryPolicy` method; record 0024 gave the outbox and its publisher, and memory-service accepts a write only from `<run_id>/engine` with a key under `<run_id>/`.
+Plan 4.6 asks for an `mrg memory import` command, run by the engine, so mr-governor starts with history: it reads GOVERNOR `results/` directories, gets each dataset's scope from the data-science memory policy (4.2) with ds-tools' inspection tools on a launched instance, and sends the distilled facts through the engine's outbox under an engine token for that scope, so each item passes redaction and triage like any other write. Record 0041 put the scope on preflight's `Proceed.memory_scope`, not on a `MemoryPolicy` method; record 0042 gave the outbox and its publisher, and memory-service accepts a write only from `<run_id>/engine` with a key under `<run_id>/`.
 
 ## Decision
 
@@ -20,7 +20,7 @@ Plan 4.6 asks for an `mrg memory import` command, run by the engine, so mr-gover
 
 ## Consequences
 
-- No change to memory-service, the gateway policy or the outbox: imported items are ordinary engine writes for a run id that never ran, delivered on `/mcp` under the engine role (record 0024), redacted and triaged on write, and recorded in the gateway's access log under `governor-<name>/engine`.
+- No change to memory-service, the gateway policy or the outbox: imported items are ordinary engine writes for a run id that never ran, delivered on `/mcp` under the engine role (record 0042), redacted and triaged on write, and recorded in the gateway's access log under `governor-<name>/engine`.
 - The import's launch writes no run records, but the launcher creates the inspection run id's empty `results/` and `checkpoints/` directories on the run store, as for any launch.
 - Proven on compose (data-science stack, mock model): the Titanic GOVERNOR run is imported (7 facts, scope `data-science:schema.<hash>` from ds-tools on `/datasets/titanic`), a second import stores nothing new, a heart-disease run against the Titanic data halts with `target_not_found` and stores nothing, and a new run on the Titanic data has its EDA phase primed with the imported facts. Not proven: a live model reading them (Phase 6.4), and GOVERNOR's other datasets, whose data is not in the stack's datasets volume.
 - **Follow-up:** native runs do not distill `ds.phase_note` yet (`PhaseOutcome.summary` holds the same text); 6.4 should measure whether the notes recall usefully before a run's own visits write them too.

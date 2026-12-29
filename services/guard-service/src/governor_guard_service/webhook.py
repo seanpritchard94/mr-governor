@@ -12,7 +12,7 @@ The contract is decision record 0002's (agentgateway v1.8.1,
 **This service never masks.** In v1.8.1 a mask rebuilds the provider request
 from the webhook's plain role and text pairs (``set_messages``), which drops
 tool calls, tool results and cache marks, so an enforced redaction rejects
-instead (decision record 0018). The MCP guardrail hook, which sees structured
+instead (decision record 0033). The MCP guardrail hook, which sees structured
 tool arguments and results, does redact.
 
 The visit's ``sub`` comes from the ``x-mrg-sub`` header, which the gateway

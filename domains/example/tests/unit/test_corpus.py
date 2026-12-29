@@ -60,7 +60,7 @@ def test_the_shipped_corpus_loads_with_its_urls(corpus: Corpus) -> None:
 
 
 def test_nothing_beside_the_documents_holds_an_answer_key() -> None:
-    # corpus-web serves this whole directory to every run (decision record 0019).
+    # corpus-web serves this whole directory to every run (decision record 0046).
     for path in RESEARCH.rglob("*"):
         if path.is_file():
             assert "key_points" not in path.read_text(), path

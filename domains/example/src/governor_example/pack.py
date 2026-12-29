@@ -96,7 +96,7 @@ class ExamplePack:
             tool_servers=(TARGET,),
             checkpoint_target=TARGET,
             # Only the library is launched: fetch is a shared third-party
-            # target the deployment joins to each run's endpoint (record 0019).
+            # target the deployment joins to each run's endpoint (record 0046).
             # The seeding tool sets the target for the new run. The subject
             # (corpus, question and answer key) is not in the ledger: the
             # server holds it from its launch options, which the fingerprint

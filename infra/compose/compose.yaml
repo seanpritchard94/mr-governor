@@ -17,7 +17,7 @@
 # a run whose tools differ from it. `docker compose up` on its own needs that
 # file in place.
 #
-# The research domain's third-party target (plan 8.2, decision record 0019):
+# The research domain's third-party target (plan 8.2, decision record 0046):
 # the MCP project's fetch server in its own container, shared by the research
 # runs and joined to each one's gateway endpoint by the launcher (shared_targets,
 # only for runs whose domain calls it, decision record 0026),
@@ -335,12 +335,12 @@ services:
       # with MRG_MCP_REQUIRE_CALLER, requires
       # (plan 2.3, governor_mcp_kit.fence).
       # memory-service joins every run's endpoint as a shared target (plan
-      # 4.4, record 0029), with the caller's verified token passed through to
+      # 4.4, record 0043), with the caller's verified token passed through to
       # it, so agent roles that hold memory/recall_memory can call it; the
       # gateway's failureMode: failOpen keeps the endpoint serving when it is
       # down. Its short connect timeout bounds what each fanout (initialize,
       # tools/list) waits for a stopped memory-service; the default is 11 s.
-      # fetch joins it the same way (plan 8.2, record 0019), with the key the
+      # fetch joins it the same way (plan 8.2, record 0046), with the key the
       # gateway brokers read from a file the engine never holds.
       GOVERNOR_LAUNCHER: >-
         {"adapter": "docker", "options": {
@@ -417,7 +417,7 @@ services:
       # corpus-web's certificate is from the development CA.
       SSL_CERT_FILE: /certs/ca/ca.crt
       # --allow-private-ips: Docker's addresses are private; the internal
-      # networks and the host allowlist confine it instead (record 0018).
+      # networks and the host allowlist confine it instead (record 0045).
       MRG_FETCH_ARGS: --allowed-hosts corpus-web --allow-private-ips --timeout-ms 10000
     volumes:
       - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: fetch}}

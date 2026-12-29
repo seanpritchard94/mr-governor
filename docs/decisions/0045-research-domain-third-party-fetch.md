@@ -1,4 +1,4 @@
-# 0018. The second domain is document research, with the MCP `fetch` server as its third-party target
+# 0045. The second domain is document research, with the MCP `fetch` server as its third-party target
 
 **Status:** Accepted (unattended; see the review queue, Phase 8.1) · **Date:** 2026-12-28 · **Subphase:** 8.1 · **Spec:** [research-domain.md](../design/research-domain.md)
 

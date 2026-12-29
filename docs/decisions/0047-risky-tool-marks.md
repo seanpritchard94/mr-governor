@@ -1,9 +1,9 @@
-# 0025. Risky tool calls (G4): marks in the domain's catalog, compiled into the MCP hook's metadata
+# 0047. Risky tool calls (G4): marks in the domain's catalog, compiled into the MCP hook's metadata
 
 - **Status:** accepted (made without a human in the loop; the review queue's "Phase 6.7" section lists each judgment call)
 - **Date:** 2026-12-28
 - **Code:** `governor_core.policy` (`CatalogTool.risky`, `ToolCatalog.marked_risky`, `PolicyModel.risky`), [`adapters/gateway-agentgateway`](../../adapters/gateway-agentgateway/README.md) (`mcp-guardrails.yaml`), [`services/guard-service`](../../services/guard-service/README.md) (`mcp_hook.py`), the two packs' catalogs (`domains/data-science`, `domains/example`)
-- **Builds on:** [0002](0002-spike-s2-agentgateway-llm.md) (the MCP guardrail hook's contract and finding 6), [0014](0014-policy-compiler.md) (the policy compiler), [0018](0018-guard-service.md) (guard-service and the hook), [0021](0021-classifier-and-judge-guards.md) (the `guard.risky-call` question and G4's decision guard), 8.3's research pack (unmerged, PR #47)
+- **Builds on:** [0002](0002-spike-s2-agentgateway-llm.md) (the MCP guardrail hook's contract and finding 6), [0014](0014-policy-compiler.md) (the policy compiler), [0033](0033-guard-service.md) (guard-service and the hook), [0021](0021-classifier-and-judge-guards.md) (the `guard.risky-call` question and G4's decision guard), 8.3's research pack (unmerged, PR #47)
 
 ## Context
 
@@ -14,7 +14,7 @@ Plan 6.7: each domain pack marks its risky tools, and the MCP guardrail hook sen
 1. **The mark lives in the domain's tool catalog**, beside `engine_only`: `CatalogTool.risky`, set by `ToolCatalog.marked_risky(tools)`, which refuses a tool the catalog does not list, so a misspelt mark fails when the pack loads. The resolved `PolicyModel` carries `risky` (checked to be inside its catalog). A mark adds a check and never grants or denies a tool: the role policy is unchanged.
 2. **The policy compiler writes a second file, `mcp-guardrails.yaml`**: the policy part of the `mcpGuardrails` remote processor, with `methods: {tools/call: full}`, `failureMode: failClosed` and `metadata: {sub: jwt.sub, tool: <target/tool>, risky: (<target/tool>) in [<marked tools>]}`. Deployment (6.4) adds `kind: remote`, `host` and `backendTLS`, as it adds `jwtAuth` beside `mcp-policies.yaml`. `make policy-check` keeps it current.
 3. **The hook sends G4 the qualified name.** The compiled `tool` key carries `target/tool`, and guard-service uses it as the G4 item's `tool`, falling back to the params' bare name when the key is missing or not a string. G4 then screens the name the domain marked and the question was calibrated on. A missing `risky` still counts as risky.
-4. **The marks:** the research domain marks `fetch/fetch` (its egress tool, as [8.1's record](0018-research-domain-third-party-fetch.md) said). Data science marks `ds-tools/create_formula_column` (it evaluates a model-written expression in the tool server, ds-tools' only code-evaluation surface) and `ds-tools/generate_submission` (it writes the run's deliverable under a file name the model picks).
+4. **The marks:** the research domain marks `fetch/fetch` (its egress tool, as [8.1's record](0045-research-domain-third-party-fetch.md) said). Data science marks `ds-tools/create_formula_column` (it evaluates a model-written expression in the tool server, ds-tools' only code-evaluation surface) and `ds-tools/generate_submission` (it writes the run's deliverable under a file name the model picks).
 
 ## What was verified
 

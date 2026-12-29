@@ -213,7 +213,7 @@ def test_every_phase_span_carries_a_live_transition_check(binding: str) -> None:
     store = FakeRunStore()
     issuer = FakeCredentialIssuer()
     gateway = FakeGateway(resolve_domain(pack).policy, issuer=issuer)
-    # The deployment's shared target, on every run's endpoint (record 0019).
+    # The deployment's shared target, on every run's endpoint (record 0046).
     fetch = fetch_stand_in(CORPUS)
     gateway.mount(FETCH_TARGET, fetch)
     sessions = GatewaySessions(gateway)

@@ -1,10 +1,10 @@
-# 0024: engine priming and the memory outbox
+# 0042: engine priming and the memory outbox
 
-As of 2026-12-28. Subphase 4.3. Stacked on 4.1 (record 0018, PR #34), 4.2 (record 0019, PR #42), Phase 2 (PRs #37, #43, #51) and 5.6 (record 0023, PR #52, which contains #39 and #44), none merged while CI is blocked.
+As of 2026-12-28. Subphase 4.3. Stacked on 4.1 (record 0040, PR #34), 4.2 (record 0041, PR #42), Phase 2 (PRs #37, #43, #51) and 5.6 (record 0023, PR #52, which contains #39 and #44), none merged while CI is blocked.
 
 ## Context
 
-Plan 4.3 asks the engine to prime each phase with memory and to deliver distilled facts through a durable outbox, so that a second run recalls the first (Phase 4's exit). Record 0019 gave the domain side: `priming_query`, `render` and `check_rendered` at phase start, `distill_phase` after `on_phase_end`, `distill_run` after `finalize`. Record 0018 gave memory-service, which takes the scope from the forwarded token's `mem_scope` and accepts writes only from the run's engine `sub`. No memory call had gone through the gateway before this subphase.
+Plan 4.3 asks the engine to prime each phase with memory and to deliver distilled facts through a durable outbox, so that a second run recalls the first (Phase 4's exit). Record 0041 gave the domain side: `priming_query`, `render` and `check_rendered` at phase start, `distill_phase` after `on_phase_end`, `distill_run` after `finalize`. Record 0040 gave memory-service, which takes the scope from the forwarded token's `mem_scope` and accepts writes only from the run's engine `sub`. No memory call had gone through the gateway before this subphase.
 
 ## Decision
 
@@ -24,4 +24,4 @@ Plan 4.3 asks the engine to prime each phase with memory and to deliver distille
 - A delivery that happens after the run's audit was written is not in that run's audit file. It is in the gateway's call log under the run's engine `sub`.
 - Proven on compose (example domain, mock model): a second run's Collect and Write prompts carry the first run's outcome, recalled on `/mcp` under the engine's `sub`; with memory-service stopped a run succeeds, its fact waits in the SQLite outbox and is delivered after the service returns.
 - **4.4 (agent recall)** puts `recall_memory` in agent roles, which call on their run's endpoint, so memory must join run endpoints then (with `shared_targets`). It must first settle whether agentgateway can keep an endpoint serving while one target is down.
-- Phase 6.4 should measure which fact kinds recall usefully (record 0019 item 3).
+- Phase 6.4 should measure which fact kinds recall usefully (record 0041 item 3).

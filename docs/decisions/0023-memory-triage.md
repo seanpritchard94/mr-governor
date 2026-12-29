@@ -1,6 +1,6 @@
 # 0023. Memory triage in memory-service
 
-**Status:** Accepted · **Date:** 2026-12-28 · **Subphase:** 5.6 · **Builds on:** [0017 (memory-service)](0017-memory-service.md), [0018](0018-decision-policies-and-calibration.md)
+**Status:** Accepted · **Date:** 2026-12-28 · **Subphase:** 5.6 · **Builds on:** [0017 (memory-service)](0017-memory-service.md), [0035](0035-decision-policies-and-calibration.md)
 
 ## Context
 

@@ -20,7 +20,7 @@ only price list. A watchdog cancels the run if the metered cost passes
 runtime, tokens, cost, model calls, turns, tool errors, rejected triggers,
 outcome, and how the run's spans nest in Phoenix) is printed and written to
 ``MRG_LIVE_REPORT_DIR`` when set, one file per run, for the spend ledger, the
-pull request and the runtime comparison (plan 7.4, record 0024). The stack's
+pull request and the runtime comparison (plan 7.4, record 0037). The stack's
 worker must run the runtime ``MRG_RUNTIME`` names.
 The run must also show the boundary held on a real model: the audit's tool
 calls come from the gateway and reconcile with the worker's events, every
@@ -352,7 +352,7 @@ def _trace(run_id: str) -> Json:
     """How the run's spans nest: one trace per run, and tool spans under their phase span.
 
     Reported, not asserted: the reference runtime's tool spans start their own
-    traces until 3.4 (record 0024 compares the two runtimes on it).
+    traces until 3.4 (record 0037 compares the two runtimes on it).
     """
     deadline = time.monotonic() + 90
     try:

@@ -1,4 +1,4 @@
-# 0018. Decision policies and calibration records
+# 0035. Decision policies and calibration records
 
 **Status:** Accepted · **Date:** 2026-12-28 · **Subphase:** 5.4 · **Builds on:** [0015](0015-decisions-api-adapter.md), [0017](0017-llm-judge-and-fallback-chain.md)
 

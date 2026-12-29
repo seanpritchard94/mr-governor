@@ -18,7 +18,7 @@ to ask for and when.
 - **Memory tokens.** The engine's memory calls (priming at phase start, and
   each outbox delivery) each use a short-lived engine token minted for that
   use, with the engine's ``sub``, the engine role and the memory scope
-  (:meth:`VisitTokens.memory_token`, decision record 0018 item 5).
+  (:meth:`VisitTokens.memory_token`, decision record 0040 item 5).
 - **The catalog token.** The ``catalog`` role, living seconds, held only by
   the engine to list tools (architecture 6.6, 7.2), never sent to a worker.
 - **Probe tokens.** For the launcher's readiness probe (plan 2.3): the run's
@@ -318,7 +318,7 @@ class VisitTokens:
         """A short-lived engine token for one memory use, scoped to ``mem_scope``.
 
         memory-service takes the scope from it and accepts a write only from
-        the run's engine ``sub`` (decision record 0018). It lives minutes, so
+        the run's engine ``sub`` (decision record 0040). It lives minutes, so
         the outbox mints one per delivery batch, also after the run has ended.
         """
         return await self.issuer.mint(

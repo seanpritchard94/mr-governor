@@ -556,7 +556,7 @@ def test_without_probe_tokens_a_token_checking_gateway_never_reports_ready(
     assert world.docker.containers == {}
 
 
-# ----- shared targets (plan 8.2, decision record 0019) ------------------------------
+# ----- shared targets (plan 8.2, decision record 0046) ------------------------------
 
 FETCH_POLICIES: JsonObject = {
     "backendTLS": {"root": "/certs/ca/ca.crt", "hostname": "fetch"},

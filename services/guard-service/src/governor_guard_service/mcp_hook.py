@@ -26,7 +26,7 @@ risky or not, so guard-service is on the path of every tool call.
 content block (text, an embedded resource's text, a link's name and
 description; not the block type, MIME types or base64 bytes) and of the
 structured content. On the Anthropic wire the request webhook never sees
-tool results (decision record 0018), so this is where G1 screens them for
+tool results (decision record 0033), so this is where G1 screens them for
 both wire protocols, once per result, and where G2 (secrets and personal
 data on their way to the model's provider, plan 6.2) does.
 
@@ -255,7 +255,7 @@ class McpHook:
         )
         # G1, then G2 on what G1 left: a result reaches the model inside the
         # next request, whose webhook does not see it on the Anthropic wire
-        # (decision record 0018), so this is G2's only look at it too. In
+        # (decision record 0033), so this is G2's only look at it too. In
         # turn, not together, so G2 screens G1's redaction and the two never
         # rewrite one string in different ways. Each point has a budget of
         # its own, as at the webhook: with one shared budget a slow G1 link

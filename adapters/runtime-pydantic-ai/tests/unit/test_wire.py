@@ -172,7 +172,7 @@ def test_the_model_may_answer_in_text_and_is_reprompted() -> None:
     # Record 0027: with a text output beside the finish tool, Pydantic AI lets
     # the model answer in prose (tool_choice auto, as the reference runtime
     # sends none), so SilenceGate can end a visit on this runtime too. With
-    # the finish tool as the only output it sent tool_choice any (record 0024).
+    # the finish tool as the only output it sent tool_choice any (record 0037).
     turns = mock_turns([say("Let me think."), finish("success")])
     gateway = GatewayStandIn()
     with mock_provider(turns) as (_, url):
