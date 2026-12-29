@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "mr-governor testkit: contract suites for every port, scripted LLM and fake gateway."
 readme = "README.md"
 requires-python = ">=3.14"
+license = "Apache-2.0"
 dependencies = [
     "governor-core",
     # agentgateway's denial shapes, which the fake gateway reproduces (plan 2.2).

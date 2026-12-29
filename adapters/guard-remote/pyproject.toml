@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "mr-governor Guard adapter that asks guard-service over HTTPS: G5 for memory-service, G6 for the engine (plan 6.5)."
 readme = "README.md"
 requires-python = ">=3.14"
+license = "Apache-2.0"
 # Workspace dependencies also need an entry under [tool.uv.sources].
 dependencies = [
     "governor-core",

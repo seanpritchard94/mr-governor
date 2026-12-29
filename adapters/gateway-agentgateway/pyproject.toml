@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "mr-governor's agentgateway adapter: compiles lifecycle roles into the gateway's CEL policy, and knows its denial shapes and its access log."
 readme = "README.md"
 requires-python = ">=3.14"
+license = "Apache-2.0"
 # Workspace dependencies also need an entry under [tool.uv.sources].
 # The MCP kit names the job-status tool that budgets do not count.
 dependencies = [

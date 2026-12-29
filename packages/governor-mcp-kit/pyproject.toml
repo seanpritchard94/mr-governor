@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "mr-governor MCP kit: build domain MCP servers (HTTPS transport, state ledger, jobs, visit fence, schemas)."
 readme = "README.md"
 requires-python = ">=3.14"
+license = "Apache-2.0"
 # Workspace dependencies also need an entry under [tool.uv.sources].
 # The kit imports only governor-core from the workspace (import-linter).
 dependencies = [
