@@ -1,12 +1,12 @@
 # 0027: Ending a visit that cannot finish
 
-**Status:** Accepted (made without a human in the loop; see the review queue, "Fix: finish-rejection runaway") · **Date:** 2026-12-28 · **Follows:** record 0024 (7.4)
+**Status:** Accepted (made without a human in the loop; see the review queue, "Fix: finish-rejection runaway") · **Date:** 2026-12-28 · **Follows:** record 0037 (7.4)
 
 ## Context
 
-Record 0024 found a runaway on the Pydantic AI runtime. A Cleaning visit backtracked to EDA with a directive whose required tools EDA cannot call (`cleaning/replace_values`, `tuning/grid_search`, names that are not even tools). EDA declares only `success`, and both runtimes reject a success that comes before the directive's required tools, so the visit had no way to finish. No core gate counted a rejected finish call. The reference runtime escaped because the model eventually answered in prose and `SilenceGate` ended the visit; Pydantic AI, with the finish tool as its only output, sent `tool_choice: any`, so the model resent the same finish call until Pydantic AI's retry headroom (100) or the watchdog stopped it ($0.31 and $0.20 in two of three runs).
+Record 0037 found a runaway on the Pydantic AI runtime. A Cleaning visit backtracked to EDA with a directive whose required tools EDA cannot call (`cleaning/replace_values`, `tuning/grid_search`, names that are not even tools). EDA declares only `success`, and both runtimes reject a success that comes before the directive's required tools, so the visit had no way to finish. No core gate counted a rejected finish call. The reference runtime escaped because the model eventually answered in prose and `SilenceGate` ended the visit; Pydantic AI, with the finish tool as its only output, sent `tool_choice: any`, so the model resent the same finish call until Pydantic AI's retry headroom (100) or the watchdog stopped it ($0.31 and $0.20 in two of three runs).
 
-The root cause is shared: an impossible directive, and a rejection no gate counts. Record 0024 recommended three changes; this record makes all three. They change how a scenario can run (a visit can now end through a new gate, and a directive can reach its phase cut down), so plan section 2 asks for a record.
+The root cause is shared: an impossible directive, and a rejection no gate counts. Record 0037 recommended three changes; this record makes all three. They change how a scenario can run (a visit can now end through a new gate, and a directive can reach its phase cut down), so plan section 2 asks for a record.
 
 ## Decision
 

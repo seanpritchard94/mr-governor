@@ -727,7 +727,7 @@ def test_a_target_that_is_down_fails_only_its_own_calls(gw: Gateway) -> None:
     """Plan 4.4, settling 4.3's open problem: with memory-service down, a run's
     endpoint still initializes, lists the role's other tools and serves them;
     only the memory call fails. With agentgateway's default (failClosed) the
-    whole endpoint answered HTTP 500 (record 0024)."""
+    whole endpoint answered HTTP 500 (record 0042)."""
     recallers = sorted(
         name
         for name, role in gw.policy.roles.items()
@@ -817,7 +817,7 @@ def test_a_bad_token_gets_401_before_any_mcp_handling(gw: Gateway) -> None:
 def test_the_gateway_allows_60_seconds_of_clock_skew(gw: Gateway) -> None:
     """Measured on v1.8.1: ``exp`` and ``nbf`` are checked with the ``jsonwebtoken``
     crate's default 60 s leeway, which ``jwtAuth`` cannot change. A token is taken
-    until a minute after it expires (decision record 0020). Pinned here so a
+    until a minute after it expires (decision record 0036). Pinned here so a
     gateway upgrade that changes it is noticed."""
     role = next(r for r in gw.policy.roles.values() if r.kind is RoleKind.AGENT and r.tools)
     now = int(time.time())

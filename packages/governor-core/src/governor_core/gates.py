@@ -195,7 +195,7 @@ class RejectedFinishGate(BaseGate):
     inbound directive's required tools, and asks the model again. A model
     that cannot satisfy the rule (a directive naming a tool the phase lacks,
     say) resends the call; under forced tool use it cannot even fall silent
-    for :class:`SilenceGate` to notice (decision record 0024). This gate
+    for :class:`SilenceGate` to notice (decision record 0037). This gate
     reads the runtime's count (:attr:`GateContext.finish_rejections`) before
     the next model call, so the visit ends without paying for another turn.
 

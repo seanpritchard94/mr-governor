@@ -36,7 +36,7 @@
 # plan 6.4), serves the same LLM routes and policies on the gateway's fixed
 # address on the guard network (@GUARD_IP@), for guard-service's classifier:
 # guard-service is not on the control network, so the worker cannot reach
-# its provenance API (record 0018), and the worker is not on the guard
+# its provenance API (record 0033), and the worker is not on the guard
 # network, so it cannot reach this listener.
 #
 # Guardrails (plan 6.4): the LLM models the worker calls send every request
@@ -171,10 +171,10 @@ mcp:
   # never renames tools (decision record 0001).
   prefixMode: always
   # A target that is down drops out of the session instead of failing it
-  # (plan 4.4, record 0029). memory-service joins every run's endpoint beside
+  # (plan 4.4, record 0043). memory-service joins every run's endpoint beside
   # the run's tool server, so agents can call memory/recall_memory; with the
   # default, failClosed, stopping memory-service made agentgateway answer 500
-  # for the whole run endpoint (record 0024). With failOpen a memory outage
+  # for the whole run endpoint (record 0042). With failOpen a memory outage
   # fails only the memory calls, and a session opened during the outage
   # simply lists no memory tool. This is about reaching upstreams, not about
   # authorization: jwtAuth and the compiled mcpAuthorization rules still
@@ -184,11 +184,11 @@ mcp:
   # The shared endpoint, /mcp: the long-lived targets, for the catalog token
   # and the engine's roles only (the compiled run binding). The engine primes
   # and its outbox delivers here, whether or not a run's endpoint still
-  # exists (plan 4.3, record 0024). Agents reach memory-service on their
+  # exists (plan 4.3, record 0042). Agents reach memory-service on their
   # run's endpoint instead, where the launcher adds it as a shared target
   # (compose.yaml, GOVERNOR_LAUNCHER). The caller's token, which jwtAuth has
   # verified, is passed through to memory-service alone, which verifies it
-  # again and takes the memory scope from it (record 0018).
+  # again and takes the memory scope from it (record 0040).
   targets:
   - name: memory
     mcp:
@@ -201,11 +201,11 @@ mcp:
         passthrough: {}
       # As on run endpoints (compose.yaml): a stopped memory-service fails a
       # priming recall or a delivery within a second, not agentgateway's
-      # default 11 s connect timeout (plan 4.4, record 0029). No request
+      # default 11 s connect timeout (plan 4.4, record 0043). No request
       # timeout here: a write (redaction, then triage) may take longer.
       tcp:
         connectTimeout: 1s
-  # The research domain's third-party fetch server (plan 8.2, record 0019),
+  # The research domain's third-party fetch server (plan 8.2, record 0046),
   # here so that `mrg catalog approve --live` lists it with the catalog
   # token (plan 6.6): no role the compiled policy names holds it on /mcp,
   # whose run binding admits only the engine's roles, so nothing calls it
@@ -237,7 +237,7 @@ mcp:
       jwks:
         url: https://engine:8443/.well-known/jwks.json
     # guard-service's MCP guardrail hook (gRPC ExtMcp, plan 6.4; record
-    # 0018): G2 on every call's arguments, G4 on risky calls, G1 then G2 on
+    # 0033): G2 on every call's arguments, G4 on risky calls, G1 then G2 on
     # every result, and every tools/list answer compared with the pinned
     # catalog (G7). sub comes from the verified token, so a worker cannot
     # supply it. risky is false: the domains' marks (plan 6.7, compiled into

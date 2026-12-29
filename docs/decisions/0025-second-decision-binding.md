@@ -1,6 +1,6 @@
 # 0025. The second decision binding: jev-1.14.0, by configuration and records
 
-**Status:** Accepted (made without a human in the loop; the review queue's "Phase 5.7" section lists each judgment call) · **Date:** 2026-12-28 · **Subphase:** 5.7 · **Builds on:** [0004](0004-spike-s4-decision-model.md), [0015](0015-decisions-api-adapter.md), [0018](0018-decision-policies-and-calibration.md), 5.5's transition check (unmerged, PR #48)
+**Status:** Accepted (made without a human in the loop; the review queue's "Phase 5.7" section lists each judgment call) · **Date:** 2026-12-28 · **Subphase:** 5.7 · **Builds on:** [0004](0004-spike-s4-decision-model.md), [0015](0015-decisions-api-adapter.md), [0035](0035-decision-policies-and-calibration.md), 5.5's transition check (unmerged, PR #48)
 
 ## Context
 

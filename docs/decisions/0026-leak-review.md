@@ -1,6 +1,6 @@
 # 0026. Leak review: what the research domain needed outside its own pack
 
-**Status:** Accepted (unattended; see the review queue, Phase 8.4) · **Date:** 2026-12-28 · **Subphase:** 8.4 · **Spec:** [research-domain.md](../design/research-domain.md) section 8 · **Follows:** [0018](0018-research-domain-third-party-fetch.md), [0019](0019-research-tool-servers.md)
+**Status:** Accepted (unattended; see the review queue, Phase 8.4) · **Date:** 2026-12-28 · **Subphase:** 8.4 · **Spec:** [research-domain.md](../design/research-domain.md) section 8 · **Follows:** [0045](0045-research-domain-third-party-fetch.md), [0046](0046-research-tool-servers.md)
 
 ## Context
 

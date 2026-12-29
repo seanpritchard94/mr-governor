@@ -13,7 +13,7 @@ models:
       root: /certs/ca/ca.crt
     # guard-service's webhook (plan 6.4): G1 and G2 on the request, G3 on
     # the answer, with sub from the verified token. It rejects rather than
-    # masks (record 0018), so it never rewrites a streamed answer.
+    # masks (record 0033), so it never rewrites a streamed answer.
     guardrails:
       request:
         - webhook:
@@ -46,7 +46,7 @@ models:
       root: /certs/ca/ca.crt
     # guard-service's webhook (plan 6.4): G1 and G2 on the request, G3 on
     # the answer, with sub from the verified token. It rejects rather than
-    # masks (record 0018), so it never rewrites a streamed answer.
+    # masks (record 0033), so it never rewrites a streamed answer.
     guardrails:
       request:
         - webhook:

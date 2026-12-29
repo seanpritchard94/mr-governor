@@ -11,7 +11,7 @@ files; this reads two of them:
   agent's closing reasoning, in order.
 
 From them it builds the facts a run of this pack would have left, in the same
-kinds and words where the source has the data (record 0019):
+kinds and words where the source has the data (record 0041):
 
 - ``ds.run_outcome``: how the run ended and its best scores;
 - ``ds.best_recipe``: the winning model and the recipe's steps, when the

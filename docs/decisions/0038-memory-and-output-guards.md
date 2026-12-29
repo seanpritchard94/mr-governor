@@ -1,6 +1,6 @@
-# 0028. Memory and output guards (G5 and G6)
+# 0038. Memory and output guards (G5 and G6)
 
-**Status:** Accepted · **Date:** 2026-12-28 · **Subphase:** 6.5 · **Builds on:** [0018 (guard-service)](0018-guard-service.md), [0020](0020-deterministic-guards.md), [0021](0021-classifier-and-judge-guards.md), [0023](0023-memory-triage.md)
+**Status:** Accepted · **Date:** 2026-12-28 · **Subphase:** 6.5 · **Builds on:** [0033 (guard-service)](0033-guard-service.md), [0020](0020-deterministic-guards.md), [0021](0021-classifier-and-judge-guards.md), [0023](0023-memory-triage.md)
 
 ## Context
 

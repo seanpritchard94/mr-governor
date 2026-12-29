@@ -1,6 +1,6 @@
 # infra/mcp-fetch
 
-The research domain's third-party MCP target (plan 8.2, decision records [0018](../../docs/decisions/0018-research-domain-third-party-fetch.md) and [0019](../../docs/decisions/0019-research-tool-servers.md)): the MCP project's reference [`fetch`](https://github.com/modelcontextprotocol/servers/tree/main/src/fetch) server (`mcp-server-fetch`, MIT), unmodified, in a container of ours.
+The research domain's third-party MCP target (plan 8.2, decision records [0045](../../docs/decisions/0045-research-domain-third-party-fetch.md) and [0046](../../docs/decisions/0046-research-tool-servers.md)): the MCP project's reference [`fetch`](https://github.com/modelcontextprotocol/servers/tree/main/src/fetch) server (`mcp-server-fetch`, MIT), unmodified, in a container of ours.
 
 - `requirements.in` pins the server; `requirements.txt` is compiled from it with hashes (`uv pip compile requirements.in --universal --python-version 3.14 --generate-hashes -o requirements.txt`), and the image installs only that, with `--require-hashes`.
 - `Caddyfile`: Caddy (the official image's binary, pinned by digest) on 8443 with the stack's certificate. It answers 401 unless `Authorization` is `Bearer <key>`, the key the gateway's `backendAuth` sends, removes the key, sets `Host: 127.0.0.1:3001` (the server's DNS-rebinding guard accepts only a loopback host) and proxies to the server.

@@ -14,7 +14,7 @@ its guardrails on:
   metadata (plan 6.7).
 
 What it shows: which text of a request the webhook actually receives on each
-wire (decision record 0018), that a reject stops the call before the
+wire (decision record 0033), that a reject stops the call before the
 provider, that the ``sub`` header comes from the gateway's expression, and
 that the hook's refusals and in-place redactions reach the client and the
 target. What it does not: the compose stack's wiring (from 6.4 its compose

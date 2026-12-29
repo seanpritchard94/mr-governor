@@ -47,7 +47,7 @@
 #    (MRG_OPERATOR_KEY_FILE). Remove the operator-key volume to rotate it.
 # 12. prepares the engine's memory-outbox volume (plan 4.3) the same way as
 #    the call log: facts waiting for memory-service survive an engine restart;
-# 13. makes the fetch target's brokered key (plan 8.2, decision record 0019)
+# 13. makes the fetch target's brokered key (plan 8.2, decision record 0046)
 #    in its own volume, once (it persists, as the fetch container's proxy
 #    reads it only when it starts): readable by the fetch container's
 #    proxy (10001) and the gateway's group (65532), which sends it as the

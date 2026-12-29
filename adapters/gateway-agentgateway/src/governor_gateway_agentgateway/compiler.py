@@ -46,7 +46,7 @@ part of ``llm.policies`` (decision record 0024):
 
 :data:`GUARDRAILS_FILE` is the policy part of the MCP listener's
 ``mcpGuardrails`` remote processor (plan 6.7, decision records 0002 and
-0025): the methods it sees, ``failClosed``, and the ``metadata`` the gateway
+0047): the methods it sees, ``failClosed``, and the ``metadata`` the gateway
 evaluates for each call and sends guard-service: ``sub`` (``jwt.sub``),
 ``tool`` (the qualified name, which G4 screens and its calibration set uses)
 and ``risky``, true exactly for the tools the domain marks. Deployment (6.4)
@@ -138,11 +138,11 @@ GUARDRAILS_HEADER = """\
 #
 # The policy part of agentgateway v1.8.1's `mcpGuardrails` remote processor,
 # compiled from the domain's risky-tool marks (plan 6.7, decision record
-# 0025). Deployment adds `kind: remote`, `host` and `policies.backendTLS`.
+# 0047). Deployment adds `kind: remote`, `host` and `policies.backendTLS`.
 """
 
 GUARDED_METHODS = {"tools/call": "full"}
-"""The hook sees every call's request and result (G2, G4, G1; record 0018)."""
+"""The hook sees every call's request and result (G2, G4, G1; record 0033)."""
 
 
 class PolicyCompileError(ValueError):

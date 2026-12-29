@@ -11,7 +11,7 @@ a run and no fact is lost while the outbox's volume survives.
 
 - **One queue, one retry loop.** memory-service writes synchronously and
   answers an error when its store is down; the outbox is the only place a
-  write waits (record 0018). An idempotency key is stored once, so a
+  write waits (record 0040). An idempotency key is stored once, so a
   repeated ``add`` changes nothing, and a delivered key is never sent
   again, whatever memory-service answered (a triage drop, ``stored: false``,
   is delivered: plan 5.6).

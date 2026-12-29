@@ -332,7 +332,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
   - a direct connection to ds-tools.
 - The testkit's fake gateway runs the cases it models (roles, `deny`, engine-only tools), which shows that it agrees with the real gateway on them. Token checks, run binding and network isolation are covered only by the policy suite and the real gateway.
 - A live smoke test (one run on a real model) runs on demand and nightly from here on.
-- Built (record 0020): token checks, the agreement and the refresh cases in the policy suite (the engine's run API in process, fed by the gateway's real access-log export); the deployed-stack cases in `apps/mrg-cli/tests/compose/test_security.py`; `make live-smoke` with `infra/compose/live.override.yaml`. Measured: agentgateway v1.8.1 takes a token for 60 s past its `exp`.
+- Built (record 0036): token checks, the agreement and the refresh cases in the policy suite (the engine's run API in process, fed by the gateway's real access-log export); the deployed-stack cases in `apps/mrg-cli/tests/compose/test_security.py`; `make live-smoke` with `infra/compose/live.override.yaml`. Measured: agentgateway v1.8.1 takes a token for 60 s past its `exp`.
 
 **Exit:**
 - An out-of-role tool call returns 403 at the gateway, and the worker contains no authorization code.
@@ -344,7 +344,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 
 **Goal:** models switch through configuration, and every model call shows up in Phoenix under its phase.
 
-**3.1 Bridge** (M; built as decision record 0018 describes)
+**3.1 Bridge** (M; built as decision record 0034 describes)
 - `ModelClient` × `WireProtocol` (`AnthropicMessages`, `OpenAIChat`) × `Endpoint`.
 - An `llm-openai` adapter. Run the contract suite against both protocols.
 
@@ -397,7 +397,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 
 **4.4 Agent recall** (S)
 - Add `memory/recall_memory` to the DS roles that should have it, and add prompt guidance on when to call it. Then recompile the policy.
-- memory-service joins each run's endpoint as a shared target, with the gateway set to fail open on a target that is down, so a memory outage fails only the memory call (decision record 0029).
+- memory-service joins each run's endpoint as a shared target, with the gateway set to fail open on a target that is down, so a memory outage fails only the memory call (decision record 0043).
 
 **4.5 Mem0** (M)
 - A `memory-mem0` adapter that passes the `MemoryStore` contract suite, and an `infra/mem0` project.
@@ -405,7 +405,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 
 **4.6 Backfill** (S, optional)
 - An `mrg memory import` command, run by the engine, so mr-governor starts with history. It reads GOVERNOR `results/` directories, and for each dataset gets the scope from the DS `MemoryPolicy` (4.2), using ds-tools' inspection tools on a launched instance. It then sends the distilled facts through the engine's outbox under an engine token for that scope, so every item passes redaction and triage like any other write.
-- Built (record 0029): the scope comes from the domain's preflight on the launched instance, so imported facts land where a new run on that data recalls; each source's facts are filed under `governor-<run>` with keys `<run_id>/import/<n>`, so an import repeated stores nothing new.
+- Built (record 0044): the scope comes from the domain's preflight on the launched instance, so imported facts land where a new run on that data recalls; each source's facts are filed under `governor-<run>` with keys `<run_id>/import/<n>`, so an import repeated stores nothing new.
 
 **4.7 Zep/Graphiti** (M, can come after Phase 8)
 - A `memory-zep` adapter and an `infra/zep` project, to prove that the port fits a graph store.
@@ -481,7 +481,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 **6.5 Memory and output guards** (S, needs Phase 4)
 - G5's classifier runs in guard-service. memory-service calls it on every write, after its own Presidio redaction from 4.1.
 - G6 runs as each domain's output guard in the engine, before reports and artifacts are written.
-- Built (record 0028): guard-service's `POST /v1/screen` for `g5` and `g6`, the `guard-remote` adapter both callers select, `DomainPack.output_guard()` for both in-tree domains, withheld originals kept under `records/withheld/`, and the stack's G5 and G6 chains in shadow mode. The decision-model link at G5 waits for 3.3's route to the LLM listener.
+- Built (record 0038): guard-service's `POST /v1/screen` for `g5` and `g6`, the `guard-remote` adapter both callers select, `DomainPack.output_guard()` for both in-tree domains, withheld originals kept under `records/withheld/`, and the stack's G5 and G6 chains in shadow mode. The decision-model link at G5 waits for 3.3's route to the LLM listener.
 
 **6.6 Pinned tool catalog (G7)** (M, needs only Phase 2)
 - `mrg catalog approve` lists each per-run image offline, by running the image with a list-tools entrypoint that the MCP kit gains here, and records the image's digest. It asks the engine to list every other target through the gateway with the catalog token (2.1). It writes the snapshot of tool names, descriptions and schemas with hashes and digests, and it is the only writer.
@@ -492,7 +492,7 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 
 **6.7 Risky tool calls (G4)** (S)
 - Each domain pack marks its risky tools. The MCP guardrail hook sends calls to them to the guard service for a decision-model check.
-- Built (2026-12-28, decision record 0025): the mark is in each pack's tool catalog, and the policy compiler writes it into the hook's metadata (`mcp-guardrails.yaml`), with the qualified tool name G4 screens.
+- Built (2026-12-28, decision record 0047): the mark is in each pack's tool catalog, and the policy compiler writes it into the hook's metadata (`mcp-guardrails.yaml`), with the qualified tool name G4 screens.
 
 **6.8 Bedrock Guardrails** (S, optional)
 - For teams that want a managed service, add Bedrock Guardrails as an extra link. It can be the `guard-bedrock` adapter or the gateway's native integration.
@@ -535,12 +535,12 @@ S1 and S2 ran on agentgateway v1.8.1. CEL expresses the role policy. Their decis
 
 **8.1 Domain spec** (S)
 - Choose and specify the domain (the architecture suggests document research): phases, roles, tools and a fitness measure.
-- Specified in [research-domain.md](research-domain.md) (document research, with the MCP `fetch` server as the third-party target, decision record 0018).
+- Specified in [research-domain.md](research-domain.md) (document research, with the MCP `fetch` server as the third-party target, decision record 0045).
 
 **8.2 Tool servers** (M)
 - Grow the `example` MCP server into the domain's own server.
 - Add one third-party MCP server behind the gateway. The gateway brokers its credentials, and its tools join the pinned catalog.
-- Built as the `library` server in the example image, the MCP `fetch` server behind a Caddy proxy that checks the key the gateway's `backendAuth` sends, `corpus-web`, and shared targets in the Docker launcher (decision record 0019).
+- Built as the `library` server in the example image, the MCP `fetch` server behind a Caddy proxy that checks the key the gateway's `backendAuth` sends, `corpus-web`, and shared targets in the Docker launcher (decision record 0046).
 
 **8.3 Domain pack** (M)
 - Lifecycle, roles, prompts, gates, engine policy, progress signal, memory policy, output guard and Phoenix evals.

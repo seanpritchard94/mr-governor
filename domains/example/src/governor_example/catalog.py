@@ -5,7 +5,7 @@
   tools the server really registers.
 - ``fetch`` is the MCP project's reference ``fetch`` server, unmodified,
   shared by every run and joined to each run's gateway endpoint by the
-  deployment (``gateway.shared_targets``, decision record 0019). It is
+  deployment (``gateway.shared_targets``, decision record 0046). It is
   third-party: the gateway brokers its credential, and the domain never
   launches it, so it is in the catalog but not in the profile's
   ``tool_servers``. Its one tool's name and the arguments the prompts name

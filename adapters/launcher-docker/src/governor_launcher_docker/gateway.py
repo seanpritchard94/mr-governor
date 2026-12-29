@@ -19,13 +19,13 @@ engine's key yet) is not ready, and polling goes on. Without probe tokens
 
 The own-token probe also lists tools in its session and needs one of the
 launched target's (``<target>_...``). The gateway fails open on a target it
-cannot reach (``failureMode: failOpen``, plan 4.4, decision record 0029), so
+cannot reach (``failureMode: failOpen``, plan 4.4, decision record 0043), so
 with a shared target on the endpoint ``initialize`` answers 200 even while
 the launched target is not yet routable; only its tools in the listing show
 it is.
 
 Shared targets (:class:`~governor_launcher_docker.options.SharedTarget`,
-decision record 0019) join a run's endpoint in the same admin write as the
+decision record 0046) join a run's endpoint in the same admin write as the
 run's launched target, so the reload that makes the endpoint routable loads
 them too, and they leave it when the run's last launched target is
 deregistered. Only those the launch request names join (the targets the

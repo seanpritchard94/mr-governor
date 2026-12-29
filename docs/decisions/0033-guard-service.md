@@ -1,4 +1,4 @@
-# 0018. guard-service: chains, provenance, and what each agentgateway hook sees
+# 0033. guard-service: chains, provenance, and what each agentgateway hook sees
 
 - **Status:** accepted (made without a human in the loop; the review queue's "Phase 6.1" section lists each judgment call)
 - **Date:** 2026-12-28

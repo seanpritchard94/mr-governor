@@ -1,4 +1,4 @@
-# corpus-web (plan 8.2, decision record 0019): the research domain's "outside
+# corpus-web (plan 8.2, decision record 0046): the research domain's "outside
 # world", a static file server for the corpora over HTTPS. Compose mounts
 # only the datasets volume's research/ directory at /srv/research, read-only:
 # the documents and their manifests, never a key point or a launch option,

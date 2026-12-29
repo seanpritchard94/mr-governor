@@ -1,6 +1,6 @@
 # 0032. A second vendor's decision model: Gemini Decision 2 through OpenRouter
 
-**Status:** Accepted (made without a human in the loop; the review queue's "Phase 5.7 (second vendor)" section lists each judgment call) · **Date:** 2026-12-28 · **Subphase:** 5.7 · **Builds on:** [0004](0004-spike-s4-decision-model.md), [0015](0015-decisions-api-adapter.md), [0018](0018-decision-policies-and-calibration.md), [0024](0024-llm-listener.md) (3.3, unmerged), [0025](0025-second-decision-binding.md) (unmerged)
+**Status:** Accepted (made without a human in the loop; the review queue's "Phase 5.7 (second vendor)" section lists each judgment call) · **Date:** 2026-12-28 · **Subphase:** 5.7 · **Builds on:** [0004](0004-spike-s4-decision-model.md), [0015](0015-decisions-api-adapter.md), [0035](0035-decision-policies-and-calibration.md), [0024](0024-llm-listener.md) (3.3, unmerged), [0025](0025-second-decision-binding.md) (unmerged)
 
 ## Context
 

@@ -1,4 +1,4 @@
-# 0020: The security suite and the live smoke test
+# 0036: The security suite and the live smoke test
 
 **Status:** Accepted (made without a human in the loop; see the review queue, Phase 2.6) · **Date:** 2026-12-28 · **Subphase:** 2.6
 

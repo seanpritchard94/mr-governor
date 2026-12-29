@@ -1,4 +1,4 @@
-# 0024: The reference runtime and the Pydantic AI runtime, compared
+# 0037: The reference runtime and the Pydantic AI runtime, compared
 
 **Status:** Accepted (made without a human in the loop; see the review queue, Phase 7.4) · **Date:** 2026-12-28 · **Subphase:** 7.4 · **Evidence as of:** 2026-12-28
 
@@ -8,7 +8,7 @@ Plan 7.4 asks for a few live scenarios on both shipped runtimes, compared on cos
 
 ## What was run
 
-Every run went through the compose stack and the real agentgateway v1.8.1, with the provider key in the gateway's container only (`make live-up`, record 0020), on `claude-haiku-5-5`, switched between runtimes with `MRG_RUNTIME` (record 0016, 7.3). Cost is the gateway's own access-log usage priced by the core's catalog; on every completed run it equalled the gateway's `agw.ai.usage.cost.total` and the engine's inline metering to the micro-dollar. In all, $0.84 of live spend (the ledger's 7.4 line).
+Every run went through the compose stack and the real agentgateway v1.8.1, with the provider key in the gateway's container only (`make live-up`, record 0036), on `claude-haiku-5-5`, switched between runtimes with `MRG_RUNTIME` (record 0016, 7.3). Cost is the gateway's own access-log usage priced by the core's catalog; on every completed run it equalled the gateway's `agw.ai.usage.cost.total` and the engine's inline metering to the micro-dollar. In all, $0.84 of live spend (the ledger's 7.4 line).
 
 - **Parity:** the 19 in-process and over-HTTP parity tests (all 17 scenarios, the restart pair, three over HTTP) on both runtimes, and the runtime loop contract (16 tests each).
 - **Example domain:** 6 runs on the reference runtime and 3 on Pydantic AI (topic "Tides", three facts).

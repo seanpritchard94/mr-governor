@@ -2,7 +2,7 @@
 #
 # The policy part of agentgateway v1.8.1's `mcpGuardrails` remote processor,
 # compiled from the domain's risky-tool marks (plan 6.7, decision record
-# 0025). Deployment adds `kind: remote`, `host` and `policies.backendTLS`.
+# 0047). Deployment adds `kind: remote`, `host` and `policies.backendTLS`.
 methods:
   tools/call: full
 metadata:

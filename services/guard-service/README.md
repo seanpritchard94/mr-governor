@@ -1,6 +1,6 @@
 # governor-guard-service
 
-The guard chains, outside the worker (architecture 7.6, plan 6.1; [decision record 0018](../../docs/decisions/0018-guard-service.md)). The worker is not a security boundary, so every guard point that screens model traffic runs here, called by agentgateway, and fails closed.
+The guard chains, outside the worker (architecture 7.6, plan 6.1; [decision record 0033](../../docs/decisions/0033-guard-service.md)). The worker is not a security boundary, so every guard point that screens model traffic runs here, called by agentgateway, and fails closed.
 
 ## What it serves
 
@@ -13,7 +13,7 @@ The guard chains, outside the worker (architecture 7.6, plan 6.1; [decision reco
 | HTTPS `POST /v1/screen` | memory-service (G5) and the engine's output guard (G6), through [`guard-remote`](../../adapters/guard-remote/README.md) | up to 64 items at `g5` or `g6` for one `sub`; one acted verdict per item (`allow`, `redact` with the content, or `block`); 422 for a bad body or another point, 503 on any failure (plan 6.5) |
 | HTTPS `GET /healthz` | the container's health probe | |
 
-Both listeners serve the certificate in `GOVERNOR_TLS`. In the compose stack only the gateway, the engine and memory-service share its network (`guard`, internal), so the worker can neither register provenance nor ask for a verdict. The provenance and screening APIs are authenticated by that network alone; memory-service is trusted with both (record 0028).
+Both listeners serve the certificate in `GOVERNOR_TLS`. In the compose stack only the gateway, the engine and memory-service share its network (`guard`, internal), so the worker can neither register provenance nor ask for a verdict. The provenance and screening APIs are authenticated by that network alone; memory-service is trusted with both (record 0038).
 
 ## How a request is screened
 
@@ -27,7 +27,7 @@ Both listeners serve the certificate in `GOVERNOR_TLS`. In the compose stack onl
 ## What it answers
 
 - Webhook: pass, or reject with HTTP 403 and `blocked by guard-service (<point>)` (the guard's reason goes in `reason`, which the gateway logs). **An enforced redaction rejects**: in agentgateway v1.8.1 a mask rebuilds the provider request from plain role and text pairs and drops tool calls, tool results and cache marks. Any failure rejects with 503, and so does a body this service cannot read (no messages or choices, or a request with no text at all), so a payload shape that drifts from v1.8.1's never passes as "nothing to screen".
-- MCP hook: pass; the params or result with each redacted string replaced in place; or an `AuthorizationError` with the reason, which the client gets as a JSON-RPC error. A `tools/call` with no `risky` metadata counts as risky. G4's item names the tool by the `tool` metadata (`target/tool`), falling back to the params' bare name. The policy compiler emits both keys from the domain's risky marks (`mcp-guardrails.yaml`, plan 6.7, record 0025). Any failure refuses.
+- MCP hook: pass; the params or result with each redacted string replaced in place; or an `AuthorizationError` with the reason, which the client gets as a JSON-RPC error. A `tools/call` with no `risky` metadata counts as risky. G4's item names the tool by the `tool` metadata (`target/tool`), falling back to the params' bare name. The policy compiler emits both keys from the domain's risky marks (`mcp-guardrails.yaml`, plan 6.7, record 0047). Any failure refuses.
 
 ## Configuration
 
@@ -69,12 +69,12 @@ The guard adapters installed in the image: `size-limit` and `regex` ([`guard-rul
 | G1 | `size` (200,000 characters, enforce), `injection-markers` (regex, enforce); in the live stack `injection` (Jev, shadow) | block an oversized item, chat template tokens, `[INST]` and "ignore previous instructions" |
 | G2 | `size` (200,000, enforce), `secrets` (regex, enforce), `pii` (Presidio, 2 s timeout, shadow) | redact keys: in place in tool arguments and results (MCP hook), as a 403 on a model request (the webhook never masks) |
 | G3 | `size` (100,000, shadow), `secrets` (regex, shadow) | reject a model answer that holds a key (403) |
-| G4 | none in the stack yet (the classifier guard needs a decision model the mock cannot serve, record 0021), and the stack's gateway sends `risky: "false"` until it has one | a risky call (`fetch/fetch`; `ds-tools/create_formula_column` and `generate_submission`, record 0025) is refused |
+| G4 | none in the stack yet (the classifier guard needs a decision model the mock cannot serve, record 0021), and the stack's gateway sends `risky: "false"` until it has one | a risky call (`fetch/fetch`; `ds-tools/create_formula_column` and `generate_submission`, record 0047) is refused |
 | G5 | `size` (16,000, shadow), `injection-markers` (regex, shadow), `secrets` (regex, shadow) | refuse a memory write that carries an injection, redact a key (memory-service has already run Presidio) |
 | G6 | `size` (200,000, shadow), `secrets` (regex, shadow), `pii` (Presidio, 2 s, shadow) | redact keys and personal data in a run's report and screened artifacts |
 | G7 | the pinned catalog (`GOVERNOR_TOOL_CATALOG`) | refuse a `tools/list` the worker is shown that adds, changes or repeats a tool |
 
-`shadow.override.yaml` (in `infra/compose`) runs the same links with none enforcing, for the next measurement. G5 (memory writes, from memory-service) and G6 (final outputs, from the engine) have callers from 6.5 ([decision record 0028](../../docs/decisions/0028-memory-and-output-guards.md)), every link in shadow mode. The classifier guard on `guard.injection@v1` is G5's next link once memory-service has a decision route. `tests/unit/test_reference_chains.py` wires the stack's own setting with the real adapters, checks the overrides agree with it, and shows what each point catches once its links enforce.
+`shadow.override.yaml` (in `infra/compose`) runs the same links with none enforcing, for the next measurement. G5 (memory writes, from memory-service) and G6 (final outputs, from the engine) have callers from 6.5 ([decision record 0038](../../docs/decisions/0038-memory-and-output-guards.md)), every link in shadow mode. The classifier guard on `guard.injection@v1` is G5's next link once memory-service has a decision route. `tests/unit/test_reference_chains.py` wires the stack's own setting with the real adapters, checks the overrides agree with it, and shows what each point catches once its links enforce.
 
 ### Verdicts in Phoenix
 

@@ -28,7 +28,7 @@ Results come from the engine's `GET /runs/{run_id}/files/{records|artifacts}`, r
 
 ## Importing GOVERNOR's runs
 
-`mrg memory import` (plan 4.6, decision record 0029) gives mr-governor GOVERNOR's history. Each argument is one finished run's `results/<run>/` directory, all on the same data; `--launch` names that data in the stack's datasets volume:
+`mrg memory import` (plan 4.6, decision record 0044) gives mr-governor GOVERNOR's history. Each argument is one finished run's `results/<run>/` directory, all on the same data; `--launch` names that data in the stack's datasets volume:
 
 ```sh
 uv run mrg memory import ~/git/GOVERNOR/results/2026-04-19-13-07-46-Titanic-Dataset \

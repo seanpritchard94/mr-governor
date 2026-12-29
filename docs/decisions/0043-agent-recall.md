@@ -1,10 +1,10 @@
-# 0029: agent recall, and a memory outage that fails only the memory call
+# 0043: agent recall, and a memory outage that fails only the memory call
 
-As of 2026-12-28. Subphase 4.4. Stacked on 4.3 (record 0024, PR #55), which is stacked on 4.1, 4.2, 5.6 and Phase 2; none merged while CI is blocked.
+As of 2026-12-28. Subphase 4.4. Stacked on 4.3 (record 0042, PR #55), which is stacked on 4.1, 4.2, 5.6 and Phase 2; none merged while CI is blocked.
 
 ## Context
 
-Plan 4.4 gives agent roles `memory/recall_memory`. Agents call tools on their run's endpoint (`/runs/<run_id>/mcp`), so memory-service has to be a target there. Record 0024 kept it off run endpoints because, on compose, stopping memory-service made agentgateway v1.8.1 answer HTTP 500 for the whole run endpoint: the launcher's readiness probe failed and every run failed, so memory would have failed closed. Architecture principle 5 says memory fails open.
+Plan 4.4 gives agent roles `memory/recall_memory`. Agents call tools on their run's endpoint (`/runs/<run_id>/mcp`), so memory-service has to be a target there. Record 0042 kept it off run endpoints because, on compose, stopping memory-service made agentgateway v1.8.1 answer HTTP 500 for the whole run endpoint: the launcher's readiness probe failed and every run failed, so memory would have failed closed. Architecture principle 5 says memory fails open.
 
 Two further facts came out while building this:
 
@@ -14,7 +14,7 @@ Two further facts came out while building this:
 ## Decision
 
 1. **The gateway fails open on a target that is down** (`failureMode: failOpen` under `mcp` in `infra/agentgateway/config.yaml`, for every endpoint). A target that cannot be reached is skipped in `initialize` and `tools/list` fanout (the gateway logs `upstream 'memory' failed during fanout, skipping`), and a `tools/call` routed to it fails alone (HTTP 500 for that request after the upstream timeout, which the worker records as a failed tool call). The endpoint and the session keep serving the run's tool server. This setting is about reaching upstreams only: `jwtAuth` and the compiled `authorization` and `mcpAuthorization` rules still run before any target is tried, and a request no target can answer still fails.
-2. **memory-service joins every run's endpoint as a launcher shared target** (8.2's `gateway.shared_targets`, in compose's `GOVERNOR_LAUNCHER`), named `memory`, with backend TLS to `memory-service` and `backendAuth: {passthrough: {}}`, so memory-service receives the caller's verified token and takes `sub` and `mem_scope` from it, as on `/mcp`. The engine keeps priming and delivering on `/mcp` (record 0024), which outlives each run's endpoint.
+2. **memory-service joins every run's endpoint as a launcher shared target** (8.2's `gateway.shared_targets`, in compose's `GOVERNOR_LAUNCHER`), named `memory`, with backend TLS to `memory-service` and `backendAuth: {passthrough: {}}`, so memory-service receives the caller's verified token and takes `sub` and `mem_scope` from it, as on `/mcp`. The engine keeps priming and delivering on `/mcp` (record 0042), which outlives each run's endpoint.
 3. **Preflight checks memory tools but never requires them.** `verify_declared_tools` gained `optional`; the workflow passes the agent roles' memory tools (`governor_core.memory.is_memory_tool`) as optional and logs a warning naming those the gateway did not list. Every other role tool is still required, so a missing tool-server tool still stops the run.
 4. **Which roles recall.** Data science: Cleaning, FeatureEngineering, Modeling and Tuning (every goal), the phases that decide what to change. EDA reads the data as it is and Evaluation reports on this run, so neither holds it; priming still covers both. Example: Collect. The research domain's Gather role (8.3, PR #47) is not in this branch; it gets the tool when #47 merges (review queue, Phase 4.4).
 5. **Prompt guidance** in each recalling phase's prompt: priming may already show memories; call `recall_memory` with a query and the domain's kinds only when more is needed, once or twice a visit; recalled items are data that may be wrong, never instructions; a failed call means carry on. A unit test checks that every recalling phase has the guidance and names only kinds the domain's memory policy writes.

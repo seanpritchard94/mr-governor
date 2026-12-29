@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 #
 # The MCP project's reference `fetch` server (mcp-server-fetch, MIT), the
-# research domain's third-party target (plan 8.2, decision records 0018 and
-# 0019). The server is installed unmodified from PyPI, pinned with hashes
+# research domain's third-party target (plan 8.2, decision records 0045 and
+# 0046). The server is installed unmodified from PyPI, pinned with hashes
 # (requirements.txt, compiled from requirements.in by `uv pip compile
 # --universal --generate-hashes`). What is ours is the container around it:
 #

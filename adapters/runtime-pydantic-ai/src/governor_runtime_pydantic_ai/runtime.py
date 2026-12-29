@@ -26,7 +26,7 @@ One visit is one ``Agent.run``. The pieces:
   :data:`REPROMPT`, as the reference runtime does. With text allowed,
   Pydantic AI sends ``tool_choice: auto`` rather than forcing a tool call,
   so the model may fall silent and ``SilenceGate`` can end the visit
-  (record 0027; record 0024 found the forced tool use).
+  (record 0027; record 0037 found the forced tool use).
 - **Gates.** :class:`_GateCapability` asks ``before_model`` and
   ``after_model`` from Pydantic AI's model-request hooks, and ``before_tool``
   for the finish tool from its output-validation hook (never ``after_tool``,

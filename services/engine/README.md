@@ -54,7 +54,7 @@ endpoint; `GOVERNOR_TOKEN_TTL_SECONDS` (300) is a phase token's lifetime and
 `GOVERNOR_GATEWAY_MCP_URL` the gateway's shared MCP endpoint (`/mcp`), where
 the engine primes each phase from memory-service and delivers memories.
 `GOVERNOR_OUTBOX_PATH` names the SQLite file of the memory outbox (plan 4.3,
-decision record 0024, engine priming): distilled facts wait there until a
+decision record 0042, engine priming): distilled facts wait there until a
 background publisher has delivered them, with backoff; without it the engine
 primes but writes no memories, and a file that cannot be opened stops the
 engine at start-up.
@@ -117,7 +117,7 @@ run in process (paid, about five calls; skipped unless
 ## The output guard (G6)
 
 Before a run's `summary.json` is written, the engine screens what it will
-hand back (plan 6.5, [decision record 0028](../../docs/decisions/0028-memory-and-output-guards.md)),
+hand back (plan 6.5, [decision record 0038](../../docs/decisions/0038-memory-and-output-guards.md)),
 through `GOVERNOR_OUTPUT_GUARD` (guard-service's `g6` chain, through
 `guard-remote`). The domain declares what is screened (`DomainPack.output_guard()`):
 
