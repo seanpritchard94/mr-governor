@@ -48,7 +48,10 @@ jobs:
       group: compose-${{ github.ref }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # The three suites took 44 minutes once 8.4 joined 4.4 and 8.3 (the
+    # example and the research runs, and two data-science runs); 45 cut the
+    # last one off. Raise it again only with a reason in the review queue.
+    timeout-minutes: 60
     steps:
       # The stack's images (guard-service with Presidio's language model,
       # memory-service, ds-tools and the rest) outgrew the runner's free disk
