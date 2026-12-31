@@ -10,7 +10,7 @@
 #    servers run as;
 # 3. copies the datasets directory, and the parity suite's datasets under
 #    parity/, into the datasets volume, which the launcher mounts read-only
-#    into each run's ds-tools container;
+#    into each run's tool-server containers;
 # 4. writes agentgateway's configuration into its volume, in place (never by
 #    rename, decision record 0001), with a fresh session key, so the gateway
 #    never writes a generated one into it, the address its listeners bind

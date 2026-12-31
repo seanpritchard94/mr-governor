@@ -14,9 +14,12 @@ internally. Reject them.
 from __future__ import annotations
 
 import asyncio
+import time
+from typing import Any
 
 import pandas as pd
 import pytest
+import sklearn.model_selection
 
 from governor_ds_tools.schemas import OptunaSearchParams
 from governor_ds_tools.tools.classification import optuna_search
@@ -196,20 +199,29 @@ class TestWallClockTimeout:
         )
         assert p.timeout_seconds is None
 
-    def test_timeout_zero_stops_search_immediately(self) -> None:
+    def test_timeout_zero_stops_search_immediately(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Passing a tiny timeout proves the budget is being honored end-
         to-end: the study should stop, the message should call out the
         timeout, and the trial count should be below the requested n."""
+        # Make every trial take 0.6s, so the 1s budget stops the study
+        # after two trials however fast the machine is. Without this the
+        # test depended on the runner: a fast one finished all 50 trials
+        # on 30 rows inside the second.
+        real_cv_score = sklearn.model_selection.cross_val_score
+
+        def slow_cv_score(*args: Any, **kwargs: Any) -> Any:  # Any: sklearn's own signature
+            time.sleep(0.6)
+            return real_cv_score(*args, **kwargs)
+
+        monkeypatch.setattr(sklearn.model_selection, "cross_val_score", slow_cv_score)
         ledger = _make_ledger_with_small_dataset()
         params = OptunaSearchParams(
             dataset="dataset",
             target_col="y",
             model_type="lightgbm",
             n_trials=50,
-            # Even on a 30-row dataset 50 trials is way more work than
-            # the runtime budget allows. Optuna's wall-clock timer is
-            # not strict-cut between trials, so this stops after the
-            # first trial finishes, but always well below 50.
+            # Optuna's wall-clock timer is checked between trials, so the
+            # study stops once a finished trial passes the budget.
             timeout_seconds=1,
         )
         result = asyncio.run(optuna_search(ledger, params))

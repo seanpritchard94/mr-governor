@@ -20,7 +20,7 @@ flowchart TB
   ADP --> CORE
   DOM --> KIT --> CORE
   DOM --> CORE
-  RT --> CORE
+  RT --> KIT & CORE
 ```
 
 Four ideas explain most of the layout:

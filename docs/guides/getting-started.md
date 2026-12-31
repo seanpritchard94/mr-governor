@@ -127,7 +127,7 @@ Always do this after a live run, because the gateway's container holds your key 
 
 ### First, decide whether you need a new domain
 
-If your problem is a tabular machine-learning task, you may not need one: put your CSV in `infra/compose/datasets/<name>/` and run the data-science domain on it, as in step 5. `--param target_col=<column>` is the only parameter you must give: preflight infers the goal and picks a metric unless you pass `--param goal=...` or `--param metric=...` (the full set is `RunConfig` in `domains/data-science/src/governor_data_science/pack/runconfig.py`).
+If your problem is a tabular machine-learning task, you may not need one: put your CSV in `infra/compose/datasets/<name>/` and run the data-science domain on it, as in step 5. `--param target_col=<column>` is the only parameter you must give: preflight infers the goal and picks a metric unless you pass `--param goal=...` or `--param metric=...` (the full set is `DsRunParameters` in `domains/data-science/src/governor_data_science/pack/config.py`).
 
 Otherwise, a new domain is a new **domain pack**. The core needs no changes for it. That is the point of the design, and a test checks that the core stays free of domain names.
 
