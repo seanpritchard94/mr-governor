@@ -270,8 +270,12 @@ def _check_memory_triage(meter: Meter) -> None:
         meter.read()
     assert meter.triage, "memory-service made no triage call through the gateway"
     assert _models_of(meter.triage) == {DECISION_MODEL}
-    assert {c.get("listener") for c in meter.triage} <= {"memory-decisions", None}
-    print("LIVE TRIAGE", json.dumps({"calls": len(meter.triage)}))  # noqa: T201
+    # The subject is the proof of the route (only memory-service holds its
+    # token); the listener, where the log names one, must agree.
+    listeners = {c.get("listener") for c in meter.triage}
+    assert listeners <= {"memory-decisions", None}, listeners
+    seen = sorted(str(name) for name in listeners)
+    print("LIVE TRIAGE", json.dumps({"calls": len(meter.triage), "listeners": seen}))  # noqa: T201
 
 
 def _check_guard_classifier(meter: Meter) -> None:

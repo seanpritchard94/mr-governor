@@ -54,7 +54,7 @@ Telemetry: under the core's `Monitoring` decorator with `SpanKind.DECISION`, the
 
 ## Extension points
 
-- **Another Decisions API vendor** needs no code: add its model to a model catalog, a route in the gateway's LLM routes (which both listeners serve), and calibration records ([`infra/decisions`](../../infra/decisions/README.md) does this for `jev-1.14.0` and `gemini-decision-2`). A vendor with narrow question keys also needs [`decisions-keys`](../decisions-keys/) around this adapter.
+- **Another Decisions API vendor** needs no code: add its model to a model catalog, a route in the gateway's LLM routes (which all three LLM-route listeners serve), and calibration records ([`infra/decisions`](../../infra/decisions/README.md) does this for `jev-1.14.0` and `gemini-decision-2`). A vendor with narrow question keys also needs [`decisions-keys`](../decisions-keys/) around this adapter.
 - **A vendor with a different wire format** gets a sibling adapter: a class with `async decide(input, questions) -> tuple[Answer, ...]`, published under `governor.decisions`, that maps the vendor's failures to `DecisionRequestError` or `DecisionUnavailableError` and passes `governor_testkit.contracts.decisions.DecisionClientContract`. The helpers `distribution_over` and `in_question_order` in `governor_core.ports.decisions` do the answer matching this adapter does.
 
 ## Tests

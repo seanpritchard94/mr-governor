@@ -2,8 +2,9 @@
 
 The rendered file is what init writes into the gateway's volume, so each
 check here is on what the gateway enforces: a token the engine signed on the
-MCP listener, the domain's compiled policy beside it, both listeners bound to
-the control address only (plan 2.5), the access log streamed to the engine,
+MCP listener, the domain's compiled policy beside it, the MCP and LLM
+listeners bound to the control address only (plan 2.5) and each decision
+listener to the address of the one network it serves, the access log streamed to the engine,
 no provider cookie passed to the worker, and the LLM listener's upstream:
 the mock provider, or Anthropic for the live smoke test (plan 2.6).
 """
@@ -120,7 +121,7 @@ GUARD_HOOK = {
 
 
 @pytest.mark.parametrize("domain", DOMAINS)
-def test_every_listener_binds_to_the_control_address_only(domain: str) -> None:
+def test_each_listener_binds_to_its_own_fixed_address_only(domain: str) -> None:
     """The MCP and LLM listeners on the control address; the decisions listener (plan
     6.4) on the guard address alone and the memory-decisions listener (plan 5.6) on
     the memory address alone, both serving the same LLM routes and policies and
