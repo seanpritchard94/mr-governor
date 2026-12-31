@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, NonNegativeFloat, PositiveInt
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    HttpUrl,
+    NonNegativeFloat,
+    PositiveInt,
+    field_validator,
+)
 
 from governor_core.config import AdapterSelection, GovernorSettings
 from governor_core.engine import (
@@ -10,7 +18,7 @@ from governor_core.engine import (
     DIRECTIVE_QUESTION,
     JUSTIFIED_QUESTION,
 )
-from governor_engine.decision_tokens import DecisionTokenSettings
+from governor_engine.decision_tokens import DecisionTokenSettings, check_distinct_callers
 
 __all__ = [
     "DecisionSourceSettings",
@@ -143,12 +151,29 @@ class EngineSettings(GovernorSettings):
     artifacts as the domain's output guard says, in the stack guard-service's G6 chain
     (``guard-service``, over HTTPS). Required when ``domain`` is set: the engine refuses
     to start without it (a guard port has no off mode)."""
-    decision_tokens: DecisionTokenSettings | None = None
-    """A decision caller's token file (guard-service's, plan 6.4), kept current.
+    decision_tokens: tuple[DecisionTokenSettings, ...] = ()
+    """The decision callers' token files, each kept current (plan 6.4): guard-service's
+    classifier, and memory-service's triage (plan 5.6).
 
-    Unset, the engine mints no decision caller's token, and a caller that
-    needs one gets HTTP 401 from the gateway (fails closed).
+    A single object is read as a list of one. Each caller and each path may
+    appear once. Empty, the engine mints no decision caller's token, and a
+    ``decisions-api`` client that reads a ``token_file`` finds none and raises
+    ``DecisionRequestError`` (fails closed).
     """
+
+    @field_validator("decision_tokens", mode="before")
+    @classmethod
+    def _one_or_many(cls, value: object) -> object:
+        return [value] if isinstance(value, dict | DecisionTokenSettings) else value
+
+    @field_validator("decision_tokens")
+    @classmethod
+    def _distinct_callers(
+        cls, value: tuple[DecisionTokenSettings, ...]
+    ) -> tuple[DecisionTokenSettings, ...]:
+        check_distinct_callers(value)
+        return value
+
     max_iterations: PositiveInt = DEFAULT_MAX_ITERATIONS
     token_ttl_seconds: PositiveInt = 300
     engine_token_ttl_seconds: PositiveInt = 12 * 3600

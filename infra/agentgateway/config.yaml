@@ -37,7 +37,11 @@
 # address on the guard network (@GUARD_IP@), for guard-service's classifier:
 # guard-service is not on the control network, so the worker cannot reach
 # its provenance API (record 0033), and the worker is not on the guard
-# network, so it cannot reach this listener.
+# network, so it cannot reach this listener. A fourth, memory-decisions
+# (6443, plan 5.6), serves them again on the gateway's fixed address on the
+# memory network (@MEMORY_IP@), for memory-service's triage: memory-service
+# is on neither the control nor the guard network, and only the engine, the
+# gateway and memory-service are on the memory network.
 #
 # Guardrails (plan 6.4): the LLM models the worker calls send every request
 # and answer to guard-service's webhook (models/<upstream>.yaml), and the MCP
@@ -48,7 +52,7 @@
 #
 # The init service renders this file into the gateway's config volume on
 # every `up`, in place (render-config.sh): it fills in that address
-# (@CONTROL_IP@), a fresh config.session.key, so the gateway never writes a
+# (@CONTROL_IP@, and @GUARD_IP@ and @MEMORY_IP@ for the decision listeners), a fresh config.session.key, so the gateway never writes a
 # generated key into it (review queue, spikes S1 and S2, item 9), and the
 # stack's domain's compiled policy at the @MCP_POLICIES@ line. The file stays
 # writable: every run registration is an admin API write to it, and nothing
@@ -86,6 +90,12 @@ gateways:
   decisions:
     port: 5443
     bindAddress: "@GUARD_IP@"
+    tls:
+      cert: /certs/self/tls.crt
+      key: /certs/self/tls.key
+  memory-decisions:
+    port: 6443
+    bindAddress: "@MEMORY_IP@"
     tls:
       cert: /certs/self/tls.crt
       key: /certs/self/tls.key
@@ -140,7 +150,7 @@ frontendPolicies:
         root: /certs/ca/ca.crt
 
 llm:
-  gateways: [llm, decisions]
+  gateways: [llm, decisions, memory-decisions]
   policies:
     # Every request needs a token the engine signed for this listener (plan
     # 3.3): a phase token, or a decision caller's. The provider never sees it:

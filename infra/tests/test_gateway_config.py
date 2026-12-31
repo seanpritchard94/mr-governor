@@ -22,6 +22,7 @@ TEMPLATE = AGENTGATEWAY / "config.yaml"
 DOMAINS = ("example", "data-science")
 IP = "10.231.0.10"
 GUARD_IP = "10.231.1.10"
+MEMORY_IP = "10.231.2.10"
 KEY = "ab" * 32
 
 # Any: YAML documents, read key by key.
@@ -42,6 +43,7 @@ def _render(
     models: Path | None = None,
     llm_policies: Path | None = None,
     guard_ip: str = GUARD_IP,
+    memory_ip: str = MEMORY_IP,
 ) -> subprocess.CompletedProcess[str]:
     llm = llm_policies or policies.with_name("llm-policies.yaml")
     return subprocess.run(
@@ -55,6 +57,7 @@ def _render(
             str(models or _models("mock")),
             str(llm),
             guard_ip,
+            memory_ip,
         ],
         capture_output=True,
         text=True,
@@ -119,16 +122,22 @@ GUARD_HOOK = {
 @pytest.mark.parametrize("domain", DOMAINS)
 def test_every_listener_binds_to_the_control_address_only(domain: str) -> None:
     """The MCP and LLM listeners on the control address; the decisions listener (plan
-    6.4) on the guard address alone, serving the same LLM routes and policies."""
+    6.4) on the guard address alone and the memory-decisions listener (plan 5.6) on
+    the memory address alone, both serving the same LLM routes and policies and
+    neither the MCP routes."""
     doc = _doc(domain)
     gateways = doc["gateways"]
     assert isinstance(gateways, dict) and gateways
-    assert set(gateways) == {"mcp", "llm", "decisions"}
+    binds = {"mcp": IP, "llm": IP, "decisions": GUARD_IP, "memory-decisions": MEMORY_IP}
+    assert set(gateways) == set(binds)
     for name, listener in gateways.items():
-        assert listener["bindAddress"] == (GUARD_IP if name == "decisions" else IP), name
+        assert listener["bindAddress"] == binds[name], name
         assert listener["tls"]["cert"] == "/certs/self/tls.crt", name
+    assert gateways["memory-decisions"]["port"] == 6443
     llm = doc["llm"]
-    assert isinstance(llm, dict) and llm["gateways"] == ["llm", "decisions"]
+    assert isinstance(llm, dict) and llm["gateways"] == ["llm", "decisions", "memory-decisions"]
+    mcp = doc["mcp"]
+    assert isinstance(mcp, dict) and mcp["gateways"] == "mcp"
     config = doc["config"]
     assert isinstance(config, dict)
     assert config["session"] == {"key": KEY}
@@ -241,6 +250,9 @@ def test_the_live_upstream_sends_claude_models_to_anthropic_with_the_gateways_ke
         ({"ip": "10.0.0.1; rm -rf /"}, "not an IPv4 address"),
         ({"guard_ip": "10.0.0.1 x"}, "not an IPv4 address"),
         ({"guard_ip": IP}, "must differ"),
+        ({"memory_ip": "10.0.0.1/24"}, "not an IPv4 address"),
+        ({"memory_ip": IP}, "must differ"),
+        ({"memory_ip": GUARD_IP}, "must differ"),
         ({"key": "not hex"}, "must be hex"),
         ({"policies": "missing"}, "no compiled policy"),
         ({"models": "missing"}, "no models file"),
@@ -258,6 +270,7 @@ def test_bad_inputs_are_refused(args: dict[str, str], message: str, tmp_path: Pa
         models=models,
         llm_policies=llm,
         guard_ip=args.get("guard_ip", GUARD_IP),
+        memory_ip=args.get("memory_ip", MEMORY_IP),
     )
     assert done.returncode != 0
     assert message in done.stderr

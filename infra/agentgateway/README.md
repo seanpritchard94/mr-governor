@@ -18,6 +18,7 @@ The gateway holds the provider keys, so no caller ever holds one. Its access log
 | `mcp` | 3443 (HTTPS) | the gateway's fixed address on the `control` network | One endpoint per run, `/runs/<run_id>/mcp`, which the engine's launcher adds and removes through the admin API. Also `/mcp`, the shared endpoint for the engine's roles (memory priming and the outbox's deliveries) and for live catalog approval. |
 | `llm` | 4443 (HTTPS) | the same `control` address | Anthropic's Messages API, OpenAI's Chat Completions API and the Decisions API (`/v1/decisions`, for decision models such as Jev). |
 | `decisions` | 5443 (HTTPS) | the gateway's fixed address on the `guard` network | The same LLM routes and policies, for guard-service's classifier. guard-service is not on the control network and the worker is not on the guard network, so neither reaches the other's listener. |
+| `memory-decisions` | 6443 (HTTPS) | the gateway's fixed address on the `memory` network | The same LLM routes and policies, for memory-service's triage. memory-service is on neither the control nor the guard network; only the engine, the gateway and memory-service are on the memory network, so no worker or tool server reaches it. |
 | admin API | Unix socket | `/gateway-admin/admin.sock` | Run registration. It has no authentication, so no network reaches it: only the engine mounts the socket's volume, and the gateway runs with umask 007 so the socket is open to its directory's group only. |
 | metrics, readiness | 15020, 15021 | loopback | The health check reads `/healthz/ready` on 15021. |
 

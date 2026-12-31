@@ -93,12 +93,13 @@ _TOOLS_CALL = "tools/call"
 _DENIED_REASONS = frozenset({"Authorization"})
 _LIMITED_REASON = "RateLimit"
 _MCP_LISTENER = "mcp"
-LLM_LISTENERS = frozenset({"llm", "decisions"})
+LLM_LISTENERS = frozenset({"llm", "decisions", "memory-decisions"})
 """The gateway listeners that serve the LLM routes (``llm.gateways`` in the
-deployed configuration): the worker's (``llm``) and guard-service's
-(``decisions``, plan 6.4), which agentgateway names in each record's
-``listener``. A request on either is a model call; a unit test keeps this
-equal to the configuration, so a new listener's calls are never dropped."""
+deployed configuration): the worker's (``llm``), guard-service's
+(``decisions``, plan 6.4) and memory-service's (``memory-decisions``, plan
+5.6), which agentgateway names in each record's ``listener``. A request on
+any of them is a model call; a unit test keeps this equal to the
+configuration, so a new listener's calls are never dropped."""
 
 
 class AccessLogDecodeError(ValueError):

@@ -246,7 +246,7 @@ To add a new implementation of a port, such as another model provider or memory 
 |---|---|
 | A run fails at once with "the mock script is exhausted" | The stack is on the mock model. Use `make live-up` for a real model, or `make stack-test` for scripted runs. |
 | `mrg` exits with code 2 and a 401, or can't verify a certificate | Export `MRG_CA_FILE` and `MRG_OPERATOR_KEY_FILE` (step 3). Their files come from `make stack-up`, under the stack's name (`mrg` by default). |
-| `make stack-up` fails creating a network: the subnet is taken | Another network uses `10.231.0.0/24` or `10.231.1.0/24`. Set `MRG_NET_PREFIX` and `MRG_GUARD_NET_PREFIX` to free prefixes. |
+| `make stack-up` fails creating a network: the subnet is taken | Another network uses `10.231.0.0/24`, `10.231.1.0/24` or `10.231.2.0/24`. Set `MRG_NET_PREFIX`, `MRG_GUARD_NET_PREFIX` and `MRG_MEMORY_NET_PREFIX` to free prefixes. |
 | A run fails with `CatalogDriftError` or `UnapprovedImageError` | A tool server's image or tools no longer match the pinned catalog, usually after rebuilding an image outside `make stack-up`. Run `make stack-catalog`, or `make stack-up` again. |
 | A run in progress disappears after `docker compose up` | Each `up` rewrites the gateway's configuration and drops registered runs. Don't bring the stack up while a run is going. |
 | `make build` fails on stale policy after a lifecycle change | Run `make policy` and commit `infra/agentgateway/policy/`. |

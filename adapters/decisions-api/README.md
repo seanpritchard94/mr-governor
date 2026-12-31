@@ -30,7 +30,7 @@ Options (`DecisionsApiOptions`, unknown keys rejected):
 
 | Option | Default | Meaning |
 |--------|---------|---------|
-| `base_url` | required | The gateway listener the caller can reach: `https://agentgateway:4443` from the engine, `https://agentgateway:5443` from guard-service. |
+| `base_url` | required | The gateway listener the caller can reach: `https://agentgateway:4443` from the engine, `https://agentgateway:5443` from guard-service, `https://agentgateway:6443` from memory-service. |
 | `model` | `jev-1.16.0` | An exact model version, never an alias. It must be a `decisions` model in the model catalog, so a model the catalog cannot price stops start-up. |
 | `timeout_seconds` | 1 | One deadline over the whole call, connection included (the guard path's budget, about four times Jev's measured p99). |
 | `breaker_failures` | 5 | Consecutive failures that open the circuit breaker. |
