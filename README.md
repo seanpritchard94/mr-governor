@@ -1,16 +1,98 @@
 # mr-governor
 
-A reference architecture for agentic programs. mr-governor is a phase-gated, tool-constrained workflow engine. Every capability (agent harness, models, tools, memory, guardrails, decision models and observability) sits behind a pluggable interface, and tool access is enforced at the gateway rather than in the agent.
+mr-governor runs AI agents through a fixed, multi-step process, and enforces what the agent is allowed to do at each step from outside the agent. You describe the process as a **lifecycle**: a set of phases, the tools each phase may use, the transitions between phases, and budgets. mr-governor runs an agent through it one phase at a time. A gateway it doesn't control holds the agent to those rules.
 
-## The name
+It is a **reference architecture**: a working, tested system that shows one way to build agentic programs that are safe to run unattended. Every part (the agent loop, the models, the tools, memory, guardrails, decision models and tracing) sits behind a small interface, so you can replace any one of them without touching the rest.
 
-mr-governor is the successor to GOVERNOR, which stands for **G**oal-**O**riented **V**ariable **E**xecution & **R**ecursive **N**ode **O**rchestration **R**untime.
+## What you get
 
-The "Mr." is a hat tip to Mel Brooks and the *Spaceballs* scene where Dark Helmet mixes up the coffee machine and the radar: Mr. Coffee and Mr. Radar.
+- **Phase-gated workflows.** A lifecycle file declares the phases, which tools each phase's role may call, where each phase may go next (including backtracking), and the turn, tool-call, time and cost budgets. The engine runs the lifecycle. The agent decides how to work within the current phase, and which of its allowed transitions to take.
+- **Enforcement outside the agent.** The agent runs in its own container and holds nothing but a short-lived token for the phase it is in. Every tool call and model call goes through [agentgateway](https://agentgateway.dev), which checks the token's role against policy compiled from the lifecycle. A compromised or confused agent can do no more than its current phase allows.
+- **An audit trail you can trust.** The record of which tools and models a run called comes from the gateway's log, not from what the agent reports, and model cost is metered there.
+- **Guardrails at seven points.** Tool results, tool arguments, model output, risky tool calls, memory writes, run output and tool listings are screened by a separate guard service. Its chains run cheap deterministic checks first and models only where needed, and they fail closed. In the compose stack some links still record verdicts without enforcing them (see [Status](#status)).
+- **Memory across runs.** A memory service lets the engine prime each phase with what earlier runs learned, and lets the agent recall more when its role allows. Personal data is redacted before anything is stored.
+- **Decision models.** Small typed judgements (is this tool result an injection attempt? did this transition make sense? is this memory worth keeping?) go to a decision model such as TypeSafe's Jev, with an LLM judge as the fallback.
+- **Swappable parts.** Two agent runtimes (a built-in reference loop and [Pydantic AI](https://ai.pydantic.dev)), two model wire protocols (Anthropic and OpenAI-compatible), two memory stores (files and Mem0), and several guards and decision-model bindings. Each is chosen by configuration.
+- **Tracing.** Every run, phase, model call and tool call is a span in [Arize Phoenix](https://arize.com/docs/phoenix), and each domain ships evaluations for its runs.
+- **Two complete example domains.** *Document research* answers a question from a small document collection by gathering quotes, drafting a cited answer and reviewing it. *Data science* runs a tabular machine-learning project from exploratory analysis to evaluation, with 70-odd tools.
+
+## Who it is for
+
+mr-governor fits when you want an agent to follow a process you define, and you need that process enforced rather than requested: for example, when an agent works with real data or credentials, runs for a long time without supervision, or must leave a record someone can audit. It also suits teams who want to compare agent frameworks, models or guardrails on the same workflow, because each is a configuration change.
+
+It is not a chat assistant or a hosted product, and it is not the quickest way to prototype a single agent. Kubernetes deployment, multi-tenant hosting, agent-to-agent protocols and a UI are out of scope for now (see [the architecture's goals](docs/design/reference-architecture.md#3-goals-and-non-goals)).
+
+## How a run works
+
+```mermaid
+flowchart LR
+  CLI["mrg CLI"] -->|"submit run"| ENG["engine<br/>runs the lifecycle,<br/>issues phase tokens"]
+  ENG -->|"one phase visit:<br/>spec + token"| WRK["agent-worker<br/>(untrusted)"]
+  WRK -->|"tool calls"| GW["agentgateway<br/>checks every call<br/>against the phase's role"]
+  WRK -->|"model calls"| GW
+  GW --> TOOLS["the domain's<br/>tool servers"]
+  GW --> MODELS["model providers"]
+  GW <--> GRD["guard-service"]
+  GW --> MEM["memory-service"]
+```
+
+1. You submit a run with the `mrg` command line. The **engine** starts the run's own tool-server containers, registers them with the gateway under that run alone, and runs the domain's preflight, which checks the inputs before any model is called.
+2. For each phase, the engine mints a token naming the phase's **role** and sends the agent-worker one **phase visit**: the prompt, the tools the role allows and the budgets.
+3. The **agent-worker** runs the agent loop. Every tool call and model call it makes goes through the gateway, which refuses anything the role doesn't allow and passes content through the guard service.
+4. The visit ends when the agent calls a transition (such as `success` or `needs_evidence`) or runs out of budget. The domain's gates and engine policy can redirect it, and the engine picks the next phase.
+5. When the run finishes, the engine writes the run's records (the audit log, a summary and the domain's outcome), and what the run learned goes to memory.
+
+## Quick start
+
+You need Docker, [uv](https://docs.astral.sh/uv/) and `make`. uv installs Python 3.14 for you.
+
+```sh
+git clone https://github.com/seanpritchard94/mr-governor.git
+cd mr-governor
+uv sync --all-packages
+make build          # lint, type checks, import rules and the unit and contract tests
+make stack-up       # build and start the whole stack, on a mock model
+make stack-test     # drive scripted runs through the real gateway
+make stack-down
+```
+
+To run the research agent on a real model, and then point mr-governor at a problem of your own, follow **[Getting started](docs/guides/getting-started.md)**.
+
+## Find your way around
+
+| If you want to | Read |
+|---|---|
+| Run mr-governor, then adapt it to your own domain | [Getting started](docs/guides/getting-started.md) |
+| Understand what each directory holds and how the pieces fit together | [Codebase tour](docs/guides/codebase-tour.md) |
+| Work on the code: tools, checks, CI and conventions | [Contributing](docs/contributing.md) |
+| Understand the design and the reasons behind it | [Reference architecture](docs/design/reference-architecture.md) |
+| See how it was built, phase by phase | [Implementation plan](docs/design/implementation-plan.md) |
+| Look up a specific decision | [Decision records](docs/decisions/) |
+| See what is still open for review | [Review queue](docs/decisions/review-queue.md) |
+
+Every subproject has its own README with the detail for that part.
+
+## Words you will meet
+
+| Term | Meaning |
+|---|---|
+| **Domain pack** | A package holding everything specific to one kind of work: the lifecycle, prompts, tool servers, gates, engine policy, memory policy and evaluations. The core knows nothing about any domain. |
+| **Lifecycle** | A domain's `lifecycle.yaml`: phases, roles, transitions, model tiers and budgets. |
+| **Phase visit** | One pass of the agent through one phase, from start to a transition. A run is a sequence of visits, and a backtrack revisits an earlier phase. |
+| **Role** | The set of tools a phase may call. Roles are compiled into gateway policy, so they are enforced at the gateway. |
+| **Phase token** | The short-lived signed token the engine gives the worker for one visit. It carries the role and the run, and it is all the worker holds. |
+| **Gate** | A domain rule that watches a visit's structured tool results and can end the visit or nudge the agent. |
+| **Engine policy** | A domain's hooks in the engine: preflight before any paid call, actions between phases, and the final outcome. |
+| **Guard point** | One of the seven places content is screened (G1 to G7 in the [architecture, section 7.6](docs/design/reference-architecture.md#76-guardrails)). |
+| **Decision model** | A model that answers a typed question with probabilities rather than text. Each use sets its own thresholds, and an answer can only narrow what the policy allows. |
 
 ## Status
 
-Shipped so far (each line dated):
+As of 2026-12-30, every required subphase of the implementation plan (Phases 0 to 8) is built and on `main`. The two optional subphases, Zep/Graphiti memory (4.7) and Bedrock Guardrails (6.8), are not built. In the compose stack, the deterministic links at G1 and G2, the tool-listing check (G7) and memory's personal-data redaction enforce. The other guard links run in shadow mode, recording verdicts without acting on them, and the risky-tool-call check (G4) is compiled but not yet switched on. The [review queue](docs/decisions/review-queue.md) lists what is still open.
+
+<details>
+<summary>What has shipped, line by line (each line dated)</summary>
+
 
 - 2026-12-27: the reference architecture and implementation plan (approved).
 - 2026-12-27: spike S4, decision model access (finished 2026-12-28 with a TypeSafe key: accepted, TypeSafe through agentgateway's `typesafe` preset, `jev-1.16.0`; p99 about 250 ms on guard-sized inputs).
@@ -71,9 +153,13 @@ Shipped so far (each line dated):
 - 2026-12-28: subphase 8.4, the leak review: two domain facts had reached shared code because the core could not express them, and both are fixed in the core: the engine's default model binding may bind tiers another domain declares (so one deployment serves both domains), and each launch names the targets its domain calls but does not launch (`LaunchRequest.shared_targets`), so only research runs get `fetch`. A test scans every shared project for any domain's vocabulary (decision record 0026).
 - 2026-12-28: subphase 6.7, risky tool calls (G4, record 0047): a `risky` mark in each domain's tool catalog (`fetch/fetch` in the research domain; `create_formula_column` and `generate_submission` in data science), compiled by `mrg policy compile` into `mcp-guardrails.yaml`, the MCP guardrail hook's methods, `failClosed` and its `sub`, `tool` and `risky` metadata, so guard-service screens each marked call at G4 under its qualified name. Proven behind the pinned agentgateway; the stack's gateway does not load it yet: its hook (6.4) sends `sub` and a fixed `risky: "false"`, because the stack has no G4 chain and a risky call would be refused (review queue, "Merge steward: 6.7 on 6.4").
 
-Decision records are in [`docs/decisions/`](docs/decisions/). Start with the [reference architecture](docs/design/reference-architecture.md), then read the [implementation plan](docs/design/implementation-plan.md).
+</details>
 
-To work on the code, see [contributing](docs/contributing.md): `uv sync --all-packages`, then `make build`.
+## The name
+
+mr-governor is the successor to GOVERNOR, which stands for **G**oal-**O**riented **V**ariable **E**xecution & **R**ecursive **N**ode **O**rchestration **R**untime.
+
+The "Mr." is a hat tip to Mel Brooks and the *Spaceballs* scene where Dark Helmet mixes up the coffee machine and the radar: Mr. Coffee and Mr. Radar.
 
 ## License
 
