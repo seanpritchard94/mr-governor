@@ -2,6 +2,8 @@
 
 mr-governor is a `uv` workspace on Python 3.14 (architecture section 9). Every directory under `packages/`, `adapters/`, `services/`, `domains/` and `apps/` that holds a `pyproject.toml` is a workspace member: its own project, with its own version, dependencies and tests, and its own Dockerfile when it runs as a container.
 
+New to the code? The [codebase tour](guides/codebase-tour.md) explains what each directory holds and how a run moves through it, and [getting started](guides/getting-started.md) shows how to run the stack and build a domain. This guide is the rules and tools for changing the code.
+
 ## Setup
 
 You need `uv` 0.11.21 or later, `make` and Docker. uv installs Python 3.14 if it is missing.

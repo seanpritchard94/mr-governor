@@ -35,8 +35,8 @@ The third-party target, `fetch`, and `corpus-web` are in `infra/mcp-fetch`, `inf
 
 Launch options (`RunRequest.launch_options`): `{"corpus": "harbour-town", "question": "...", "key_points": [{"id": "kp1", "phrasings": ["fertiliser runoff"], "sources": ["council-minutes-2019-03"]}]}`. The key points are the answer key: they reach only the library.
 
-`fetch/fetch` is marked risky in `catalog.py` (plan 6.7, decision record 0047), so every call to it gets G4's decision-model check at the gateway's MCP guardrail hook once 6.4 turns the hook on.
+`fetch/fetch` is marked risky in `catalog.py` (plan 6.7, decision record 0047), and `mrg policy compile` turns the mark into the MCP guardrail hook's G4 metadata. The compose stack does not screen it yet: its hook sends `risky: "false"` for every call, because the stack has no G4 chain (review queue, "Merge steward: 6.7 on 6.4").
 
-Not built yet, because the parts they plug into have not merged (review queue, Phase 8.3): the memory policy and Gather's `memory/recall_memory` (Phase 4), the `claim-supported` question (5.3) and the output guard (6.5).
+Not built yet: the spec's `claim-supported` question (5.3). The memory policy, Gather's `memory/recall_memory` and the output guard, once listed here as waiting for their phases, are built (the table above).
 
 Tests: `tests/contract/` runs the `DomainPackContract`, the `OutcomeTelemetryContract` and the Phoenix eval definitions against real spans; `tests/unit/test_run.py` runs the spec's scenarios in process (the workflow engine, the reference runtime with a scripted model or the real `llm-anthropic` adapter against the mock provider, the pack's gates, and the real `library` server behind the testkit's fake gateway, with a stand-in `fetch` as a shared target). The compose layer runs the happy path through the real gateway, `fetch` and `corpus-web` (`make stack-test`).

@@ -18,11 +18,12 @@ The data-science domain (architecture 7.8, implementation plan 1.2, 1.3 and 1.6)
 - `evals/phoenix/`: the Phoenix eval definitions (code evaluators and LLM
   judges) that score this pack's runs, ported from GOVERNOR's `evals/phoenix/`
   (plan 1.6). See its README.
-- ds-tools, the MCP server, arrives in 1.2 as a sibling module. The pack reads
-  its results only through the structured fields documented in
-  `governor_data_science.pack.results`, and names its tools in
-  `governor_data_science.pack.tools`, whose catalog is a stand-in for the
-  ds-tools manifest until 1.2.
+- ds-tools, the MCP server, is its own project
+  ([`domains/ds-tools`](../ds-tools/README.md)), so the pack needs no ML
+  stack. The pack reads its results only through the structured fields
+  documented in `governor_data_science.pack.results`, and names its tools in
+  `governor_data_science.pack.tools`; ds-tools' tests pin its served manifest
+  and result fields against them (decision record 0008).
 
 Unit tests go in `tests/unit/`; `tests/contract/` runs the testkit's contract
 suites and checks every eval definition against the spans the Phoenix adapter
