@@ -62,6 +62,9 @@ x-gateway-control-ip: &gateway-control-ip ${MRG_NET_PREFIX:-10.231.0}.10
 # The gateway's address on the guard network, where its decisions listener
 # (plan 6.4) binds for guard-service's classifier, and nowhere else.
 x-gateway-guard-ip: &gateway-guard-ip ${MRG_GUARD_NET_PREFIX:-10.231.1}.10
+# The gateway's address on the memory network, where its memory-decisions
+# listener (plan 5.6) binds for memory-service's triage, and nowhere else.
+x-gateway-memory-ip: &gateway-memory-ip ${MRG_MEMORY_NET_PREFIX:-10.231.2}.10
 
 x-after-init: &after-init
   init:
@@ -96,10 +99,12 @@ services:
       - call-log:/call-log
       - outbox:/outbox
       - decision-token:/decision-token
+      - memory-decision-token:/memory-decision-token
       - fetch-key:/fetch-key
     environment:
       MRG_GATEWAY_CONTROL_IP: *gateway-control-ip
       MRG_GATEWAY_GUARD_IP: *gateway-guard-ip
+      MRG_GATEWAY_MEMORY_IP: *gateway-memory-ip
       # Picks the compiled policy the gateway enforces (plan 2.3).
       MRG_DOMAIN: ${MRG_DOMAIN:-example}
       # Where the LLM listener sends model calls: the mock provider. The live
@@ -162,8 +167,10 @@ services:
       # listener guard-service's classifier calls.
       guard:
         ipv4_address: *gateway-guard-ip
-      # memory-service's upstream network: the gateway binds no listener here.
-      memory: {}
+      # memory-service's upstream network, and the memory-decisions listener
+      # memory-service's triage calls (plan 5.6). No MCP listener here.
+      memory:
+        ipv4_address: *gateway-memory-ip
       # fetch's upstream network: the gateway binds no listener here.
       fetch: {}
     # After the engine: it verifies tokens against the engine's JWKS and
@@ -479,11 +486,13 @@ services:
       - memory:/memory
       - {type: volume, source: certs, target: /certs/self, read_only: true, volume: {subpath: memory-service}}
       - *ca-cert
-    # Only the gateway calls it, and it calls only the engine (for the JWKS)
-    # and guard-service (G5, on memory-guard, a network of their own, so it
-    # finds no gateway listener), and Mem0; all three networks are internal, so
-    # it has no route out (plan 2.5's rule for ds-tools, README.md). It does not
-    # wait for Mem0: memory works with Mem0 stopped (4.5).
+    # Only the gateway calls it, and it calls only the engine (for the JWKS),
+    # guard-service (G5, on memory-guard, a network of their own), Mem0, and,
+    # with triage on (live.override.yaml), the gateway's memory-decisions
+    # listener on the memory network, the only gateway listener it finds. All
+    # three networks are internal, so it has no route out (plan 2.5's rule for
+    # ds-tools, README.md). It does not wait for Mem0: memory works with Mem0
+    # stopped (4.5).
     networks: [memory, memory-guard, mem0-store]
     depends_on:
       <<: *after-init
@@ -532,10 +541,15 @@ networks:
     ipam:
       config:
         - subnet: ${MRG_GUARD_NET_PREFIX:-10.231.1}.0/24
-  # memory-service, the gateway (its only caller) and the engine (whose JWKS
-  # it reads). Internal: no route out.
+  # memory-service, the gateway (its only caller, and the memory-decisions
+  # listener its triage calls) and the engine (whose JWKS it reads).
+  # Internal: no route out. A fixed subnet, so the gateway has a fixed
+  # address here for that listener to bind to.
   memory:
     internal: true
+    ipam:
+      config:
+        - subnet: ${MRG_MEMORY_NET_PREFIX:-10.231.2}.0/24
   # memory-service and guard-service alone, for G5 (plan 6.5): memory-service
   # reaches guard-service's screening API without joining the guard network,
   # where the gateway's decisions listener is.
@@ -567,6 +581,9 @@ volumes:
   # guard-service's token for the decisions listener, which the engine writes
   # (plan 6.4). Only live.override.yaml mounts it into them.
   decision-token:
+  # memory-service's token for the memory-decisions listener (plan 5.6), which
+  # the engine writes and rotates; only the live stack mounts it.
+  memory-decision-token:
   # The operator's key (record 0028): init makes it once, the engine reads it,
   # and init copies it to infra/compose/operator/<stack>/ for mrg-cli.
   operator-key:

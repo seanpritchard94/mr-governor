@@ -34,6 +34,11 @@ the gateway's log too, under guard-service's own subject: the run's meter
 and model checks read the worker's calls only, and with TypeSafe's key in
 the stack the test checks that guard-service's classifier was answered by
 Jev through the gateway, and enforced nothing.
+
+From plan 5.6 memory-service triages each memory the run's facts become, on
+Jev, through the gateway's memory-decisions listener under its own subject
+(record 0023, advisory). With TypeSafe's key in the stack the test checks
+that triage was answered by Jev through the gateway.
 """
 
 from __future__ import annotations
@@ -74,6 +79,11 @@ MODEL = os.environ.get("MRG_MODEL", "claude-haiku-5-5")
 DECISION_MODEL = "jev-1.16.0"
 DECISION_SUB = "guard-service/decisions"
 """guard-service's classifier: its model and token subject (live.override.yaml)."""
+MEMORY_DECISION_SUB = "memory-service/decisions"
+"""memory-service's triage: its token subject (live.override.yaml), on the same model."""
+DECISION_SUBS = frozenset({DECISION_SUB, MEMORY_DECISION_SUB})
+TRIAGE_WAIT_SECONDS = 120.0
+"""How long after the run to wait for the outbox to deliver a fact and triage to ask."""
 MAX_USD = Decimal(os.environ.get("MRG_LIVE_MAX_USD", "0.75"))
 RUN_TIMEOUT = float(os.environ.get("MRG_LIVE_TIMEOUT_SECONDS", "2400"))
 RUNTIME = os.environ.get("MRG_RUNTIME", "reference")
@@ -110,9 +120,11 @@ class Meter:
 
     since: str
     calls: list[Json] = field(default_factory=list)
-    """The worker's model calls: every logged call but guard-service's."""
+    """The worker's model calls: every logged call but the decision callers'."""
     decisions: list[Json] = field(default_factory=list)
     """guard-service's calls to the decision model (plan 6.4)."""
+    triage: list[Json] = field(default_factory=list)
+    """memory-service's triage calls to the decision model (plan 5.6)."""
 
     def read(self) -> None:
         done = subprocess.run(
@@ -131,7 +143,8 @@ class Meter:
             if isinstance(entry, dict) and "gen_ai.usage.input_tokens" in entry:
                 calls.append(entry)
         self.decisions = [c for c in calls if c.get("jwt_sub") == DECISION_SUB]
-        self.calls = [c for c in calls if c.get("jwt_sub") != DECISION_SUB]
+        self.triage = [c for c in calls if c.get("jwt_sub") == MEMORY_DECISION_SUB]
+        self.calls = [c for c in calls if c.get("jwt_sub") not in DECISION_SUBS]
 
     def usage(self) -> Usage:
         total = Usage()
@@ -232,18 +245,46 @@ def _reconciliation(entries: list[Json]) -> Json:
     return summary
 
 
-def _check_guard_classifier(meter: Meter) -> None:
-    """guard-service asked Jev through the decisions listener, and enforced nothing."""
+def _has_typesafe_key() -> bool:
+    """Whether the gateway holds a TypeSafe key, without reading its value out."""
     gateway = json.loads(
         _docker("inspect", "--format", "{{json .Config.Env}}", f"{STACK}-agentgateway-1")
     )
-    if not any(i.startswith("TYPESAFE_API_KEY=") and i.partition("=")[2] for i in gateway):
+    return any(i.startswith("TYPESAFE_API_KEY=") and i.partition("=")[2] for i in gateway)
+
+
+def _models_of(calls: list[Json]) -> set[str]:
+    return {c.get("gen_ai.request.model") or c.get("agw.ai.original_model") for c in calls}
+
+
+def _check_memory_triage(meter: Meter) -> None:
+    """memory-service asked Jev through the memory-decisions listener (plan 5.6)."""
+    if not _has_typesafe_key():
+        print("LIVE NOTE no TypeSafe key in the stack: the triage check is skipped")  # noqa: T201
+        return
+    # The engine's outbox delivers the run's facts after the phase that
+    # distilled them, so triage may ask a moment after the run ends.
+    deadline = time.monotonic() + TRIAGE_WAIT_SECONDS
+    while not meter.triage and time.monotonic() < deadline:
+        time.sleep(5)
+        meter.read()
+    assert meter.triage, "memory-service made no triage call through the gateway"
+    assert _models_of(meter.triage) == {DECISION_MODEL}
+    # The subject is the proof of the route (only memory-service holds its
+    # token); the listener, where the log names one, must agree.
+    listeners = {c.get("listener") for c in meter.triage}
+    assert listeners <= {"memory-decisions", None}, listeners
+    seen = sorted(str(name) for name in listeners)
+    print("LIVE TRIAGE", json.dumps({"calls": len(meter.triage), "listeners": seen}))  # noqa: T201
+
+
+def _check_guard_classifier(meter: Meter) -> None:
+    """guard-service asked Jev through the decisions listener, and enforced nothing."""
+    if not _has_typesafe_key():
         print("LIVE NOTE no TypeSafe key in the stack: the classifier check is skipped")  # noqa: T201
         return
     assert meter.decisions, "guard-service made no decision call through the gateway"
-    models = {
-        c.get("gen_ai.request.model") or c.get("agw.ai.original_model") for c in meter.decisions
-    }
+    models = _models_of(meter.decisions)
     assert models == {DECISION_MODEL}, models
     logs = subprocess.run(
         ["docker", "logs", f"{STACK}-guard-service-1"], capture_output=True, text=True, timeout=120
@@ -475,6 +516,7 @@ def test_one_run_on_a_live_model(tmp_path: Path) -> None:
     assert _mock_calls() == mock_before, "a model call reached the mock provider"
     _check_model_calls(meter)
     _check_guard_classifier(meter)
+    _check_memory_triage(meter)
     assert Decimal(report["cost_usd_from_gateway_usage"]) > 0
     # The gateway's own price agrees with the core's catalog, the only price list.
     gateway_cost = meter.gateway_cost_usd()

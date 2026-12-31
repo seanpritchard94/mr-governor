@@ -25,11 +25,16 @@ services:
   # calls (plan 3.3), so a fresh jti every 5 s bounds guard-service at 6
   # calls a second. No provider key leaves the gateway. Keep ttl_seconds at
   # 60 or more: init.sh treats a token file older than a minute as expired.
+  # memory-service's triage (plan 5.6) gets a token of its own the same way,
+  # on a volume of its own, for the memory-decisions listener.
   engine:
     environment:
-      GOVERNOR_DECISION_TOKENS: '{"path": "/decision-token/token", "models": ["jev-1.16.0"], "ttl_seconds": 60, "rotate_seconds": 5}'
+      GOVERNOR_DECISION_TOKENS: >-
+        [{"path": "/decision-token/token", "models": ["jev-1.16.0"], "ttl_seconds": 60, "rotate_seconds": 5},
+         {"path": "/memory-decision-token/token", "caller": "memory-service", "models": ["jev-1.16.0"], "ttl_seconds": 60, "rotate_seconds": 5}]
     volumes:
       - decision-token:/decision-token
+      - memory-decision-token:/memory-decision-token
   guard-service:
     environment:
       GOVERNOR_DECISIONS: >-
@@ -66,3 +71,18 @@ services:
         ]}
     volumes:
       - {type: volume, source: decision-token, target: /decision-token, read_only: true}
+  # Memory triage (plan 5.6, record 0023): each redacted write is asked
+  # memory.durable-specific@v1 on Jev, through the gateway's memory-decisions
+  # listener on the memory network, with the token the engine writes for
+  # memory-service/decisions. Advisory: a write triage finds transient is
+  # stored and flagged, never dropped (the shipped records are provisional,
+  # so enforce would not start). No judge: Jev alone, so no chat model call.
+  memory-service:
+    environment:
+      GOVERNOR_TRIAGE: >-
+        {"sources": [{"name": "jev", "model": "jev-1.16.0", "client": {"adapter": "decisions-api",
+          "options": {"base_url": "https://agentgateway:6443", "ca_bundle": "/certs/ca/ca.crt",
+                      "token_file": "/memory-decision-token/token"}}}],
+         "mode": "advisory"}
+    volumes:
+      - {type: volume, source: memory-decision-token, target: /memory-decision-token, read_only: true}

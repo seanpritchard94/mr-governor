@@ -9,6 +9,7 @@ from pathlib import Path
 import httpx2
 import jwt
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from governor_core.composition import Resolver
@@ -96,14 +97,20 @@ def test_rotation_must_leave_a_read_token_time_to_be_used(tmp_path: Path) -> Non
         settings(tmp_path / "t", models=[])
 
 
-def test_the_wired_engine_writes_a_signed_token_while_it_serves(tmp_path: Path) -> None:
+@pytest.mark.parametrize("many", [False, True], ids=["one-object", "two-callers"])
+def test_the_engine_writes_each_callers_token_at_start(tmp_path: Path, many: bool) -> None:
     """The real path: ``GOVERNOR_DECISION_TOKENS`` through the composition root, the
-    local issuer's signature, written at start-up and stopped at shutdown."""
+    local issuer's signature, written at start-up and stopped at shutdown. A single
+    object is one caller (guard-service's); a list gives each caller its own file."""
     iss = "https://engine.mrg.local"
-    path = tmp_path / "tokens" / "token"
-    path.parent.mkdir()
+    guard = tmp_path / "guard-token" / "token"
+    memory = tmp_path / "memory-token" / "token"
+    guard.parent.mkdir()
+    memory.parent.mkdir()
     (tmp_path / "keys").mkdir(mode=0o700)
     (tmp_path / "operator.key").write_text("operator-test-key\n")
+    guard_caller = {"path": str(guard), "models": ["jev-1.16.0"]}
+    memory_caller = {"path": str(memory), "caller": "memory-service", "models": ["jev-1.16.0"]}
     settings = EngineSettings.model_validate(
         {
             "domain": {"adapter": "example"},
@@ -116,7 +123,7 @@ def test_the_wired_engine_writes_a_signed_token_while_it_serves(tmp_path: Path) 
                 "adapter": "local",
                 "options": {"key_dir": str(tmp_path / "keys"), "issuer": iss},
             },
-            "decision_tokens": {"path": str(path), "models": ["jev-1.16.0"]},
+            "decision_tokens": [guard_caller, memory_caller] if many else guard_caller,
             "operator_key_file": str(tmp_path / "operator.key"),
             # G6 (plan 6.5): a domain needs its output guard; never called here.
             "output_guard": {
@@ -125,29 +132,75 @@ def test_the_wired_engine_writes_a_signed_token_while_it_serves(tmp_path: Path) 
             },
         }
     )
+    paths = [guard, memory] if many else [guard]
     service = wire(settings, Resolver(), Registries())
 
-    async def scenario() -> dict[str, object]:
+    async def scenario() -> list[dict[str, object]]:
         async with service.app.router.lifespan_context(service.app):
             for _ in range(100):
-                if path.is_file():
+                if all(path.is_file() for path in paths):
                     break
                 await asyncio.sleep(0.01)
             async with httpx2.AsyncClient(
                 transport=httpx2.ASGITransport(app=service.app), base_url="https://engine.invalid"
             ) as client:
                 keys = (await client.get("/.well-known/jwks.json")).json()
-        token = path.read_text()
         key = jwt.PyJWKSet.from_dict(keys).keys[0]
-        claims: dict[str, object] = jwt.decode(
-            token,
-            key=key,
-            algorithms=["EdDSA", "ES256", "RS256"],
-            audience="llm-gateway",
-            issuer=iss,
-        )
-        return claims
+        return [
+            jwt.decode(
+                path.read_text(),
+                key=key,
+                algorithms=["EdDSA", "ES256", "RS256"],
+                audience="llm-gateway",
+                issuer=iss,
+            )
+            for path in paths
+        ]
 
     claims = asyncio.run(scenario())
-    assert claims["sub"] == "guard-service/decisions"
-    assert claims["models"] == ["jev-1.16.0"]
+    assert [c["sub"] for c in claims] == (
+        ["guard-service/decisions", "memory-service/decisions"]
+        if many
+        else ["guard-service/decisions"]
+    )
+    assert all(c["models"] == ["jev-1.16.0"] for c in claims)
+    if not many:
+        assert not memory.exists()
+
+
+@pytest.mark.parametrize(
+    ("second", "what"),
+    [
+        ({"path": "/t/b", "models": ["jev-1.16.0"]}, "caller"),
+        ({"path": "/t/a", "caller": "memory-service", "models": ["jev-1.16.0"]}, "path"),
+        ({"path": "/t/x/../a", "caller": "memory-service", "models": ["jev-1.16.0"]}, "path"),
+    ],
+)
+def test_each_decision_caller_and_path_appears_once(second: dict[str, object], what: str) -> None:
+    """Two writers on one file would overwrite each other; one caller twice holds two buckets."""
+    first = {"path": "/t/a", "models": ["jev-1.16.0"]}
+    with pytest.raises(ValidationError, match=f"each decision token {what} may appear once"):
+        EngineSettings.model_validate({"decision_tokens": [first, second]})
+
+
+LIVE_OVERRIDE = Path(__file__).parents[4] / "infra" / "compose" / "live.override.yaml"
+
+
+def test_the_live_stacks_callers_parse_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``GOVERNOR_DECISION_TOKENS`` as the live stack sets it (record 0048): one caller
+    for guard-service and one for memory-service, each with its own file; and a single
+    object or ``null`` as the variable's other forms."""
+    override = yaml.safe_load(LIVE_OVERRIDE.read_text("utf-8"))
+    value = override["services"]["engine"]["environment"]["GOVERNOR_DECISION_TOKENS"]
+    monkeypatch.setenv("GOVERNOR_DECISION_TOKENS", value)
+    callers = EngineSettings().decision_tokens
+    assert [(c.caller, c.path) for c in callers] == [
+        ("guard-service", "/decision-token/token"),
+        ("memory-service", "/memory-decision-token/token"),
+    ]
+    monkeypatch.setenv("GOVERNOR_DECISION_TOKENS", '{"path": "/t/a", "models": ["jev-1.16.0"]}')
+    assert [c.caller for c in EngineSettings().decision_tokens] == ["guard-service"]
+    monkeypatch.setenv("GOVERNOR_DECISION_TOKENS", "null")
+    assert EngineSettings().decision_tokens == ()

@@ -1,6 +1,6 @@
 # infra/compose
 
-The whole mr-governor stack in one `compose.yaml`: the engine, the agent-worker, agentgateway, guard-service, memory-service, the mock model provider, Phoenix, Mem0, and the research domain's `fetch` and `corpus-web`, with each run's tool servers started by the engine. It is how you run mr-governor locally, and how the compose and live test layers run. This README is the stack's operations manual. Described as of 2026-12-30.
+The whole mr-governor stack in one `compose.yaml`: the engine, the agent-worker, agentgateway, guard-service, memory-service, the mock model provider, Phoenix, Mem0, and the research domain's `fetch` and `corpus-web`, with each run's tool servers started by the engine. It is how you run mr-governor locally, and how the compose and live test layers run. This README is the stack's operations manual. Described as of 2026-12-31.
 
 ## Where it fits
 
@@ -19,6 +19,7 @@ flowchart LR
   gw -->|"provider key"| mock["mock-llm"]
   gw <-->|"hooks"| guard["guard-service"]
   gw --> mem["memory-service"]
+  mem -->|"triage, Decisions :6443 (live)"| gw
   mem --> mem0["mem0"]
   gw -->|"brokered key"| fetch["fetch"]
   fetch --> web["corpus-web"]
@@ -29,10 +30,10 @@ flowchart LR
 
 | Service | What it is | Reached on |
 |---|---|---|
-| `init` | A one-shot container, run as root before everything else on every `up` (`init.sh`). It makes the development CA and certificates ([`infra/certs`](../certs/README.md)); prepares the run-store, datasets, signing-key, call-log, memory, outbox and decision-token volumes; renders the gateway's configuration with a fresh session key and the domain's compiled policy; writes the gateway's trust bundle (system CAs plus the stack CA); and makes, once per volume, the access-log key (gateway and engine only), the operator key (engine only, copied to `infra/compose/operator/<MRG_STACK>/` for `mrg`) and the `fetch` target's brokered key. | nothing (`network_mode: none`) |
+| `init` | A one-shot container, run as root before everything else on every `up` (`init.sh`). It makes the development CA and certificates ([`infra/certs`](../certs/README.md)); prepares the run-store, datasets, signing-key, call-log, memory, outbox and decision-token volumes (guard-service's and memory-service's); renders the gateway's configuration with a fresh session key and the domain's compiled policy; writes the gateway's trust bundle (system CAs plus the stack CA); and makes, once per volume, the access-log key (gateway and engine only), the operator key (engine only, copied to `infra/compose/operator/<MRG_STACK>/` for `mrg`) and the `fetch` target's brokered key. | nothing (`network_mode: none`) |
 | `engine` | The run API, the workflow engine and the Docker launcher ([`services/engine`](../../services/engine/)). It alone holds the Docker socket, the run-store volume, the gateway's admin socket, the signing keys and the operator key. It serves the JWKS the gateway checks tokens against, and receives the gateway's access log (`POST /v1/logs`), which becomes its call log (on the `call-log` volume) and the source of each run's audit log. Its memory outbox (SQLite) is on the `outbox` volume. | `https://localhost:8443` on the host's loopback |
 | `agent-worker` | Runs one phase visit per request with the runtime `MRG_RUNTIME` selects ([`services/agent-worker`](../../services/agent-worker/)). It holds no provider key and no other credential. | `control` |
-| `agentgateway` | MCP on 3443 (one endpoint per run, `/runs/<run_id>/mcp`, plus the shared `/mcp`), the LLM listener on 4443, both on its fixed `control` address only, and the decisions listener on 5443 on its fixed `guard` address only. It holds the provider keys. Every model call, tool call and `tools/list` answer goes to guard-service first, failing closed. See [`infra/agentgateway`](../agentgateway/README.md). | `control`, `provider`, `telemetry`, `guard`, `memory`, `fetch`, and each run's own network |
+| `agentgateway` | MCP on 3443 (one endpoint per run, `/runs/<run_id>/mcp`, plus the shared `/mcp`), the LLM listener on 4443, both on its fixed `control` address only, the decisions listener on 5443 on its fixed `guard` address only, and the memory-decisions listener on 6443 on its fixed `memory` address only. It holds the provider keys. Every model call, tool call and `tools/list` answer goes to guard-service first, failing closed. See [`infra/agentgateway`](../agentgateway/README.md). | `control`, `provider`, `telemetry`, `guard`, `memory`, `fetch`, and each run's own network |
 | `guard-service` | The guard chains ([`services/guard-service`](../../services/guard-service/)): the gateway's guardrail webhook (8443) and MCP guardrail hook (gRPC, 9443), the engine's provenance API, and the screening API that memory-service (G5) and the engine (G6) call. G1's and G2's deterministic links enforce; the rest record verdicts in shadow mode ([decision record 0028](../../docs/decisions/0028-shadow-mode-and-enforcement.md)). It compares every `tools/list` but the engine's own with the pinned catalog (G7), and sends a span per screening to Phoenix. | `guard`, `guard-telemetry`, `memory-guard` |
 | `memory-service` | Learned memory ([`services/memory-service`](../../services/memory-service/README.md)): `recall_memory` and `remember`, each call's forwarded token checked against the engine's JWKS, every write redacted by Presidio and screened at G5. The gateway serves it on `/mcp`, where the engine primes phases and its outbox delivers facts, and as the shared target `memory` on the endpoint of every run whose domain calls it. It writes to the file-system store (`memory` volume) and to Mem0, during the migration to Mem0. | `memory`, `memory-guard`, `mem0-store` |
 | `mem0` | The Mem0 server memory-service writes to ([`infra/mem0`](../mem0/README.md)), included from `infra/mem0/compose.yaml`. | `mem0-store`, from memory-service only |
@@ -56,7 +57,7 @@ Each container gets only the routes it needs. `make stack-test` checks every den
 | `provider` | agentgateway, mock-llm | The gateway's route to the model provider. Not internal: a live run reaches the real providers from here. The gateway listens on nothing here. |
 | `mrg-<target>-<run_id>` | that run's tool server, agentgateway | Made by the launcher for each launch and removed with it. Internal. The gateway listens on nothing here, so a tool server can reach no gateway port, no other service, no other run's tool server and no internet. |
 | `guard` | guard-service, agentgateway, engine | guard-service's callers: the gateway's hooks and the engine (provenance registrations and G6). Not the worker. Internal, with a fixed subnet (`${MRG_GUARD_NET_PREFIX}.0/24`, default `10.231.1.0/24`) so the gateway's decisions listener binds to its address there (`.10`) and nowhere else. |
-| `memory` | memory-service, agentgateway, engine | memory-service's callers (the gateway) and the engine, whose JWKS it reads. Internal. The gateway listens on nothing here; the engine can reach memory-service directly (review queue 4.1 item 9). |
+| `memory` | memory-service, agentgateway, engine | memory-service's callers (the gateway) and the engine, whose JWKS it reads. Internal, with a fixed subnet (`${MRG_MEMORY_NET_PREFIX}.0/24`, default `10.231.2.0/24`) so the gateway's memory-decisions listener, for memory-service's triage, binds to its address there (`.10`); the gateway listens on nothing else here. The engine can reach memory-service directly (review queue 4.1 item 9). |
 | `memory-guard` | memory-service, guard-service | G5: memory-service reaches guard-service's screening API without joining `guard`, where the gateway's decisions listener is. Internal. |
 | `mem0-store` | memory-service, mem0 | Mem0's only caller. Internal. |
 | `fetch` | agentgateway, fetch | The gateway's route to the shared `fetch` target. Internal; the gateway listens on nothing here. |
@@ -83,9 +84,10 @@ What the networks do not separate: the worker reaches all of Phoenix's port 6006
 | `memory` | memory-service's file-system store. | init, memory-service |
 | `fetch-key` | The `fetch` target's brokered key. | init, agentgateway, fetch |
 | `decision-token` | guard-service's token for the decisions listener, which the engine writes and rotates. init removes a token older than a minute, which has expired. | init; engine and guard-service only with `live.override.yaml` |
+| `memory-decision-token` | memory-service's token for the memory-decisions listener, the same way. | init; engine and memory-service only with `live.override.yaml` |
 | `phoenix-data`, `mem0-data` | Phoenix's database; Mem0's Qdrant files and history. | phoenix; mem0 |
 
-The first three are named after the stack because the launcher mounts them into launched containers by name. So two stacks can share a Docker host when each has its own `MRG_STACK`, `MRG_TAG`, `MRG_NET_PREFIX`, `MRG_GUARD_NET_PREFIX` and host ports.
+The first three are named after the stack because the launcher mounts them into launched containers by name. So two stacks can share a Docker host when each has its own `MRG_STACK`, `MRG_TAG`, `MRG_NET_PREFIX`, `MRG_GUARD_NET_PREFIX`, `MRG_MEMORY_NET_PREFIX` and host ports.
 
 ### TLS
 
@@ -130,6 +132,7 @@ The engine and guard-service mount the catalog's directory read-only. The launch
 | `MRG_TAG` | `dev` | The tag of the stack's images (`mr-governor/<name>:<tag>`). |
 | `MRG_NET_PREFIX` | `10.231.0` | The first three octets of the `control` network's /24. Change it if the subnet is taken on your machine. |
 | `MRG_GUARD_NET_PREFIX` | `10.231.1` | The same for the `guard` network; it must differ from `MRG_NET_PREFIX`. |
+| `MRG_MEMORY_NET_PREFIX` | `10.231.2` | The same for the `memory` network; it must differ from both. |
 
 Each service's adapters are chosen by its `GOVERNOR_*` settings in `compose.yaml` (for example `GOVERNOR_STORE` on memory-service, `GOVERNOR_CHAINS` on guard-service, `GOVERNOR_LAUNCHER` and `GOVERNOR_MODELS` on the engine). Each service's README documents its settings.
 
@@ -165,8 +168,9 @@ make live-test MRG_DOMAIN=example MRG_RUNTIME=pydantic-ai
 - `init` renders `infra/agentgateway/models/live.yaml` (`claude-*` to Anthropic, `anthropic/*` to OpenRouter and `jev-1.16.0` to TypeSafe) instead of `models/mock.yaml`.
 - The gateway's container, and no other, gets `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY` and `TYPESAFE_API_KEY` from the environment of `make`. The last two may be empty when their routes are not used.
 - guard-service gets Jev at G1, in shadow mode, through the gateway's decisions listener, with a token the engine writes to the `decision-token` volume and rotates every 5 seconds.
+- memory-service turns on triage (advisory, Jev only) through the gateway's memory-decisions listener, with a token the engine writes to the `memory-decision-token` volume the same way.
 
-`live-test` removes the keys from its own environment and checks that only the gateway holds them, that the worker runs the runtime `MRG_RUNTIME` names, and (with `TYPESAFE_API_KEY` set) that Jev answered and nothing was enforced on its verdicts. The model is `MRG_MODEL`. A run costs well under a cent for the example and a few cents for the Titanic data. Cost is metered from the gateway's access log and priced by the core's model catalog; a run is cancelled if it passes `MRG_LIVE_MAX_USD` (default `0.75`). `MRG_LIVE_REPORT_DIR` keeps each run's report (`<domain>-<runtime>-<run id>.json`: the runtime, tokens, cost, model calls, turns, tool errors, gate exits, the visit path, the domain's outcome and how the run's spans nest in Phoenix).
+`live-test` removes the keys from its own environment and checks that only the gateway holds them, that the worker runs the runtime `MRG_RUNTIME` names, and (with `TYPESAFE_API_KEY` set) that Jev answered guard-service's classifier, with nothing enforced on its verdicts, and memory-service's triage. The model is `MRG_MODEL`. A run costs well under a cent for the example and a few cents for the Titanic data. Cost is metered from the gateway's access log and priced by the core's model catalog; a run is cancelled if it passes `MRG_LIVE_MAX_USD` (default `0.75`). `MRG_LIVE_REPORT_DIR` keeps each run's report (`<domain>-<runtime>-<run id>.json`: the runtime, tokens, cost, model calls, turns, tool errors, gate exits, the visit path, the domain's outcome and how the run's spans nest in Phoenix).
 
 Bring the stack back up without the override (`make stack-up`) before the mock-based tests. In CI the live smoke test runs nightly when `main` has moved, and on demand (`.github/workflows/live.yml`, with the repository secret `ANTHROPIC_API_KEY`).
 

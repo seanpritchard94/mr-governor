@@ -13,8 +13,9 @@
 #    into each run's tool-server containers;
 # 4. writes agentgateway's configuration into its volume, in place (never by
 #    rename, decision record 0001), with a fresh session key, so the gateway
-#    never writes a generated one into it, the address its listeners bind
-#    to (MRG_GATEWAY_CONTROL_IP, plan 2.5) and the compiled policy of the
+#    never writes a generated one into it, the addresses its listeners bind
+#    to (MRG_GATEWAY_CONTROL_IP, plan 2.5; MRG_GATEWAY_GUARD_IP and
+#    MRG_GATEWAY_MEMORY_IP for the decision listeners) and the compiled policy of the
 #    stack's domain (MRG_DOMAIN, plan 2.3; infra/agentgateway/render-config.sh),
 #    and the LLM listener's upstream (MRG_LLM_UPSTREAM: mock, the default, or
 #    live for the live smoke test of plan 2.6), with the domain's compiled
@@ -37,11 +38,11 @@
 #    engine's user and closed to everyone else;
 # 9. prepares memory-service's store volume (memory-fs, plan 4.1), owned by
 #    its user and closed to everyone else. Memories persist across `up`s.
-# 10. prepares the decision-token volume (plan 6.4): the engine writes
-#    guard-service's token for the gateway's decisions listener there, and
-#    guard-service (the same user) reads it; closed to everyone else. A
-#    token older than a minute (expired) is removed. Only the live stack
-#    (live.override.yaml) mounts it into either;
+# 10. prepares the decision-token volumes: the engine writes guard-service's
+#    token (plan 6.4) into decision-token and memory-service's (plan 5.6)
+#    into memory-decision-token, and each caller (the same user) reads its
+#    own; closed to everyone else. A token older than a minute (expired) is
+#    removed. Only the live stack (live.override.yaml) mounts them;
 # 11. makes the operator's key once per volume (record 0028), which the
 #    engine's GET /catalog/tools requires and the worker never holds, and
 #    copies it to infra/compose/operator/<stack>/ on the host for mrg-cli
@@ -75,6 +76,7 @@ case $ip in
   *[!0-9.]* | "") echo "init: MRG_GATEWAY_CONTROL_IP is not an IPv4 address: $ip" >&2; exit 1 ;;
 esac
 guard_ip=${MRG_GATEWAY_GUARD_IP:?set it to the address of the gateway on the guard network}
+memory_ip=${MRG_GATEWAY_MEMORY_IP:?set it to the address of the gateway on the memory network}
 domain=${MRG_DOMAIN:?set it to the domain the stack serves}
 case $domain in
   *[!a-z0-9-]* | "") echo "init: MRG_DOMAIN is not a domain name: $domain" >&2; exit 1 ;;
@@ -89,7 +91,7 @@ esac
 /seed/agentgateway/render-config.sh /seed/agentgateway/config.yaml \
   "/seed/agentgateway/policy/$domain/mcp-policies.yaml" "$ip" "$key" \
   "/seed/agentgateway/models/$upstream.yaml" \
-  "/seed/agentgateway/policy/$domain/llm-policies.yaml" "$guard_ip" >/gateway/config.yaml
+  "/seed/agentgateway/policy/$domain/llm-policies.yaml" "$guard_ip" "$memory_ip" >/gateway/config.yaml
 # In place too: the gateway watches the cost catalog file.
 cat /seed/agentgateway/policy/model-catalog.json >/gateway/model-catalog.json
 chown 65532:65532 /gateway /gateway/config.yaml /gateway/model-catalog.json
@@ -125,18 +127,22 @@ chmod 700 /memory
 mkdir -p /call-log
 chown 10001:10001 /call-log
 chmod 700 /call-log
-# guard-service's token for the decisions listener (plan 6.4).
-mkdir -p /decision-token
-chown 10001:10001 /decision-token
-chmod 700 /decision-token
+# The decision callers' tokens: guard-service's for the decisions listener
+# (plan 6.4) and memory-service's for the memory-decisions listener (plan
+# 5.6), each on a volume of its own, so neither caller reads the other's.
 # A token left by an engine that stopped more than a minute ago has expired
 # (live.override.yaml's ttl_seconds is 60), and the gateway's 401 for it
-# would fall back like an outage. Removing it means guard-service's decision
+# would fall back like an outage. Removing it means the caller's decision
 # calls raise a request error (fail closed) until this stack's engine writes
 # its first token. A running engine rewrites the file every few seconds, so
 # an `up` over a running stack (make live-smoke, one `up` per domain) leaves
 # its current token alone.
-find /decision-token -maxdepth 1 \( -name token -o -name .token.new \) -mmin +1 -delete
+for dir in /decision-token /memory-decision-token; do
+  mkdir -p "$dir"
+  chown 10001:10001 "$dir"
+  chmod 700 "$dir"
+  find "$dir" -maxdepth 1 \( -name token -o -name .token.new \) -mmin +1 -delete
+done
 # The operator's key (record 0028): once per volume, like the access-log
 # key, since the engine reads it at start.
 [ -s /operator-key/operator.key ] || openssl rand -hex 32 >/operator-key/operator.key

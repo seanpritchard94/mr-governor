@@ -1,12 +1,13 @@
-"""A decision caller's token, kept current in a file (plan 6.4).
+"""Decision callers' tokens, each kept current in a file (plan 6.4).
 
-guard-service asks decision models (Jev, the classifier guards of plan 6.3)
-through the gateway's LLM listener, which from 3.3 refuses any call without a
-token the engine signed for the ``llm-gateway`` audience whose ``models``
-claim names the model (record 0024). Only the engine holds signing keys, so
-the engine mints guard-service's tokens and writes the current one to a file
-on a volume only it and guard-service mount (guard-service read-only). The
-``decisions-api`` adapter reads that file afresh for every call
+guard-service (the classifier guards of plan 6.3) and memory-service (triage,
+plan 5.6) ask decision models such as Jev through gateway listeners that
+serve the LLM routes, which from 3.3 refuse any call without a token the
+engine signed for the ``llm-gateway`` audience whose ``models`` claim names
+the model (record 0024). Only the engine holds signing keys, so the engine
+mints each caller's tokens and writes the current one to a file on a volume
+only it and that caller mount (the caller read-only), one writer per caller.
+The ``decisions-api`` adapter reads that file afresh for every call
 (``token_file``).
 
 A token keys its own model-call bucket at the gateway by its ``jti`` (a
@@ -25,7 +26,7 @@ import asyncio
 import contextlib
 import logging
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import timedelta
 from pathlib import Path
 
@@ -35,7 +36,12 @@ from governor_core.engine.tokens import DECISION_AUDIENCE, decision_caller_sub
 from governor_core.ports.credentials import CredentialIssuer, TokenRequest
 from governor_core.types.ids import RUN_ID_PATTERN
 
-__all__ = ["DECISION_CALLER_ROLE", "DecisionTokenSettings", "DecisionTokenWriter"]
+__all__ = [
+    "DECISION_CALLER_ROLE",
+    "DecisionTokenSettings",
+    "DecisionTokenWriter",
+    "check_distinct_callers",
+]
 
 _log = logging.getLogger(__name__)
 
@@ -65,6 +71,21 @@ class DecisionTokenSettings(BaseModel):
                 "just before rotation still has time to be used"
             )
         return self
+
+
+def check_distinct_callers(callers: Sequence[DecisionTokenSettings]) -> None:
+    """Raise ``ValueError`` unless every caller and every token path appears once.
+
+    Two writers on one file would overwrite each other's tokens, and one
+    caller with two files would hold two buckets at the gateway.
+    """
+    for what, values in (
+        ("caller", [c.caller for c in callers]),
+        ("path", [os.path.normpath(c.path) for c in callers]),
+    ):
+        repeated = sorted({v for v in values if values.count(v) > 1})
+        if repeated:
+            raise ValueError(f"each decision token {what} may appear once: {repeated}")
 
 
 class DecisionTokenWriter:

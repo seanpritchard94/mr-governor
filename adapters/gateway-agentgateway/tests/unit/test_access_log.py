@@ -209,10 +209,11 @@ MODEL_OK: dict[str, str | int] = {
 }
 
 
-def test_a_call_on_the_decisions_listener_is_a_model_record() -> None:
+@pytest.mark.parametrize("listener", ["decisions", "memory-decisions"])
+def test_a_call_on_a_decision_listener_is_a_model_record(listener: str) -> None:
     """Measured on v1.8.1 (plan 6.4): a request on the decisions listener is logged
-    with ``listener: decisions``."""
-    decision = {**MODEL_OK, "listener": "decisions", "llm_model": "jev-1.16.0"}
+    with ``listener: decisions``; memory-service's (plan 5.6) is read the same way."""
+    decision = {**MODEL_OK, "listener": listener, "llm_model": "jev-1.16.0"}
     (entry,) = decode_export(_export(_record(0, decision)))
     record = call_record(entry)
     assert record is not None
@@ -287,7 +288,8 @@ def test_the_deployed_config_adds_every_field_the_decoder_reads() -> None:
 
 
 def test_every_listener_serving_the_llm_routes_is_read_for_model_calls() -> None:
-    """The decisions listener (plan 6.4) serves the same routes as the worker's, so
-    guard-service's calls on it are model calls in the call log, not dropped."""
+    """The decision listeners (plans 6.4 and 5.6) serve the same routes as the
+    worker's, so guard-service's and memory-service's calls on them are model calls
+    in the call log, not dropped."""
     config = yaml.safe_load((ROOT / "infra/agentgateway/config.yaml").read_text("utf-8"))
     assert set(config["llm"]["gateways"]) == LLM_LISTENERS

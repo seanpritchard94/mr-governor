@@ -563,6 +563,31 @@ def test_memory_service_and_the_engine_reach_g5_and_g6_in_shadow_mode() -> None:
         assert any(wanted in line for line in mine), (wanted, mine)
 
 
+# Run inside memory-service's container: one Decisions call to the gateway's
+# memory-decisions listener (plan 5.6) with no token. Prints the HTTP status.
+_MEMORY_DECISIONS_PROBE = """
+import json, ssl, urllib.error, urllib.request
+body = json.dumps({"model": "jev-1.16.0", "input": "x", "questions": []}).encode()
+request = urllib.request.Request(
+    "https://agentgateway:6443/v1/decisions", data=body,
+    headers={"content-type": "application/json"}, method="POST",
+)
+context = ssl.create_default_context(cafile="/certs/ca/ca.crt")
+try:
+    with urllib.request.urlopen(request, context=context, timeout=10) as reply:
+        print(reply.status)
+except urllib.error.HTTPError as error:
+    print(error.code)
+"""
+
+
+def test_memory_service_reaches_the_memory_decisions_listener_and_needs_a_token() -> None:
+    """Triage's route (plan 5.6): memory-service reaches the listener over TLS with
+    the stack's CA, and the listener applies the LLM routes' token check."""
+    out = _docker("exec", f"{STACK}-memory-service-1", "python", "-c", _MEMORY_DECISIONS_PROBE)
+    assert out.strip() == "401", out
+
+
 # Run inside the agent-worker's container: one model call through the
 # gateway's LLM listener with a phase token (argv[1]) for model argv[2], whose
 # user turn is argv[3]. Prints the HTTP status and the body.
@@ -1139,8 +1164,9 @@ def test_a_data_science_run_passes_through_compose(tmp_path: Path) -> None:
 # Its static busybox has nc. The probe shares the network namespace of the
 # container it probes from, so it sees exactly the routes that container has.
 PROBE_IMAGE = f"mr-governor/agentgateway:{os.environ.get('MRG_TAG', 'dev')}"
-GATEWAY_PORTS = (3443, 4443, 5443, 15000, 15020, 15021)
-"""The gateway's MCP, LLM and decisions listeners, and the admin, metrics and readiness ports."""
+GATEWAY_PORTS = (3443, 4443, 5443, 6443, 15000, 15020, 15021)
+"""The gateway's MCP, LLM, decisions and memory-decisions listeners, and the admin,
+metrics and readiness ports."""
 INTERNET = ("1.1.1.1", 443)
 # Long enough for every probe below on a loaded host: with guard-service's and
 # memory-service's paths, 45 s once ran out before the tool server was inspected.
@@ -1237,6 +1263,7 @@ def _check_isolation(tool: str) -> None:
     gateway_ips = _addresses(gateway)
     control_ip = gateway_ips[f"{STACK}_control"]
     gateway_guard_ip = gateway_ips[f"{STACK}_guard"]
+    gateway_memory_ip = gateway_ips[f"{STACK}_memory"]
     tool_ips = _addresses(tool)
 
     # The tool server is on a network of its own, which only it and the gateway
@@ -1302,12 +1329,15 @@ def _check_isolation(tool: str) -> None:
         (guard, gateway_guard_ip, 4443, False),
         (guard, gateway_guard_ip, 3443, False),
         (guard, control_ip, 4443, False),
-        *((worker, ip, 5443, False) for ip in gateway_ips.values()),
+        *((guard, ip, 6443, False) for ip in gateway_ips.values()),
+        *((worker, ip, port, False) for ip in gateway_ips.values() for port in (5443, 6443)),
         (guard, _addresses(phoenix)[f"{STACK}_guard-telemetry"], 6006, True),
         (worker, _addresses(phoenix)[f"{STACK}_guard-telemetry"], 6006, False),
         # memory-service (plan 4.1): the gateway reaches it, and it reaches the
         # engine's JWKS. The worker and the tool server cannot reach it, and it
-        # has no route to a gateway listener, the provider or the internet.
+        # has no route to the provider or the internet. Of the gateway's
+        # listeners it finds only memory-decisions (plan 5.6), on the memory
+        # network, for its triage.
         (gateway, memory_ip, 8443, True),
         (memory, _addresses(engine)[f"{STACK}_memory"], 8443, True),
         # G5 (plan 6.5): memory-service asks guard-service's screening API on
@@ -1318,7 +1348,13 @@ def _check_isolation(tool: str) -> None:
         (tool, memory_ip, 8443, False),
         (mock, memory_ip, 8443, False),
         (phoenix, memory_ip, 8443, False),
-        *((memory, ip, port, False) for ip in gateway_ips.values() for port in GATEWAY_PORTS),
+        (memory, gateway_memory_ip, 6443, True),
+        *(
+            (memory, ip, port, False)
+            for ip in gateway_ips.values()
+            for port in GATEWAY_PORTS
+            if (ip, port) != (gateway_memory_ip, 6443)
+        ),
         (memory, _addresses(mock)[f"{STACK}_provider"], 8443, False),
         (memory, *INTERNET, False),
         # The Mem0 server (plan 4.5): memory-service reaches it, nothing else

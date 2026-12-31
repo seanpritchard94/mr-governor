@@ -106,7 +106,7 @@ The request and response models are `SubmitRequest` and `RunView` in `governor_e
 | `GOVERNOR_ENGINE_TOKEN_TTL_SECONDS` | 43200 (12 hours) | The engine token's lifetime |
 | `GOVERNOR_MAX_ITERATIONS` | 50 | The most phase visits one run may make |
 | `GOVERNOR_AUDIT_SETTLE_SECONDS` | 15 | How long the audit waits for the gateway's last access-log batch |
-| `GOVERNOR_DECISION_TOKENS` | unset | A decision caller's token file (guard-service's), see below |
+| `GOVERNOR_DECISION_TOKENS` | unset | The decision callers' token files (guard-service's and memory-service's), see below |
 | `GOVERNOR_TRANSITION_CHECK` | unset | The advisory transition check, see below |
 
 The compose stack's values are in `infra/compose/compose.yaml` under `engine`, with a comment on each.
@@ -140,7 +140,7 @@ What was replaced or moved is kept under the run's `records/withheld/`, which th
 
 ### Decision caller tokens
 
-guard-service asks decision models through the gateway's decisions listener (5443, on the guard network), which needs a token the engine signed. Since only the engine holds signing keys, `GOVERNOR_DECISION_TOKENS` (`decision_tokens.py`) makes the engine mint that token and keep it current in a file on a volume only it and guard-service mount: `path`, `caller` (default `guard-service`), `models` (the exact model ids allowed), `ttl_seconds` (120) and `rotate_seconds` (20). The file is replaced atomically. On each `up`, the stack's `init` removes a token file older than a minute, which has expired at the live stack's `ttl_seconds` of 60. Unset, no such token is minted, and a guard-service client configured with a `token_file` raises `DecisionRequestError` on every call, so its guard fails closed. The live stack sets it in `infra/compose/live.override.yaml`.
+guard-service asks decision models through the gateway's decisions listener (5443, on the guard network), and memory-service's triage through the memory-decisions listener (6443, on the memory network); both need a token the engine signed. Since only the engine holds signing keys, `GOVERNOR_DECISION_TOKENS` (`decision_tokens.py`) makes the engine mint each caller's token and keep it current in a file on a volume only it and that caller mount. It is a list of callers (a single object is a list of one), each with `path`, `caller` (default `guard-service`; its token's `sub` is `<caller>/decisions`), `models` (the exact model ids allowed), `ttl_seconds` (120) and `rotate_seconds` (20); each caller and each path may appear once. Each file is replaced atomically. On each `up`, the stack's `init` removes a token file older than a minute, which has expired at the live stack's `ttl_seconds` of 60. Unset, no such token is minted, and a client configured with a `token_file` raises `DecisionRequestError` on every call, so it fails closed. The live stack sets it in `infra/compose/live.override.yaml`.
 
 ### The advisory transition check
 

@@ -18,7 +18,7 @@ Architecture 7.5 puts learned memory in its own MCP service behind the gateway, 
 
 5. **The memory scope claim.** `mem_scope` is `<domain>:<key>`, opaque to memory-service (at most 256 characters). The key is what the domain's memory policy derives: for data science the schema hash, or `--dataset-id` when given (4.2); until 4.2 adds it to `Proceed`, the core's `<domain>:<fingerprint>` that phase tokens already carry (4.2 replaced that fallback: record 0041). **The engine's control-plane token stays scope-less.** The engine's memory calls (priming at phase start and the outbox's writes, 4.3) each use a short-lived engine token minted for that use, with the run's engine `sub`, the engine role and the scope, which the outbox stores with each item. The outbox delivers after the run's visits, and after the run ends while memory is down, so a token minted per delivery never outlives its use and the engine's session never swaps tokens mid-run.
 
-6. **Network.** memory-service joins one internal network, `memory`, with the gateway (its only caller) and the engine (whose JWKS it fetches). The gateway binds no listener there. The worker and the tool servers cannot reach it, and it has no route out; the compose network test checks every path.
+6. **Network.** memory-service joins one internal network, `memory`, with the gateway (its only caller) and the engine (whose JWKS it fetches). The gateway binds no listener there (since record 0048 it binds one, `memory-decisions`, for memory-service's triage). The worker and the tool servers cannot reach it, and it has no route out; the compose network test checks every path.
 
 ## Consequences
 

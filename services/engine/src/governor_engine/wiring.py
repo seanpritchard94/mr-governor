@@ -461,16 +461,11 @@ def wire(
     manager = RunManager(engine, bus, recorder, run_store, importer=engine.history_importer)
     publisher = engine.memory_publisher
     background: list[asyncio.Task[None]] = []
-    writer = (
-        DecisionTokenWriter(issuer, settings.decision_tokens)
-        if settings.decision_tokens is not None
-        else None
-    )
+    writers = [DecisionTokenWriter(issuer, caller) for caller in settings.decision_tokens]
     stops: list[Callable[[], Awaitable[None]]] = []
 
     async def startup() -> None:
-        if writer is not None:
-            stops.append(writer.start())
+        stops.extend(writer.start() for writer in writers)
         if publisher is not None:
             # Delivers what an earlier engine left in the outbox, then new facts.
             background.append(asyncio.create_task(publisher.run(), name="memory-outbox"))
