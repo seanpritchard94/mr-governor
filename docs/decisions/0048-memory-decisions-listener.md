@@ -24,5 +24,6 @@ Record 0023 built memory triage but left it off in the compose stack. memory-ser
 ## Consequences
 
 - A missing token makes a triage call raise `DecisionRequestError` (the change after record 0024), and record 0023 refuses the write for any such error, in every mode. So until the engine's first token write, a delivery is an error and the outbox retries it. Only the engine writes memories, and its writer starts with it, so that window is short.
+- Triage's Jev calls are in the call log under `memory-service/decisions` but count against no run's budget, and `MRG_LIVE_MAX_USD` does not see them, exactly as for guard-service's classifier. They are bounded by the gateway's per-token rate limit (30 calls per `jti`, a new one every 5 s) and by how many facts the engine's outbox delivers; only the engine can write memories, so no agent can drive them.
 - Three fixed subnets are now needed on the host, not two (getting-started guide, troubleshooting).
 - Proof: the gateway render test checks the listener's address and routes; the compose isolation test checks the new paths, and a compose test shows memory-service reaching the listener over TLS and getting a 401 without a token; the live smoke test asserts that triage's Jev calls appear in the gateway's log under memory-service's subject.

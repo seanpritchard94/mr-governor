@@ -1,7 +1,8 @@
 # yaml-language-server: $schema=https://agentgateway.dev/schema/config
 #
 # agentgateway for the compose stack (plan 1.7), enforcing from 2.3 (decision
-# record 0018). Two HTTPS listeners:
+# record 0018). Four HTTPS listeners, the first two on the control network
+# and the decision listeners described below:
 #
 # - mcp (3443): one endpoint per run, /runs/<run_id>/mcp, which the engine's
 #   launcher adds and removes through the admin API (decision record 0001).
@@ -23,7 +24,7 @@
 #   only the models its `models` claim names, within its model-call limit;
 #   the cost catalog compiled from the core's model catalog prices each call.
 #
-# The access log of both listeners carries each token's sub, jti, role and
+# The access log of every listener carries each token's sub, jti, role and
 # run_id, and is exported over OTLP/HTTP to the engine (POST /v1/logs), which
 # is how the gateway's record of every tool call reaches the control plane
 # (governor_gateway_agentgateway.access_log). The export authenticates with a
@@ -51,8 +52,9 @@
 # readiness are on loopback.
 #
 # The init service renders this file into the gateway's config volume on
-# every `up`, in place (render-config.sh): it fills in that address
-# (@CONTROL_IP@, and @GUARD_IP@ and @MEMORY_IP@ for the decision listeners), a fresh config.session.key, so the gateway never writes a
+# every `up`, in place (render-config.sh): it fills in the listeners'
+# addresses (@CONTROL_IP@, and @GUARD_IP@ and @MEMORY_IP@ for the decision
+# listeners), a fresh config.session.key, so the gateway never writes a
 # generated key into it (review queue, spikes S1 and S2, item 9), and the
 # stack's domain's compiled policy at the @MCP_POLICIES@ line. The file stays
 # writable: every run registration is an admin API write to it, and nothing

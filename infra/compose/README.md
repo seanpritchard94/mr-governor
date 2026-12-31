@@ -1,6 +1,6 @@
 # infra/compose
 
-The whole mr-governor stack in one `compose.yaml`: the engine, the agent-worker, agentgateway, guard-service, memory-service, the mock model provider, Phoenix, Mem0, and the research domain's `fetch` and `corpus-web`, with each run's tool servers started by the engine. It is how you run mr-governor locally, and how the compose and live test layers run. This README is the stack's operations manual. Described as of 2026-12-30.
+The whole mr-governor stack in one `compose.yaml`: the engine, the agent-worker, agentgateway, guard-service, memory-service, the mock model provider, Phoenix, Mem0, and the research domain's `fetch` and `corpus-web`, with each run's tool servers started by the engine. It is how you run mr-governor locally, and how the compose and live test layers run. This README is the stack's operations manual. Described as of 2026-12-31.
 
 ## Where it fits
 
@@ -19,6 +19,7 @@ flowchart LR
   gw -->|"provider key"| mock["mock-llm"]
   gw <-->|"hooks"| guard["guard-service"]
   gw --> mem["memory-service"]
+  mem -->|"triage, Decisions :6443 (live)"| gw
   mem --> mem0["mem0"]
   gw -->|"brokered key"| fetch["fetch"]
   fetch --> web["corpus-web"]

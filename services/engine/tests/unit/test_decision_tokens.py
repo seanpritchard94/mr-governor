@@ -9,6 +9,7 @@ from pathlib import Path
 import httpx2
 import jwt
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from governor_core.composition import Resolver
@@ -172,6 +173,7 @@ def test_the_engine_writes_each_callers_token_at_start(tmp_path: Path, many: boo
     [
         ({"path": "/t/b", "models": ["jev-1.16.0"]}, "caller"),
         ({"path": "/t/a", "caller": "memory-service", "models": ["jev-1.16.0"]}, "path"),
+        ({"path": "/t/x/../a", "caller": "memory-service", "models": ["jev-1.16.0"]}, "path"),
     ],
 )
 def test_each_decision_caller_and_path_appears_once(second: dict[str, object], what: str) -> None:
@@ -179,3 +181,26 @@ def test_each_decision_caller_and_path_appears_once(second: dict[str, object], w
     first = {"path": "/t/a", "models": ["jev-1.16.0"]}
     with pytest.raises(ValidationError, match=f"each decision token {what} may appear once"):
         EngineSettings.model_validate({"decision_tokens": [first, second]})
+
+
+LIVE_OVERRIDE = Path(__file__).parents[4] / "infra" / "compose" / "live.override.yaml"
+
+
+def test_the_live_stacks_callers_parse_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``GOVERNOR_DECISION_TOKENS`` as the live stack sets it (record 0048): one caller
+    for guard-service and one for memory-service, each with its own file; and a single
+    object or ``null`` as the variable's other forms."""
+    override = yaml.safe_load(LIVE_OVERRIDE.read_text("utf-8"))
+    value = override["services"]["engine"]["environment"]["GOVERNOR_DECISION_TOKENS"]
+    monkeypatch.setenv("GOVERNOR_DECISION_TOKENS", value)
+    callers = EngineSettings().decision_tokens
+    assert [(c.caller, c.path) for c in callers] == [
+        ("guard-service", "/decision-token/token"),
+        ("memory-service", "/memory-decision-token/token"),
+    ]
+    monkeypatch.setenv("GOVERNOR_DECISION_TOKENS", '{"path": "/t/a", "models": ["jev-1.16.0"]}')
+    assert [c.caller for c in EngineSettings().decision_tokens] == ["guard-service"]
+    monkeypatch.setenv("GOVERNOR_DECISION_TOKENS", "null")
+    assert EngineSettings().decision_tokens == ()

@@ -81,7 +81,7 @@ def check_distinct_callers(callers: Sequence[DecisionTokenSettings]) -> None:
     """
     for what, values in (
         ("caller", [c.caller for c in callers]),
-        ("path", [str(Path(c.path)) for c in callers]),
+        ("path", [os.path.normpath(c.path) for c in callers]),
     ):
         repeated = sorted({v for v in values if values.count(v) > 1})
         if repeated:

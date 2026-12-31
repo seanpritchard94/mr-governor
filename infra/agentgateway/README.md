@@ -22,7 +22,7 @@ The gateway holds the provider keys, so no caller ever holds one. Its access log
 | admin API | Unix socket | `/gateway-admin/admin.sock` | Run registration. It has no authentication, so no network reaches it: only the engine mounts the socket's volume, and the gateway runs with umask 007 so the socket is open to its directory's group only. |
 | metrics, readiness | 15020, 15021 | loopback | The health check reads `/healthz/ready` on 15021. |
 
-Because each listener binds to one address, the gateway serves nothing on its other networks (the provider's, and each run's tool-server network). A listener added later must bind to the control address too.
+Because each listener binds to one address, the gateway serves nothing on its other networks (the provider's, and each run's tool-server network). A listener added later binds to one fixed address too: the control address for the worker's traffic, or the address on the network of the one service it is for (as `decisions` and `memory-decisions` do), never a network the worker or a tool server is on.
 
 ## Using it
 
@@ -54,7 +54,7 @@ The configuration is not baked into the image. On every `up`, the compose stack'
 
 ### The access log
 
-Both listeners' access logs carry each token's `sub`, `jti`, `role` and `run_id`, and the MCP method and tool (`ACCESS_LOG_FIELDS` in `governor_gateway_agentgateway.access_log`). The log is exported over OTLP/HTTP to the engine's `POST /v1/logs`, authenticated with a key that `init` writes into the admin socket's volume (`/gateway-admin/access-log.key`), which only the gateway and the engine can read. Spans go to Phoenix.
+Every listener's access log carries each token's `sub`, `jti`, `role` and `run_id`, and the MCP method and tool (`ACCESS_LOG_FIELDS` in `governor_gateway_agentgateway.access_log`). The log is exported over OTLP/HTTP to the engine's `POST /v1/logs`, authenticated with a key that `init` writes into the admin socket's volume (`/gateway-admin/access-log.key`), which only the gateway and the engine can read. Spans go to Phoenix.
 
 ## Extension points
 
@@ -72,5 +72,5 @@ Both listeners' access logs carry each token's `sub`, `jti`, `role` and `run_id`
 
 ## Learn more
 
-- Decision records [0001](../../docs/decisions/0001-spike-s1-agentgateway-mcp.md) (MCP spike), [0002](../../docs/decisions/0002-spike-s2-agentgateway-llm.md) (LLM spike), [0012](../../docs/decisions/0012-network-isolation.md) (network isolation), [0014](../../docs/decisions/0014-policy-compiler.md) (the policy compiler), [0018](../../docs/decisions/0018-gateway-enforcement.md) (enforcement), [0024](../../docs/decisions/0024-llm-listener.md) (the LLM listener), [0033](../../docs/decisions/0033-guard-service.md) (guard-service and its hooks) and [0047](../../docs/decisions/0047-risky-tool-marks.md) (risky-tool marks)
+- Decision records [0001](../../docs/decisions/0001-spike-s1-agentgateway-mcp.md) (MCP spike), [0002](../../docs/decisions/0002-spike-s2-agentgateway-llm.md) (LLM spike), [0012](../../docs/decisions/0012-network-isolation.md) (network isolation), [0014](../../docs/decisions/0014-policy-compiler.md) (the policy compiler), [0018](../../docs/decisions/0018-gateway-enforcement.md) (enforcement), [0024](../../docs/decisions/0024-llm-listener.md) (the LLM listener), [0033](../../docs/decisions/0033-guard-service.md) (guard-service and its hooks), [0028](../../docs/decisions/0028-shadow-mode-and-enforcement.md) (the decisions listener), [0048](../../docs/decisions/0048-memory-decisions-listener.md) (the memory-decisions listener) and [0047](../../docs/decisions/0047-risky-tool-marks.md) (risky-tool marks)
 - [Reference architecture](../../docs/design/reference-architecture.md), sections 6 (ports) and 7.6 (guardrails)

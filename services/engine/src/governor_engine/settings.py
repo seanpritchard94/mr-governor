@@ -155,7 +155,7 @@ class EngineSettings(GovernorSettings):
     """The decision callers' token files, each kept current (plan 6.4): guard-service's
     classifier, and memory-service's triage (plan 5.6).
 
-    A single object is read as a list of one. Each caller and each path may
+    A single object is read as a list of one, and ``null`` as none. Each caller and each path may
     appear once. Empty, the engine mints no decision caller's token, and a
     ``decisions-api`` client that reads a ``token_file`` finds none and raises
     ``DecisionRequestError`` (fails closed).
@@ -164,6 +164,8 @@ class EngineSettings(GovernorSettings):
     @field_validator("decision_tokens", mode="before")
     @classmethod
     def _one_or_many(cls, value: object) -> object:
+        if value is None:
+            return ()
         return [value] if isinstance(value, dict | DecisionTokenSettings) else value
 
     @field_validator("decision_tokens")
