@@ -107,9 +107,10 @@ class DecisionTokenWriter:
     async def run(self) -> None:
         """Write a token now and every ``rotate_seconds`` until cancelled.
 
-        A failed write is logged and tried again at the next rotation: the
-        caller's decisions fail closed meanwhile (the gateway refuses a stale
-        token), which blocks screening rather than passing it.
+        A failed write is logged and tried again at the next rotation. Once
+        the old token expires the gateway refuses it (HTTP 401), which the
+        caller's ``decisions-api`` client treats as the dependency being
+        unavailable: its fallback chain, then its use's fail mode, decide.
         """
         while True:
             try:
