@@ -13,6 +13,7 @@ from governor_core.ports.decisions import (
     DECISIONS_PORT,
     DecisionClient,
     DecisionInput,
+    DecisionRequestError,
     DecisionUnavailableError,
     Question,
     QuestionKind,
@@ -91,25 +92,48 @@ def _sent_authorization(auth: object) -> str | None:
     return request.headers.get("authorization")
 
 
-def test_the_token_file_is_read_on_every_call_and_a_missing_one_sends_no_token(
-    tmp_path: Path,
-) -> None:
+def test_the_token_file_is_read_on_every_call(tmp_path: Path) -> None:
     """Plan 3.3: the LLM listener checks the decision caller's token; options are
     static, so the loader reads it from a file the deployment keeps current."""
     from governor_decisions_api.loader import TokenFileBearer
 
     path = tmp_path / "token"
     bearer = TokenFileBearer(path)
-    assert _sent_authorization(bearer) is None
     path.write_text("first\n")
     assert _sent_authorization(bearer) == "Bearer first"
     path.write_text("second")
     assert _sent_authorization(bearer) == "Bearer second"
-    path.write_text("  \n")
-    assert _sent_authorization(bearer) is None
+
+
+@pytest.mark.parametrize("contents", [None, "", "  \n"], ids=["missing", "empty", "blank"])
+def test_a_missing_or_empty_token_file_is_a_request_error(
+    tmp_path: Path, contents: str | None
+) -> None:
+    """A token that never arrives is a configuration error: it neither falls back
+    nor trips the breaker, so the use cannot quietly fail open."""
+    path = tmp_path / "token"
+    if contents is not None:
+        path.write_text(contents)
+    client = load({"base_url": DEAD, "token_file": str(path), "breaker_failures": 1})
+
+    async def two_calls() -> list[BaseException]:
+        raised: list[BaseException] = []
+        for _ in range(2):
+            try:
+                await client.decide(DecisionInput(text="x"), (QUESTION,))
+            except Exception as exc:
+                raised.append(exc)
+        return raised
+
+    raised = asyncio.run(two_calls())
+    # Both are request errors: the first did not open a one-failure breaker.
+    assert [type(exc) for exc in raised] == [DecisionRequestError, DecisionRequestError]
+    assert str(path) in str(raised[0])
 
 
 def test_the_loader_gives_the_client_the_token_file(tmp_path: Path) -> None:
-    client = load({"base_url": DEAD, "token_file": str(tmp_path / "token")})
+    path = tmp_path / "token"
+    path.write_text("t")
+    client = load({"base_url": DEAD, "token_file": str(path)})
     # The breaker forwards attribute reads to the client it wraps.
-    assert _sent_authorization(client._auth) is None  # type: ignore[attr-defined]
+    assert _sent_authorization(client._auth) == "Bearer t"  # type: ignore[attr-defined]

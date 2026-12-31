@@ -23,7 +23,8 @@ services:
   # llm-gateway, models [jev-1.16.0]) into a volume guard-service reads, and
   # rotates it every 5 s: the LLM listener gives each non-phase token 30
   # calls (plan 3.3), so a fresh jti every 5 s bounds guard-service at 6
-  # calls a second. No provider key leaves the gateway.
+  # calls a second. No provider key leaves the gateway. Keep ttl_seconds at
+  # 60 or more: init.sh treats a token file older than a minute as expired.
   engine:
     environment:
       GOVERNOR_DECISION_TOKENS: '{"path": "/decision-token/token", "models": ["jev-1.16.0"], "ttl_seconds": 60, "rotate_seconds": 5}'
