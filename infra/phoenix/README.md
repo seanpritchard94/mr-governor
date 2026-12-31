@@ -27,7 +27,7 @@ Open `https://localhost:6006` once the stack is up. Clients send OTLP over HTTPS
 
 The files:
 
-- `Dockerfile`: the upstream non-root image (`arizephoenix/phoenix:version-23.3.0-nonroot`, pinned by digest), a `/data` directory owned by Phoenix's user for the volume, the settings above, and the health check.
+- `Dockerfile`: the upstream non-root image (`arizephoenix/phoenix:version-23.3.0-nonroot`, pinned by digest), a `/data` directory owned by Phoenix's user for the volume, the working directory, port, telemetry and project settings, and the health check. TLS, auth and the certificate paths are set in `compose.yaml`, not the image, so a bare `docker run` of the image serves plain HTTP.
 - `healthcheck.py`: the probe (`GET /healthz` on its own port). The image has no shell or curl, so it is a standard-library script.
 - `compose.yaml`: the service, the `phoenix-data` volume, TLS, and the `telemetry` network.
 

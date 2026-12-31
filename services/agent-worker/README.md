@@ -70,7 +70,7 @@ At startup the worker builds the selected runtime once and refuses to serve if t
 
 The image sets `GOVERNOR_MODEL` to the Anthropic adapter at `https://agentgateway:8443`; the compose stack overrides it with the gateway's LLM listener on port 4443 and the stack's CA. The image also sets `PYDANTIC_AI_NO_VERSION_CHECK=1`, so Pydantic AI never calls `info.pydantic.dev`.
 
-On the compose stack, `make stack-up MRG_RUNTIME=pydantic-ai` selects the Pydantic AI runtime (`infra/compose/runtime-pydantic-ai.yaml`), and `MRG_WIRE=openai` selects the OpenAI-wire model adapter.
+On the compose stack, `make stack-up MRG_RUNTIME=pydantic-ai` selects the Pydantic AI runtime (`infra/compose/runtime-pydantic-ai.yaml`), and `MRG_WIRE=openai` selects the OpenAI-wire model adapter for the reference runtime (the Pydantic AI runtime ignores it and always speaks Messages).
 
 ### Run and build
 

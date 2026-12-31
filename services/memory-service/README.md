@@ -16,7 +16,7 @@ What it calls:
 - **The engine**, for the public keys (JWKS) it verifies tokens against.
 - **guard-service**, `POST /v1/screen` at G5, for every write.
 - **The store's backend**: the filesystem store needs nothing; Mem0 is a server of its own.
-- **agentgateway's LLM listener**, when memory triage is on, for its decision sources.
+- **agentgateway**, when memory triage is on, for its decision sources. The compose stack does not turn triage on, and there memory-service sits only on internal networks with no gateway listener, so enabling it in compose also needs a network and listener change.
 - **Phoenix**, when a monitor is configured.
 
 **Trust: trusted, and it fails open.** A memory outage costs recall, not the run: a store that cannot start becomes the null store, which recalls nothing and refuses writes, so the engine's outbox keeps every fact and retries. Its guards fail closed, though: **it redacts before storing**, and a redaction guard or G5 classifier that fails refuses the write rather than storing unredacted text. In compose it is on the internal `memory` network (with agentgateway and the engine), `memory-guard` (with guard-service only) and `mem0-store` (with the Mem0 server only), so the worker cannot reach it and it has no route out. `apps/mrg-cli/tests/compose` checks this.
@@ -53,7 +53,7 @@ Every outcome is a tool result. Error results carry a `refusal_code`: `unauthent
 | `GOVERNOR_GUARD` | The redaction guard, `{"adapter": "presidio"}` by default. Fails closed |
 | `GOVERNOR_CLASSIFIER` | Required: G5's classifier, for example `{"adapter": "guard-service", "options": {"url": "https://guard-service:8443", "ca_file": ...}}`. Fails closed |
 | `GOVERNOR_TOKENS` | Required: `{"jwks_url": "https://engine:8443/.well-known/jwks.json", "issuer": "https://engine:8443", "audience": "mcp-gateway", "ca_file": ...}`. `jwks_url` must be HTTPS; `audience` defaults to `mcp-gateway` |
-| `GOVERNOR_TRIAGE` | Memory triage, off if unset: `{"sources": [...], "escalation": ..., "mode": "advisory", "calibration_dir": ...}`. Each source is `{"name", "model", "client": {"adapter": "decisions-api" or "llm-judge", "options": {...}}}`, pointed at the gateway's LLM listener (no provider key here) |
+| `GOVERNOR_TRIAGE` | Memory triage, off if unset: `{"sources": [...], "escalation": ..., "mode": "advisory", "calibration_dir": ...}`. Each source is `{"name", "model", "client": {"adapter": "decisions-api" or "llm-judge", "options": {...}}}`, pointed at a gateway listener that serves the decision routes (no provider key here; not reachable in the compose stack as it stands) |
 | `GOVERNOR_MONITOR` | The span exporter, `{"adapter": "none"}` by default; `phoenix` exports each write's `memory.remember` span and triage's `decision.memory-triage` spans |
 | `GOVERNOR_TLS__CERTFILE`, `GOVERNOR_TLS__KEYFILE` | The service certificate. Without them it serves plain HTTP, for tests only |
 | `GOVERNOR_HOST`, `GOVERNOR_PORT` | `0.0.0.0` and 8443 |

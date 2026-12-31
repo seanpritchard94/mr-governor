@@ -6,7 +6,7 @@ The engine is mr-governor's control plane: the service that runs a workflow. You
 
 The engine is a **service** in its own container (`engine` in the [compose stack](../../infra/compose/README.md)). It hosts the core's `WorkflowEngine` (`governor_core.engine`) behind an HTTPS run API. For each run it prices the models, launches the domain's tool servers, runs the domain's engine policy (preflight), restores a checkpoint when resuming or restarting, and then visits phases by sending each visit's `PhaseSpec` to the agent-worker.
 
-**Trust: trusted.** It is the only container that holds the token signing key (the `engine-keys` volume), the Docker socket (to launch tool servers) and the operator key (which every operator route requires). The worker never holds any of them.
+**Trust: trusted.** It is the only long-running container that holds the token signing key (the `engine-keys` volume), the Docker socket (to launch tool servers) and the operator key (which every operator route requires). The one-shot `init` container creates the keys and then exits. The worker never holds any of them.
 
 Who calls it:
 
@@ -61,7 +61,7 @@ Every route except four is an **operator route**: it answers only the operator's
 | `GET /healthz` | public | Liveness, for the container's health check |
 | `GET /.well-known/jwks.json` | public | The public keys the gateway verifies tokens against, with `Cache-Control: public, max-age=60` |
 | `POST /tokens/refresh` | phase token | Renew a phase token, sent as the bearer token. `200` with `{token, expires_at}`; `401` for a missing, unknown or expired token; `403` with a `reason` once the visit has ended, its deadline has passed or its budget is spent ([record 0011](../../docs/decisions/0011-identity-and-token-refresh.md)) |
-| `POST /v1/logs` | access-log key | The gateway's access log as an OTLP/HTTP protobuf logs export (at most 8 MiB, `application/x-protobuf`). Served only when `GOVERNOR_ACCESS_LOG_KEY_FILE` is set |
+| `POST /v1/logs` | access-log key | The gateway's access log as an OTLP/HTTP protobuf logs export (at most 8 MiB, `application/x-protobuf`). The bearer key is compared in constant time (`hmac.compare_digest`). Served only when `GOVERNOR_ACCESS_LOG_KEY_FILE` is set |
 | `POST /runs` | operator | Submit a run: `run_id` (generated when omitted), `launch_options`, `parameters`, `models` (tier to model id), `resume` (default true), `restart_from`. `201` with the run's view; `409` while a run is active; `422` for an invalid body; `503` with no domain |
 | `GET /runs/{run_id}` | operator | Status (`running`, `auditing`, `finished`), and the `RunResult` once finished, with `records_error` when a record could not be written |
 | `DELETE /runs/{run_id}` | operator | Cancel. `202`; the run ends with `cancelled` |
@@ -69,7 +69,7 @@ Every route except four is an **operator route**: it answers only the operator's
 | `GET /runs/{run_id}/files/{tree}` | operator | The entry names in the run's `records` or `artifacts` tree, read from the run store (for `mrg results`) |
 | `GET /runs/{run_id}/files/{tree}/{name}` | operator | One entry's bytes. Checkpoints and the output guard's `withheld/` records are never served. A running run's artifacts, and any the output guard has not cleared, answer `409` |
 | `POST /memory/imports` | operator | Import another system's finished runs as memories (for `mrg memory import`, [record 0044](../../docs/decisions/0044-memory-backfill.md)). `409` while a run is active; `503` without a domain, a memory outbox, or a domain memory policy that reads history |
-| `GET /catalog/tools` | operator | Every tool the gateway's shared endpoint lists, listed with a short-lived catalog token, for `mrg catalog approve --live`. `503` without `GOVERNOR_GATEWAY_MCP_URL` |
+| `GET /catalog/tools` | operator | Every tool the gateway's shared endpoint lists, listed with a short-lived catalog token, for `mrg catalog approve --live`. `502` when the gateway cannot list; `503` without a domain or `GOVERNOR_GATEWAY_MCP_URL` |
 
 The request and response models are `SubmitRequest` and `RunView` in `governor_engine.runs`; the module docstring of `governor_engine.api` lists every status code.
 
@@ -140,7 +140,7 @@ What was replaced or moved is kept under the run's `records/withheld/`, which th
 
 ### Decision caller tokens
 
-guard-service asks decision models through the gateway's LLM listener, which needs a token the engine signed. Since only the engine holds signing keys, `GOVERNOR_DECISION_TOKENS` (`decision_tokens.py`) makes the engine mint that token and keep it current in a file on a volume only it and guard-service mount: `path`, `caller` (default `guard-service`), `models` (the exact model ids allowed), `ttl_seconds` (120) and `rotate_seconds` (20). The file is replaced atomically. Unset, no such token is minted and the gateway refuses those calls with `401` (fails closed). The live stack sets it in `infra/compose/live.override.yaml`.
+guard-service asks decision models through the gateway's decisions listener (5443, on the guard network), which needs a token the engine signed. Since only the engine holds signing keys, `GOVERNOR_DECISION_TOKENS` (`decision_tokens.py`) makes the engine mint that token and keep it current in a file on a volume only it and guard-service mount: `path`, `caller` (default `guard-service`), `models` (the exact model ids allowed), `ttl_seconds` (120) and `rotate_seconds` (20). The file is replaced atomically. Unset, no such token is minted and the gateway refuses those calls with `401` (fails closed). The live stack sets it in `infra/compose/live.override.yaml`.
 
 ### The advisory transition check
 

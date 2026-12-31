@@ -1,12 +1,12 @@
 # governor-decisions-api
 
-A decision client that asks typed questions of a hosted decision model, such as TypeSafe's Jev, through the Decisions API (`POST /v1/decisions`) on the gateway's LLM listener. It is normally the first, and fastest, source wherever mr-governor asks a calibrated question: guard-service's classifier guard, the engine's transition check, and memory triage.
+A decision client that asks typed questions of a hosted decision model, such as TypeSafe's Jev, through the Decisions API (`POST /v1/decisions`) on agentgateway, which holds the provider key. It is normally the first, and fastest, source wherever mr-governor asks a calibrated question: guard-service's classifier guard, the engine's transition check, and memory triage.
 
 ## Where it fits
 
 - **Layer:** adapter. It implements the `DecisionClient` port (`governor_core.ports.decisions`). A decision model answers catalogued questions (the core's `governor_core/questions/core.yaml`, plus each domain's `questions.yaml`) with probabilities, which a calibration record turns into a verdict.
 - **Runs in:** whichever service asks the question. guard-service, the engine and memory-service all install it.
-- **Calls:** only the gateway's LLM listener. The client speaks the OpenAI Decisions shape; for Jev, agentgateway's `typesafe` preset translates that to TypeSafe's SystemOne format ([decision record 0004](../../docs/decisions/0004-spike-s4-decision-model.md)).
+- **Calls:** only agentgateway: its LLM listener (4443, on the control network, for the engine) or its decisions listener (5443, on the guard network, for guard-service). Both serve the same routes and policies. The client speaks the OpenAI Decisions shape; for Jev, agentgateway's `typesafe` preset translates that to TypeSafe's SystemOne format ([decision record 0004](../../docs/decisions/0004-spike-s4-decision-model.md)).
 - **Holds no provider key.** The gateway holds `TYPESAFE_API_KEY`. The client sends only the caller's own token.
 - **Fallback.** It is normally the first link of a `DecisionFallback` chain (decision model, then [the LLM judge](../decisions-llm-judge/), then the use's fail mode). See [architecture section 7.3](../../docs/design/reference-architecture.md#73-decision-models) and the [codebase tour](../../docs/guides/codebase-tour.md).
 
@@ -30,14 +30,14 @@ Options (`DecisionsApiOptions`, unknown keys rejected):
 
 | Option | Default | Meaning |
 |--------|---------|---------|
-| `base_url` | required | The gateway's LLM listener. |
+| `base_url` | required | The gateway listener the caller can reach: `https://agentgateway:4443` from the engine, `https://agentgateway:5443` from guard-service. |
 | `model` | `jev-1.16.0` | An exact model version, never an alias. It must be a `decisions` model in the model catalog, so a model the catalog cannot price stops start-up. |
 | `timeout_seconds` | 1 | One deadline over the whole call, connection included (the guard path's budget, about four times Jev's measured p99). |
 | `breaker_failures` | 5 | Consecutive failures that open the circuit breaker. |
 | `breaker_reset_seconds` | 30 | How long the breaker stays open before one trial call. |
 | `ca_bundle` | system store | CA bundle that verifies the listener, such as the stack's development CA. |
 | `model_catalog` | the core's default | A catalog file in place of the default, for example `infra/decisions/model-catalog.yaml`. |
-| `token_file` | none | A file holding the caller's token. It is read on every call, so a rotating token works. With no token the gateway answers HTTP 401, a `DecisionRequestError`, so the call fails closed. |
+| `token_file` | none | A file holding the caller's token. It is read on every call, so a rotating token works. With no token the gateway answers HTTP 401, which is a `DecisionUnavailableError`: it trips the breaker, the fallback chain moves on to its next link (the LLM judge, where one is wired), and if every link fails the use's own fail mode decides. A missing token is not a start-up error. |
 
 The loader wraps the client in a circuit breaker that counts `DecisionUnavailableError` but not `DecisionRequestError` (`counts_as_decision_failure`). While it is open, calls fail at once with `CircuitOpenError`, so the fallback chain moves on. The adapter never retries: retries belong to the gateway. A composition root that holds the token itself can build `DecisionsApiClient` directly with its own `httpx2.Auth`.
 
@@ -54,7 +54,7 @@ Telemetry: under the core's `Monitoring` decorator with `SpanKind.DECISION`, the
 
 ## Extension points
 
-- **Another Decisions API vendor** needs no code: add its model to a model catalog, a route to the gateway's LLM listener, and calibration records ([`infra/decisions`](../../infra/decisions/README.md) does this for `jev-1.14.0` and `gemini-decision-2`). A vendor with narrow question keys also needs [`decisions-keys`](../decisions-keys/) around this adapter.
+- **Another Decisions API vendor** needs no code: add its model to a model catalog, a route in the gateway's LLM routes (which both listeners serve), and calibration records ([`infra/decisions`](../../infra/decisions/README.md) does this for `jev-1.14.0` and `gemini-decision-2`). A vendor with narrow question keys also needs [`decisions-keys`](../decisions-keys/) around this adapter.
 - **A vendor with a different wire format** gets a sibling adapter: a class with `async decide(input, questions) -> tuple[Answer, ...]`, published under `governor.decisions`, that maps the vendor's failures to `DecisionRequestError` or `DecisionUnavailableError` and passes `governor_testkit.contracts.decisions.DecisionClientContract`. The helpers `distribution_over` and `in_question_order` in `governor_core.ports.decisions` do the answer matching this adapter does.
 
 ## Tests

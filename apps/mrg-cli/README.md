@@ -4,7 +4,7 @@
 
 ## Where it fits
 
-`mrg-cli` is an **app** (`apps/` in the [codebase tour](../../docs/guides/codebase-tour.md)). It runs on the operator's machine, not in a container, and it is the only client of the [engine's run API](../../services/engine/README.md#the-run-api) in normal use. It presents the operator's key, which the engine's operator routes require and which no container but the engine holds ([record 0030](../../docs/decisions/0030-engine-api-operator-key.md)).
+`mrg-cli` is an **app** (`apps/` in the [codebase tour](../../docs/guides/codebase-tour.md)). It runs on the operator's machine, not in a container, and it is the only client of the [engine's run API](../../services/engine/README.md#the-run-api) in normal use. It presents the operator's key, which the engine's operator routes require and which no long-running container but the engine holds ([record 0030](../../docs/decisions/0030-engine-api-operator-key.md)).
 
 What it talks to, by command:
 
@@ -143,7 +143,7 @@ The client talks to the gateway's LLM listener, which holds the provider key; `m
 `mrg` has no adapter settings of its own, but several commands discover what is installed in its environment through entry points:
 
 - **Domain packs** (`governor.domain`): `policy compile` and `decisions calibrate` read every installed pack. A new domain becomes compilable once its package is a dependency of this project (as `governor-example` and `governor-data-science` are).
-- **Decision clients** (`governor.decisions`): `decisions calibrate --client` builds any installed adapter by name; `decisions-api`, `decisions-keys` and `llm-judge` are installed.
+- **Decision clients** (`governor.decisions`): `decisions calibrate --client` builds any installed adapter by name; `decisions-api`, `decisions-keys` and `llm-judge` are installed. `llm-judge` also needs a `governor.model` adapter (such as `llm-anthropic`), which mrg-cli does not depend on: it is there in the workspace (`uv sync --all-packages`), but not in a standalone install.
 - **The policy compiler** is agentgateway's (`AgentgatewayPolicyCompiler` from [`gateway-agentgateway`](../../adapters/gateway-agentgateway/)), named in `policy.py`. A different gateway would need its own `PolicyCompiler` (the port in `governor_core.ports.policy_compiler`, contract suite `contracts/policy_compiler.py` in [`governor-testkit`](../../packages/governor-testkit/)) and a change here.
 
 ## Tests

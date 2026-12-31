@@ -225,7 +225,7 @@ Most parts are chosen by a `make` variable or a setting. Give the same values to
 | To change | Set | Choices |
 |---|---|---|
 | The agent runtime | `MRG_RUNTIME` | `reference` (default), `pydantic-ai` |
-| The model wire protocol | `MRG_WIRE` | `anthropic` (default, Messages), `openai` (Chat Completions, through OpenRouter on live runs) |
+| The model wire protocol | `MRG_WIRE` | `anthropic` (default, Messages), `openai` (Chat Completions, through OpenRouter on live runs). Reference runtime only: the Pydantic AI runtime always speaks Messages |
 | The model | `MRG_MODEL` | Any model in `governor_core.model_catalog` that the gateway routes. The default is `claude-haiku-5-5`. |
 | The domain | `MRG_DOMAIN` | `example` (default), `data-science`, or yours |
 | Whether guards enforce | `infra/compose/shadow.override.yaml`, added after `compose.yaml` when you run `docker compose` yourself | Shadow mode: every guard link records its verdict in Phoenix and none enforces |

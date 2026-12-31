@@ -87,7 +87,7 @@ done
 docker rm -f mrg-calibration-agw
 ```
 
-For `gemini-decision-2`, pass `-e OPENROUTER_API_KEY` too, give `--model gemini-decision-2`, and wrap the client: `{"adapter": "decisions-keys", "options": {"client": <the decisions-api selection above>}}`.
+For `gemini-decision-2` (the command above already passes `OPENROUTER_API_KEY`), give `--model gemini-decision-2`, and wrap the client: `{"adapter": "decisions-keys", "options": {"client": <the decisions-api selection above>}}`.
 
 ## Tests
 

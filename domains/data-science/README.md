@@ -31,7 +31,7 @@ For how a pack fits the engine, see the [codebase tour](../../docs/guides/codeba
 
 ## Using it
 
-Bring the stack up for this domain and submit a run on a CSV dataset:
+Bring the stack up for this domain and submit a run on a CSV dataset. `make live-up` uses a real model, so it needs `ANTHROPIC_API_KEY` in your shell and spends money; `mrg` needs `MRG_CA_FILE` and `MRG_OPERATOR_KEY_FILE` exported, as in [Getting started](../../docs/guides/getting-started.md#3-run-the-research-agent-on-a-real-model):
 
 ```sh
 make live-up MRG_DOMAIN=data-science

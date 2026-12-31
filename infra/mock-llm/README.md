@@ -44,7 +44,7 @@ The server reads `MRG_MOCK_LLM_*` variables:
 | `MRG_MOCK_LLM_API_KEY` | (required) | The provider key the gateway must attach. A dummy: never a real key. |
 | `MRG_MOCK_LLM_OPENAI_API_KEY` | none | A different key for OpenAI's wire, if the gateway holds one. |
 | `MRG_MOCK_LLM_PORT` | `8443` | The HTTPS port. |
-| `MRG_MOCK_LLM_CONTROL_PORT` | `8080` | The control port. |
+| `MRG_MOCK_LLM_CONTROL_PORT` | `8080` | The control port inside the container. Compose reuses the same name for the host-side port it publishes (default `18080`) and never passes it into the container. |
 | `MRG_MOCK_LLM_TLS_CERT_FILE`, `MRG_MOCK_LLM_TLS_KEY_FILE` | (required) | Its certificate, from [`infra/certs`](../certs/README.md). |
 
 In compose the keys are the dummies `mock-provider-key` and `mock-openai-provider-key`, given to both the mock and the gateway (as `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`). `MRG_PROVIDER_KEY` and `MRG_OPENAI_PROVIDER_KEY` override them. Never put a real key there: the mock receives it too.

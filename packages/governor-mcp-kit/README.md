@@ -98,7 +98,7 @@ Behind a gateway that names every caller (the compose stack), set `MRG_MCP_REQUI
 
 | Module | What it holds |
 |--------|---------------|
-| `server` | `KitServer`: register tools with `tool` (inline), `job_tool` (a job in a thread), `child_tool` (a job in a spawned child process) and `engine_tool` (engine-only, not fenced). Each is a native MCP tool on the SDK's low-level `Server` (`kit.server`), validated by its parameter model. `catalog(target)` and `catalog_from_listing` build a `ToolCatalog` with the engine-only marks; `control_plane_tools(target)` names the control-plane tools. `save_checkpoint` pickles the ledger into the run's checkpoint tree and returns its name and sha256; `load_checkpoint` checks that hash before it unpickles anything. |
+| `server` | `KitServer`: register tools with `tool` (inline), `job_tool` (a job in a thread), `child_tool` (a job in a spawned child process; called with the function, not used as a decorator) and `engine_tool` (engine-only, not fenced). Each is a native MCP tool on the SDK's low-level `Server` (`kit.server`), validated by its parameter model. `catalog(target)` and `catalog_from_listing` build a `ToolCatalog` with the engine-only marks; `control_plane_tools(target)` names the control-plane tools. `save_checkpoint` pickles the ledger into the run's checkpoint tree and returns its name and sha256; `load_checkpoint` checks that hash before it unpickles anything. |
 | `protocol` | The wire conventions: the `_meta` key `mr-governor/tool` with `ToolMarks`, the job handle (`{"job_id"}`), `JobStatus` (pending, running, complete, failed, cancelled) and `JobResult` (text, structured content and the error flag), and the kit's refusal codes. The testkit's fake gateway and the runtime's session follow it. |
 | `ledger` | `StateLedger` over a `StateBackend` (`MemoryBackend`), with a summary built from renderers (`tabular_renderer` by default), and `LedgerHandle`, which every call writes through: writes are staged and applied at once on success, dropped on error, cancel or timeout. `get` raises `KeyError` for a missing key, so check `list_keys` first. |
 | `jobs` | `JobManager`: thread and child jobs, the job timeout, memory sampling, stdout as progress, pruning, and `cancel_all`, which returns once every job has stopped. |
@@ -113,7 +113,7 @@ A tool function is `async def fn(ctx: ToolContext, params: P) -> ToolOutput`. A 
 
 ## Extension points
 
-- **Your tools** are the extension point: register them on a `KitServer` with the decorator that matches how they run (inline, thread job, child job, engine-only).
+- **Your tools** are the extension point: register them on a `KitServer` by how they run: the decorators `@kit.tool` (inline), `@kit.job_tool` (a thread job) and `@kit.engine_tool` (engine-only), or, for a child-process job, a plain call `kit.child_tool(fn, params=..., description=..., reads=...)` with a module-level function (see `domains/ds-tools/src/governor_ds_tools/server.py`).
 - **Register the server for catalog approval.** Add a no-argument factory that returns the server with every tool registered, and publish it in the package's `pyproject.toml`:
 
   ```toml
