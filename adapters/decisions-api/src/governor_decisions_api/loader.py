@@ -13,9 +13,17 @@ From plan 3.3 the LLM listener requires the caller's token on
 comes from a file (``token_file``) that the caller's deployment keeps
 current; :class:`TokenFileBearer` reads it on every call. A composition root
 that holds the token itself builds :class:`DecisionsApiClient` with its own
-``auth``. Without a token the gateway refuses the call (HTTP 401), which is a
-``DecisionUnavailableError``: the breaker counts it and the fallback chain
-moves on, and the use's fail mode applies once every link has failed.
+``auth``.
+
+A missing or empty token file is a configuration error, not an outage: the
+call raises :class:`~governor_core.ports.decisions.DecisionRequestError`
+before anything is sent. That does not trip the breaker or fall back, and it
+propagates whatever the use's fail mode, so a deployment that never delivers
+the token fails closed and loudly instead of degrading to the next link or a
+fail-open answer. The check is per call, not at load, because the token's
+writer (the engine) may start after the caller: guard-service starts first in
+the compose stack. A token the gateway refuses (HTTP 401, such as an expired
+one after the writer stopped) is still a ``DecisionUnavailableError``.
 """
 
 from __future__ import annotations
@@ -34,7 +42,7 @@ from governor_core.model_catalog import (
     default_model_catalog,
     load_model_catalog,
 )
-from governor_core.ports.decisions import DECISIONS_PORT, DecisionClient
+from governor_core.ports.decisions import DECISIONS_PORT, DecisionClient, DecisionRequestError
 from governor_core.registry import AdapterOptions, parse_options
 from governor_decisions_api.client import GUARD_TIMEOUT_SECONDS, DecisionsApiClient
 
@@ -60,14 +68,16 @@ class DecisionsApiOptions(BaseModel):
     model_catalog: str | None = Field(default=None, min_length=1)
     """A model catalog file in place of the core's default: the one the engine reads."""
     token_file: str | None = Field(default=None, min_length=1)
-    """A file holding the caller's token for the LLM listener, read on every call (plan 3.3)."""
+    """A file holding the caller's token for the LLM listener, read on every call (plan 3.3).
+
+    Missing or empty at call time, the call raises ``DecisionRequestError``."""
 
 
 class TokenFileBearer(httpx2.Auth):
     """Sends the token in ``path`` as a bearer token, read afresh for every request.
 
-    A missing or empty file sends no ``Authorization`` header, so the gateway
-    refuses the call. The token is never logged.
+    A missing, unreadable or empty file raises :class:`DecisionRequestError`
+    and sends nothing (see the module docstring). The token is never logged.
     """
 
     def __init__(self, path: Path) -> None:
@@ -78,10 +88,13 @@ class TokenFileBearer(httpx2.Auth):
     ) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
         try:
             token = self._path.read_text("utf-8").strip()
-        except OSError:
-            token = ""
-        if token:
-            request.headers["Authorization"] = f"Bearer {token}"
+        except OSError as exc:
+            raise DecisionRequestError(
+                f"cannot read the decision token file {str(self._path)!r}: {exc.strerror}"
+            ) from exc
+        if not token:
+            raise DecisionRequestError(f"the decision token file {str(self._path)!r} is empty")
+        request.headers["Authorization"] = f"Bearer {token}"
         yield request
 
 

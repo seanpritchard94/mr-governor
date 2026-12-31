@@ -68,7 +68,7 @@ At startup the worker builds the selected runtime once and refuses to serve if t
 | `GOVERNOR_SUCCESS_TRIGGER` | `success` | The success trigger when no domain is configured (otherwise the lifecycle's) |
 | `GOVERNOR_FINISHED_RUNS_KEPT` | 100 | How many finished visits the worker keeps for status reads |
 
-The image sets `GOVERNOR_MODEL` to the Anthropic adapter at `https://agentgateway:8443`; the compose stack overrides it with the gateway's LLM listener on port 4443 and the stack's CA. The image also sets `PYDANTIC_AI_NO_VERSION_CHECK=1`, so Pydantic AI never calls `info.pydantic.dev`.
+The image sets `GOVERNOR_MODEL` to the Anthropic adapter at the gateway's LLM listener, `https://agentgateway:4443`, with no CA bundle; the compose stack overrides it to add the stack's CA (`ca_bundle`), and any other deployment needs to do the same unless the gateway's certificate is in the system store. The image also sets `PYDANTIC_AI_NO_VERSION_CHECK=1`, so Pydantic AI never calls `info.pydantic.dev`.
 
 On the compose stack, `make stack-up MRG_RUNTIME=pydantic-ai` selects the Pydantic AI runtime (`infra/compose/runtime-pydantic-ai.yaml`), and `MRG_WIRE=openai` selects the OpenAI-wire model adapter for the reference runtime (the Pydantic AI runtime ignores it and always speaks Messages).
 

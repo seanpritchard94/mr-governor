@@ -129,7 +129,7 @@ The guard adapters installed in the image are `size-limit` and `regex` ([`guard-
 
 ### The live stack's classifier
 
-`infra/compose/live.override.yaml` adds Jev at G1 in shadow mode. guard-service reaches it through the gateway's decisions listener, which binds only on the guard network, with a token the engine mints for `guard-service/decisions` (audience `llm-gateway`, models `jev-1.16.0`) into a volume only the two mount, and rotates every 5 s (the engine's `GOVERNOR_DECISION_TOKENS`). The `decisions-api` adapter reads that file afresh for every call (`token_file`). No provider key leaves the gateway.
+`infra/compose/live.override.yaml` adds Jev at G1 in shadow mode. guard-service reaches it through the gateway's decisions listener, which binds only on the guard network, with a token the engine mints for `guard-service/decisions` (audience `llm-gateway`, models `jev-1.16.0`) into a volume only the two mount, and rotates every 5 s (the engine's `GOVERNOR_DECISION_TOKENS`). The `decisions-api` adapter reads that file afresh for every call (`token_file`); while the file is missing or empty, each call raises `DecisionRequestError` and the guard fails closed (in shadow mode, a recorded block). No provider key leaves the gateway.
 
 ### Verdicts in Phoenix
 

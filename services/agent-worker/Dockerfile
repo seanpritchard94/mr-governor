@@ -11,8 +11,8 @@
 # speaks HTTPS when GOVERNOR_TLS__CERTFILE is set.
 #
 # GOVERNOR_MODEL defaults to the Anthropic adapter pointed at the gateway's
-# LLM listener in the compose stack (plan 1.7 sets the real address, the CA
-# bundle and the TLS certificate), for the reference runtime. GOVERNOR_RUNTIME
+# LLM listener (port 4443) for the reference runtime. The image has no CA for
+# it: a deployment adds ca_bundle (the compose stack sets the stack's CA). GOVERNOR_RUNTIME
 # selects the Pydantic AI runtime instead (plan 7.2), which takes the
 # listener's address in its own settings and ignores GOVERNOR_MODEL. The image
 # holds no provider key: the gateway attaches it. PYDANTIC_AI_NO_VERSION_CHECK
@@ -49,7 +49,7 @@ ENV PATH="/app/.venv/bin:${PATH}" \
     PORT=8080
 ENV GOVERNOR_PORT=${PORT} \
     PYDANTIC_AI_NO_VERSION_CHECK=1 \
-    GOVERNOR_MODEL='{"adapter":"anthropic","options":{"base_url":"https://agentgateway:8443"}}'
+    GOVERNOR_MODEL='{"adapter":"anthropic","options":{"base_url":"https://agentgateway:4443"}}'
 WORKDIR /app
 USER 10001:10001
 EXPOSE 8080
