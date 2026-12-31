@@ -225,8 +225,9 @@ services:
   # Every tools/list answer is compared with the pinned catalog (G7). The
   # classifier guard (plan 6.3) runs only in the live stack
   # (live.override.yaml), in shadow mode, since Jev has no mock route. G4 has
-  # no chain: no domain marks a tool risky yet (plan 6.7), so the gateway
-  # sends no call to it. Verdicts go to Phoenix as span events.
+  # no chain: both domains mark risky tools (plan 6.7), but the stack's hook
+  # does not send them to G4 yet, so the gateway sends no call to it.
+  # Verdicts go to Phoenix as span events.
   guard-service:
     build:
       context: ../..

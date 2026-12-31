@@ -1,12 +1,13 @@
 """The ds-tools target and its tool names, as the pack uses them.
 
-ds-tools (plan 1.2) serves every tool here, one container per run. Until its
-manifest exists, :data:`DS_TOOLS_CATALOG` is the pack's stand-in for it: the
-73 tools of GOVERNOR's ``_TOOL_TABLE`` (less ``restore_unresampled_split`` and
-``archive_iteration_best_model``, which only the engine calls), the job-status
-tool, the engine-only endpoints the engine policy calls, and the MCP kit's
-control-plane tools the core calls. When 1.2 lands,
-a test there should compare its manifest with this catalog.
+ds-tools (plan 1.2) serves every tool here, one container per run.
+:data:`DS_TOOLS_CATALOG` is the pack's own copy of its listing, so the pack
+never imports ds-tools: the 73 tools of GOVERNOR's ``_TOOL_TABLE`` (less
+``restore_unresampled_split`` and ``archive_iteration_best_model``, which only
+the engine calls), the job-status tool, the engine-only endpoints the engine
+policy calls, and the MCP kit's control-plane tools the core calls.
+``domains/ds-tools/tests/contract/test_manifest.py`` compares the server's
+listing with this catalog.
 """
 
 from __future__ import annotations

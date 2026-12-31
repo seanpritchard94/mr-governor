@@ -6,7 +6,7 @@ engine policy, the progress signal, the memory policy, the ds-tools catalog
 and its decision-model questions (``questions.yaml``). Engines and
 workers load it through the ``governor.domain`` entry point ``data-science``.
 
-ds-tools, the MCP server, lives beside the pack in this project (plan 1.2);
+ds-tools, the MCP server, is its own project (``domains/ds-tools``);
 the pack never imports it, and reads its results only through the structured
 fields in :mod:`~governor_data_science.pack.results`.
 """

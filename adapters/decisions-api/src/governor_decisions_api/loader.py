@@ -14,7 +14,8 @@ comes from a file (``token_file``) that the caller's deployment keeps
 current; :class:`TokenFileBearer` reads it on every call. A composition root
 that holds the token itself builds :class:`DecisionsApiClient` with its own
 ``auth``. Without a token the gateway refuses the call (HTTP 401), which is a
-``DecisionRequestError``: closed.
+``DecisionUnavailableError``: the breaker counts it and the fallback chain
+moves on, and the use's fail mode applies once every link has failed.
 """
 
 from __future__ import annotations

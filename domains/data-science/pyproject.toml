@@ -1,7 +1,7 @@
 [project]
 name = "governor-data-science"
 version = "0.1.0"
-description = "The data-science domain: its domain pack (lifecycle, prompts, gates, engine policy, outcome telemetry) and, from 1.2, the ds-tools MCP server."
+description = "The data-science domain: its domain pack (lifecycle, prompts, gates, engine policy, outcome telemetry). Its tool server is the separate ds-tools project."
 readme = "README.md"
 requires-python = ">=3.14"
 license = "Apache-2.0"
