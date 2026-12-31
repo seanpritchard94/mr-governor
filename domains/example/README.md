@@ -125,7 +125,7 @@ Follow [Getting started, Part 2](../../docs/guides/getting-started.md#part-2-ada
 - **Write from scratch:** your tool server (`library.py`) and its pure logic (`corpus.py`). Keep the split: pure functions you can test directly, and a thin MCP layer on the kit.
 - **Leave out until you need them:** the memory policy, questions, telemetry and evaluations. Return the null values above.
 
-Then register your pack under `governor.domain` in your `pyproject.toml`, and your listing under `governor.tool_server`, exactly as this project's `pyproject.toml` does, and add your project as a dependency of the engine, the agent-worker and mrg-cli so their images and `make policy` can load it ([Getting started, step 6](../../docs/guides/getting-started.md#part-2-adapt-it-to-your-own-domain) lists every wiring change).
+Then register your pack under `governor.domain` in your `pyproject.toml`, and your listing under `governor.tool_server`, exactly as this project's `pyproject.toml` does, and add your project as a dependency of the engine, the agent-worker and mrg-cli so their images and `make policy` can load it ([Getting started, Part 2, step 6](../../docs/guides/getting-started.md#part-2-adapt-it-to-your-own-domain) lists every wiring change).
 
 Rules this pack follows that yours should too:
 
