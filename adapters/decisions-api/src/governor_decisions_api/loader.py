@@ -20,7 +20,9 @@ call raises :class:`~governor_core.ports.decisions.DecisionRequestError`
 before anything is sent. That does not trip the breaker or fall back, and it
 propagates whatever the use's fail mode, so a deployment that never delivers
 the token fails closed and loudly instead of degrading to the next link or a
-fail-open answer. The check is per call, not at load, because the token's
+fail-open answer. A file that holds a token the gateway refuses is not caught
+here, so a deployment should not leave an old token in place across restarts
+(the compose stack's ``init`` removes it). The check is per call, not at load, because the token's
 writer (the engine) may start after the caller: guard-service starts first in
 the compose stack. A token the gateway refuses (HTTP 401, such as an expired
 one after the writer stopped) is still a ``DecisionUnavailableError``.

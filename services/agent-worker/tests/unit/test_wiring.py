@@ -13,7 +13,7 @@ from governor_core.model_bridge import BridgeModelClient
 from governor_core.ports.model import MODEL_PORT
 from governor_core.registry import Registry
 
-GATEWAY_MODEL = '{"adapter": "anthropic", "options": {"base_url": "https://agentgateway:8443"}}'
+GATEWAY_MODEL = '{"adapter": "anthropic", "options": {"base_url": "https://agentgateway:4443"}}'
 
 
 def test_the_worker_composes_from_its_environment(monkeypatch: pytest.MonkeyPatch) -> None:

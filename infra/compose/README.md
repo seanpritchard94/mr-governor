@@ -82,7 +82,7 @@ What the networks do not separate: the worker reaches all of Phoenix's port 6006
 | `operator-key` | The operator's key. Remove the volume to rotate it. | init, engine |
 | `memory` | memory-service's file-system store. | init, memory-service |
 | `fetch-key` | The `fetch` target's brokered key. | init, agentgateway, fetch |
-| `decision-token` | guard-service's token for the decisions listener, which the engine writes and rotates. | init; engine and guard-service only with `live.override.yaml` |
+| `decision-token` | guard-service's token for the decisions listener, which the engine writes and rotates. init removes any token left from an earlier `up`. | init; engine and guard-service only with `live.override.yaml` |
 | `phoenix-data`, `mem0-data` | Phoenix's database; Mem0's Qdrant files and history. | phoenix; mem0 |
 
 The first three are named after the stack because the launcher mounts them into launched containers by name. So two stacks can share a Docker host when each has its own `MRG_STACK`, `MRG_TAG`, `MRG_NET_PREFIX`, `MRG_GUARD_NET_PREFIX` and host ports.

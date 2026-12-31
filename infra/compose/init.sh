@@ -39,8 +39,9 @@
 #    its user and closed to everyone else. Memories persist across `up`s.
 # 10. prepares the decision-token volume (plan 6.4): the engine writes
 #    guard-service's token for the gateway's decisions listener there, and
-#    guard-service (the same user) reads it; closed to everyone else. Only
-#    the live stack (live.override.yaml) mounts it into either;
+#    guard-service (the same user) reads it; closed to everyone else. A
+#    token left from an earlier `up` is removed. Only the live stack
+#    (live.override.yaml) mounts it into either;
 # 11. makes the operator's key once per volume (record 0028), which the
 #    engine's GET /catalog/tools requires and the worker never holds, and
 #    copies it to infra/compose/operator/<stack>/ on the host for mrg-cli
@@ -128,6 +129,11 @@ chmod 700 /call-log
 mkdir -p /decision-token
 chown 10001:10001 /decision-token
 chmod 700 /decision-token
+# A token left from an earlier `up` has expired, and the gateway's 401 for it
+# would fall back like an outage. Removing it means guard-service's decision
+# calls raise a request error (fail closed) until this stack's engine writes
+# its first token.
+rm -f /decision-token/token /decision-token/.token.new
 # The operator's key (record 0028): once per volume, like the access-log
 # key, since the engine reads it at start.
 [ -s /operator-key/operator.key ] || openssl rand -hex 32 >/operator-key/operator.key
